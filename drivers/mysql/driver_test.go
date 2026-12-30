@@ -1,18 +1,21 @@
 package mysql_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -117,6 +120,95 @@ func TestDriver_ListTableNames(t *testing.T) {
 			require.NoError(t, err)
 			require.Empty(t, neither)
 		})
+	}
+}
+
+// TestDriver_MariaDB_SystemVersioned verifies that a system-versioned table,
+// which has its own TABLE_TYPE, is a table, and that a sequence isn't.
+func TestDriver_MariaDB_SystemVersioned(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.Maria)
+	ctx := th.Context
+
+	// TestSQLDriver_ListTableNames_ArgSchemaEmpty, which can run at the same
+	// time, requires that the database sorts names as Go does. MariaDB sorts an
+	// underscore after a letter, so these names must first differ in a letter.
+	parent := stringz.UniqTableName("sysver_a")
+	tbl := stringz.UniqTableName("sysver_b")
+	tblPeriod := stringz.UniqTableName("sysver_c")
+	seq := stringz.UniqTableName("sysver_d")
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			"DROP TABLE IF EXISTS " + tbl,
+			"DROP TABLE IF EXISTS " + parent,
+			"DROP TABLE IF EXISTS " + tblPeriod,
+			"DROP SEQUENCE IF EXISTS " + seq,
+		} {
+			_, err := db.ExecContext(ctx, stmt)
+			require.NoError(t, err)
+		}
+	})
+	for _, stmt := range []string{
+		"CREATE SEQUENCE " + seq,
+		"CREATE TABLE " + parent + " (id INT PRIMARY KEY)",
+		"CREATE TABLE " + tbl + " (id INT PRIMARY KEY, code VARCHAR(8) DEFAULT 'a', parent_id INT," +
+			" UNIQUE KEY uq_code (code), FOREIGN KEY (parent_id) REFERENCES " + parent + " (id)) WITH SYSTEM VERSIONING",
+		"INSERT INTO " + tbl + " (id, code) VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+		// This table declares the period columns, which are hidden otherwise.
+		"CREATE TABLE " + tblPeriod + " (id INT PRIMARY KEY, code INT, UNIQUE KEY uq_code (code)," +
+			" t1 TIMESTAMP(6) GENERATED ALWAYS AS ROW START, t2 TIMESTAMP(6) GENERATED ALWAYS AS ROW END," +
+			" PERIOD FOR SYSTEM_TIME (t1, t2)) WITH SYSTEM VERSIONING",
+		// The deleted row is history, so isn't counted.
+		"DELETE FROM " + tbl + " WHERE id = 3",
+	} {
+		_, err := db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	for _, tc := range []struct{ tables, views, want bool }{
+		{tables: true, want: true},
+		{tables: true, views: true, want: true},
+		{views: true},
+	} {
+		names, err := drvr.ListTableNames(ctx, db, "", tc.tables, tc.views)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, slices.Contains(names, tbl), "tables: %v, views: %v", tc.tables, tc.views)
+		require.NotContains(t, names, seq)
+	}
+
+	grip := th.Open(src)
+	srcMeta, err := grip.SourceMetadata(ctx, false)
+	require.NoError(t, err)
+	tblMeta, err := grip.TableMetadata(ctx, tbl)
+	require.NoError(t, err)
+
+	for _, got := range []*metadata.Table{srcMeta.Table(tbl), tblMeta} {
+		require.NotNil(t, got)
+		require.Equal(t, sqlz.TableTypeTable, got.TableType)
+		require.Equal(t, "SYSTEM VERSIONED", got.DBTableType)
+		require.Equal(t, int64(2), got.RowCount)
+		require.Len(t, got.Columns, 3)
+		require.Len(t, got.UniqueConstraints, 1)
+		require.Equal(t, []string{"code"}, got.UniqueConstraints[0].Columns)
+		require.NotNil(t, got.FK)
+		require.Len(t, got.FK.Outgoing, 1)
+		require.Equal(t, parent, got.FK.Outgoing[0].RefTable)
+		for _, idx := range got.Indexes {
+			require.Len(t, idx.Columns, 1, idx.Name)
+		}
+	}
+	require.Equal(t, tblMeta.Indexes, srcMeta.Table(tbl).Indexes)
+
+	// MariaDB adds the row-end column to each key. If the table declares the
+	// column, it's part of the constraint.
+	tblMeta, err = grip.TableMetadata(ctx, tblPeriod)
+	require.NoError(t, err)
+	for _, got := range []*metadata.Table{srcMeta.Table(tblPeriod), tblMeta} {
+		require.NotNil(t, got)
+		require.Len(t, got.UniqueConstraints, 1)
+		require.Equal(t, []string{"code", "t2"}, got.UniqueConstraints[0].Columns)
 	}
 }
 
