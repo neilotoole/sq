@@ -9,70 +9,52 @@ upgrade.
 ## Unreleased
 
 > [!IMPORTANT]
-> **Before upgrading**, review the breaking changes (☢️). They affect outer joins on ClickHouse,
-> sources with a password in the keyring or a placeholder, and scripts that use
-> [`sq diff`](https://sq.io/docs/diff), [`sq inspect`](https://sq.io/docs/inspect) or
-> [`sq add`](https://sq.io/docs/cmd/add).
->
-> If you're upgrading from `v0.59.0` or earlier, also review the breaking changes in
-> [`v0.60.0`](https://github.com/neilotoole/sq/releases/tag/v0.60.0).
+> **Before upgrading**, review the breaking changes (☢️). If you're on `v0.59.0` or earlier, also
+> review those in [`v0.60.0`](https://github.com/neilotoole/sq/releases/tag/v0.60.0).
 
 ### Added
 
-- **[`sq sql --xlsx`](https://sq.io/docs/cmd/sql#results)** ([#2481]). If there are several results,
-  each gets its own worksheet. Previously, a second result was an error.
+- **[`sq sql --xlsx`](https://sq.io/docs/cmd/sql#results)** ([#2481]). Several results now each get
+  their own worksheet.
 - **Signed macOS binaries** ([#2532]). macOS no longer blocks `sq` if you
   [download it](https://sq.io/docs/install/other#binaries) with a browser.
 
 ### Changed
 
-- ☢️ **[ClickHouse outer joins](https://sq.io/docs/drivers/clickhouse#outer-joins)** ([#2384]). In a
-  left, right or full join, columns of a row without a match are now null, as on other databases,
-  not a default value such as `0`. To keep the old values, add `join_use_nulls=0` to the source's
-  location. Users with `readonly = 1` must add it, or outer joins fail.
-- ☢️ **[`sq diff`](https://sq.io/docs/diff)** ([#2527], [#2537]). It could exit with `0` without
-  comparing everything. This can change the result of a script:
-  - [`--counts`](https://sq.io/docs/diff#compare-row-counts) now works without `--schema`. In that
-    case, an unknown row count is an error.
-  - A diff of two sources now includes Postgres materialized views and foreign tables, and MariaDB
-    system-versioned tables. If `sq` can't read one of them, the diff can fail.
-  - Flags that leave nothing to compare are now an error, such as `--counts=false` by itself, or
-    `--overview` with two tables.
-- ☢️ **[`sq inspect`](https://sq.io/docs/inspect) output** ([#2533], [#2537]). On ClickHouse, the
-  row count of most views is now `-1` (unknown), not `0`. Postgres foreign tables and MariaDB
-  system-versioned tables now have the type `table`. See the
+- ☢️ **[ClickHouse outer joins](https://sq.io/docs/drivers/clickhouse#outer-joins)** ([#2384]).
+  Columns of unmatched rows are now null, not a default such as `0`. To undo this, or if the
+  ClickHouse user has `readonly = 1`, add `join_use_nulls=0` to the source's location.
+- ☢️ **[`sq diff`](https://sq.io/docs/diff)** ([#2527], [#2537]).
+  [`--counts`](https://sq.io/docs/diff#compare-row-counts) now works by itself, and is then an error
+  if a row count is unknown. Flags that compare nothing are an error too. Diffs now include Postgres
+  materialized views and foreign tables, and MariaDB system-versioned tables.
+- ☢️ **[`sq inspect`](https://sq.io/docs/inspect) output** ([#2533], [#2537]). Changes ClickHouse row
+  counts, and some Postgres and MariaDB table types. See the
   [upgrade guide](https://sq.io/docs/inspect/changelog/#unreleased).
-- ☢️ **[Keyring](https://sq.io/docs/secrets#keyring)** ([#2510]). `sq` now stores only the password
-  or other secret in the keyring, not the whole location, so you can see where a source connects.
-  Existing sources still work. Output now shows a placeholder for a password, such as `${env:PW}`,
-  instead of `xxxxx`.
-- ☢️ **[Source locations](https://sq.io/docs/cmd/add)** ([#2514]). `sq add` now refuses a location
-  that it can't read, even with `--skip-verify`. The error for a bad location has new text, which is
-  the same for every database.
+- ☢️ **[Source locations](https://sq.io/docs/source)** ([#2510], [#2514]). The
+  [keyring](https://sq.io/docs/secrets#keyring) now stores only the password, not the whole location.
+  Existing sources still work. Output shows a placeholder such as `${env:PW}`, not `xxxxx`.
+  [`sq add`](https://sq.io/docs/cmd/add) refuses an invalid location, even with `--skip-verify`.
 
 ### Fixed
 
-- 🔒 **Passwords in errors** ([#2514]). If you type a location where `sq` expects a name, such as
+- 🔒 **Passwords in errors** ([#2514]). If you type a location in place of a name, as in
   `sq ping rqlite://alice:hunter2@db`, the error no longer shows the password.
-- **Query results**. Fixed wrong results or errors for:
-  - [`having`](https://sq.io/docs/query#having) with an alias, such as `avg(.amount):amount`. If a
-    column had the same name, the result could have the wrong groups. On Postgres, SQL Server and
-    older Oracle versions, any alias was an error ([#2542]).
-  - Comparisons, null tests, [`contains()`](https://sq.io/docs/query/functions#contains) and similar
-    functions on SQL Server, if you select or compare their result ([#1679], [#2380]).
-    (🫡: [@khoipn21](https://github.com/khoipn21))
-- **[Piped CSV and TSV](https://sq.io/docs/detect#driver-type)** ([#2453]). `sq` now detects data
-  with two columns, if it has at least three rows. (🫡: [@ump45nose](https://github.com/ump45nose))
-- **Writing to a database** ([#2519]). Fixed most of the remaining hangs and crashes after an
-  internal error. `sq` now reports the error.
+- **Queries**. [`having`](https://sq.io/docs/query#having) now works with any aggregate's alias
+  ([#2542]). On SQL Server, you can select or compare the result of a comparison or
+  [`contains()`](https://sq.io/docs/query/functions#contains) ([#1679], [#2380]).
+  (🫡: [@khoipn21](https://github.com/khoipn21))
+- **[Piped CSV and TSV](https://sq.io/docs/detect#driver-type)** ([#2453]). `sq` now detects
+  two-column data that has at least three rows. (🫡: [@ump45nose](https://github.com/ump45nose))
 - **Databases**:
-  - [Postgres](https://sq.io/docs/drivers/postgres#materialized-views): `sq inspect` no longer fails
-    if a materialized view isn't filled, or you don't have permission to read it ([#2537]).
-  - [BigQuery](https://sq.io/docs/drivers/bigquery): `sq` recovers from stalled connections
-    ([#2525]). After Ctrl-C, it waits longer to find out
-    [whether a write was saved](https://sq.io/docs/drivers/bigquery#interrupted-writes) ([#2539]).
-  - [rqlite](https://sq.io/docs/drivers/rqlite): `not authorized` errors with the next rqlite
-    release, `v10.11.2` ([#2526]).
+  - Fixed most remaining hangs and crashes after an internal error during a write ([#2519]).
+  - [Postgres](https://sq.io/docs/drivers/postgres#materialized-views): `sq inspect` failed on some
+    materialized views ([#2537]).
+  - [BigQuery](https://sq.io/docs/drivers/bigquery): stalled connections ([#2525]), and Ctrl-C not
+    saying [whether a write was saved](https://sq.io/docs/drivers/bigquery#interrupted-writes)
+    ([#2539]).
+  - [rqlite](https://sq.io/docs/drivers/rqlite): `not authorized` errors with the next release,
+    `v10.11.2` ([#2526]).
 
 ## [v0.60.1] - 2026-12-29
 
