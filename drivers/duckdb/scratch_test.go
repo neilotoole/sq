@@ -1,10 +1,12 @@
 package duckdb_test
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -57,6 +60,42 @@ func TestScratchEngine_NewSource(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Empty(t, entries)
+}
+
+// TestScratchEngine_QueryDriver checks that a scratch database that executes a
+// query has its own null order and LIKE operands, on every connection, and that
+// a DuckDB source doesn't.
+func TestScratchEngine_QueryDriver(t *testing.T) {
+	th := testh.New(t, testh.OptJoinEngine(duckdb.ScratchEngine{}))
+	nullOrder := func(grip driver.Grip) string {
+		db, err := grip.DB(th.Context)
+		require.NoError(t, err)
+		var conns [2]*sql.Conn // Both connections are open at once.
+		var orders [2]string
+		for i := range conns {
+			conns[i], err = db.Conn(th.Context)
+			require.NoError(t, err)
+			require.NoError(t, conns[i].QueryRowContext(th.Context,
+				"SELECT current_setting('default_null_order')").Scan(&orders[i]))
+		}
+		for _, conn := range conns {
+			require.NoError(t, conn.Close())
+		}
+		require.Equal(t, orders[0], orders[1])
+		return strings.ToLower(orders[0])
+	}
+
+	scratch, err := th.Grips().NewScratch(th.Context, driver.ScratchJoin)
+	require.NoError(t, err)
+	grip, err := scratch.Open(th.Context)
+	require.NoError(t, err)
+	require.Equal(t, "nulls_first_on_asc_last_on_desc", nullOrder(grip))
+	require.NotNil(t, scratch.SQLDriver().Renderer().LikeOperand)
+	require.NotNil(t, grip.SQLDriver().Renderer().LikeOperand)
+
+	srcGrip := th.Open(th.Source(sakila.Duck))
+	require.Equal(t, "nulls_last", nullOrder(srcGrip))
+	require.Nil(t, srcGrip.SQLDriver().Renderer().LikeOperand)
 }
 
 // TestScratchEngine_Holds_time checks which times DuckDB's scratch columns hold.

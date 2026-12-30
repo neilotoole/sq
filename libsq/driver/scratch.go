@@ -32,6 +32,11 @@ type ScratchEngine interface {
 	// invoking cleanFn, which deletes the file, once it has opened the source.
 	NewSource(ctx context.Context, fpath string) (src *source.Source, cleanFn func() error, err error)
 
+	// QueryDriver returns the driver for a scratch database that executes a query,
+	// given drvr, the driver for the database's type. It's drvr, or one like it
+	// that differs where the database's defaults for a query don't suit sq.
+	QueryDriver(drvr SQLDriver) SQLDriver
+
 	// CreateCopyTable creates tblDef in db, a scratch database, for rows that are
 	// copied from a source. It differs from [SQLDriver.CreateTable] in that a
 	// column of kind.Unknown should, if the database allows it, hold each value as
@@ -177,7 +182,7 @@ func (gs *Grips) NewScratch(ctx context.Context, role ScratchRole) (*Scratch, er
 		gs:      gs,
 		engine:  gs.engines.Join,
 		src:     src,
-		drvr:    sqlDrvr,
+		drvr:    gs.engines.Join.QueryDriver(sqlDrvr),
 		cleanFn: cleanFn,
 		role:    role,
 		dir:     dir,

@@ -530,6 +530,13 @@ type Renderer struct {
 	// metadata. Empty by default. See issue #839.
 	FunctionResultKinds map[string]kind.Kind
 
+	// LikeOperand, if non-nil, returns the SQL for colSQL, a rendered column
+	// that's an argument of a function of the LIKE family, such as contains or
+	// like, as text. It's nil by default. A database needs it if its LIKE
+	// rejects a column that isn't text, and SLQ shouldn't. It must be nil if a
+	// function that FunctionOverrides has appends a collation to the column.
+	LikeOperand func(colSQL string) string
+
 	// Literal renders a literal fragment.
 	Literal func(rc *Context, lit *ast.LiteralNode) (string, error)
 

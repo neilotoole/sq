@@ -116,6 +116,9 @@ func (d *driveri) Renderer() *render.Renderer {
 	// the same tradeoff accepted for sqlite3/rqlite. See #853 (and #839).
 	r.FunctionResultKinds[ast.FuncNameSum] = kind.Decimal
 	render.RegisterILikeFamily(r)
+	if d.isScratch {
+		r.LikeOperand = likeOperand
+	}
 	return r
 }
 

@@ -1,6 +1,7 @@
 package libsq_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -51,6 +52,80 @@ func TestJoin_engines(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestJoin_enginesAlike checks that DuckDB sorts nulls, and applies the text
+// functions to columns that aren't text, as SQLite does. The tables of @l are
+// copied to the join DB. That of @d is attached if it can be.
+func TestJoin_enginesAlike(t *testing.T) {
+	newSource := func(th *testh.Helper, handle string, typ drivertype.Type, loc string, stmts ...string) *source.Source {
+		src := &source.Source{Handle: handle, Location: location.Parse(typ,
+			loc+filepath.ToSlash(filepath.Join(tu.TempDir(t), "x.db")))}
+		grip, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadWrite)
+		require.NoError(t, err)
+		db, err := grip.DB(th.Context)
+		require.NoError(t, err)
+		for _, stmt := range stmts {
+			_, err = db.ExecContext(th.Context, stmt)
+			require.NoError(t, err)
+		}
+		require.NoError(t, grip.Close())
+		return src
+	}
+
+	setup := testh.New(t)
+	lite := newSource(setup, "@l", drivertype.SQLite, "sqlite3://",
+		"CREATE TABLE t (id INTEGER PRIMARY KEY, i INTEGER, s TEXT, f REAL, p TEXT)",
+		"INSERT INTO t VALUES (1, 12, 'b', 2.5, '1%'), (2, NULL, NULL, NULL, NULL), (3, 7, 'a12', 12.5, '%x%'), "+
+			"(4, 120, 'A12', 0.125, '%20')")
+	duck := newSource(setup, "@d", drivertype.DuckDB, "duckdb://",
+		"CREATE TABLE u (id INTEGER, n DECIMAL(9,2), d DATE)",
+		"INSERT INTO u VALUES (1, 1.25, '2024-01-02'), (2, NULL, NULL), (3, 12.50, '2023-12-31'), (4, 3.00, '2024-02-01')")
+
+	for _, tc := range []struct {
+		query string
+		want  []any // The first column of each row.
+	}{
+		{query: "order_by(.i, .t.id) | .t.id", want: []any{int64(2), int64(3), int64(1), int64(4)}},
+		{query: "order_by(.i+, .t.id) | .t.id", want: []any{int64(2), int64(3), int64(1), int64(4)}},
+		{query: "order_by(.i-, .t.id) | .t.id", want: []any{int64(4), int64(1), int64(3), int64(2)}},
+		{query: "order_by(.d) | .t.id | .[0:2]", want: []any{int64(2), int64(3)}},
+		{query: "order_by(.d-) | .t.id | .[0:2]", want: []any{int64(4), int64(1)}},
+		{query: "order_by(.i) | .t.id, rownum():rn | .[0:1]", want: []any{int64(2)}},
+		{query: `where(endswith(.n, ".25")) | .t.id | order_by(.t.id)`, want: []any{int64(1)}},
+		{query: `where(like(.n, "3") || like(.n, "%.5")) | .t.id | order_by(.t.id)`, want: []any{int64(3), int64(4)}},
+		{query: `where(contains(.i, "2")) | .t.id | order_by(.t.id)`, want: []any{int64(1), int64(4)}},
+		{query: `where(startswith(.i, "12")) | .t.id | order_by(.t.id)`, want: []any{int64(1), int64(4)}},
+		{query: `where(endswith(.f, ".5")) | .t.id | order_by(.t.id)`, want: []any{int64(1), int64(3)}},
+		{query: `where(icontains(.i, "20")) | .t.id | order_by(.t.id)`, want: []any{int64(4)}},
+		{query: `where(istartswith(.i, "7")) | .t.id | order_by(.t.id)`, want: []any{int64(3)}},
+		{query: `where(iendswith(.i, "2")) | .t.id | order_by(.t.id)`, want: []any{int64(1)}},
+		{query: `where(like(.i, "1_")) | .t.id | order_by(.t.id)`, want: []any{int64(1)}},
+		{query: `where(ilike(.i, "%0")) | .t.id | order_by(.t.id)`, want: []any{int64(4)}},
+		{query: `where(like(.i, .p)) | .t.id | order_by(.t.id)`, want: []any{int64(1), int64(4)}},
+		{query: `where(ilike(.s, .i)) | count`, want: []any{int64(0)}},
+		{query: `where(startswith(.d, "2024-")) | .t.id | order_by(.t.id)`, want: []any{int64(1), int64(4)}},
+		{query: `where(contains(.n, "1.25")) | .t.id | order_by(.t.id)`, want: []any{int64(1)}},
+		{query: `where(contains(.s, "a1")) | .t.id | order_by(.t.id)`, want: []any{int64(3)}},
+		{query: `where(icontains(.s, "a1")) | .t.id | order_by(.t.id)`, want: []any{int64(3), int64(4)}},
+	} {
+		for _, engine := range []driver.ScratchEngine{sqlite3.ScratchEngine{}, duckdb.ScratchEngine{}} {
+			t.Run(tu.Name(tc.query, fmt.Sprintf("%T", engine)), func(t *testing.T) {
+				th := testh.New(t, testh.OptJoinEngine(engine))
+				coll := th.NewCollection()
+				require.NoError(t, coll.Add(lite))
+				require.NoError(t, coll.Add(duck))
+				sink, err := th.QuerySLQWithContext("@l.t | join(@d.u, .id) | "+tc.query,
+					&libsq.QueryContext{Collection: coll, Grips: th.Grips()})
+				require.NoError(t, err)
+				var got []any
+				for _, rec := range sink.Recs {
+					got = append(got, rec[0])
+				}
+				require.Equal(t, tc.want, got)
+			})
+		}
 	}
 }
 
