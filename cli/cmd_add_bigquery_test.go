@@ -112,6 +112,18 @@ func TestCompleteAddLocation_BigQuery(t *testing.T) {
 	}{
 		{arg: "bigq", want: []string{"bigquery://"}},
 		{
+			// Empty project with existing BigQuery sources suggests their
+			// projects and tails, never localhost (gh2451).
+			arg: "bigquery://",
+			want: []string{
+				"bigquery://example.com:my-proj/sales?credentials_file=/keys/k.json",
+				"bigquery://my-proj/sakila?billing_project=b",
+				"bigquery://example.com:my-proj/",
+				"bigquery://my-proj/",
+			},
+		},
+		{arg: "bigquery://l", want: []string{"bigquery://l/"}},
+		{
 			arg: "bigquery://my",
 			want: []string{
 				"bigquery://my/",
@@ -159,6 +171,16 @@ func TestCompleteAddLocation_BigQuery(t *testing.T) {
 			require.Equal(t, tc.want, got.values)
 		})
 	}
+}
+
+// TestCompleteAddLocation_BigQuery_EmptyHistory verifies that with no existing
+// BigQuery sources, completing "bigquery://" suggests no host (such as localhost)
+// (gh2451).
+func TestCompleteAddLocation_BigQuery_EmptyHistory(t *testing.T) {
+	tu.Chdir(t, tu.TempDir(t))
+	got := testComplete(t, nil, "add", "bigquery://")
+	require.Equal(t, stdDirective, got.result, got.directives)
+	require.Empty(t, got.values)
 }
 
 // TestCmdAdd_BigQueryHelp verifies that the help of sq add covers BigQuery.
