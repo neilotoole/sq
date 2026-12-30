@@ -16,7 +16,7 @@ CSV, Excel, and JSON. It plays (and pipes) nicely with [jq](https://jqlang.org/)
 command-line tools.
 
 Explore an unfamiliar schema, join a CSV file to a Postgres table, or load an Excel worksheet
-into SQLite.
+into SQLite, and much more.
 
 **[CHANGELOG](./CHANGELOG.md) · [Install](#install) · [Try it](#try-it) ·
 [Data sources](#data-sources) · [Output options](#output-options) ·
