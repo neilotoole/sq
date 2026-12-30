@@ -101,7 +101,8 @@ func plainNumber(s string) string {
 //
 // Some samples are clear enough for a rule. There's no header row if there are no
 // values below the first row, or if every column is text and the first row has a
-// date, an email address, a URL or a null marker; see isSureData. It is a header
+// date, an email address, a URL, a null marker or a number with an exponent; see
+// isSureData. It is a header
 // row if only its first value is blank, over a column that counts up by one, or
 // if it has consecutive years as names; see hasRowNumbers and hasYearNames.
 //

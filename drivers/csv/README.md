@@ -12,7 +12,8 @@ user docs are at [Header row](https://sq.io/docs/detect#header-row).
 
 1. **Rules** settle what's clear. It's a header if only the first name is blank, over a column that
    counts up by one, as pandas and R write row numbers, or if the names have consecutive years. It's
-   data if every column is text and the first row has a date, email address, URL or null marker.
+   data if every column is text and the first row has a date, email address, URL, null marker or
+   number with an exponent.
 2. **A model** decides the rest: 100 small decision trees in
    [`libsq/driver/internal/headermodel`](../../libsq/driver/internal/headermodel). It looks at how the
    first row differs from the rows below it. The strongest sign is a value that doesn't fit its column,
