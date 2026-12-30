@@ -422,11 +422,15 @@ A few weeks before the certificate expires, the Apple account holder:
    )
    ```
 
-5. Updates the secrets. The second command prompts for the `.p12` password:
+5. Updates the secrets. This stops if it can't read the `.p12`, because `gh` would save an empty
+   secret. The last command prompts for the `.p12` password:
 
    ```shell
-   base64 -i ~/.private_keys/sq-developer-id.p12 | gh secret set MACOS_SIGN_P12 -R neilotoole/sq
-   gh secret set MACOS_SIGN_PASSWORD -R neilotoole/sq
+   (
+     p12="$(base64 -i ~/.private_keys/sq-developer-id.p12)" && [ -n "$p12" ] &&
+       printf '%s' "$p12" | gh secret set MACOS_SIGN_P12 -R neilotoole/sq &&
+       gh secret set MACOS_SIGN_PASSWORD -R neilotoole/sq
+   )
    ```
 
 6. Updates the expiry date above.

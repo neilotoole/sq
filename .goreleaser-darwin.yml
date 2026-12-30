@@ -93,5 +93,8 @@ notarize:
         wait: true
         # Per binary. Apple says 98% of submissions finish within 15 minutes.
         # GoReleaser's API token lasts two minutes longer than this, and Apple
-        # allows a token at most 20 minutes, so don't raise it.
+        # allows a token at most 20 minutes, so don't raise it. This only covers
+        # waiting for the result, but the token starts before the upload. After
+        # a slow upload, the token can expire first, which shows up as an
+        # authentication error instead of a timeout.
         timeout: 18m
