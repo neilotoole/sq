@@ -6,14 +6,17 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 
 	"cloud.google.com/go/bigquery"
+	gax "github.com/googleapis/gax-go/v2"
 	"go.uber.org/atomic"
 	"google.golang.org/api/googleapi"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -101,13 +104,55 @@ func newLoader(ctx context.Context, c *connector, destTbl string, destColNames [
 	return &loader{connector: c, tbl: tbl, enc: enc}, nil
 }
 
+// rowInput is the rows of an insert. It keeps the start of the upload, so that it can be
+// sent again if BigQuery refuses the job for now.
+type rowInput struct {
+	recCh <-chan []any
+
+	// first is the first record. It's nil once it's been taken.
+	first []any
+
+	// kept is the encoded rows, as long as they're all here. See keep.
+	kept     []byte
+	keptRows int64
+
+	// rows is the number of rows uploaded, not counting any that are sent again.
+	rows int64
+
+	// dropped is true if kept was too big to keep.
+	dropped bool
+}
+
+// maxKept is how much of an upload the client reads before its first request.
+const maxKept = googleapi.DefaultUploadChunkSize
+
+// keep adds line, an encoded row that's about to be sent. If the client has read more than
+// maxKept, then BigQuery has accepted the first request. To save memory, keep then drops
+// what it has, and the upload can't be sent again.
+func (in *rowInput) keep(line []byte) {
+	if in.dropped {
+		return
+	}
+	if len(in.kept) > maxKept {
+		in.kept, in.dropped = nil, true
+		return
+	}
+	in.kept = append(in.kept, line...)
+	in.keptRows++
+}
+
 // run inserts the records from recCh until that's closed. Any error is an
 // outcomeError, or an *errz.PanicError, whose outcome is unknown. The returned
 // rows is the number of rows that were uploaded. If there's no error, they were
 // all written, and if the error's class is ExecErrUnconfirmed, they may have
 // been. Otherwise, nothing was written.
+//
+// If BigQuery refuses the job for a reason that may pass, run submits another one. It
+// limits how often a user can submit a job, for example. Google's client does the same for
+// other jobs, but it can't send an upload again. Nor can run, if it was refused after the
+// first maxKept bytes.
 func (ld *loader) run(ctx context.Context, recCh <-chan []any) (rows int64, err error) {
-	var first []any
+	in := &rowInput{recCh: recCh}
 	select {
 	case <-ctx.Done():
 		return 0, newOutcomeError(driver.ExecErrLocal, ctx.Err())
@@ -115,44 +160,73 @@ func (ld *loader) run(ctx context.Context, recCh <-chan []any) (rows int64, err 
 		if !ok {
 			return 0, nil
 		}
-		first = rec
+		in.first = rec
 	}
 
-	jobID := newJobID()
+	var (
+		waits   = ld.connector.waits
+		backoff = gax.Backoff{Initial: waits.pause, Max: waits.maxPause, Multiplier: 2}
+		refused time.Time // When BigQuery first refused the job.
+	)
+	for {
+		jobID := newJobID()
+		if err = ld.runJob(ctx, jobID, in); err == nil || in.dropped || !isRefusedForNow(err) {
+			return in.rows, err
+		}
+		if refused.IsZero() {
+			refused = time.Now()
+		}
+		if time.Since(refused) >= waits.rateLimit {
+			return in.rows, err
+		}
+		lg.FromContext(ctx).Info("BigQuery refused the load job for now, so the rows are sent again",
+			logJobID, jobID, lga.Err, err)
+		if !sleep(ctx, backoff.Pause()) {
+			return in.rows, newOutcomeError(driver.ExecErrLocal, ctx.Err())
+		}
+	}
+}
+
+// isRefusedForNow returns true if err is from a job that wrote nothing, because of a rate
+// limit.
+func isRefusedForNow(err error) bool {
+	outcome, ok := errz.As[*outcomeError](err)
+	if !ok || outcome.Class == driver.ExecErrUnconfirmed {
+		return false
+	}
+	reason, _ := queryErrInfo(err)
+	return reason == reasonRateLimit || reason == reasonJobRateLimit
+}
+
+// runJob uploads in with one job, whose ID is jobID. The error is that of run.
+func (ld *loader) runJob(ctx context.Context, jobID string, in *rowInput) error {
 	// If this panics once the rows are uploaded, the job may write them, so the
 	// caller must still get their number.
-	err = errz.Guard(lg.FromContext(ctx), "run load job", func() (err error) {
-		_, err = ld.connector.runWrite(ctx, ld.connector.waits, jobID,
-			func(ctx context.Context) (job *bigquery.Job, err error) {
-				job, rows, err = ld.upload(ctx, jobID, first, recCh)
-				return job, err
-			})
+	return errz.Guard(lg.FromContext(ctx), "run load job", func() error {
+		_, err := ld.connector.runWrite(ctx, ld.connector.waits, jobID,
+			func(ctx context.Context) (*bigquery.Job, error) { return ld.upload(ctx, jobID, in) })
 		return err
 	})
-	return rows, err
 }
 
 // errUploadStopped is what the feeder gets if the client stops reading.
 var errUploadStopped = errors.New("the upload has stopped")
 
-// upload uploads the record first and those from recCh, which starts the job
-// with jobID. It returns the number of rows uploaded.
+// upload uploads in, which starts the job with jobID.
 //
 // BigQuery starts the job once it has the end of the upload, and the client
 // sends that only if the pipe is closed without an error. So if the pipe wasn't,
 // nothing was written, and the error is an outcomeError that says so. If the pipe
 // was, but the client then panicked, it's an outcomeError that says that the
 // outcome is unknown. So it is if the job starts before the upload has ended.
-func (ld *loader) upload(ctx context.Context, jobID string, first []any, recCh <-chan []any,
-) (*bigquery.Job, int64, error) {
+func (ld *loader) upload(ctx context.Context, jobID string, in *rowInput) (*bigquery.Job, error) {
 	var (
 		log    = lg.FromContext(ctx)
 		pr, pw = io.Pipe()
 		stop   = make(chan struct{})
 
-		// The feeder sets rows and feedErr before it closes fed.
+		// The feeder has in, and sets feedErr, until it closes fed.
 		fed     = make(chan struct{})
-		rows    int64
 		feedErr error
 	)
 	go func() {
@@ -160,7 +234,7 @@ func (ld *loader) upload(ctx context.Context, jobID string, first []any, recCh <
 		// A panic must be an error here: if the pipe were closed without one,
 		// BigQuery would load the rows that it has.
 		feedErr = errz.Guard(log, "upload rows", func() error {
-			return ld.feed(ctx, pw, first, recCh, stop, &rows)
+			return ld.feed(ctx, pw, in, stop)
 		})
 		_ = pw.CloseWithError(feedErr) // If feedErr is nil, this ends the upload.
 	}()
@@ -191,39 +265,52 @@ func (ld *loader) upload(ctx context.Context, jobID string, first []any, recCh <
 		// The job has started, although the upload never ended. BigQuery shouldn't
 		// do that. The upload is incomplete, so this isn't a success, whatever the
 		// job does with the rows that it has.
-		return nil, rows, newOutcomeError(driver.ExecErrUnconfirmed, feedErr)
+		return nil, newOutcomeError(driver.ExecErrUnconfirmed, feedErr)
 	case feedErr == nil && errz.Has[*errz.PanicError](err):
 		// The job may have started. Report the panic now, whatever it did.
-		return nil, rows, newOutcomeError(driver.ExecErrUnconfirmed, err)
+		return nil, newOutcomeError(driver.ExecErrUnconfirmed, err)
 	case feedErr == nil:
-		return job, rows, err
+		return job, err
 	case errors.Is(feedErr, errUploadStopped):
-		return nil, rows, newOutcomeError(driver.ExecErrLocal, err)
+		return nil, newOutcomeError(driver.ExecErrLocal, err)
 	default:
 		// The client's error is only a consequence, or beside the point.
-		return nil, rows, newOutcomeError(driver.ExecErrLocal, feedErr)
+		return nil, newOutcomeError(driver.ExecErrLocal, feedErr)
 	}
 }
 
-// feed writes rec and then the records from recCh to w, until recCh is closed.
-// It adds each row written to rows, which is right even if feed panics. It returns
-// an error if a record can't be encoded, if ctx is done, or, matching
+// feed writes the rows of in to w, until recCh is closed. If in has rows that were sent
+// before, those come first. It adds each row written to in.rows, which is right even if feed
+// panics. It returns an error if a record can't be encoded, if ctx is done, or, matching
 // errUploadStopped, if stop is closed or w is.
 //
 // The client ignores ctx while it reads, so feed must not.
-func (ld *loader) feed(ctx context.Context, w io.Writer, rec []any, recCh <-chan []any, stop <-chan struct{},
-	rows *int64,
-) (err error) {
-	var line []byte
-	for {
-		if line, err = ld.enc.append(line[:0], rec); err != nil {
-			return errz.Wrapf(err, "row %d", *rows+1)
-		}
-		if _, err = w.Write(line); err != nil {
+func (ld *loader) feed(ctx context.Context, w io.Writer, in *rowInput, stop <-chan struct{}) (err error) {
+	if len(in.kept) > 0 {
+		if _, err = w.Write(in.kept); err != nil {
 			return errz.Err(err)
 		}
-		*rows++
-		ld.pbar.Incr(1)
+		// The last row may not have been written before.
+		n := in.keptRows - in.rows
+		in.rows += n
+		ld.pbar.Incr(int(n))
+	}
+
+	var line []byte
+	rec := in.first
+	in.first = nil
+	for {
+		if rec != nil {
+			if line, err = ld.enc.append(line[:0], rec); err != nil {
+				return errz.Wrapf(err, "row %d", in.rows+1)
+			}
+			in.keep(line)
+			if _, err = w.Write(line); err != nil {
+				return errz.Err(err)
+			}
+			in.rows++
+			ld.pbar.Incr(1)
+		}
 
 		var ok bool
 		select {
@@ -231,7 +318,7 @@ func (ld *loader) feed(ctx context.Context, w io.Writer, rec []any, recCh <-chan
 			return errz.Err(ctx.Err())
 		case <-stop:
 			return errz.Err(errUploadStopped)
-		case rec, ok = <-recCh:
+		case rec, ok = <-in.recCh:
 			if !ok {
 				return errz.Err(ctx.Err()) // Nil, unless both happened.
 			}
