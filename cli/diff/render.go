@@ -1,6 +1,8 @@
 package diff
 
 import (
+	"fmt"
+
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -79,6 +81,16 @@ func renderTableMetaPair2YAML(showRowCounts bool, md1, md2 *metadata.Table) (bod
 		return "", "", err
 	}
 	return body1, body2, nil
+}
+
+// renderRowCount2YAML returns a YAML rendering of only the row count of tm,
+// which must be known. A nil table, one that's absent from its source, renders
+// as empty, so that it differs from an empty table.
+func renderRowCount2YAML(tm *metadata.Table) string {
+	if tm == nil {
+		return ""
+	}
+	return fmt.Sprintf("row_count: %d\n", tm.RowCount)
 }
 
 // renderTableMeta2YAML returns a YAML rendering of metadata.Table.

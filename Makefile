@@ -273,6 +273,7 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/build-db-matrix.sh \
 		scripts/build-db-matrix_test.sh \
 		scripts/check-darwin-minos.sh \
+		scripts/check-darwin-signature.sh \
 		scripts/check-duckdb-pin.sh \
 		scripts/check-release-tag.sh \
 		scripts/compat/build-bundle.sh \
