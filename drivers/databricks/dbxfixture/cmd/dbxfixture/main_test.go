@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,8 +132,42 @@ func TestSpendUsage(t *testing.T) {
 }
 
 func TestSpendStatus(t *testing.T) {
-	require.Equal(t, "under", spendStatus(0, 20))
-	require.Equal(t, "under", spendStatus(19.99, 20))
-	require.Equal(t, "over", spendStatus(20, 20))
-	require.Equal(t, "over", spendStatus(160.65, 20))
+	const unpriced = "2 usage records have no price: SKU_A AWS DBU"
+	testCases := []struct {
+		usd      float64
+		unpriced int64
+		want     string
+		wantErr  bool
+	}{
+		{usd: 0, want: "under"},
+		{usd: 19.99, want: "under"},
+		{usd: 20, want: "over"},
+		{usd: 160.65, want: "over"},
+		{usd: 0, unpriced: 2, wantErr: true},
+		{usd: 19.99, unpriced: 2, wantErr: true},
+		{usd: 20, unpriced: 2, want: "over"},
+		{usd: 160.65, unpriced: 2, want: "over"},
+	}
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("%v_unpriced_%d", tc.usd, tc.unpriced), func(t *testing.T) {
+			spend := dbxfixture.Spend{USD: tc.usd, Unpriced: tc.unpriced}
+			if tc.unpriced != 0 {
+				spend.UnpricedSKUs = "SKU_A AWS DBU"
+			}
+			var stderr bytes.Buffer
+			got, err := spendStatus(&stderr, spend, 20)
+			require.Equal(t, tc.want, got)
+			if tc.wantErr {
+				require.ErrorContains(t, err, unpriced)
+				require.Empty(t, stderr.String(), "run prints the error")
+				return
+			}
+			require.NoError(t, err)
+			if tc.unpriced == 0 {
+				require.Empty(t, stderr.String())
+				return
+			}
+			require.Equal(t, "dbxfixture: "+unpriced+"\n", stderr.String())
+		})
+	}
 }

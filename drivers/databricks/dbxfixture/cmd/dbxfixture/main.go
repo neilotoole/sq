@@ -20,6 +20,8 @@
 //	                        databricks://token: and the token unencoded.
 //	spend --max-usd N       Print "over" if the account's usage this month, at
 //	                        list price, is N dollars or more, else "under".
+//	                        If some usage has no price, it says which, and
+//	                        fails unless the rest is N dollars or more.
 //	                        It never prints the amount, since CI logs are
 //	                        public. It starts the warehouse if it's stopped.
 //	failures <test.json>    Print the name, elapsed time and error text of
@@ -154,11 +156,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		var fx *dbxfixture.Fixture
 		if fx, err = newFixture(); err == nil {
 			sctx, cancel := context.WithTimeout(ctx, cmdTimeout)
-			var usd float64
-			usd, err = fx.MonthSpend(sctx)
+			var spend dbxfixture.Spend
+			spend, err = fx.MonthSpend(sctx)
 			cancel()
+			var status string
 			if err == nil {
-				fmt.Fprintln(stdout, spendStatus(usd, *maxUSD))
+				status, err = spendStatus(stderr, spend, *maxUSD)
+			}
+			if err == nil {
+				fmt.Fprintln(stdout, status)
 			}
 		}
 
@@ -215,12 +221,25 @@ func checkEnv(ci bool) error {
 	return nil
 }
 
-// spendStatus returns "over" if usd has reached maxUSD, else "under".
-func spendStatus(usd, maxUSD float64) string {
-	if usd >= maxUSD {
-		return "over"
+// spendStatus returns "over" if spend has reached maxUSD, else "under". If
+// some of the usage has no price, the total could be too low, so it returns an
+// error instead of "under". It still returns "over" if the usage that has a
+// price is enough, and reports the rest to stderr.
+func spendStatus(stderr io.Writer, spend dbxfixture.Spend, maxUSD float64) (string, error) {
+	var err error
+	if spend.Unpriced != 0 {
+		err = errz.Errorf("%d usage records have no price: %s", spend.Unpriced, spend.UnpricedSKUs)
 	}
-	return "under"
+	if spend.USD >= maxUSD {
+		if err != nil {
+			fmt.Fprintln(stderr, "dbxfixture:", dbxfixture.Redact(err))
+		}
+		return "over", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return "under", nil
 }
 
 // writeFailures prints the failed tests in the "go test -json" output in

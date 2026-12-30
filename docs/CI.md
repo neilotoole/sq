@@ -460,10 +460,11 @@ using the fixture described in [SAKILA.md](./SAKILA.md#databricks).
 - **Spending limit:** the workspace bills for usage. PR and weekly runs first compare the
   account's usage this calendar month (UTC), at list price, with a limit in US dollars. Once usage
   reaches it, they skip the tests, and the job passes with a warning. If the check itself fails,
-  the job fails without running the tests. Release and dispatched runs skip the check and always
-  run. The limit isn't exact: usage data lags by hours, and the check starts the warehouse, which
-  costs a little even when the tests are skipped. Local test runs count toward the usage but
-  aren't limited.
+  the job fails without running the tests. That includes when some usage has no list price and the
+  rest is under the limit, because the total could be too low. The log names the SKUs with no price.
+  Release and dispatched runs skip the check and always run. The limit isn't exact: usage data lags
+  by hours, and the check starts the warehouse, which costs a little even when the tests are
+  skipped. Local test runs count toward the usage but aren't limited.
 
   The limit is $20 unless the repository variable `SQ_DATABRICKS_CI_BUDGET_MAX_MONTH_USD` is set. To
   change it: `gh variable set SQ_DATABRICKS_CI_BUDGET_MAX_MONTH_USD --body 50`.
