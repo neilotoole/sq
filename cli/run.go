@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	v0_34_0 "github.com/neilotoole/sq/cli/config/yamlstore/upgrades/v0.34.0" //nolint:revive
 	v0_54_0 "github.com/neilotoole/sq/cli/config/yamlstore/upgrades/v0.54.0" //nolint:revive
 	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/updatecheck"
 	"github.com/neilotoole/sq/drivers/bigquery"
@@ -234,6 +236,7 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 	ru.Writers, outCfg = newWriters(ru, cmdOpts)
 	ru.Out = outCfg.out
 	ru.ErrOut = outCfg.errOut
+	initShutdownNotify(cmd.Context(), ru, cmdOpts)
 	if themeErr != nil {
 		return themeErr
 	}
@@ -252,6 +255,21 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 		ru.Cleanup.Add(unlock)
 	}
 	return nil
+}
+
+// initShutdownNotify has ru.Shutdown show its messages on ru.ErrOut. The ctx has
+// the progress bar, if any, which makes way for the message. If errors are in JSON,
+// the messages are only logged, so that a program can still parse stderr.
+func initShutdownNotify(ctx context.Context, ru *run.Run, o options.Options) {
+	log := lg.FromContext(ctx)
+	errOut := progress.FromContext(ctx).HideOnWriter(ru.ErrOut)
+	isJSON := OptErrorFormat.Get(o) == format.JSON
+	ru.Shutdown.SetNotify(func(msg string) {
+		log.Info("Interrupted, but not done yet", "waiting", msg)
+		if !isJSON {
+			_, _ = fmt.Fprintln(errOut, msg)
+		}
+	})
 }
 
 // FinishRunInit finishes setting up ru.
@@ -342,7 +360,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
 	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
 	dr.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: log})
-	dr.AddProvider(drivertype.BigQuery, &bigquery.Provider{Log: log})
+	dr.AddProvider(drivertype.BigQuery, &bigquery.Provider{Log: log, Shutdown: ru.Shutdown})
 	csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.CSV, csvp)
 	dr.AddProvider(drivertype.TSV, csvp)

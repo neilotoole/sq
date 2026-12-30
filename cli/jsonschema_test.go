@@ -61,7 +61,7 @@ func TestJSONSchema(t *testing.T) {
 		} {
 			var stdout, stderr bytes.Buffer
 			args = append([]string{"-M", "--error.format=json"}, args...)
-			require.Error(t, cli.Execute(t.Context(), nil, &stdout, &stderr, args))
+			require.Error(t, cli.Execute(t.Context(), nil, nil, &stdout, &stderr, args))
 			require.Empty(t, stdout.String())
 			v.validate(t, "error", stderr.Bytes())
 		}

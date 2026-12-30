@@ -61,7 +61,7 @@ func TestJSONSchemaConfigThemePreview(t *testing.T) {
 		t.Run(tc.args, func(t *testing.T) {
 			var out, stderr bytes.Buffer
 			args := strings.Fields("config theme " + tc.args + " --jsonschema -M")
-			require.ErrorContains(t, cli.Execute(t.Context(), nil, &out, &stderr, args), tc.message)
+			require.ErrorContains(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, args), tc.message)
 			require.Empty(t, out.String())
 			require.Contains(t, stderr.String(), tc.message)
 		})
@@ -78,7 +78,7 @@ func previewConfigThemeSchema(t *testing.T, command string, rest ...string) []by
 	t.Helper()
 	var out, stderr bytes.Buffer
 	args := append([]string{"config", "theme", command, "--jsonschema", "-M"}, rest...)
-	require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, args), stderr.String())
+	require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, args), stderr.String())
 	require.Empty(t, stderr.String())
 	var id struct {
 		ID string `json:"$id"`

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -287,6 +288,35 @@ func TestCmdDBDump_OutputFile(t *testing.T) {
 			// The printed command has the user's path.
 			require.NoError(t, tr.Reset().Exec("db", "dump", name, "@pg", "-o", fpath, "--print"))
 			require.Contains(t, tr.Out.String(), fpath)
+		})
+	}
+}
+
+// TestOutputFile_CanceledAfterWrite verifies that if the user interrupts sq too late to
+// stop a write, but before the --output file is in place, the error doesn't suggest that
+// nothing was saved.
+func TestOutputFile_CanceledAfterWrite(t *testing.T) {
+	t.Parallel()
+	for query, want := range map[string]string{
+		"CREATE TABLE a (b INT)": "canceled: the write may have been saved",
+		"SELECT 1":               "canceled",
+	} {
+		t.Run(query, func(t *testing.T) {
+			t.Parallel()
+			src := &source.Source{
+				Handle:   "@new",
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "new.db")),
+			}
+			fpath := writeOldOutput(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tr := testrun.New(ctx, t, nil).Add(*src)
+			tr.Run.Cleanup.Add(cancel) // It runs just before the file is put in place.
+
+			err := tr.Exec("sql", "--output", fpath, query)
+			require.ErrorIs(t, err, context.Canceled)
+			require.EqualError(t, cli.HumanizeError(err), want)
+			requireOnlyFile(t, fpath, oldOutput)
 		})
 	}
 }

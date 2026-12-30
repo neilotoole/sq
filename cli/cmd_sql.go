@@ -277,6 +277,7 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	case res.Results > 0:
 		return nil
 	default:
+		ru.DataWritten = true
 		return ru.Writers.StmtExec.StmtExecuted(ctx, fromSrc, res.Affected, time.Since(start))
 	}
 }
@@ -364,6 +365,7 @@ func execSQLUnsplit(ctx context.Context, ru *run.Run, fromSrc *source.Source, gr
 			affected = dialect.RowsAffectedUnsupported
 		}
 
+		ru.DataWritten = true
 		return ru.Writers.StmtExec.StmtExecuted(ctx, fromSrc, affected, elapsed)
 	}
 
@@ -560,5 +562,6 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),
 		lga.Count, affected, lga.Elapsed, elapsed)
 
+	ru.DataWritten = true
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
 }

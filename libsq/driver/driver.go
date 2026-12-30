@@ -303,6 +303,26 @@ const (
 	ExecErrUnconfirmed
 )
 
+// CanceledWriteError is the error of a statement that was canceled, if the driver
+// can't tell whether its changes were saved. A driver returns it instead of a bare
+// [context.Canceled], which the user sees as "canceled", and may take to mean that
+// nothing was saved. Use [NewCanceledWriteError] to create one.
+type CanceledWriteError struct {
+	cause error
+}
+
+// NewCanceledWriteError returns a CanceledWriteError for cause, which should be, or
+// wrap, [context.Canceled].
+func NewCanceledWriteError(cause error) error {
+	return errz.Err(&CanceledWriteError{cause: cause}, errz.Skip(1))
+}
+
+// Error implements error. The text is that of the cause.
+func (e *CanceledWriteError) Error() string { return e.cause.Error() }
+
+// Unwrap returns the cause.
+func (e *CanceledWriteError) Unwrap() error { return e.cause }
+
 // ExecErrClassifier classifies err, the error of a batch insert's
 // statement. Arg submitted reports whether the statement was handed to the
 // database driver for execution, so that the server may have received it.
@@ -404,6 +424,16 @@ type ReadOnlyEscapeDetector interface {
 	// This protects against mistakes. It's no guarantee for SQL that's meant to
 	// get around it.
 	DetectReadOnlyEscape(loc location.Loc, stmt string) (escape string, err error)
+}
+
+// QueryWriteDetector is an optional interface implemented by a driver that runs some
+// SQL as a query, although it can write, and that can't tell whether the write was
+// saved if the query is canceled. For example, that's so for BigQuery's CALL. If such a
+// query is canceled, its error is a CanceledWriteError.
+type QueryWriteDetector interface {
+	// QueryMayWrite returns true if query, which can have more than one statement,
+	// isn't known to only read. It isn't run.
+	QueryMayWrite(query string) bool
 }
 
 // ReadOnlyReopener is an optional interface implemented by a driver whose

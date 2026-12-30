@@ -30,7 +30,7 @@ func TestCmdConfigSchemaPreview(t *testing.T) {
 		var out, stderr bytes.Buffer
 		cmd := append([]string{"config"}, strings.Fields(args)...)
 		cmd = append(cmd, "--jsonschema", "-M")
-		require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, cmd), stderr.String())
+		require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, cmd), stderr.String())
 		require.Empty(t, stderr.String())
 		return out.String()
 	}
@@ -71,7 +71,7 @@ func TestCmdConfigSchemaPreview(t *testing.T) {
 			var out, stderr bytes.Buffer
 			cmd := append([]string{"config"}, strings.Fields(tc.args)...)
 			cmd = append(cmd, "--jsonschema", "-M")
-			require.ErrorContains(t, cli.Execute(t.Context(), nil, &out, &stderr, cmd), tc.message)
+			require.ErrorContains(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, cmd), tc.message)
 			require.Empty(t, out.String())
 			require.True(t, json.Valid(stderr.Bytes()), stderr.String())
 		})
