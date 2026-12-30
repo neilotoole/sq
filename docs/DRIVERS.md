@@ -582,7 +582,7 @@ fails before it's sent. `MaxBatchValues` alone counts values, not bytes.
 Ctrl-C cancels the command's context, and `sq` exits 2 seconds later if the command hasn't
 finished. That can be too short to cancel a statement on the server, or to find out whether a write
 was saved. [`shutdown.Grace`](../libsq/core/shutdown/shutdown.go) lets a driver ask for up to 10
-seconds in all. The BigQuery and Postgres drivers are examples.
+seconds in all. The BigQuery, Postgres and MySQL drivers are examples.
 
 - **Get it from `Provider.Shutdown`,** a field that's set where the driver is registered, in
   `cli/run.go`. It can be nil.
