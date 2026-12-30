@@ -139,8 +139,27 @@ func TestShutdown_Query(t *testing.T) {
 // says so if it's canceled while its rows are being read.
 func TestShutdown_CancelWhileReading(t *testing.T) {
 	schema := schemaOf(col("a", "INTEGER"))
-	for sql, wantUnknown := range map[string]bool{"SELECT a FROM b": false, "CALL ds.p()": true} {
-		t.Run(sql, func(t *testing.T) {
+	querySQL := func(ctx context.Context, grip driver.Grip, sql string) error {
+		return libsq.QuerySQL(ctx, grip, nil, &discardWriter{}, nil, sql)
+	}
+	queryResults := func(ctx context.Context, grip driver.Grip, sql string) error {
+		_, err := libsq.QueryResults(ctx, grip, sql, func(int) (libsq.RecordWriter, error) {
+			return &discardWriter{}, nil
+		})
+		return err
+	}
+	for _, tc := range []struct {
+		name        string
+		query       func(ctx context.Context, grip driver.Grip, sql string) error
+		sql         string
+		wantUnknown bool
+	}{
+		{"query_select", querySQL, "SELECT a FROM b", false},
+		{"query_call", querySQL, "CALL ds.p()", true},
+		{"results_select", queryResults, "SELECT a FROM b", false},
+		{"results_call", queryResults, "CALL ds.p()", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f, _, grip := openShutdown(t)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -151,9 +170,9 @@ func TestShutdown_CancelWhileReading(t *testing.T) {
 				return fakeResp{drop: true}
 			})
 
-			err := libsq.QuerySQL(ctx, grip, nil, &discardWriter{}, nil, sql)
+			err := tc.query(ctx, grip, tc.sql)
 			require.ErrorIs(t, err, context.Canceled)
-			requireUnknown(t, wantUnknown, err)
+			requireUnknown(t, tc.wantUnknown, err)
 		})
 	}
 }

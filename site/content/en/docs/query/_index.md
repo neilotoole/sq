@@ -192,7 +192,7 @@ name   score
 alice  90
 ```
 
-As with any CSV or TSV data, `sq` can get the [header row](/docs/detect#header-row) wrong. If every
+As with any CSV or TSV data, `sq` can get the [header row](/docs/source/detect#header-row) wrong. If every
 column is text, it can take the first row of data for a header. If your data has no header, add
 `--ingest.header=false`, and `sq` names the columns `A`, `B`, and so on:
 
@@ -308,6 +308,21 @@ $ sq '.people | where(.is_alive == true)'
 name         is_alive
 Kaiser Soze  true
 ```
+
+Or use the column itself as the condition. Put `!` before it for the opposite.
+
+```shell
+$ sq '.people | where(.is_alive)'
+name         is_alive
+Kaiser Soze  true
+
+$ sq '.people | where(!.is_alive)'
+name        is_alive
+Kubla Khan  false
+```
+
+On most databases, this also works for an integer column, where zero is false. Stricter databases,
+such as Postgres and BigQuery, accept only a boolean column.
 
 ### Arithmetic
 

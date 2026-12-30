@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -37,7 +38,10 @@ func TestSplitSQLArg(t *testing.T) {
 		{"none", sqlsplit.Postgres(), " -- a", sqlArg{unsplit: true}, ""},
 		// With the SQL mode NO_BACKSLASH_ESCAPES, this is valid.
 		{"backslash", sqlsplit.MySQL(), `SELECT 'a\'`, sqlArg{unsplit: true}, ""},
-		{"partial", sqlsplit.MySQL(), "PARTIAL; END", sqlArg{unsplit: true}, ""},
+		{"partial", sqlsplit.MySQL(), "PARTIAL; END", sqlArg{}, "PARTIAL; END"},
+		{"partial_with_comment", sqlsplit.MySQL(), " /* a; */ PARTIAL; END;", sqlArg{}, " /* a; */ PARTIAL; END;"},
+		// In MySQL, a nonbreaking space can be part of a name.
+		{"partial_nbsp", sqlsplit.MySQL(), "PARTIAL; END t\u00a0", sqlArg{}, "PARTIAL; END t\u00a0"},
 		{"partial_second", sqlsplit.MySQL(), "SELECT 1; PARTIAL; END", sqlArg{several: true, unsplit: true}, ""},
 		{"copy", sqlsplit.Postgres(), "COPY t FROM STDIN;\n1\n2\n\\.\n", sqlArg{}, "COPY t FROM STDIN;"},
 		{
@@ -52,6 +56,9 @@ func TestSplitSQLArg(t *testing.T) {
 			require.Equal(t, tc.text, got.stmt.Text)
 			require.Equal(t, tc.want.several, got.several)
 			require.Equal(t, tc.want.unsplit, got.unsplit)
+			if strings.HasPrefix(tc.name, "partial") {
+				require.Empty(t, got.stmt.Lead, "it's in the text, and must not be sent twice")
+			}
 			if tc.name == "copy" {
 				data, err := io.ReadAll(got.stmt.CopyData)
 				require.NoError(t, err)

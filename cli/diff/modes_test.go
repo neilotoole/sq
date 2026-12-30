@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -324,7 +325,7 @@ func TestExecTableDiff_CountsUnknown_Data(t *testing.T) {
 
 			tdA := source.Table{Handle: srcA.Handle, Name: "t"}
 			tdB := source.Table{Handle: srcB.Handle, Name: "t"}
-			mdA, _, err := ru.MDCache.TableMetaPair(th.Context, tdA, tdB)
+			mdA, _, err := ru.MDCache.TableMetaPair(th.Context, tdA, tdB, driver.WithRowCounts)
 			require.NoError(t, err)
 			mdA.Meta.RowCount = -1
 

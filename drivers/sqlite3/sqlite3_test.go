@@ -934,7 +934,7 @@ func TestDriveri_AlterTableColumnKinds(t *testing.T) {
 	err = drvr.CreateTable(th.Context, db, ogTbl)
 	require.NoError(t, err)
 
-	gotTblMeta, err := grip.TableMetadata(th.Context, ogTbl.Name)
+	gotTblMeta, err := grip.TableMetadata(th.Context, ogTbl.Name, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, 3, len(gotTblMeta.Columns))
 	require.Equal(t, kind.Int, gotTblMeta.Column("age").Kind)
@@ -946,7 +946,7 @@ func TestDriveri_AlterTableColumnKinds(t *testing.T) {
 	err = drvr.AlterTableColumnKinds(th.Context, db, ogTbl.Name, alterColNames, alterColKinds)
 	require.NoError(t, err)
 
-	gotTblMeta, err = grip.TableMetadata(th.Context, ogTbl.Name)
+	gotTblMeta, err = grip.TableMetadata(th.Context, ogTbl.Name, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, 3, len(gotTblMeta.Columns))
 	require.Equal(t, kind.Text.String(), gotTblMeta.Column("age").Kind.String())
@@ -1008,7 +1008,7 @@ func TestDriveri_AlterTableColumnKinds_QuotedIdentifier(t *testing.T) {
 				[]string{"age"}, []kind.Kind{kind.Text})
 			require.NoError(t, err)
 
-			md, err := grip.TableMetadata(th.Context, "example")
+			md, err := grip.TableMetadata(th.Context, "example", driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, kind.Text.String(), md.Column("age").Kind.String())
 		})
@@ -1048,7 +1048,7 @@ func TestDriveri_AlterTruncate_EmbeddedQuoteIdentifier(t *testing.T) {
 	const renamedCol = `re"named`
 	require.NoError(t, drvr.AlterTableRenameColumn(th.Context, db, tblName, colName, renamedCol))
 
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.Columns, 2)
 	require.Equal(t, renamedCol, md.Columns[1].Name)
@@ -1116,7 +1116,7 @@ func TestDriveri_AlterTableColumnKinds_EscapedQuoteColumnName(t *testing.T) {
 				[]string{tc.colName}, []kind.Kind{kind.Text})
 			require.NoError(t, err)
 
-			md, err := grip.TableMetadata(th.Context, "example")
+			md, err := grip.TableMetadata(th.Context, "example", driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Len(t, md.Columns, 1)
 			require.Equal(t, tc.colName, md.Columns[0].Name)
@@ -1151,7 +1151,7 @@ func TestDriveri_AlterTableColumnKinds_SingleQuotedTableName(t *testing.T) {
 		[]string{"actor_id"}, []kind.Kind{kind.Text})
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(th.Context, "actor")
+	md, err := grip.TableMetadata(th.Context, "actor", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.Columns, 1)
 	require.Equal(t, kind.Text.String(), md.Column("actor_id").Kind.String())
@@ -1182,7 +1182,7 @@ func TestDriveri_CopyTable_SingleQuotedTableName(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(2), copied)
 
-	md, err := grip.TableMetadata(th.Context, "actor_copy")
+	md, err := grip.TableMetadata(th.Context, "actor_copy", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.Columns, 1)
 	require.Equal(t, "actor_id", md.Columns[0].Name)
@@ -1241,7 +1241,7 @@ func TestDriveri_AlterTableColumnKinds_ColumnNamePrefixesType(t *testing.T) {
 				[]string{tc.colName}, []kind.Kind{kind.Int})
 			require.NoError(t, err)
 
-			md, err := grip.TableMetadata(th.Context, "collide")
+			md, err := grip.TableMetadata(th.Context, "collide", driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Len(t, md.Columns, 1, "the column should still exist after alter")
 			require.Equal(t, tc.colName, md.Columns[0].Name,
@@ -1834,7 +1834,7 @@ func TestSourceMetadata_Memory(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, grip.Close()) })
 
-			md, err := grip.SourceMetadata(th.Context, noSchema)
+			md, err := grip.SourceMetadata(th.Context, noSchema, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Nil(t, md.Size)
 			require.Equal(t, "mem.db", md.Name)
@@ -1861,7 +1861,7 @@ func TestSourceMetadata_FileRemoved(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, grip.Close()) })
 	require.NoError(t, os.Remove(path))
 
-	_, err = grip.SourceMetadata(th.Context, true)
+	_, err = grip.SourceMetadata(th.Context, true, driver.WithRowCounts)
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
@@ -1899,7 +1899,7 @@ func TestSourceMetadata_LocationWithConnParams(t *testing.T) {
 	}
 	roGrip := th.Open(roSrc)
 
-	md, err := roGrip.SourceMetadata(th.Context, true)
+	md, err := roGrip.SourceMetadata(th.Context, true, driver.WithRowCounts)
 	require.NoError(t, err, "SourceMetadata must succeed even when Location carries ?mode=ro")
 	require.Equal(t, "@ro", md.Handle)
 	require.NotNil(t, md.Size, "file size should be non-nil")
@@ -2251,7 +2251,7 @@ func TestDriveri_AlterTruncate_CaseInsensitiveName(t *testing.T) {
 	// The table keeps its stored name, and its AUTOINCREMENT counter.
 	err = drvr.AlterTableColumnKinds(ctx, db, upperName, []string{"n"}, []kind.Kind{kind.Text})
 	require.NoError(t, err)
-	md, err := grip.TableMetadata(ctx, upperName)
+	md, err := grip.TableMetadata(ctx, upperName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, tblName, md.Name)
 	require.Equal(t, kind.Text, md.Column("n").Kind)
@@ -2454,7 +2454,7 @@ func TestDriveri_CopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
 	require.NoError(t, err)
 
 	// The copy's FK still references the Kelvin table, not the copy itself.
-	md, err := grip.TableMetadata(th.Context, "dst")
+	md, err := grip.TableMetadata(th.Context, "dst", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 1)
@@ -2580,7 +2580,7 @@ func TestDriveri_AlterTableColumnKinds_UUID(t *testing.T) {
 	ddl := readDDL()
 	require.Contains(t, ddl, `"u" UUID TEXT COLLATE NOCASE`)
 	require.Contains(t, ddl, `"v" UUID TEXT COLLATE NOCASE`)
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, kind.UUID, md.Column("u").Kind)
 	require.Equal(t, 1, countWhere("u"))
@@ -2597,7 +2597,7 @@ func TestDriveri_AlterTableColumnKinds_UUID(t *testing.T) {
 	require.Contains(t, ddl, `"v" TEXT`)
 	require.NotContains(t, ddl, `"v" TEXT COLLATE`)
 	require.Equal(t, 0, countWhere("v"))
-	md, err = grip.TableMetadata(th.Context, tblName)
+	md, err = grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, kind.UUID, md.Column("u").Kind)
 	require.Equal(t, kind.Text, md.Column("v").Kind)
@@ -2634,7 +2634,7 @@ func TestKindUUID_TextAffinity(t *testing.T) {
 	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
 		[]string{"altered"}, []kind.Kind{kind.UUID}))
 
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	for _, col := range []string{"created", "altered", "added"} {
 		require.Equal(t, kind.UUID, md.Column(col).Kind, col)
@@ -2694,7 +2694,7 @@ func TestDriveri_AlterTableColumnKinds_UUIDReplacesCollate(t *testing.T) {
 	require.Contains(t, ddl, "u UUID TEXT COLLATE NOCASE NOT NULL")
 	require.Contains(t, ddl, "w UUID TEXT COLLATE NOCASE NOT NULL")
 
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, kind.UUID, md.Column("u").Kind)
 	require.Equal(t, kind.UUID, md.Column("w").Kind)

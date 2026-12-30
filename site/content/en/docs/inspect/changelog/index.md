@@ -126,7 +126,7 @@ These changes affect `sq inspect @sales.orders`, and each table listed by `sq in
   `sq inspect` failed for the whole source. If you need every table to be readable, check for
   `error`. ([#2474])
 - ☢️ CSV, TSV and Excel: if every column is text, `sq` now takes the first row as the header, unless
-  it [looks like data](/docs/detect#header-row). The column names change from `A`, `B` to those in the
+  it [looks like data](/docs/source/detect#header-row). The column names change from `A`, `B` to those in the
   file, and the row count drops by one. If your file has no header, set `--ingest.header=false`.
   ([#2458])
 
@@ -363,7 +363,7 @@ For example, this is the first column of a SQLite table, declared as
   ([#1884])
 - ☢️ `nullable` is now `false` for an `INTEGER PRIMARY KEY` column. ([#1002])
 - ☢️ `kind` of a column in a file is now `text` if a number would lose
-  [precision](/docs/detect#number-precision). Before, it was `decimal`. ([#2137])
+  [precision](/docs/source/detect#number-precision). Before, it was `decimal`. ([#2137])
 
 ### Table output: other fields
 

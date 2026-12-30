@@ -327,6 +327,9 @@ func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
 	if class.ChangesRows {
 		return false
 	}
+	if class.Uncounted {
+		return true
+	}
 	switch stmt.Verb {
 	case "", "SELECT", "WITH", "CALL", "EXECUTE", "DECLARE":
 		return true
@@ -338,6 +341,33 @@ func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
 	default:
 		return false
 	}
+}
+
+// QueryResults runs query, which is SQL that couldn't be split into statements, and
+// writes all the results that the database's driver returns, each to a writer from
+// newRecordWriter. See ScriptOpts.NewRecordWriter. It returns the number of results, which
+// is valid even if there's an error. The caller is responsible for closing grip.
+//
+// Compare to QuerySQL, which writes only the first result, and to ExecStmt, which is for
+// one statement.
+func QueryResults(ctx context.Context, grip driver.Grip, query string,
+	newRecordWriter func(n int) (RecordWriter, error),
+) (n int, err error) {
+	var res ScriptResult
+	results := &scriptResults{
+		res:       &res,
+		newWriter: func() (RecordWriter, error) { return newRecordWriter(res.Results + 1) },
+	}
+	recw, err := results.next()
+	if err != nil {
+		return 0, err
+	}
+	err = querySQL(ctx, grip, nil, recw, nil, sqlQuery{text: query, more: results})
+	waitErr := results.wait()
+	if err != nil {
+		return res.Results, PreferWriterErr(err, waitErr)
+	}
+	return res.Results, waitErr
 }
 
 // checkStmt is for stmt, which has completed on db without a script. If its result is

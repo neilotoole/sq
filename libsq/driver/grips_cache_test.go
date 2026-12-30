@@ -93,11 +93,11 @@ func (g *fakeGrip) BackingSource() (*source.Source, bool) { return g.src, false 
 
 func (g *fakeGrip) QualifyTable(tblName string) tablefq.T { return tablefq.New(tblName) }
 
-func (g *fakeGrip) SourceMetadata(_ context.Context, _ bool) (*metadata.Source, error) {
+func (g *fakeGrip) SourceMetadata(_ context.Context, _ bool, _ driver.RowCounts) (*metadata.Source, error) {
 	return nil, errFakeGrip
 }
 
-func (g *fakeGrip) TableMetadata(_ context.Context, _ string) (*metadata.Table, error) {
+func (g *fakeGrip) TableMetadata(_ context.Context, _ string, _ driver.RowCounts) (*metadata.Table, error) {
 	return nil, errFakeGrip
 }
 

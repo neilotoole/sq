@@ -19,6 +19,8 @@ func TestParse_LogicalOperatorPrecedence(t *testing.T) {
 		in   string
 		want string
 	}{
+		{in: `.a`, want: `.a`},
+		{in: `.t.a`, want: `.t.a`},
 		{in: `.a == 1 || .b == 2`, want: `((.a == 1) || (.b == 2))`},
 		{in: `.a == 1 || .b == 2 && .c == 3`, want: `((.a == 1) || ((.b == 2) && (.c == 3)))`},
 		{in: `.a == 1 && .b == 2 || .c == 3`, want: `(((.a == 1) && (.b == 2)) || (.c == 3))`},

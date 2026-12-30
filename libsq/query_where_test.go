@@ -323,3 +323,59 @@ func TestQuery_where(t *testing.T) {
 		})
 	}
 }
+
+// TestQuery_loneColumn checks that a column can be the whole condition of a
+// where or having. Such a query was an error on every database. Oracle accepts
+// a number as a condition only from 23ai: see comparisonChainMinVersion.
+//
+//nolint:exhaustive
+func TestQuery_loneColumn(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []queryTestCase{
+		{
+			name:    "where",
+			in:      `@sakila | .customer | where(.active)`,
+			wantSQL: `SELECT * FROM "customer" WHERE "active"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `customer` WHERE `active`",
+				drivertype.ClickHouse: "SELECT * FROM `customer` WHERE `active`",
+				drivertype.MSSQL:      `SELECT * FROM "customer" WHERE "active" <> 0`,
+			},
+			onlyFor:      comparisonChainDrivers,
+			minDBVersion: comparisonChainMinVersion,
+			wantRecCount: 584,
+		},
+		{
+			name:    "where_table",
+			in:      `@sakila | .customer | where(.customer.active)`,
+			wantSQL: `SELECT * FROM "customer" WHERE "customer"."active"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `customer` WHERE `customer`.`active`",
+				drivertype.ClickHouse: "SELECT * FROM `customer` WHERE `customer`.`active`",
+				drivertype.MSSQL:      `SELECT * FROM "customer" WHERE "customer"."active" <> 0`,
+			},
+			onlyFor:      comparisonChainDrivers,
+			minDBVersion: comparisonChainMinVersion,
+			wantRecCount: 584,
+		},
+		{
+			name:         "where_join",
+			in:           `@sakila | .customer | join(.address, .address_id) | where(.customer.active) | .customer.customer_id`,
+			onlyFor:      comparisonChainDrivers,
+			minDBVersion: comparisonChainMinVersion,
+			wantRecCount: 584,
+		},
+		{
+			// There are two groups, and having keeps one.
+			name:         "having",
+			in:           `@sakila | .customer | .active, count | group_by(.active) | having(.active)`,
+			onlyFor:      comparisonChainDrivers,
+			minDBVersion: comparisonChainMinVersion,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 1, int64(584))},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) { execQueryTestCase(t, tc) })
+	}
+}

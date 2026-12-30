@@ -381,6 +381,17 @@ type InsertConnPreparer interface {
 	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
 }
 
+// IngestBoolConverter is an optional interface implemented by a SQLDriver whose
+// boolean columns store a string such as "true" as text, instead of converting
+// it to a boolean. A document source's booleans are ingested as strings, and a
+// filter such as "where(.active == true)" doesn't match text.
+type IngestBoolConverter interface {
+	// ConvertIngestBools converts the text in the named boolean columns of tbl
+	// to booleans. Each text value is one that strconv.ParseBool accepts.
+	// Other values, including null and the empty string, stay as they are.
+	ConvertIngestBools(ctx context.Context, db sqlz.DB, tbl string, colNames []string) error
+}
+
 // ReadOnlyConflictDetector is an optional interface implemented by
 // drivers whose location syntax can explicitly demand write access,
 // contradicting a read-only request. The canonical example is DuckDB's

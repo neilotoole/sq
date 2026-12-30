@@ -6,7 +6,7 @@ description: >-
 lead: ""
 draft: false
 images: []
-weight: 1330
+weight: 1430
 toc: true
 url: /docs/agent-skills
 ---

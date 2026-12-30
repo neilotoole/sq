@@ -176,10 +176,12 @@ func (n *ExprNode) String() string {
 func (v *parseTreeVisitor) VisitExpr(ctx *slq.ExprContext) any {
 	// Historically, if an expression only contains a selector, then
 	// we want to elide the expression and directly add the selector.
-	// However, this may have been a bad choice? For ast.JoinNode, we
-	// want to always have its child be an ast.ExprNode.
+	// However, this may have been a bad choice? The condition of a
+	// JoinNode, WhereNode or HavingNode is always an ExprNode.
 	// This mechanism should be revisited.
-	if _, ok := v.cur.(*JoinNode); !ok {
+	switch v.cur.(type) {
+	case *JoinNode, *WhereNode, *HavingNode:
+	default:
 		if selCtx := ctx.Selector(); selCtx != nil {
 			selNode, err := newSelectorNode(v.cur, selCtx)
 			if err != nil {

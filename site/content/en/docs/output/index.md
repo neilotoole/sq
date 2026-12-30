@@ -4,7 +4,7 @@ description: Print sq results as text, JSON, CSV, Excel and more, or write them 
 lead: ""
 draft: false
 images: []
-weight: 1230
+weight: 1240
 toc: true
 url: /docs/output
 ---

@@ -4,7 +4,7 @@ description: Keep passwords out of sq's config file, and out of its output.
 lead: ""
 draft: false
 images: []
-weight: 1320
+weight: 1130
 toc: true
 url: /docs/secrets
 ---
