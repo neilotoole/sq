@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 // writeGuard is an http.RoundTripper that keeps a write from running more than once on a
@@ -29,8 +31,18 @@ import (
 //
 // Each connection has its own writeGuard, and database/sql doesn't use a connection from more
 // than one goroutine at a time, so the fields need no lock.
+//
+// It also waits for the outcome of a write that's canceled: see roundTripWrite.
 type writeGuard struct {
 	inner http.RoundTripper
+	grace *shutdown.Grace
+
+	// ctx is that of the current write. The context of its request can also end because of
+	// http.Client's timeout, and doesn't always say which it was.
+	ctx context.Context //nolint:containedctx // It's only for the write.
+
+	// cancelLimit is how long to wait for the outcome of a write that's canceled.
+	cancelLimit time.Duration
 
 	// unconfirmed is an unconfirmedWriteError for the current write, once it may have completed
 	// without sq knowing. Otherwise, it's nil.
@@ -40,20 +52,30 @@ type writeGuard struct {
 	writing bool
 }
 
-// write calls fn, which makes gorqlite send one write. If the write may have completed, but
-// there's no valid response that says so, write returns an unconfirmedWriteError instead of
-// fn's error. If g is nil, write only calls fn.
-func (g *writeGuard) write(fn func() error) error {
+// write calls fn, which makes gorqlite send one write with ctx. If the write may have completed,
+// but there's no valid response that says so, write returns an unconfirmedWriteError instead of
+// fn's error. If ctx was canceled, that's in a driver.CanceledWriteError. If g is nil, write only
+// calls fn.
+func (g *writeGuard) write(ctx context.Context, fn func() error) error {
 	if g == nil {
 		return fn()
 	}
-	g.writing = true
-	defer func() { g.writing, g.unconfirmed = false, nil }()
+	g.writing, g.ctx = true, ctx
+	defer func() { g.writing, g.ctx, g.unconfirmed = false, nil, nil }()
 	err := fn()
-	if g.unconfirmed != nil {
+	switch {
+	case g.unconfirmed == nil:
+		return err
+	case g.isCanceled():
+		return driver.NewCanceledWriteError(g.unconfirmed)
+	default:
 		return g.unconfirmed
 	}
-	return err
+}
+
+// isCanceled returns true if the current write was canceled, and didn't merely time out.
+func (g *writeGuard) isCanceled() bool {
+	return errors.Is(g.ctx.Err(), context.Canceled)
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -64,19 +86,36 @@ func (g *writeGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if g.unconfirmed != nil {
 		return nil, g.unconfirmed
 	}
+	return g.roundTripWrite(req)
+}
 
+// roundTripWrite sends the request of a write.
+//
+// rqlite has no way to stop a write, and completes it even if the client is gone. So if the
+// write is canceled once the node may have it, roundTripWrite goes on waiting for the response,
+// for up to g.cancelLimit.
+func (g *writeGuard) roundTripWrite(req *http.Request) (*http.Response, error) {
 	// The node can't have the request until there's a connection to it. The transport can try
 	// again by itself, with another connection, but for a POST, it does that only if the node
 	// can't have handled the first try.
 	var connected atomic.Bool
-	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+	ctx, stop := g.grace.Extend(req.Context(), g.cancelLimit, "Waiting for rqlite to finish the write")
+	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(g.ctx, func() {
+		if !connected.Load() {
+			cancel()
+		}
+	})()
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GetConn: func(string) { connected.Store(false) },
 		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 	})
 	resp, err := g.inner.RoundTrip(req.WithContext(ctx))
 	if err != nil {
 		if connected.Load() {
-			g.unconfirmed = newUnconfirmedWriteError(req, err)
+			g.unconfirmed = g.newUnconfirmedWriteError(req, err)
 		}
 		return nil, err
 	}
@@ -88,7 +127,7 @@ func (g *writeGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 		err = checkWriteResponse(resp, body)
 	}
 	if err != nil {
-		g.unconfirmed = newUnconfirmedWriteError(req, err)
+		g.unconfirmed = g.newUnconfirmedWriteError(req, err)
 		return nil, g.unconfirmed
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
@@ -159,9 +198,11 @@ type unconfirmedWriteError struct {
 }
 
 // newUnconfirmedWriteError returns an unconfirmedWriteError for req, which failed with err.
-func newUnconfirmedWriteError(req *http.Request, err error) error {
+func (g *writeGuard) newUnconfirmedWriteError(req *http.Request, err error) error {
 	ctx := req.Context()
-	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+	if g.isCanceled() {
+		err = g.ctx.Err()
+	} else if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 		// http.Client also cancels the request at its timeout, and err can be either one's.
 		err = context.DeadlineExceeded
 	} else if ctx.Err() != nil {
@@ -186,6 +227,36 @@ func (e *unconfirmedWriteError) Unwrap() error { return e.cause }
 func isUnconfirmedWrite(err error) bool {
 	_, ok := errors.AsType[*unconfirmedWriteError](err)
 	return ok
+}
+
+// QueryMayWrite implements driver.QueryWriteDetector.
+func (d *driveri) QueryMayWrite(query string, started bool) bool {
+	// If the query hasn't started to return its result, its error says it: see writeGuard.
+	if !started || isReadOnly(query) {
+		return false
+	}
+	toks, err := sqlsplit.Tokens(query, sqlsplit.SQLite())
+	if err != nil || len(toks) == 0 {
+		return err != nil
+	}
+	var writeToks []string
+	switch strings.ToUpper(toks[0]) {
+	case "EXPLAIN":
+		return false
+	case "PRAGMA":
+		writeToks = []string{"="}
+	case "SELECT", "VALUES", "WITH":
+		// It can also be several statements.
+		writeToks = []string{"INTO", "UPDATE", "DELETE", ";"}
+		if toks[len(toks)-1] == ";" {
+			toks = toks[:len(toks)-1]
+		}
+	default:
+		return true
+	}
+	return slices.ContainsFunc(toks, func(tok string) bool {
+		return slices.Contains(writeToks, strings.ToUpper(tok))
+	})
 }
 
 // isReadOnly returns true if query is one statement that can't change anything. If in doubt, it

@@ -22,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -42,6 +43,9 @@ const (
 // Provider is the Cassandra implementation of driver.Provider.
 type Provider struct {
 	Log *slog.Logger
+
+	// Shutdown lets the driver wait for the outcome of a write after Ctrl-C. It can be nil.
+	Shutdown *shutdown.Grace
 }
 
 // DriverFor implements driver.Provider.
@@ -49,18 +53,20 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 	if typ != Type {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, shutdown: p.Shutdown}, nil
 }
 
 var (
 	_ driver.Provider                  = (*Provider)(nil)
 	_ driver.SQLDriver                 = (*driveri)(nil)
 	_ driver.ExecErrClassifierProvider = (*driveri)(nil)
+	_ driver.QueryWriteDetector        = (*driveri)(nil)
 )
 
 // driveri is the Cassandra implementation of driver.SQLDriver.
 type driveri struct {
-	log *slog.Logger
+	log      *slog.Logger
+	shutdown *shutdown.Grace
 
 	// resolver looks up hosts. If it's nil, that's as net.DefaultResolver does.
 	resolver *net.Resolver
@@ -179,7 +185,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	if err = useOnlyHosts(ctx, d.resolver, cfg, timeout); err != nil {
 		return nil, err
 	}
-	db := sql.OpenDB(newConnector(cfg, d.log))
+	db := sql.OpenDB(newConnector(cfg, d.log, d.shutdown))
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }

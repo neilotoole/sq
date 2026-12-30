@@ -14,6 +14,7 @@ import (
 	gocql "github.com/apache/cassandra-gocql-driver/v2"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 )
 
@@ -31,20 +32,24 @@ var (
 type connector struct {
 	cfg     *gocql.ClusterConfig
 	log     *gocqlLogger
+	grace   *shutdown.Grace
 	session *gocql.Session
 	mu      sync.Mutex
 	closed  bool
+
+	// cancelLimit is how long to wait for the outcome of a write that was canceled.
+	cancelLimit time.Duration
 }
 
-// newConnector returns a connector for cfg.
-func newConnector(cfg *gocql.ClusterConfig, log *slog.Logger) *connector {
+// newConnector returns a connector for cfg. Arg grace can be nil.
+func newConnector(cfg *gocql.ClusterConfig, log *slog.Logger, grace *shutdown.Grace) *connector {
 	cfg.NumConns = 1
 	cfg.Metadata.CacheMode = gocql.Disabled
 	cfg.Events.DisableNodeStatusEvents = true
 	cfg.Events.DisableTopologyEvents = true
 	cfg.Events.DisableSchemaEvents = true
 	cfg.RetryPolicy = retryPolicy{}
-	c := &connector{cfg: cfg, log: &gocqlLogger{log: log}}
+	c := &connector{cfg: cfg, log: &gocqlLogger{log: log}, grace: grace, cancelLimit: defaultCancelLimit}
 	cfg.Logger = c.log
 	return c
 }
@@ -66,7 +71,9 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 		}
 		c.session = session
 	}
-	return &conn{cfg: c.cfg, shared: c.session, session: c.session, keyspace: c.cfg.Keyspace}, nil
+	return &conn{
+		connector: c, cfg: c.cfg, shared: c.session, session: c.session, keyspace: c.cfg.Keyspace,
+	}, nil
 }
 
 // openSession returns a new session, or an error that says why the hosts didn't
@@ -212,6 +219,8 @@ var (
 // conn is a driver.Conn. It's only a handle to the connector's session, until a
 // USE statement gives it one of its own.
 type conn struct {
+	connector *connector
+
 	cfg      *gocql.ClusterConfig // That of the connector.
 	shared   *gocql.Session       // That of the connector.
 	session  *gocql.Session       // The one that conn uses.
@@ -301,7 +310,10 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []driver.Name
 		return execResult{}, nil
 	}
 	vals, _ := splitArgs(args)
-	if err := c.session.Query(query, vals...).ExecContext(ctx); err != nil {
+	err := c.write(ctx, query, func(ctx context.Context) error {
+		return c.session.Query(query, vals...).ExecContext(ctx)
+	})
+	if err != nil {
 		return nil, errz.Err(err)
 	}
 	return execResult{}, nil
@@ -325,19 +337,25 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 	// gocql fetches the next page while the caller reads this one, and
 	// Iter.Close doesn't stop that.
 	ctx, cancel := context.WithCancel(ctx)
-	iter := c.session.Query(query, vals...).Idempotent(isRead(query)).
-		RetryPolicy(retryPolicy{isTableAggregate: aggregatesTable(query)}).IterContext(ctx)
-	r := &rows{iter: iter, cols: iter.Columns(), cancel: cancel}
-	if len(r.cols) == 0 {
+	r := &rows{cancel: cancel}
+	err := c.write(ctx, query, func(ctx context.Context) error {
+		r.iter = c.session.Query(query, vals...).Idempotent(isRead(query)).
+			RetryPolicy(retryPolicy{isTableAggregate: aggregatesTable(query)}).IterContext(ctx)
+		if r.cols = r.iter.Columns(); len(r.cols) > 0 {
+			return nil
+		}
 		// The statement failed, or returns nothing.
-		err := iter.Close()
-		cancel()
+		err := r.iter.Close()
 		r.iter = nil
+		return err
+	})
+	if err != nil || len(r.cols) == 0 {
+		cancel()
 		return r, queryErr(query, err)
 	}
 	r.cells, r.dest = newCells(r.cols)
 	for range skip {
-		if !iter.Scan(r.dest...) {
+		if !r.iter.Scan(r.dest...) {
 			break
 		}
 	}

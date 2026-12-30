@@ -30,7 +30,7 @@ func OpenFailing(t *testing.T, loc string, code int) (*sql.DB, *atomic.Int32) {
 	require.NoError(t, useOnlyHosts(t.Context(), nil, cfg, time.Minute))
 	fail := &failAttempts{err: serverError{code: code, msg: "failed by the test"}}
 	cfg.RequestInterceptor = fail
-	db := sql.OpenDB(newConnector(cfg, lgt.New(t)))
+	db := sql.OpenDB(newConnector(cfg, lgt.New(t), nil))
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	return db, &fail.attempts
 }
@@ -74,7 +74,7 @@ func OpenRefreshing(t *testing.T, loc string) (*sql.DB, *atomic.Int32) {
 		}
 		return got, gotPort
 	})
-	db := sql.OpenDB(newConnector(cfg, lgt.New(t)))
+	db := sql.OpenDB(newConnector(cfg, lgt.New(t), nil))
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	return db, prevented
 }

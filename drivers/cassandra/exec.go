@@ -38,6 +38,12 @@ func isRead(cql string) bool {
 	return len(words) > 0 && words[0] == "SELECT"
 }
 
+// mayWrite returns true if cql isn't known to only read.
+func mayWrite(cql string) bool {
+	words := keywords(cql)
+	return len(words) > 0 && !slices.Contains([]string{"SELECT", "LIST", "DESCRIBE", "DESC", "USE"}, words[0])
+}
+
 // aggregatesTable returns true if cql is a SELECT that calls one of CQL's
 // aggregate functions, and may have to read a whole table to do so: it has no
 // WHERE, or it says ALLOW FILTERING. That excludes one with GROUP BY, which

@@ -413,7 +413,7 @@ func TestWriteGuard_Reconnect(t *testing.T) {
 				}
 				return nil, errFailed
 			})}
-			err := guard.write(func() error {
+			err := guard.write(t.Context(), func() error {
 				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost", nil)
 				require.NoError(t, err)
 				_, err = guard.RoundTrip(req)
