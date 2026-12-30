@@ -104,7 +104,60 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		sb.WriteRune(')')
 	}
 
+	if r.PredicateValue != nil && hasPredicateOperator(children) {
+		if value := predicateValueExpr(expr); value != nil {
+			nullTest := (op == "==" || op == "!=") && isNull(rc, children[2])
+			return r.PredicateValue(value, sb.String(), nullTest, predicateValueDepth(expr))
+		}
+	}
 	return sb.String(), nil
+}
+
+// predicateValueExpr reports whether node, a predicate, is used as a value. If
+// it is, it returns node, or the outermost of the expressions that hold only
+// node, such as parentheses. Otherwise it returns nil: WHERE, HAVING, JOIN ON
+// and logical operators take predicates as-is.
+func predicateValueExpr(node ast.Node) ast.Node {
+	for {
+		switch parent := node.Parent().(type) {
+		case *ast.ExprElementNode, *ast.FuncNode:
+			return node
+		case *ast.SegmentNode, *ast.GroupByNode:
+			// A function can be a result column or a group_by term directly.
+			return node
+		case *ast.ExprNode:
+			if len(parent.Children()) == 1 {
+				node = parent
+				continue
+			}
+			if isLogicalOperator(binaryOperator(parent.Children())) || unaryNotOperator(parent.Children()) == "!" {
+				return nil
+			}
+			return node
+		default:
+			return nil
+		}
+	}
+}
+
+// predicateValueDepth returns 1 plus the number of predicates enclosing node
+// that are themselves used as values.
+func predicateValueDepth(node ast.Node) int {
+	depth := 1
+	for parent := node.Parent(); parent != nil; parent = parent.Parent() {
+		if e, ok := parent.(*ast.ExprNode); ok &&
+			hasPredicateOperator(e.Children()) && predicateValueExpr(e) != nil {
+			depth++
+		}
+	}
+	return depth
+}
+
+// hasPredicateOperator reports whether children, the children of an expression,
+// have an operator whose result is a predicate: a comparison, &&, || or !.
+func hasPredicateOperator(children []ast.Node) bool {
+	op := binaryOperator(children)
+	return isComparisonOperator(op) || isLogicalOperator(op) || unaryNotOperator(children) == "!"
 }
 
 // swapNullFirstComparison returns children with the operands swapped if

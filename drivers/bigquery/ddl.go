@@ -223,7 +223,7 @@ func runCopyJob(ctx context.Context, c *connector, src, dest *bigquery.Table) er
 	copier := dest.CopierFrom(src)
 	copier.JobID = jobID
 	copier.WriteDisposition = bigquery.WriteEmpty
-	_, err := c.waits.runJob(ctx, c.client, jobID, copier.Run)
+	_, err := c.runWrite(ctx, c.waits, jobID, copier.Run)
 	return err
 }
 

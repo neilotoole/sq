@@ -381,7 +381,10 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 // database evaluates again there: the window of rownum() doesn't sort on the
 // values of a column that isn't deterministic, such as "_random():k" (#1756).
 // A HAVING on MySQL, MariaDB or BigQuery names an expression's alias instead:
-// see render.Renderer.HavingAlias.
+// see render.Renderer.HavingAlias. So does a HAVING on a database that prefers
+// an alias to a column, if the query reads from tables and the expression has an
+// aggregate: see havingPrefersAlias. The expression could then need its own
+// columns' tables, because the alias can have the name of one.
 //
 // A result column that's a constant, such as "1:g", is never rendered as its
 // expression in ORDER BY or GROUP BY, where an integer is a result column's
@@ -462,6 +465,9 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 		if clause == clauseHaving && p.rc.Renderer.HavingAlias && r.havingByAlias(ref.result, isInner) {
 			return enquote(alias), true, nil
 		}
+		if clause == clauseHaving && r.sc == nil && aggregates(col) && p.havingPrefersAlias() && !r.collides(ref.result) {
+			return enquote(alias), true, nil
+		}
 		if name := selectorColName(col); name != "" && p.rc.Renderer.ResultColsFirst && r.resultTakes(name) &&
 			(clause == clauseGroupBy || clause == clauseHaving) {
 			// The table of the selector's column isn't known, and another
@@ -477,6 +483,13 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 	case refUnknown:
 	}
 	return "", false, nil
+}
+
+// havingPrefersAlias returns true if the database binds a name in a HAVING to a
+// result column before a column that the query reads.
+func (p *pipeline) havingPrefersAlias() bool {
+	rndr := p.rc.Renderer
+	return rndr.HavingAlias || rndr.HavingArgsPreferResult || rndr.ResultColsFirst || rndr.SelectAliasesFirst
 }
 
 // isConstant returns true if the result column col is a constant: its

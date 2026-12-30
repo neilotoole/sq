@@ -81,7 +81,7 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	q := "SELECT name, sql FROM " + sl3shared.MasterTable(d.schema) +
 		" WHERE type='table' AND name = ? COLLATE NOCASE"
 	var ogDDL string
-	if err = db.QueryRowContext(ctx, q, tblName).Scan(&tblName, &ogDDL); err != nil {
+	if err = sqlz.ScanRow(ctx, db, q, []any{tblName}, &tblName, &ogDDL); err != nil {
 		return errz.Wrapf(err, "sqlite3: alter table: failed to read original DDL")
 	}
 
@@ -271,10 +271,11 @@ func readSqliteSequence(ctx context.Context, db sqlz.DB, schma, tbl string) (sql
 	// sqlite_sequence only exists once an AUTOINCREMENT table has been
 	// created in the DB; querying it blindly would error.
 	var n int
-	if err := db.QueryRowContext(
-		ctx,
+	if err := sqlz.ScanRow(
+		ctx, db,
 		"SELECT COUNT(*) FROM "+sl3shared.MasterTable(schma)+" WHERE type='table' AND name='sqlite_sequence'",
-	).Scan(&n); err != nil {
+		nil, &n,
+	); err != nil {
 		return seq, errz.Wrap(errw(err),
 			"sqlite3: alter table: failed to check for sqlite_sequence table")
 	}
@@ -282,10 +283,11 @@ func readSqliteSequence(ctx context.Context, db sqlz.DB, schma, tbl string) (sql
 		return seq, nil
 	}
 
-	if err := db.QueryRowContext(
-		ctx,
-		"SELECT seq FROM "+sl3shared.SequenceTable(schma)+" WHERE name=?", tbl,
-	).Scan(&seq); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := sqlz.ScanRow(
+		ctx, db,
+		"SELECT seq FROM "+sl3shared.SequenceTable(schma)+" WHERE name=?",
+		[]any{tbl}, &seq,
+	); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return seq, errz.Wrapf(errw(err),
 			"sqlite3: alter table: failed to read sqlite_sequence for {%s}", tbl)
 	}

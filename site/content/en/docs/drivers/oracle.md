@@ -313,12 +313,9 @@ Oracle SQL rendering differs from several other SQL drivers:
 
 ### Column aliases before 23ai
 
-Before Oracle 23ai, `group_by` and `having` can't refer to an alias defined in the
-same `SELECT`. For example, with `count:n`, use `_count(*)` in the filter.
-
-```shell
-$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)'
-```
+Before Oracle 23ai, `group_by` can't refer to the alias of an expression in the same `SELECT`, and
+nor can the argument of a function in `having`. For example, with `count:n`, `having(.n > 40)`
+works, and `having(_abs(.n) > 40)` doesn't.
 
 For a computed group key such as `.amount + .staff_id:k`, put the calculation in a
 subquery. The range `.[0:]` keeps all rows and makes `k` an input column for the

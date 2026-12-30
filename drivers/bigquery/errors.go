@@ -394,8 +394,12 @@ type outcomeError struct {
 // Unwrap returns the job's error.
 func (e *outcomeError) Unwrap() error { return e.error }
 
-// newOutcomeError returns err as an outcomeError.
+// newOutcomeError returns err as an outcomeError. If err is a cancellation, and the
+// class is ExecErrUnconfirmed, the error is a driver.CanceledWriteError too.
 func newOutcomeError(class driver.ExecErrClass, err error) error {
+	if class == driver.ExecErrUnconfirmed && errors.Is(err, context.Canceled) {
+		err = driver.NewCanceledWriteError(err)
+	}
 	return errz.Err(&outcomeError{error: errw(err), Class: class}, errz.Skip(1))
 }
 

@@ -83,6 +83,84 @@ func TestFiles_DetectType(t *testing.T) {
 	}
 }
 
+// TestFiles_DetectType_twoColumnContent verifies that content detection
+// recognizes a consistent two-column CSV or TSV with at least three rows,
+// while JSON keeps priority. Shorter text, and irregular text that averages two
+// fields per row or fewer, stay undetected.
+func TestFiles_DetectType_twoColumnContent(t *testing.T) {
+	testCases := []struct {
+		name     string
+		content  string
+		wantType drivertype.Type
+		wantErr  string
+	}{
+		{
+			name:     "csv",
+			content:  "name,score\nalice,90\nbob,85\n",
+			wantType: drivertype.CSV,
+		},
+		{
+			name:     "tsv",
+			content:  "name\tscore\nalice\t90\nbob\t85\n",
+			wantType: drivertype.TSV,
+		},
+		{
+			name:     "json",
+			content:  `[{"name":"alice","score":90},{"name":"bob","score":85}]`,
+			wantType: drivertype.JSON,
+		},
+		{
+			// Each line also has two comma-separated fields.
+			name:     "jsona",
+			content:  "[1,2]\n[3,4]\n[5,6]\n",
+			wantType: drivertype.JSONA,
+		},
+		{
+			name:    "two_rows",
+			content: "name,score\nalice,90\n",
+			wantErr: "unable to determine driver type",
+		},
+		{
+			name:    "prose",
+			content: "Hello, world\nGoodbye\nThanks, friend, again\n",
+			wantErr: "unable to determine driver type",
+		},
+		{
+			name:    "single_column",
+			content: "name\nalice\nbob\n",
+			wantErr: "unable to determine driver type",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := lg.NewContext(context.Background(), lgt.New(t))
+			fs, err := files.New(
+				ctx,
+				nil,
+				testh.TempLockFunc(t),
+				tu.TempDir(t, "temp"),
+				tu.TempDir(t, "cache"),
+			)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, fs.Close()) })
+			fs.AddDriverDetectors(testh.DriverDetectors()...)
+
+			path := filepath.Join(tu.TempDir(t), tc.name+".txt")
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
+
+			gotType, gotErr := fs.DetectType(ctx, "@test_"+stringz.Uniq8(), path)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, gotErr, tc.wantErr)
+				require.Equal(t, drivertype.None, gotType)
+				return
+			}
+			require.NoError(t, gotErr)
+			require.Equal(t, tc.wantType, gotType)
+		})
+	}
+}
+
 func TestFiles_DriverType(t *testing.T) {
 	testCases := []struct {
 		loc      string

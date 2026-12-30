@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -252,6 +253,7 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 	if err != nil {
 		return nil, err
 	}
+	removeHiddenKeyColumn(tblMeta)
 
 	tblMeta.CheckConstraints, err = getMySQLCheckConstraints(ctx, db, srv, tblName)
 	if err != nil {
@@ -269,6 +271,20 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 	}
 
 	return tblMeta, nil
+}
+
+// removeHiddenKeyColumn removes, from the UNIQUE constraints of a MariaDB
+// system-versioned table, the hidden row_end column that MariaDB adds to each
+// one. It's in KEY_COLUMN_USAGE, but not in the table's columns or indexes, or
+// in SHOW CREATE TABLE. If the table declares its own row-end column, that's a
+// real part of each constraint, and is kept.
+func removeHiddenKeyColumn(tbl *metadata.Table) {
+	if tbl.DBTableType != tableTypeSystemVersioned {
+		return
+	}
+	for _, uc := range tbl.UniqueConstraints {
+		uc.Columns = slices.DeleteFunc(uc.Columns, func(name string) bool { return tbl.Column(name) == nil })
+	}
 }
 
 // getMySQLUniqueConstraints returns the UNIQUE constraints declared on
@@ -773,6 +789,9 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv 
 			return nil, err
 		}
 		metadata.AssignUniqueConstraints(log, md.Tables, allUCs)
+		for _, tbl := range md.Tables {
+			removeHiddenKeyColumn(tbl)
+		}
 
 		allChecks, err := getMySQLCheckConstraints(ctx, db, srv, "")
 		if err != nil {
@@ -1491,15 +1510,25 @@ WHERE TABLE_SCHEMA = DATABASE()`
 	return defs, errw(rows.Err())
 }
 
-// canonicalTableType returns the canonical name for "BASE TABLE"
-// and "VIEW".
+// Values of information_schema.TABLES.TABLE_TYPE.
+const (
+	tableTypeBase = "BASE TABLE"
+	tableTypeView = "VIEW"
+
+	// tableTypeSystemVersioned is a MariaDB table that keeps the history of its
+	// rows.
+	tableTypeSystemVersioned = "SYSTEM VERSIONED"
+)
+
+// canonicalTableType returns the canonical name for a TABLE_TYPE that is a
+// table or view, or the empty string for any other, such as SEQUENCE.
 func canonicalTableType(dbType string) string {
 	switch dbType {
 	default:
 		return ""
-	case "BASE TABLE":
+	case tableTypeBase, tableTypeSystemVersioned:
 		return sqlz.TableTypeTable
-	case "VIEW":
+	case tableTypeView:
 		return sqlz.TableTypeView
 	}
 }

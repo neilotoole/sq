@@ -550,10 +550,48 @@ whether a failed `CREATE TABLE` may still have created the table (`driver.ExecEr
 A driver with its own batch inserter reports an unconfirmed batch through
 `BatchInsert.WithUnconfirmed`, as ClickHouse and BigQuery do.
 
+A driver with its own batch inserter must also report a panic. If the inserter's goroutine closes
+`ErrCh` without an error, the writer takes it that every record was inserted, and commits. So run
+the goroutine's work with `driver.RunBatchInsert`, which sends the panic on `ErrCh` as an
+`errz.PanicError` before it closes the channel. It sends a panic while inserting before it cleans
+up, because the cleanup may never return. It sends a panic in the cleanup too, unless it has already
+sent one. It can't recover a panic in another goroutine that the inserter starts, nor count the rows
+of the batch that panicked. For those, call `errz.Guard` yourself: Cassandra guards the goroutine of
+each row, and ClickHouse guards the batch's `Send`, so that its rows count as unconfirmed. Recover
+inside the func passed to `sql.Conn.Raw`, not outside it: after a panic, `Raw` waits for the
+transaction to end, as DuckDB's `rawConn` explains.
+
+Some database drivers, such as pgx, do their own scanning. If one panics in `Row.Scan` or
+`Rows.Scan`, `database/sql` never releases its lock on the rows, and closing them blocks forever.
+`Row.Scan` closes them itself. So in anything that a write calls, such as `TableExists`, read a
+single row with `sqlz.ScanRow`, and a single column with `sqlz.RowsScanColumn`.
+
+After a panic, `DBWriter` waits a limited time for each step that ends the write: the inserter
+stops, the transaction rolls back, and the connection closes. If a step takes longer, the write
+returns an error, and that step and the later ones carry on in the background. The connection stays
+open until they finish. If the inserter was still writing, any row that it might yet write counts as
+unconfirmed.
+
 A server that caps the combined size of a statement's parameters, whatever their count, needs
 `driver.BatchByteLimiter`: `MaxBatchParamBytes` gives the budget and `ParamSize` each value's
 size, and `DefaultNewBatchInsert` splits batches to stay under it. A single row over the budget
 fails before it's sent. `MaxBatchValues` alone counts values, not bytes.
+
+#### After Ctrl-C
+
+Ctrl-C cancels the command's context, and `sq` exits 2 seconds later if the command hasn't
+finished. That can be too short to cancel a statement on the server, or to find out whether a write
+was saved. [`shutdown.Grace`](../libsq/core/shutdown/shutdown.go) lets a driver ask for up to 10
+seconds in all. The BigQuery driver is an example.
+
+- **Get it from `Provider.Shutdown`,** a field that's set where the driver is registered, in
+  `cli/run.go`. It can be nil.
+- **Call `Hold` before the statement starts,** with a message such as `Waiting for BigQuery to confirm
+  the write`, and release it when the outcome is known.
+- **Give the driver's own wait a lower limit,** such as 8 seconds, so that there's time to print the
+  outcome.
+- **If the outcome isn't known, return `driver.NewCanceledWriteError`.** `sq` then says that the write
+  may have been saved, instead of only `canceled`.
 
 #### Rows affected
 

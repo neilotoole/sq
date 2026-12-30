@@ -1,6 +1,7 @@
 package bigquery
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -42,6 +43,31 @@ func execModeFor(sql string) (dialect.ExecMode, error) {
 		return dialect.DefaultExecModeFor(stmt)
 	}
 }
+
+// QueryMayWrite implements driver.QueryWriteDetector.
+func (d *driveri) QueryMayWrite(query string) bool { return mayWrite(query) }
+
+// mayWrite returns true if any statement in sql isn't known to only read. That
+// includes a block, a CALL, and an EXECUTE IMMEDIATE, whatever they run.
+func mayWrite(sql string) bool {
+	first := true
+	for start, end := nextToken(sql, 0); start < len(sql); start, end = nextToken(sql, end) {
+		tok := sql[start:end]
+		if tok == ";" {
+			first = true
+			continue
+		}
+		if first && !slices.Contains(readVerbs, strings.ToUpper(tok)) {
+			return true
+		}
+		first = false
+	}
+	return false
+}
+
+// readVerbs are the first tokens of the statements that only read, or that only
+// change the variables of the script that they're in.
+var readVerbs = []string{"SELECT", "WITH", "FROM", "(", "GRAPH", "DECLARE", "SET"}
 
 // isLabeled returns true if sql starts with a label, as in "a: LOOP ... END LOOP a". Only a
 // statement such as a block, which can return rows, has one. The label can be any word that

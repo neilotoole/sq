@@ -87,9 +87,49 @@ func RequireSingleConn(db DB) error {
 	return nil
 }
 
+// ScanRow executes query, and scans the first row of its results into dest. If
+// there are no rows, it returns an error that matches [sql.ErrNoRows]. Arg dest
+// must not contain a [*sql.RawBytes].
+//
+// It does the same as [sql.Row.Scan], but survives a panic in the database driver.
+// Some drivers, such as pgx, do their own scanning. If one panics, database/sql
+// never releases its lock on the rows, and Row.Scan then waits for that lock in
+// order to close them, so it never returns. ScanRow returns an error that contains
+// an [*errz.PanicError] instead, and leaves the rows open. Then a call that ends the
+// tx, or closes the connection, can block forever. Use ScanRow, not Row.Scan, in
+// anything that's called while writing to a database.
+func ScanRow(ctx context.Context, db Queryer, query string, args []any, dest ...any) error {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return errz.Err(err)
+	}
+	var locked bool
+	defer func() {
+		if !locked {
+			CloseRows(lg.FromContext(ctx), rows) // No-op if already closed.
+		}
+	}()
+
+	if !rows.Next() {
+		if err = rows.Err(); err != nil {
+			return errz.Err(err)
+		}
+		return errz.Err(sql.ErrNoRows)
+	}
+
+	err = errz.Guard(lg.FromContext(ctx), "scan row", func() error { return rows.Scan(dest...) })
+	if err != nil {
+		locked = errz.Has[*errz.PanicError](err)
+		return errz.Err(err)
+	}
+	// Closing the rows can return an error from the rest of the query.
+	return errz.Err(rows.Close())
+}
+
 // RowsScanColumn scans a single-column [*sql.Rows] into a slice of T. If the
 // returned value could be null, use a nullable type, e.g. [sql.NullString].
-// Arg rows is always closed. On any error, the returned slice is nil.
+// On any error, the returned slice is nil. Arg rows is always closed, unless the
+// database driver panics while it scans: see ScanRow.
 func RowsScanColumn[T any](ctx context.Context, rows *sql.Rows) (vals []T, err error) {
 	defer func() {
 		if rows != nil {
@@ -101,7 +141,11 @@ func RowsScanColumn[T any](ctx context.Context, rows *sql.Rows) (vals []T, err e
 	vals = make([]T, 0)
 	for rows.Next() {
 		var val T
-		if err = rows.Scan(&val); err != nil {
+		err = errz.Guard(lg.FromContext(ctx), "scan column", func() error { return rows.Scan(&val) })
+		if err != nil {
+			if errz.Has[*errz.PanicError](err) {
+				rows = nil // Closing them would block.
+			}
 			return nil, errz.Err(err)
 		}
 		vals = append(vals, val)

@@ -733,7 +733,7 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA()) AND table_name = $1`
 
 	var count int64
-	err := db.QueryRowContext(ctx, query, tbl, d.schema).Scan(&count)
+	err := sqlz.ScanRow(ctx, db, query, []any{tbl, d.schema}, &count)
 	if err != nil {
 		return false, errw(err)
 	}
@@ -741,30 +741,33 @@ WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA()) AND table_
 	return count > 0, nil
 }
 
-// ListTableNames implements driver.SQLDriver.
+// ListTableNames implements driver.SQLDriver. Foreign tables are listed as
+// tables, and materialized views as views.
 func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, tables, views bool) ([]string, error) {
-	var tblClause string
-	switch {
-	case tables && views:
-		tblClause = " AND (table_type = 'BASE TABLE' OR table_type = 'VIEW')"
-	case tables:
-		tblClause = " AND table_type = 'BASE TABLE'"
-	case views:
-		tblClause = " AND table_type = 'VIEW'"
-	default:
+	var types []string
+	if tables {
+		types = append(types, "'"+tableTypeBase+"'", "'"+tableTypeForeign+"'", "'"+tableTypeForeignLegacy+"'")
+	}
+	if views {
+		types = append(types, "'"+tableTypeView+"'")
+	}
+	if len(types) == 0 {
 		return []string{}, nil
 	}
 
 	var args []any
-	q := "SELECT table_name FROM information_schema.tables WHERE table_schema = "
-	schma = cmp.Or(schma, d.schema)
-	if schma == "" {
-		q += "current_schema()"
-	} else {
-		q += "$1::name"
+	schemaExpr := "current_schema()"
+	if schma = cmp.Or(schma, d.schema); schma != "" {
+		schemaExpr = "$1::name"
 		args = append(args, schma)
 	}
-	q += tblClause + " ORDER BY table_name"
+
+	q := "SELECT table_name FROM information_schema.tables WHERE table_schema = " + schemaExpr +
+		" AND table_type IN (" + strings.Join(types, ", ") + ")"
+	if views {
+		q += " UNION ALL " + matviewNamesSQL + schemaExpr
+	}
+	q += " ORDER BY table_name"
 
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -893,7 +896,6 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 // returning the names of the table's columns in ordinal order. If schma is empty,
 // it uses the current schema.
 func getTableColumnNames(ctx context.Context, db sqlz.DB, schma, tblName string) ([]string, error) {
-	log := lg.FromContext(ctx)
 	const query = `SELECT column_name FROM information_schema.columns
 	WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA())
 	AND table_name = $1
@@ -903,31 +905,8 @@ func getTableColumnNames(ctx context.Context, db sqlz.DB, schma, tblName string)
 	if err != nil {
 		return nil, errw(err)
 	}
-
-	var colNames []string
-	var colName string
-
-	for rows.Next() {
-		err = rows.Scan(&colName)
-		if err != nil {
-			sqlz.CloseRows(log, rows)
-			return nil, errw(err)
-		}
-
-		colNames = append(colNames, colName)
-	}
-
-	if err = rows.Err(); err != nil {
-		sqlz.CloseRows(log, rows)
-		return nil, errw(err)
-	}
-
-	err = rows.Close()
-	if err != nil {
-		return nil, errw(err)
-	}
-
-	return colNames, nil
+	colNames, err := sqlz.RowsScanColumn[string](ctx, rows)
+	return colNames, errw(err)
 }
 
 // RecordMeta implements driver.SQLDriver.

@@ -41,6 +41,8 @@ func Test_isCSV(t *testing.T) {
 		{delim: comma, input: "a,b", want: scoreMaybe},
 		{delim: comma, input: "a,b\n", want: scoreMaybe},
 		{delim: comma, input: "a,b\na,b", want: scoreProbably},
+		{delim: comma, input: "a,b\na,b\na,b", want: scoreTwoCols},
+		{delim: comma, input: "a,b\na,b\na,b\na,b", want: scoreTwoCols},
 		{delim: comma, input: "a,b,c\na,b,c\na,b,c", want: scoreYes},
 		{delim: comma, input: "a,b\na,b,c", want: scoreNo}, // Fields per record not equal
 		{delim: tab, input: "", want: scoreNo},
@@ -48,6 +50,7 @@ func Test_isCSV(t *testing.T) {
 		{delim: tab, input: "a\tb", want: scoreMaybe},
 		{delim: tab, input: "a\tb\n", want: scoreMaybe},
 		{delim: tab, input: "a\tb\na\tb", want: scoreProbably},
+		{delim: tab, input: "a\tb\na\tb\na\tb", want: scoreTwoCols},
 		{delim: tab, input: "a\tb\tc\na\tb\tc\na\tb\tc", want: scoreYes},
 		{delim: tab, input: "a\tb\na\tb\tc", want: scoreNo}, // Fields per record not equal
 	}
@@ -61,6 +64,136 @@ func Test_isCSV(t *testing.T) {
 
 			got := isCSV(context.Background(), cr, initialSampleRows)
 			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestDetectCSVOrTSV_TwoColumns verifies that a consistent two-column CSV or
+// TSV with at least three rows is detected (#2453), while shorter text, and
+// irregular text that averages two fields per row or fewer, still score below
+// the detection threshold.
+func TestDetectCSVOrTSV_TwoColumns(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name      string
+		input     string
+		wantType  drivertype.Type
+		wantScore float32
+	}{
+		{
+			name:      "csv",
+			input:     "name,score\nalice,90\nbob,85\n",
+			wantType:  drivertype.CSV,
+			wantScore: scoreTwoCols,
+		},
+		{
+			name:      "tsv",
+			input:     "name\tscore\nalice\t90\nbob\t85\n",
+			wantType:  drivertype.TSV,
+			wantScore: scoreTwoCols,
+		},
+		{
+			// Every row has two fields with either delimiter. Commas are
+			// common in text, and tabs aren't, so it's TSV.
+			name:      "tsv_comma_in_every_row",
+			input:     "alice\tOslo, NO\nbob\tParis, FR\ncarl\tRome, IT\n",
+			wantType:  drivertype.TSV,
+			wantScore: scoreTwoCols,
+		},
+		{
+			// Comma gives the rows different numbers of fields.
+			name:      "tsv_several_commas",
+			input:     "name\tnote\nalice\tred, green, blue\nbob\tone, two, three\ncarl\tp, q, r\n",
+			wantType:  drivertype.TSV,
+			wantScore: scoreTwoCols,
+		},
+		{
+			// As above, but every row has a comma. Only tabs get
+			// scoreRaggedTabs, so it's still TSV.
+			name:      "tsv_several_commas_every_row",
+			input:     "alice\tred, green\nbob\tone, two, three\ncarl\tp, q, r\n",
+			wantType:  drivertype.TSV,
+			wantScore: scoreTwoCols,
+		},
+		{
+			// Tab gives the rows different numbers of fields.
+			name:      "csv_several_tabs",
+			input:     "k,v\na,x\ty\tz\nb,p\tq\tr\n",
+			wantType:  drivertype.CSV,
+			wantScore: scoreTwoCols,
+		},
+		{
+			// The delimiters tie until the last row, which is outside the
+			// initial sample and has no tab.
+			name:      "csv_tie_in_initial_sample",
+			input:     strings.Repeat("1,East\tWing\n", initialSampleRows) + "2,Main Hall\n",
+			wantType:  drivertype.CSV,
+			wantScore: scoreTwoCols,
+		},
+		{
+			// One row is short, so reading it as TSV gives an error. Reading it
+			// as CSV would split every row at its one comma.
+			name:      "tsv_short_row_comma_in_every_row",
+			input:     "id\tname, first\tnote\n1\tSmith, Al\tok\n2\tJones, Bo\n3\tKing, Cy\tok\n",
+			wantType:  drivertype.TSV,
+			wantScore: scoreRaggedTabs,
+		},
+		{
+			// As above, but the odd row is outside the initial sample.
+			name:      "tsv_long_row_after_initial_sample",
+			input:     strings.Repeat("1\tOslo, NO\n", initialSampleRows) + "2\tParis, FR\textra\n",
+			wantType:  drivertype.TSV,
+			wantScore: scoreRaggedTabs,
+		},
+		{
+			// It scores as CSV, so the JSONA detector must score higher. See
+			// TestFiles_DetectType_twoColumnContent.
+			name:      "jsona",
+			input:     "[1,2]\n[3,4]\n[5,6]\n",
+			wantType:  drivertype.CSV,
+			wantScore: scoreTwoCols,
+		},
+		{
+			name:      "csv_two_rows",
+			input:     "name,score\nalice,90\n",
+			wantType:  drivertype.CSV,
+			wantScore: scoreProbably,
+		},
+		{
+			name:      "prose",
+			input:     "Hello, world\nGoodbye\nThanks, friend, again\n",
+			wantType:  drivertype.CSV,
+			wantScore: scoreProbably,
+		},
+		{
+			name: "log",
+			input: "2026-12-29 10:00:00 INFO started\n" +
+				"2026-12-29 10:00:01 INFO loaded, 3 rows\n" +
+				"2026-12-29 10:00:02 ERROR failed\n",
+			wantType:  drivertype.CSV,
+			wantScore: scoreProbably,
+		},
+		{
+			name:      "source_code",
+			input:     "func main() {\n\tx, y := 1, 2\n\tprintln(x, y)\n}\n",
+			wantType:  drivertype.CSV,
+			wantScore: scoreProbably,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(tc.input)), nil
+			}
+
+			gotType, gotScore, err := DetectCSVOrTSV(context.Background(), newRdrFn)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantType, gotType)
+			require.Equal(t, tc.wantScore, gotScore)
 		})
 	}
 }

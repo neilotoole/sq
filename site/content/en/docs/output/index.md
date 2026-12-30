@@ -137,6 +137,9 @@ $ sq '.actor | .[0:2]' --xlsx --output actor.xlsx
 
 ![An Excel sheet with the first two rows of the actor table](sq_query_xlsx_excel.png)
 
+The worksheet is named `data`. If [`sq sql`](/docs/cmd/sql#results) returns several results, the
+file has a worksheet for each: `data`, `data2`, `data3` and so on.
+
 Dates and times in the file use Excel's own formats. To change them, see
 [Dates and times](#datetime).
 
@@ -286,8 +289,8 @@ $ echo '[{"name":"alice","score":90}]' | sq .data --insert @sakila/sl3.score
 ```
 
 If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
-with `--ingest.driver`. For example, `sq` doesn't detect piped CSV or TSV data that has only one or
-two columns:
+with `--ingest.driver`. For example, `sq` doesn't detect piped CSV or TSV data that has only one
+column, or only two columns with fewer than three rows:
 
 ```shell
 $ printf 'name,score\nbob,85\n' |

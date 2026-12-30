@@ -5,10 +5,125 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
+
+// SQL Server accepts predicates in WHERE but not as values. See #1679.
+func TestQuery_SQLServerPredicateValue(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []queryTestCase{
+		{
+			name: "comparison",
+			in:   `@sakila | .rental | where(.rental_id == 1) | .rental_id, .rental_id == 1`,
+			wantSQL: `SELECT "rental_id", CAST(CASE WHEN "rental_id" = 1 THEN 1 ` +
+				`WHEN NOT ("rental_id" = 1) THEN 0 END AS bit) AS ".rental_id==1"` +
+				` FROM "rental" WHERE "rental_id" = 1`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColKind(1, kind.Bool), assertSinkCellValue(0, 1, true)},
+		},
+		{
+			name: "null",
+			in: `@sakila | .rental | where(.return_date == null) | ` +
+				`.return_date == null:missing, .return_date == .return_date:same | .[0:1]`,
+			wantSQL: `SELECT CAST(CASE WHEN "return_date" IS NULL THEN 1 ELSE 0 END AS bit) AS "missing", ` +
+				`CAST(CASE WHEN "return_date" = "return_date" THEN 1 ` +
+				`WHEN NOT ("return_date" = "return_date") THEN 0 END AS bit) AS "same"` +
+				` FROM "rental" WHERE "return_date" IS NULL ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, true), assertSinkCellValue(0, 1, nil)},
+		},
+		{
+			name: "function argument",
+			in: `@sakila | .rental | where(.rental_id == 1) | ` +
+				`_iif(.rental_id == 1, (.rental_id == 1 || .rental_id == 2) && .return_date != null, false):n`,
+			wantSQL: `SELECT iif("rental_id" = 1, CAST(CASE ` +
+				`WHEN ("rental_id" = 1 OR "rental_id" = 2) AND "return_date" IS NOT NULL THEN 1 ` +
+				`WHEN NOT (("rental_id" = 1 OR "rental_id" = 2) AND "return_date" IS NOT NULL) THEN 0 END AS bit), 0) AS "n"` +
+				` FROM "rental" WHERE "rental_id" = 1`,
+			wantRecCount: 1,
+		},
+		{
+			// The operand of ! stays a predicate, but !x is itself converted.
+			name: "not",
+			in:   `@sakila | .rental | where(!(.rental_id > 1)) | !(.rental_id == 1):n`,
+			wantSQL: `SELECT CAST(CASE WHEN NOT ("rental_id" = 1) THEN 1 ` +
+				`WHEN NOT (NOT ("rental_id" = 1)) THEN 0 END AS bit) AS "n"` +
+				` FROM "rental" WHERE NOT ("rental_id" > 1)`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColKind(0, kind.Bool), assertSinkCellValue(0, 0, false)},
+		},
+		{
+			name: "null variable",
+			in:   `@sakila | .rental | where(.rental_id == 1) | .return_date == $v:n`,
+			args: map[string]any{"v": nil},
+			wantSQL: `SELECT CAST(CASE WHEN "return_date" IS NULL THEN 1 ELSE 0 END AS bit) AS "n"` +
+				` FROM "rental" WHERE "rental_id" = 1`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, false)},
+		},
+		{
+			// As a filter, or the condition of iif, it stays a predicate.
+			name: "match function",
+			in: `@sakila | .actor | where(startswith(.first_name, "PEN") && .actor_id == 1) | ` +
+				`startswith(.first_name, "PEN"):x, !startswith(.first_name, "PEN"):y, ` +
+				`_iif(startswith(.first_name, "PEN"), 5, 6):z`,
+			wantSQL: `SELECT CAST(CASE WHEN "first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|' THEN 1 ` +
+				`WHEN NOT ("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|') THEN 0 END AS bit) AS "x", ` +
+				`CAST(CASE WHEN NOT ("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|') THEN 1 ` +
+				`WHEN NOT (NOT ("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|')) THEN 0 END AS bit) AS "y", ` +
+				`iif("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|', 5, 6) AS "z" ` +
+				`FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|' AND "actor_id" = 1`,
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkColKind(0, kind.Bool),
+				assertSinkCellValue(0, 0, true),
+				assertSinkCellValue(0, 1, false),
+				assertSinkCellValue(0, 2, int64(5)),
+			},
+		},
+		{
+			// The operand of NOT stays a predicate too.
+			name:         "native not/comparison",
+			in:           `@sakila | .actor | where(_not(.actor_id == 1))`,
+			wantSQL:      `SELECT * FROM "actor" WHERE not("actor_id" = 1)`,
+			wantRecCount: sakila.TblActorCount - 1,
+		},
+		{
+			name:         "native not/match function",
+			in:           `@sakila | .actor | where(_not((contains(.first_name, "AN"))) && _NOT(.actor_id == 1))`,
+			wantRecCount: sakila.TblActorCount - 27,
+		},
+		{
+			name: "native not/iif",
+			in: `@sakila | .actor | where(.actor_id == 1) | ` +
+				`_iif(_not(contains(.first_name, "AN")), 5, 6):x`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(5))},
+		},
+		{
+			name:         "match function of null",
+			in:           `@sakila | .address | where(.address2 == null) | contains(.address2, "x"):x | .[0:1]`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColKind(0, kind.Bool), assertSinkCellValue(0, 0, nil)},
+		},
+		{
+			name: "match function in group_by",
+			in: `@sakila | .actor | contains(.first_name, "AN"):x, count:n | ` +
+				`group_by(contains(.first_name, "AN")) | order_by(.x)`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, false), assertSinkCellValue(0, 1, int64(174)),
+				assertSinkCellValue(1, 0, true), assertSinkCellValue(1, 1, int64(26)),
+			},
+		},
+	} {
+		tc.onlyFor = []drivertype.Type{drivertype.MSSQL}
+		t.Run(tc.name, func(t *testing.T) { execQueryTestCase(t, tc) })
+	}
+}
 
 //nolint:exhaustive
 func TestQuery_expr_where(t *testing.T) {

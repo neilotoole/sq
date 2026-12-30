@@ -340,7 +340,7 @@ func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 			// If the context was canceled, it's probably more accurate
 			// to just return the context error.
 			log.Debug("Error received, but context was done", lga.Err, err)
-			return 0, ctx.Err()
+			return 0, ctxDoneErr(ctx, err)
 		default:
 			return 0, err
 		}
@@ -359,6 +359,30 @@ func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	return affected, nil
+}
+
+// ctxDoneErr returns the error to report for a statement that failed with err after
+// ctx was done. That's the error of ctx, unless err says more: see
+// driver.CanceledWriteError.
+func ctxDoneErr(ctx context.Context, err error) error {
+	if cwe, ok := errz.As[*driver.CanceledWriteError](err); ok {
+		return errz.Err(cwe)
+	}
+	return ctx.Err()
+}
+
+// canceledQueryErr returns the error to report for query, which ended with err. That's
+// err, unless ctx was canceled and query may have written something: see
+// driver.QueryWriteDetector.
+func canceledQueryErr(ctx context.Context, grip driver.Grip, query string, err error) error {
+	if !errors.Is(err, context.Canceled) || !errors.Is(ctx.Err(), context.Canceled) ||
+		errz.Has[*driver.CanceledWriteError](err) {
+		return err
+	}
+	if d, ok := grip.SQLDriver().(driver.QueryWriteDetector); ok && d.QueryMayWrite(query) {
+		return driver.NewCanceledWriteError(err)
+	}
+	return err
 }
 
 // QuerySQL executes the SQL query, writing the results to recw. If db is
@@ -437,11 +461,12 @@ func queryDB(ctx context.Context, grip driver.Grip, db sqlz.DB, recw RecordWrite
 
 func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	recw RecordWriter, hints map[int]kind.Kind, query sqlQuery,
-) error {
+) (err error) {
+	defer func(ctx context.Context) { err = canceledQueryErr(ctx, grip, query.text, err) }(ctx)
 	log := lg.FromContext(ctx)
 	errw := grip.SQLDriver().ErrWrapFunc()
 
-	db, err := queryDB(ctx, grip, db, recw)
+	db, err = queryDB(ctx, grip, db, recw)
 	if err != nil {
 		return err
 	}
@@ -793,7 +818,7 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 			logErr = ctxErr
 		}
 		log.Debug("Error received, but context was done", lga.Handle, handle, lga.Err, logErr)
-		return nil, ctxErr
+		return nil, ctxDoneErr(ctx, err)
 	}
 	return nil, err
 }
@@ -909,40 +934,5 @@ func (e *RowsLeakedError) Format(s fmt.State, verb rune) {
 // (gh1684, gh1750). After a panic in rows.Scan, the caller must not close
 // the rows: see QuerySQL.
 func guardQueryStep(log *slog.Logger, handle, name string, step func() error) error {
-	return guardStep(log, "query against "+handle+": "+name, step)
-}
-
-// guardStep runs step. If step panics, guardStep logs the panic, and returns
-// an error whose message starts with desc, which describes step.
-func guardStep(log *slog.Logger, desc string, step func() error) (err error) {
-	var finished bool
-	defer func() {
-		if finished {
-			return
-		}
-
-		// The recovered value is nil for panic(nil) under
-		// GODEBUG=panicnil=1. The step didn't finish all the same, so it's
-		// still an error: a nil error could read as success, such as a nil
-		// record that reads as the end of the results. The value is also nil
-		// for runtime.Goexit, but then the goroutine exits after this func
-		// anyway, and only the log line has an effect.
-		r := recover()
-
-		// The panic value is formatted, not wrapped. A wrapped value can
-		// mislead: a panic with context.Canceled would read as a canceled
-		// query. The error's stack trace still includes the frames that
-		// panicked, because this deferred func runs on top of them.
-		if r == nil {
-			err = errz.Errorf("%s: did not finish", desc)
-			log.Error("Step did not finish", lga.Err, err)
-			return
-		}
-		err = errz.Errorf("%s: panic: %v", desc, r)
-		log.Error("Recovered from panic", lga.Err, err)
-	}()
-
-	err = step()
-	finished = true
-	return err
+	return errz.Guard(log, "query against "+handle+": "+name, step)
 }
