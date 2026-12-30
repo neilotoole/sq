@@ -455,6 +455,19 @@ type IngestColChange struct {
 	To   kind.Kind
 }
 
+// ConvertIngestBools has drvr convert the strings in the named boolean columns
+// of tbl to booleans, if drvr is an IngestBoolConverter. Call it after the last
+// row is written, and before the commit. It can't be done sooner: if a later
+// value changes a column to text, the column must have each value as it was in
+// the source, such as "TRUE" or "F".
+func ConvertIngestBools(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl string, colNames []string) error {
+	c, ok := drvr.(IngestBoolConverter)
+	if !ok || len(colNames) == 0 {
+		return nil
+	}
+	return c.ConvertIngestBools(ctx, db, tbl, colNames)
+}
+
 // AlterIngestColKinds applies all changes for a row before inserting it.
 // When a sample contained only blanks, the column was created as Text.
 // Apply the same blank handling as DefaultInsertMungeFunc. A native UUID

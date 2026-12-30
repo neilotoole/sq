@@ -119,16 +119,10 @@ func (w *DBWriter) prepareIngest(ctx context.Context, conn *sql.Conn, db sqlz.DB
 }
 
 // finishIngest runs after the last row is written, and before the commit. It
-// has the driver convert the strings written to the columns whose kind is still
-// Bool. That can't be done sooner: if a later value changes the column to Text,
-// the column must have each value as it was in the source, such as "TRUE" or "F".
+// converts the strings written to the columns whose kind is still Bool.
 func (w *DBWriter) finishIngest(ctx context.Context, db sqlz.DB) error {
 	s := w.ingest
 	if s == nil {
-		return nil
-	}
-	c, ok := w.destGrip.SQLDriver().(driver.IngestBoolConverter)
-	if !ok {
 		return nil
 	}
 
@@ -138,10 +132,7 @@ func (w *DBWriter) finishIngest(ctx context.Context, db sqlz.DB) error {
 			names = append(names, s.names[i])
 		}
 	}
-	if len(names) == 0 {
-		return nil
-	}
-	return c.ConvertIngestBools(ctx, db, w.destTbl, names)
+	return driver.ConvertIngestBools(ctx, w.destGrip.SQLDriver(), db, w.destTbl, names)
 }
 
 // WriteIngestRecords feeds rows to w and returns the number of rows written.
