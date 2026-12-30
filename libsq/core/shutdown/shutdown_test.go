@@ -304,12 +304,14 @@ func TestGrace_Extend(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			g, _, _, cancel, stop := setup(t.Context())
 			g.SetNotify(func(string) { time.Sleep(time.Second) })
-			go func() { _ = g.Wait(nil) }()
+			waited := make(chan error)
+			go func() { waited <- g.Wait(nil) }()
 			start := time.Now()
 			cancel()
 			time.Sleep(600 * time.Millisecond) // The message is being shown since 500ms.
 			stop()
 			require.Equal(t, 1500*time.Millisecond, time.Since(start))
+			require.EqualError(t, <-waited, msgTimeout)
 		})
 	})
 
