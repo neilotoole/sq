@@ -547,10 +547,12 @@ type Renderer struct {
 	// Expr renders an expression fragment.
 	Expr func(rc *Context, expr *ast.ExprNode) (string, error)
 
-	// PredicateValue optionally converts a comparison or logical expression
-	// to a scalar in a value position. nullTest identifies IS [NOT] NULL.
-	// depth is 1 plus the number of such expressions that enclose expr.
-	PredicateValue func(expr *ast.ExprNode, sql string, nullTest bool, depth int) (string, error)
+	// PredicateValue optionally converts a comparison, a logical expression, or
+	// a call of contains, like or a similar function, to a scalar in a value
+	// position. The node arg is the predicate, or the outermost parentheses
+	// around it. nullTest identifies IS [NOT] NULL. depth is 1 plus the number
+	// of comparisons and logical expressions in a value position that enclose it.
+	PredicateValue func(node ast.Node, sql string, nullTest bool, depth int) (string, error)
 
 	// Operator renders an operator fragment.
 	Operator func(rc *Context, op *ast.OperatorNode) (string, error)

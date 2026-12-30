@@ -26,12 +26,12 @@ const maxCaseDepth = 10
 // The SQL of a comparison is repeated, so it doubles in size at each level
 // of nesting. Fail at the level that SQL Server would reject: operands render
 // first, so the innermost comparison fails before the SQL grows.
-func renderPredicateValue(expr *ast.ExprNode, sql string, nullTest bool, depth int) (string, error) {
+func renderPredicateValue(node ast.Node, sql string, nullTest bool, depth int) (string, error) {
 	if depth > maxCaseDepth {
 		return "", errz.Errorf("comparisons used as values are nested too deeply: SQL Server allows %d levels", maxCaseDepth)
 	}
 	// Unlike its two result arguments, IIF's first argument is a predicate.
-	if fn, ok := expr.Parent().(*ast.FuncNode); ok && strings.EqualFold(fn.FuncName(), "iif") && fn.Children()[0] == expr {
+	if fn, ok := node.Parent().(*ast.FuncNode); ok && strings.EqualFold(fn.FuncName(), "iif") && fn.Children()[0] == node {
 		return sql, nil
 	}
 	if nullTest {

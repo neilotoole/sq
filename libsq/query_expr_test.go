@@ -64,6 +64,42 @@ func TestQuery_SQLServerPredicateValue(t *testing.T) {
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, false)},
 		},
+		{
+			// As a filter, or the condition of iif, it stays a predicate.
+			name: "match function",
+			in: `@sakila | .actor | where(startswith(.first_name, "PEN") && .actor_id == 1) | ` +
+				`startswith(.first_name, "PEN"):x, !startswith(.first_name, "PEN"):y, ` +
+				`_iif(startswith(.first_name, "PEN"), 5, 6):z`,
+			wantSQL: `SELECT CAST(CASE WHEN "first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|' THEN 1 ` +
+				`WHEN NOT ("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|') THEN 0 END AS bit) AS "x", ` +
+				`CAST(CASE WHEN NOT ("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|') THEN 1 ` +
+				`WHEN NOT (NOT ("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|')) THEN 0 END AS bit) AS "y", ` +
+				`iif("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|', 5, 6) AS "z" ` +
+				`FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|' AND "actor_id" = 1`,
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkColKind(0, kind.Bool),
+				assertSinkCellValue(0, 0, true),
+				assertSinkCellValue(0, 1, false),
+				assertSinkCellValue(0, 2, int64(5)),
+			},
+		},
+		{
+			name:         "match function of null",
+			in:           `@sakila | .address | where(.address2 == null) | contains(.address2, "x"):x | .[0:1]`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColKind(0, kind.Bool), assertSinkCellValue(0, 0, nil)},
+		},
+		{
+			name: "match function in group_by",
+			in: `@sakila | .actor | contains(.first_name, "AN"):x, count:n | ` +
+				`group_by(contains(.first_name, "AN")) | order_by(.x)`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, false), assertSinkCellValue(0, 1, int64(174)),
+				assertSinkCellValue(1, 0, true), assertSinkCellValue(1, 1, int64(26)),
+			},
+		},
 	} {
 		tc.onlyFor = []drivertype.Type{drivertype.MSSQL}
 		t.Run(tc.name, func(t *testing.T) { execQueryTestCase(t, tc) })
