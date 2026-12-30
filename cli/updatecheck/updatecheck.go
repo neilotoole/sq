@@ -57,8 +57,8 @@ const (
 	ModeFetch
 )
 
-// cacheEntry holds the latest successful lookup, and the latest automatic
-// attempt, successful or not.
+// cacheEntry holds the latest successful lookup, the latest automatic
+// attempt, successful or not, and the latest notice about a new release.
 type cacheEntry struct {
 	// CheckedAt is when LatestVersion was fetched.
 	CheckedAt     time.Time `json:"checked_at"`
@@ -73,6 +73,11 @@ type cacheEntry struct {
 	// the version of sq that started it.
 	AttemptedAt time.Time `json:"attempted_at,omitzero"`
 	AttemptedBy string    `json:"attempted_by,omitempty"`
+
+	// NotifiedAt is when sq last showed a notice about a new release, and
+	// NotifiedVersion is that release.
+	NotifiedAt      time.Time `json:"notified_at,omitzero"`
+	NotifiedVersion string    `json:"notified_version,omitempty"`
 }
 
 // Checker looks up the latest sq release. A nil Checker reports no release,
@@ -121,10 +126,7 @@ func (c *Checker) Latest(ctx context.Context, mode Mode, current string, timeout
 	case ModeCacheOnly:
 		return c.known(entry, current), nil
 	case ModeCacheOrFetch:
-		upToDate := c.isRecent(entry.CheckedAt, CheckInterval) &&
-			(semver.Compare(entry.LatestVersion, current) >= 0 || semver.Compare(entry.CheckedBy, current) >= 0)
-		attempted := c.isRecent(entry.AttemptedAt, CheckInterval) && semver.Compare(entry.AttemptedBy, current) >= 0
-		if upToDate || attempted {
+		if !c.requestDue(entry, current) {
 			latest := c.known(entry, current)
 			log.Debug("Update check: no request needed", lga.Val, latest)
 			return latest, nil
@@ -163,6 +165,17 @@ func (c *Checker) Latest(ctx context.Context, mode Mode, current string, timeout
 		return current, nil
 	}
 	return latest, nil
+}
+
+// requestDue returns true if ModeCacheOrFetch would make a request for
+// current, the running version: entry has no lookup within CheckInterval that
+// still applies to current, and no attempt within CheckInterval by current or
+// a newer version.
+func (c *Checker) requestDue(entry cacheEntry, current string) bool {
+	upToDate := c.isRecent(entry.CheckedAt, CheckInterval) &&
+		(semver.Compare(entry.LatestVersion, current) >= 0 || semver.Compare(entry.CheckedBy, current) >= 0)
+	attempted := c.isRecent(entry.AttemptedAt, CheckInterval) && semver.Compare(entry.AttemptedBy, current) >= 0
+	return !upToDate && !attempted
 }
 
 // known returns the latest release according to entry, or the empty string if
