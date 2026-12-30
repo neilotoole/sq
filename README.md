@@ -9,7 +9,7 @@
 [![Packaging status](https://repology.org/badge/tiny-repos/sq.svg)](https://repology.org/project/sq/versions)
 [![Discussions](https://img.shields.io/badge/Discussions-181717?logo=github&logoColor=white)](https://github.com/neilotoole/sq/discussions)
 
-_`sq` is the ergonomic lovechild of SQL+jq_
+_`sq`: the ergonomic lovechild of SQL+jq_
 
 `sq` is a command-line data wrangler for SQL databases and file formats like
 CSV, Excel, and JSON. It plays (and pipes) nicely with [jq](https://jqlang.org/) and other
