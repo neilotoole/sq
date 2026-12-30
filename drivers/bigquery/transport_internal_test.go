@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"log"
 	"net"
@@ -12,6 +13,8 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +23,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"cloud.google.com/go/bigquery"
 	"github.com/stretchr/testify/require"
 	bq "google.golang.org/api/bigquery/v2"
 	"google.golang.org/api/option"
@@ -27,6 +31,7 @@ import (
 	"github.com/neilotoole/sq/drivers/bigquery/internal/opentrace"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // stallListener is a net.Listener that accepts connections, but never answers the
@@ -345,6 +350,27 @@ func TestNewClients_Endpoint(t *testing.T) {
 			require.Equal(t, tc.want, rest.BasePath)
 		})
 	}
+}
+
+// TestNewClients_DetectProject verifies that if Google's client has to find the project to bill,
+// it looks in the source's credentials file, and not in the computer's own login.
+func TestNewClients_DetectProject(t *testing.T) {
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "") // It would take precedence.
+	t.Setenv(envCredentials, filepath.Join(tu.TempDir(t), "none.json"))
+	cfg := testConfig()
+	cfg.BillingProject = bigquery.DetectProjectID
+	cfg.CredentialsFile, _ = writeKeyFile(t, "http://localhost:1")
+	b, err := os.ReadFile(cfg.CredentialsFile)
+	require.NoError(t, err)
+	var key struct {
+		ProjectID string `json:"project_id"`
+	}
+	require.NoError(t, json.Unmarshal(b, &key))
+	require.NotEmpty(t, key.ProjectID)
+
+	client, _, err := newConnector(cfg).newClients(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, key.ProjectID, client.Project())
 }
 
 // TestUnanswered verifies that sq gives up on a request that should be quick, if BigQuery

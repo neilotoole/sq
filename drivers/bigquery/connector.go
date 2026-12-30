@@ -253,9 +253,10 @@ func (c *connector) newClients(ctx context.Context) (*bigquery.Client, *bq.Servi
 		}
 		return nil, nil, loginSetupErr(err)
 	}
-	// The HTTP client has the login. The endpoint has to be the one that it was made for, which
-	// the clients can't always tell from the HTTP client.
-	opts = append(slices.Clone(c.opts), option.WithHTTPClient(httpClient), option.WithEndpoint(endpoint))
+	// The clients sign in with the HTTP client. They need the other options too, because if the
+	// billing project is bigquery.DetectProjectID, it's the login's. The endpoint has to be the
+	// one that the HTTP client was made for, which the clients can't always tell from it.
+	opts = append(opts, option.WithHTTPClient(httpClient), option.WithEndpoint(endpoint))
 	client, err := bigquery.NewClient(ctx, c.cfg.BillingProject, opts...)
 	if err != nil {
 		return nil, nil, loginSetupErr(err)

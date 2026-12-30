@@ -47,7 +47,8 @@ func newHTTPClient(ctx context.Context, handshakeLimit time.Duration, opts []opt
 }
 
 // handshakeTries is how often a request is tried if its TLS handshakes stall. With the default
-// limit for each, that fits in the default time limit for opening a source.
+// limit for each, that fits in the default time limit for opening a source. Google's client may
+// then try again, if there's time.
 const handshakeTries = 3
 
 // handshakeRetrier is an http.RoundTripper that gives up on a TLS handshake that takes longer
