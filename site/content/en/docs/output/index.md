@@ -137,6 +137,9 @@ $ sq '.actor | .[0:2]' --xlsx --output actor.xlsx
 
 ![An Excel sheet with the first two rows of the actor table](sq_query_xlsx_excel.png)
 
+The worksheet is named `data`. If [`sq sql`](/docs/cmd/sql#results) returns several results, the file
+has a worksheet for each: `data`, `data2`, `data3` and so on.
+
 Dates and times in the file use Excel's own formats. To change them, see
 [Dates and times](#datetime).
 

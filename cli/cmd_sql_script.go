@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -99,6 +100,7 @@ func runScript(ctx context.Context, ru *run.Run, src *source.Source, grip driver
 
 	start := time.Now()
 	res, err := libsq.ExecScript(ctx, grip, &ctxReader{ctx: ctx, r: r}, opts)
+	err = scriptDone(ctx, ru, err)
 	if err != nil {
 		return errz.Wrap(err, "sql")
 	}
@@ -120,6 +122,19 @@ func scriptRecordWriterFunc(ctx context.Context, ru *run.Run) func(n int) (libsq
 		}
 		return output.NewRecordWriterAdapter(ctx, recw), nil
 	}
+}
+
+// scriptDone calls output.Writers.ScriptDone. Arg err is the error of the script, or
+// of the statement, whose results were written. If it's not nil, scriptDone returns it.
+func scriptDone(ctx context.Context, ru *run.Run, err error) error {
+	doneErr := ru.Writers.ScriptDone()
+	if err == nil {
+		return doneErr
+	}
+	if doneErr != nil {
+		lg.FromContext(ctx).Warn("Failed to write the results until the error", lga.Err, doneErr)
+	}
+	return err
 }
 
 // checkScriptNotOutput returns an error if "sq sql --script" would read its script

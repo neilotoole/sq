@@ -257,9 +257,13 @@ type Writers struct {
 	// ScriptRecord returns the writer for the nth result of a script, from 1.
 	// It writes to the same output as Record. A RecordWriter can't be used for
 	// more than one result. If the output format needs a separator between
-	// results, ScriptRecord writes it. It returns an error if the format can't
-	// hold more than one.
+	// results, ScriptRecord writes it.
 	ScriptRecord func(n int) (RecordWriter, error)
+
+	// ScriptDone must be called after the last result from ScriptRecord, even if
+	// the script failed. If the output format has all results in one file, such as
+	// XLSX, ScriptDone writes it.
+	ScriptDone func() error
 
 	Metadata MetadataWriter
 	Source   SourceWriter
