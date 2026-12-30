@@ -40,20 +40,29 @@ type fakeCluster struct {
 	mu  sync.Mutex
 }
 
-// newFakeCluster returns a cluster, and a DB for it whose requests time out after reqTimeout.
-func newFakeCluster(t *testing.T, reqTimeout time.Duration) (*fakeCluster, *sql.DB) {
+// addNode starts the next node.
+func (c *fakeCluster) addNode(t *testing.T) *httptest.Server {
+	t.Helper()
+	i := len(c.nodes)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.serve(i, w, r)
+	}))
+	t.Cleanup(server.Close)
+	c.nodes = append(c.nodes, server)
+	return server
+}
+
+// newFakeCluster returns a cluster, and a DB for it whose requests time out after reqTimeout. It
+// waits for a write that was canceled for up to cancelLimit.
+func newFakeCluster(t *testing.T, reqTimeout, cancelLimit time.Duration) (*fakeCluster, *sql.DB) {
 	t.Helper()
 	c := &fakeCluster{}
-	for i := range len(c.got) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			c.serve(i, w, r)
-		}))
-		t.Cleanup(server.Close)
-		c.nodes = append(c.nodes, server)
+	for range len(c.got) {
+		c.addNode(t)
 	}
 
 	connector := newTestConnector(c.nodes[0].URL, &http.Transport{DisableKeepAlives: true})
-	connector.reqTimeout = reqTimeout
+	connector.reqTimeout, connector.cancelLimit = reqTimeout, cancelLimit
 	db := sql.OpenDB(connector)
 	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, db.PingContext(t.Context()))
@@ -236,7 +245,7 @@ func TestFailover_Unconfirmed(t *testing.T) {
 				if tc.name == "timeout" {
 					reqTimeout = 2 * time.Second
 				}
-				c, db := newFakeCluster(t, reqTimeout)
+				c, db := newFakeCluster(t, reqTimeout, time.Minute)
 				c.setFirst(tc.first)
 
 				err := send.send(t.Context(), db, send.query)
@@ -272,7 +281,7 @@ func TestFailover_Write(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Run("refused", func(t *testing.T) {
-				c, db := newFakeCluster(t, time.Minute)
+				c, db := newFakeCluster(t, time.Minute, time.Minute)
 				c.nodes[0].Close()
 				require.NoError(t, send(t.Context(), db, "INSERT INTO t VALUES (1)"))
 				require.Equal(t, [2]int{0, 1}, c.counts())
@@ -280,14 +289,14 @@ func TestFailover_Write(t *testing.T) {
 
 			// The node has no leader to send the write to.
 			t.Run("no_leader", func(t *testing.T) {
-				c, db := newFakeCluster(t, time.Minute)
+				c, db := newFakeCluster(t, time.Minute, time.Minute)
 				c.setFirst(respond(http.StatusServiceUnavailable, errTextNoLeader))
 				require.NoError(t, send(t.Context(), db, "INSERT INTO t VALUES (1)"))
 				require.Equal(t, [2]int{1, 1}, c.counts())
 			})
 
 			t.Run("unauthorized", func(t *testing.T) {
-				c, db := newFakeCluster(t, time.Minute)
+				c, db := newFakeCluster(t, time.Minute, time.Minute)
 				c.setFirst(respond(http.StatusUnauthorized, "Unauthorized"))
 				require.NoError(t, send(t.Context(), db, "INSERT INTO t VALUES (1)"))
 				require.Equal(t, [2]int{1, 1}, c.counts())
@@ -297,7 +306,7 @@ func TestFailover_Write(t *testing.T) {
 
 	// The first node doesn't answer the attempt to connect.
 	t.Run("connect_timeout", func(t *testing.T) {
-		c, db := newFakeCluster(t, time.Minute)
+		c, db := newFakeCluster(t, time.Minute, time.Minute)
 		require.NoError(t, db.Close())
 		stuck := c.nodes[0].Listener.Addr().String()
 		var opened bool
@@ -334,7 +343,7 @@ func TestFailover_Rejected(t *testing.T) {
 			{"commit", `{"results":[],"error":"FOREIGN KEY constraint failed"}`, "FOREIGN KEY constraint failed"},
 		} {
 			t.Run(name+"/"+tc.name, func(t *testing.T) {
-				c, db := newFakeCluster(t, time.Minute)
+				c, db := newFakeCluster(t, time.Minute, time.Minute)
 				c.setFirst(respond(http.StatusOK, tc.body))
 				err := send(t.Context(), db, "INSERT INTO t VALUES (1)")
 				require.ErrorContains(t, err, tc.wantErr)
@@ -368,26 +377,13 @@ func TestFailover_Query(t *testing.T) {
 				if name == "timeout" {
 					reqTimeout = 2 * time.Second
 				}
-				c, db := newFakeCluster(t, reqTimeout)
+				c, db := newFakeCluster(t, reqTimeout, time.Minute)
 				c.setFirst(first)
 				require.NoError(t, send.send(t.Context(), db, send.query))
 				require.Equal(t, [2]int{1, 1}, c.counts())
 			})
 		}
 	}
-}
-
-// TestFailover_Canceled tests that the error of a canceled write is the context's.
-func TestFailover_Canceled(t *testing.T) {
-	c, db := newFakeCluster(t, time.Minute)
-	ctx, cancel := context.WithCancel(t.Context())
-	c.setFirst(func(w http.ResponseWriter, r *http.Request) bool {
-		cancel()
-		return hang(w, r)
-	})
-	err := viaExec(ctx, db, "INSERT INTO t VALUES (1)")
-	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, [2]int{1, 0}, c.counts())
 }
 
 // roundTripFunc is an http.RoundTripper.

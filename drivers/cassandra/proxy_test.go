@@ -46,7 +46,9 @@ type proxy struct {
 	mu       sync.Mutex
 	wg       sync.WaitGroup
 	closed   bool
-	down     bool // See outage.
+	down     bool   // See outage.
+	holdOn   string // See holdReplies.
+	held     bool   // True if a client has sent holdOn.
 }
 
 // newProxy returns a proxy to the host of loc. It uses TLS if tlsCfg is non-nil.
@@ -88,7 +90,7 @@ func (p *proxy) serve(lis net.Listener) {
 			_ = src.Close()
 		}
 		p.wg.Go(func() { forward(server, client, io.TeeReader(client, &proxyRecorder{p: p, conn: client})) })
-		p.wg.Go(func() { forward(client, server, server) })
+		p.wg.Go(func() { forward(client, server, &proxyReplies{p: p, conn: server}) })
 	}
 }
 
@@ -129,7 +131,37 @@ func (r *proxyRecorder) Write(b []byte) (int, error) {
 		}
 		r.p.changed.Wait()
 	}
+	if r.p.holdOn != "" && bytes.Contains(b, []byte(r.p.holdOn)) {
+		r.p.held = true
+	}
 	return r.p.requests.Write(b)
+}
+
+// proxyReplies reads what the server on conn sends.
+type proxyReplies struct {
+	p    *proxy
+	conn net.Conn
+}
+
+// Read implements io.Reader. If the replies are held, it doesn't return until they no longer are,
+// or p is closed.
+func (r *proxyReplies) Read(b []byte) (int, error) {
+	n, err := r.conn.Read(b)
+	r.p.mu.Lock()
+	defer r.p.mu.Unlock()
+	for r.p.held && !r.p.closed {
+		r.p.changed.Wait()
+	}
+	return n, err
+}
+
+// holdReplies holds the server's replies once a client has sent text. The server gets the text. If
+// text is empty, the replies aren't held any longer.
+func (p *proxy) holdReplies(text string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.holdOn, p.held = text, false
+	p.changed.Broadcast()
 }
 
 // stall stops forwarding what the clients that are connected now send, as if the
@@ -152,6 +184,7 @@ func (p *proxy) stallOnText(text string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.stallOn = text
+	p.changed.Broadcast()
 }
 
 // received returns true if a client has sent a statement with that text.

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 )
 
 // Error codes for OpenFailing.
@@ -33,6 +34,20 @@ func OpenFailing(t *testing.T, loc string, code int) (*sql.DB, *atomic.Int32) {
 	db := sql.OpenDB(newConnector(cfg, lgt.New(t), nil))
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	return db, &fail.attempts
+}
+
+// OpenCancelLimit returns a connection to the server at loc that waits for up to limit for the
+// outcome of a write that's canceled. Arg grace can be nil.
+func OpenCancelLimit(t *testing.T, loc string, limit time.Duration, grace *shutdown.Grace) *sql.DB {
+	t.Helper()
+	cfg, err := clusterConfig(loc, "")
+	require.NoError(t, err)
+	require.NoError(t, useOnlyHosts(t.Context(), nil, cfg, time.Minute))
+	c := newConnector(cfg, lgt.New(t), grace)
+	c.cancelLimit = limit
+	db := sql.OpenDB(c)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	return db
 }
 
 // failAttempts is a gocql.RequestInterceptor that fails every attempt with err.

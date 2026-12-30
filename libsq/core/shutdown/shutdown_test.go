@@ -1,6 +1,7 @@
 package shutdown_test
 
 import (
+	"context"
 	"os"
 	"testing"
 	"testing/synctest"
@@ -233,4 +234,98 @@ func TestGrace_Nil(_ *testing.T) {
 	release := g.Hold("a")
 	release()
 	release()
+	_, stop := g.Extend(context.Background(), time.Second, "a")
+	stop()
+}
+
+// TestGrace_Extend tests how long the context that Extend returns lives on.
+func TestGrace_Extend(t *testing.T) {
+	const limit = 8 * time.Second
+	type key struct{}
+	setup := func(ctx context.Context) (
+		g *shutdown.Grace, parent, extended context.Context, cancel context.CancelFunc, stop func(),
+	) {
+		g = shutdown.New()
+		parent, cancel = context.WithCancel(context.WithValue(ctx, key{}, "val"))
+		extended, stop = g.Extend(parent, limit, "a")
+		return g, parent, extended, cancel, stop
+	}
+
+	t.Run("no_answer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			g, _, extended, cancel, stop := setup(t.Context())
+			msgs := make(chan string, 1)
+			g.SetNotify(func(msg string) { msgs <- msg })
+			require.Equal(t, "val", extended.Value(key{}))
+
+			start := time.Now()
+			cancel()
+			go func() {
+				<-extended.Done()
+				stop()
+			}()
+			// After the hold, there are another 2 seconds.
+			require.EqualError(t, g.Wait(nil), msgTimeout)
+			require.Equal(t, 10*time.Second, time.Since(start))
+			require.ErrorIs(t, extended.Err(), context.Canceled)
+			require.Equal(t, "a", <-msgs)
+		})
+	})
+
+	t.Run("limit", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			_, _, extended, cancel, stop := setup(t.Context())
+			defer stop()
+			time.Sleep(time.Minute)
+			require.NoError(t, extended.Err())
+			start := time.Now()
+			cancel()
+			<-extended.Done()
+			require.Equal(t, limit, time.Since(start))
+		})
+	})
+
+	t.Run("answer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			g, _, extended, cancel, stop := setup(t.Context())
+			start := time.Now()
+			cancel()
+			go func() {
+				time.Sleep(3 * time.Second)
+				require.NoError(t, extended.Err())
+				stop()
+			}()
+			require.EqualError(t, g.Wait(nil), msgTimeout)
+			require.Equal(t, 5*time.Second, time.Since(start))
+		})
+	})
+
+	t.Run("deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancelCtx := context.WithTimeout(t.Context(), time.Second)
+			defer cancelCtx()
+			_, parent, extended, _, stop := setup(ctx)
+			start := time.Now()
+			<-extended.Done()
+			require.Equal(t, time.Second, time.Since(start))
+			require.ErrorIs(t, extended.Err(), context.DeadlineExceeded)
+			synctest.Wait() // The two timers fire in any order.
+			require.ErrorIs(t, parent.Err(), context.DeadlineExceeded)
+			stop()
+			require.Equal(t, time.Second, time.Since(start))
+		})
+	})
+
+	t.Run("deadline_after_cancel", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancelCtx := context.WithTimeout(t.Context(), time.Second)
+			defer cancelCtx()
+			_, _, extended, cancel, stop := setup(ctx)
+			defer stop()
+			start := time.Now()
+			cancel()
+			<-extended.Done()
+			require.Equal(t, time.Second, time.Since(start))
+		})
+	})
 }

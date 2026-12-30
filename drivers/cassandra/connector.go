@@ -131,8 +131,9 @@ func closeSession(session *gocql.Session) {
 	}
 }
 
-// closeTimeout limits how long closeSession waits.
-const closeTimeout = 2 * time.Second
+// closeTimeout limits how long closeSession waits. Together with defaultCancelLimit, it must be less
+// than shutdown.HoldLimit, or else there's no time to report the outcome of a canceled write.
+const closeTimeout = time.Second
 
 // createSession returns a new session, unless ctx is done first: gocql's
 // CreateSession doesn't take a context. Each session has its own host policy,
