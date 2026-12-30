@@ -1,33 +1,315 @@
-# What sq reads and writes, for the formats shortcode on the home page.
+# What sq works with, for the formats shortcode on the home page: a logo for each, and an example to show for
+# it. /docs uses the logos too.
+#
+# logo is a file in assets/images/logos/. It has one color, currentColor. Each example is a real command with
+# the output that sq printed. For MySQL, SQL Server, BigQuery, Databricks and Cassandra, it's from the docs, and
+# Oracle's SQL is from libsq/query_func_test.go.
 
-# Each logo is in assets/images/logos/. It has one color, currentColor.
-sources = [
-  { name = "Postgres", logo = "postgres", url = "/docs/drivers/postgres" },
-  { name = "SQLite", logo = "sqlite", url = "/docs/drivers/sqlite" },
-  { name = "MySQL", logo = "mysql", url = "/docs/drivers/mysql" },
-  { name = "MariaDB", logo = "mariadb", url = "/docs/drivers/mysql" },
-  { name = "SQL Server", logo = "sqlserver", url = "/docs/drivers/sqlserver" },
-  { name = "Oracle", logo = "oracle", url = "/docs/drivers/oracle" },
-  { name = "ClickHouse", logo = "clickhouse", url = "/docs/drivers/clickhouse" },
-  { name = "DuckDB", logo = "duckdb", url = "/docs/drivers/duckdb" },
-  { name = "BigQuery", logo = "bigquery", url = "/docs/drivers/bigquery" },
-  { name = "Databricks", logo = "databricks", url = "/docs/drivers/databricks" },
-  { name = "Cassandra", logo = "cassandra", url = "/docs/drivers/cassandra" },
-  { name = "rqlite", logo = "rqlite", url = "/docs/drivers/rqlite" },
-  { name = "Excel", logo = "excel", url = "/docs/drivers/xlsx" },
-  { name = "CSV", logo = "csv", url = "/docs/drivers/csv" },
-  { name = "JSON", logo = "json", url = "/docs/drivers/json" },
-]
+[[items]]
+name = "Postgres"
+logo = "postgres"
+url = "/docs/drivers/postgres"
+link = "Postgres docs"
+title = "Query like you use jq"
+text = "Join, group, sort and slice in one pipeline. `sq` turns it into a single SQL query, and Postgres does the work."
+lang = "text"
+code = '''
+$ sq '@sakila/pg.payment
+  | join(.customer, .customer_id)
+  | group_by(.first_name, .last_name)
+  | .first_name, .last_name, sum(.amount):total
+  | order_by(.total-)
+  | .[0:3]'
+first_name  last_name  total
+KARL        SEAL       221.55
+ELEANOR     HUNT       216.54
+CLARA       SHAW       195.58
+'''
 
-# The query that every output below comes from. Each one is what sq printed for it.
-# A file or a database table has a second command, which shows what's in it.
-query = "@sakila/pg.actor | .first_name, .last_name | .[0:3]"
+[[items]]
+name = "SQLite"
+logo = "sqlite"
+url = "/docs/drivers/sqlite"
+link = "SQLite docs"
+title = "Point it at a file"
+text = "Add a database file, and query it by name. `sq` remembers where it is, and leaves the file as it was."
+lang = "text"
+code = '''
+$ sq add ./sakila.db --handle @films
+@films  sqlite3  sakila.db
 
-[[outputs]]
+$ sq '@films.film
+  | where(.rating == "G" && .length > 180)
+  | .title, .length
+  | .[0:5]'
+title            length
+BAKED CLEOPATRA  182
+CATCH AMISTAD    183
+CONTROL ANTHEM   185
+DARN FORRESTER   185
+INTRIGUE WORST   181
+'''
+
+[[items]]
+name = "MySQL"
+logo = "mysql"
+url = "/docs/drivers/mysql"
+link = "MySQL docs"
+title = "See what's inside"
+text = "Get a table's columns, types, keys and indexes with one command, for a person or a script. It works on every database."
+lang = "yaml"
+code = '''
+$ sq inspect @sakila/my.actor --yaml
+# ...
+columns:
+  - name: actor_id
+    position: 1
+    primary_key: true
+    base_type: smallint
+    column_type: smallint unsigned
+    type_params:
+      unsigned: true
+    kind: int
+    nullable: false
+    auto_increment: true
+  # ...
+'''
+
+[[items]]
+name = "MariaDB"
+logo = "mariadb"
+url = "/docs/drivers/mysql"
+link = "MariaDB docs"
+title = "Give each database a name"
+text = "Add a database once, then use its name in every command. Put related ones in a group, such as `@sakila`."
+lang = "text"
+code = '''
+$ sq add 'mysql://sakila:p_ssW0rd@localhost:3307/sakila' --handle @sakila/maria
+@sakila/maria  mysql  sakila@localhost:3307/sakila
+
+$ sq ls
+@film          csv       film.csv
+@sakila/maria  mysql     sakila@localhost:3307/sakila
+@sakila/pg*    postgres  sakila@localhost/sakila
+@sakila/sl3    sqlite3   sakila.db
+'''
+
+[[items]]
+name = "SQL Server"
+logo = "sqlserver"
+url = "/docs/drivers/sqlserver"
+link = "SQL Server docs"
+title = "Run the scripts you have"
+text = "`sq` runs native SQL too. It understands `GO` in a SQL Server script, just like `sqlcmd`."
+lang = "text"
+code = '''
+$ tail -n 4 people.sql
+GO
+INSERT INTO person VALUES (1, 'Alice'), (2, 'Bob');
+EXEC report;
+GO
+
+$ sq sql --src @sakila/ms --script people.sql
+id  name
+1   Alice
+2   Bob
+n
+2
+3 statements executed, 2 rows affected
+'''
+
+[[items]]
+name = "Oracle"
+logo = "oracle"
+url = "/docs/drivers/oracle"
+link = "Oracle docs"
+title = "One query, any dialect"
+text = "Each database has its own SQL, and `sq` writes it for you. Add `--render-sql` to see it. Here are Postgres and Oracle."
+lang = "sql"
+code = '''
+$ sq --render-sql '@sakila/pg.payment | avg(.amount)'
+SELECT CAST(avg("amount") AS DOUBLE PRECISION) AS "avg(.amount)" FROM "payment"
+
+$ sq --render-sql '@sakila/ora.payment | avg(.amount)'
+SELECT CAST(avg("AMOUNT") AS BINARY_DOUBLE) AS "AVG(.AMOUNT)" FROM "PAYMENT"
+'''
+
+[[items]]
+name = "ClickHouse"
+logo = "clickhouse"
+url = "/docs/drivers/clickhouse"
+link = "ClickHouse docs"
+title = "Summarize a lot of rows"
+text = "Count, sum and average by group. ClickHouse does the work, and `sq` prints the answer."
+lang = "text"
+code = '''
+$ sq '@sakila/ch.payment
+  | group_by(.staff_id)
+  | .staff_id, count:payments, sum(.amount):total
+  | order_by(.staff_id)'
+staff_id  payments  total
+1         8057      33489.47
+2         7992      33927.04
+'''
+
+[[items]]
+name = "DuckDB"
+logo = "duckdb"
+url = "/docs/drivers/duckdb"
+link = "DuckDB docs"
+title = "Query a Parquet file"
+text = "DuckDB is built into `sq`, so you can use its SQL to read Parquet files without installing anything else."
+lang = "text"
+code = '''
+$ sq sql --src @duck "
+  SELECT rating, count(*) AS films, round(avg(length)) AS minutes
+  FROM 'films.parquet' GROUP BY rating ORDER BY minutes DESC"
+rating  films  minutes
+PG-13   223    120
+R       195    119
+NC-17   210    113
+PG      194    112
+G       178    111
+'''
+
+[[items]]
+name = "BigQuery"
+logo = "bigquery"
+url = "/docs/drivers/bigquery"
+link = "BigQuery docs"
+title = "Explore a public dataset"
+text = "Add one of Google's public datasets, and find the most common names in a hundred years of US births."
+lang = "text"
+code = '''
+$ sq add 'bigquery://bigquery-public-data/usa_names?billing_project=my-project'
+@usa_names  bigquery  bigquery-public-data/usa_names
+
+$ sq '@usa_names.usa_1910_2013
+  | group_by(.name)
+  | .name, sum(.number):total
+  | order_by(.total-)
+  | .[0:3]'
+name    total
+James   4942431
+John    4834422
+Robert  4718787
+'''
+
+[[items]]
+name = "Databricks"
+logo = "databricks"
+url = "/docs/drivers/databricks"
+link = "Databricks docs"
+title = "Copy, empty or drop a table"
+text = "Do common table jobs with one short command each, on Databricks and most other databases."
+lang = "text"
+code = '''
+$ sq tbl copy @sakila/dbx.actor @sakila/dbx.actor_copy2
+Copied table: @sakila/dbx.actor --> @sakila/dbx.actor_copy2 (200 rows copied)
+
+$ sq tbl truncate @sakila/dbx.actor_copy2
+Truncated @sakila/dbx.actor_copy2
+
+$ sq tbl drop @sakila/dbx.actor_copy2
+Dropped table @sakila/dbx.actor_copy2
+'''
+
+[[items]]
+name = "Cassandra"
+logo = "cassandra"
+url = "/docs/drivers/cassandra"
+link = "Cassandra docs"
+title = "Query without CQL"
+text = "Use the same query language on Cassandra. `sq` refuses a query that would scan a whole table, unless you allow it."
+lang = "text"
+code = '''
+$ sq '@sakila/cass.payment | where(.customer_id == 1) | count'
+count
+32
+
+$ sq '@sakila/cass.actor | where(.actor_id == 1 || .actor_id == 2)'
+actor_id  first_name  last_name  last_update
+1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
+2         NICK        WAHLBERG   2006-02-15T04:34:33Z
+'''
+
+[[items]]
+name = "rqlite"
+logo = "rqlite"
+url = "/docs/drivers/rqlite"
+link = "rqlite docs"
+title = "Find the difference"
+text = "Compare a table in two databases, even of different kinds. Here, one row in `rqlite` isn't the same as in SQLite."
+lang = "diff"
+code = '''
+$ sq diff @sakila/sl3.category @sakila/rq.category --data -U 2
+--- @sakila/sl3.category
++++ @sakila/rq.category
+@@ -1,5 +1,5 @@
+ 1  Action     2006-02-15T04:46:27Z
+ 2  Animation  2006-02-15T04:46:27Z
+-3  Children   2006-02-15T04:46:27Z
++3  Kids       2026-12-30T05:01:38Z
+ 4  Classics   2006-02-15T04:46:27Z
+ 5  Comedy     2006-02-15T04:46:27Z
+'''
+
+[[items]]
+name = "Excel"
+logo = "excel"
+url = "/docs/drivers/xlsx"
+link = "Excel docs"
+title = "Join a spreadsheet to a database"
+text = "The names are in an Excel workbook and the payments are in Postgres. Join them as if they were in one place."
+lang = "text"
+code = '''
+$ sq add ./sakila.xlsx --handle @excel
+@excel  xlsx  sakila.xlsx
+
+$ sq '@excel.staff
+  | join(@sakila/pg.payment, .staff_id)
+  | group_by(.first_name)
+  | .first_name, sum(.amount):total
+  | order_by(.first_name)'
+first_name  total
+Jon         33927.04
+Mike        33489.47
+
+$ sq @sakila/pg.actor --xlsx -o actors.xlsx
+'''
+
+[[items]]
+name = "CSV"
+logo = "csv"
+url = "/docs/drivers/csv"
+link = "CSV docs"
+title = "Pipe a file in"
+text = "No setup needed: send `sq` a CSV or TSV file and query it. Add `--csv` or `--tsv` to get one back."
+lang = "text"
+code = '''
+$ sq '.data | where(.first_name == "NICK")' < actor.csv
+actor_id  first_name  last_name  last_update
+2         NICK        WAHLBERG   2006-02-15T04:34:33Z
+44        NICK        STALLONE   2006-02-15T04:34:33Z
+166       NICK        DEGENERES  2006-02-15T04:34:33Z
+
+$ sq '.data | .first_name, .last_name | .[0:3]' --csv < actor.csv
+first_name,last_name
+PENELOPE,GUINESS
+NICK,WAHLBERG
+ED,CHASE
+'''
+
+[[items]]
 name = "JSON"
-flags = "--json"
+logo = "json"
+url = "/docs/drivers/json"
+link = "JSON docs"
+title = "Get JSON from anything"
+text = "Turn any query's results into JSON for a script or `jq`. Use `--jsonl` for one object on each line."
 lang = "json"
-output = '''
+code = '''
+$ sq '@sakila/pg.actor | .first_name, .last_name | .[0:2]' --json
 [
   {
     "first_name": "PENELOPE",
@@ -36,84 +318,20 @@ output = '''
   {
     "first_name": "NICK",
     "last_name": "WAHLBERG"
-  },
-  {
-    "first_name": "ED",
-    "last_name": "CHASE"
   }
 ]
 '''
 
-[[outputs]]
-name = "Table"
-flags = ""
-lang = "text"
-output = '''
-first_name  last_name
-PENELOPE    GUINESS
-NICK        WAHLBERG
-ED          CHASE
-'''
-
-[[outputs]]
-name = "JSON Lines"
-flags = "--jsonl"
-lang = "json"
-output = '''
-{"first_name": "PENELOPE", "last_name": "GUINESS"}
-{"first_name": "NICK", "last_name": "WAHLBERG"}
-{"first_name": "ED", "last_name": "CHASE"}
-'''
-
-[[outputs]]
-name = "JSON Array"
-flags = "--jsona"
-lang = "json"
-output = '''
-["PENELOPE", "GUINESS"]
-["NICK", "WAHLBERG"]
-["ED", "CHASE"]
-'''
-
-[[outputs]]
-name = "CSV"
-flags = "--csv"
-lang = "text"
-output = '''
-first_name,last_name
-PENELOPE,GUINESS
-NICK,WAHLBERG
-ED,CHASE
-'''
-
-[[outputs]]
-name = "TSV"
-flags = "--tsv"
-lang = "text"
-output = '''
-first_name	last_name
-PENELOPE	GUINESS
-NICK	WAHLBERG
-ED	CHASE
-'''
-
-[[outputs]]
-name = "Excel"
-flags = "--xlsx -o actors.xlsx"
-lang = "text"
-output = '''
-$ cat actors.xlsx | sq .data
-first_name  last_name
-PENELOPE    GUINESS
-NICK        WAHLBERG
-ED          CHASE
-'''
-
-[[outputs]]
+[[items]]
 name = "Markdown"
-flags = "--markdown"
+logo = "markdown"
+url = "/docs/output#markdown"
+link = "Markdown output"
+title = "Paste it in a README"
+text = "Get a Markdown table that's ready for a pull request, an issue or your docs."
 lang = "markdown"
-output = '''
+code = '''
+$ sq '@sakila/pg.actor | .first_name, .last_name | .[0:3]' --markdown
 | first_name | last_name |
 | --- | --- |
 | PENELOPE | GUINESS |
@@ -121,30 +339,16 @@ output = '''
 | ED | CHASE |
 '''
 
-[[outputs]]
+[[items]]
 name = "HTML"
-flags = "--html"
+logo = "html"
+url = "/docs/output#html"
+link = "HTML output"
+title = "Make a web page"
+text = "Write the results as a complete HTML page, with a table that you can style."
 lang = "html"
-output = '''
-<!doctype html>
-<html>
-<head>
-<title>sq output</title>
-</head>
-<body>
-
-<table>
-  <colgroup>
-    <col class="kind-text" />
-    <col class="kind-text" />
-  </colgroup>
-  <thead>
-    <tr>
-      <th scope="col">first_name</th>
-      <th scope="col">last_name</th>
-    </tr>
-  </thead>
-  <tbody>
+code = '''
+$ sq '@sakila/pg.actor | .first_name, .last_name | .[0:2]' --html | tail -n 13
     <tr>
       <td>PENELOPE</td>
       <td>GUINESS</td>
@@ -153,10 +357,6 @@ output = '''
       <td>NICK</td>
       <td>WAHLBERG</td>
     </tr>
-    <tr>
-      <td>ED</td>
-      <td>CHASE</td>
-    </tr>
   </tbody>
 </table>
 
@@ -164,11 +364,16 @@ output = '''
 </html>
 '''
 
-[[outputs]]
+[[items]]
 name = "XML"
-flags = "--xml"
+logo = "xml"
+url = "/docs/output#xml"
+link = "XML output"
+title = "Feed an older system"
+text = "Some programs still want XML. Give them a record for each row, with no code to write."
 lang = "xml"
-output = '''
+code = '''
+$ sq '@sakila/pg.actor | .first_name, .last_name | .[0:2]' --xml
 <?xml version="1.0"?>
 <records>
   <record>
@@ -179,35 +384,23 @@ output = '''
     <first_name>NICK</first_name>
     <last_name>WAHLBERG</last_name>
   </record>
-  <record>
-    <first_name>ED</first_name>
-    <last_name>CHASE</last_name>
-  </record>
 </records>
 '''
 
-[[outputs]]
+[[items]]
 name = "YAML"
-flags = "--yaml"
+logo = "yaml"
+url = "/docs/output#yaml"
+link = "YAML output"
+title = "Keep it readable"
+text = "YAML is easy to read, and easy to keep in Git next to your config."
 lang = "yaml"
-output = '''
+code = '''
+$ sq '@sakila/pg.actor | .first_name, .last_name | .[0:3]' --yaml
 - first_name: PENELOPE
   last_name: GUINESS
 - first_name: NICK
   last_name: WAHLBERG
 - first_name: ED
   last_name: CHASE
-'''
-
-[[outputs]]
-name = "Database table"
-flags = "--insert @reports.actors"
-lang = "text"
-output = '''
-3 rows inserted into @reports.actors
-$ sq '@reports.actors'
-first_name  last_name
-PENELOPE    GUINESS
-NICK        WAHLBERG
-ED          CHASE
 '''

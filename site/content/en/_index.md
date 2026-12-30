@@ -40,13 +40,6 @@ For help, `sq help` is your starting point. And then see the [docs](/docs).
 
 Query a database, a spreadsheet or a JSON file the same way, or join one to another.
 
-<!-- outputs -->
-
-### Get the format you need
-
-Print the results in one of these [formats](/docs/output#formats), or
-[insert](/docs/output#insert) them into another database.
-
 {{< /formats >}}
 
 {{% block class="sq-aside" %}}

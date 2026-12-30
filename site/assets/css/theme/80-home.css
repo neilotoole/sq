@@ -94,73 +94,62 @@
   margin-top: clamp(56px, 7vw, 96px);
 }
 
-/* One line of logos, or five to a line on a smaller screen. */
+/* A line of logos. Each one is a tab, and the one that's showing has a line under it. */
 .sq-logos {
-  display: grid;
-  grid-template-columns: repeat(15, minmax(0, 1fr));
-  margin-inline: -10px;
-  padding: 0 0 44px;
-  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.sq-logos a {
+.sq-logos button {
   display: grid;
+  flex: none;
   justify-items: center;
   gap: 12px;
-  padding-block: 12px;
-  border-radius: var(--sq-r-control);
+  padding: 14px 0 16px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
   color: var(--sq-muted);
   font-size: 0.8125rem;
   font-weight: 500;
   line-height: 1.2;
-  text-align: center;
-  text-decoration: none;
   white-space: nowrap;
-  transition: color var(--sq-dur-fast) var(--sq-ease);
+  cursor: pointer;
+  transition:
+    border-color var(--sq-dur-fast) var(--sq-ease),
+    color var(--sq-dur-fast) var(--sq-ease);
 }
 
 .sq-logos svg {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   /* A thin logo is drawn larger, past the edges of its box. */
   overflow: visible;
   color: var(--sq-ink);
   transition: color var(--sq-dur-fast) var(--sq-ease), transform var(--sq-dur) var(--sq-ease);
 }
 
-.sq-logos a:hover {
+.sq-logos button[aria-selected="true"] {
+  border-color: var(--sq-accent);
   color: var(--sq-ink);
 }
 
-.sq-logos a:hover svg {
+.sq-logos button[aria-selected="true"] svg {
   color: var(--sq-accent);
   transform: translateY(-3px);
 }
 
-/* The formats are in two columns beside the terminal, which stays the same size for all of them. */
-.sq-outputs .sq-tablist {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 24px;
-  margin: 20px 0 0;
-  border: 0;
-}
-
-.sq-outputs .sq-tablist button {
-  margin: 0;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--sq-edge);
-  text-align: left;
-}
-
-.sq-outputs .sq-tablist button[aria-selected="true"] {
-  border-color: var(--sq-accent);
-  box-shadow: 0 1px 0 var(--sq-accent);
-}
-
-.sq-outputs pre.chroma > code {
-  height: 25rem;
+/* The terminal stays the same size for every example, so nothing moves when it changes. */
+.sq-example pre.chroma > code {
+  height: 22rem;
   overflow-y: auto;
+}
+
+.sq-example[hidden] {
+  display: none;
 }
 
 .sq-aside {
@@ -202,12 +191,16 @@
   line-height: 1.55;
 }
 
-@media (max-width: 1100px) {
+/* With less room, the logos scroll sideways, to the edge of the page. */
+@media (max-width: 1260px) {
   .sq-logos {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 12px 0;
+    gap: 30px;
+    margin-inline: calc(-1 * var(--sq-gutter));
+    padding-inline: var(--sq-gutter);
   }
+}
 
+@media (max-width: 1100px) {
   .sq-hero-body {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -220,17 +213,7 @@
   }
 }
 
-@media (max-width: 380px) {
-  .sq-logos {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 600px) {
-  .sq-outputs pre.chroma > code {
-    height: 23rem;
-  }
-
   .sq-cover {
     /* 15 characters */
     font-size: calc((100vw - 2 * var(--sq-gutter)) / 8.6);
