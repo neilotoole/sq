@@ -207,7 +207,7 @@ func (c *conn) newRows(ctx context.Context, query string, inTx bool, r sqldriver
 // started.
 func (c *conn) canceledErr(ctx context.Context, query string, inTx bool, err error) error {
 	if err == nil || !errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, sqldriver.ErrBadConn) {
-		// With ErrBadConn, the server didn't get the query.
+		// With ErrBadConn, pgx knows that the server didn't get the query.
 		return err
 	}
 
@@ -260,6 +260,8 @@ func (s *stmt) QueryContext(ctx context.Context, args []sqldriver.NamedValue) (s
 	return s.conn.newRows(ctx, s.query, inTx, r, err)
 }
 
+var _ sqldriver.RowsColumnScanner = (*rows)(nil)
+
 // rows is the result of a query of a conn.
 type rows struct {
 	*stdlib.Rows
@@ -267,9 +269,10 @@ type rows struct {
 	conn *conn
 }
 
-// Next implements [sqldriver.Rows].
-func (r *rows) Next(dest []sqldriver.Value) error {
-	err := r.Rows.Next(dest)
+// NextRow implements [sqldriver.RowsColumnScanner]. Because pgx implements that,
+// database/sql doesn't call Next.
+func (r *rows) NextRow() error {
+	err := r.Rows.NextRow()
 	if err == nil {
 		return nil
 	}

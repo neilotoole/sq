@@ -85,14 +85,39 @@ For the same reason, the statements of a script, or of an argument to `sq sql`, 
 transaction. `psql -c` does put them in one. If all of them must succeed or none, start with `BEGIN;`
 and end with `COMMIT;`.
 
-- If you stop `sq` with `Ctrl-C`, the server can still finish the statement that's running, and keep
-  its changes. The rest of the script doesn't run.
+- If you stop `sq` with `Ctrl-C`, it [cancels](#interrupted-writes) the statement that's running. The
+  rest of the script doesn't run. The changes of the statements before it are kept, unless they're in
+  a transaction.
 - `COPY ... TO STDOUT` is an error. Use a query instead.
 - [`psql` commands](https://www.postgresql.org/docs/current/app-psql.html#APP-PSQL-META-COMMANDS),
   such as `\connect` and `\copy`, are an error. The exceptions are `\restrict` and `\unrestrict`,
   which recent versions of `pg_dump` write. `sq` skips those.
 - The setting `standard_conforming_strings` must be `on`, which is the default. `sq` doesn't check
   this. If it's `off`, `sq` can find the wrong end of a string with a backslash in it.
+
+## Interrupted writes
+
+If you stop a write with `Ctrl-C`, `sq` asks Postgres to cancel the statement, and waits for up to 8
+seconds to find out whether it was saved. Usually, Postgres answers at once. Press `Ctrl-C` again to
+exit without waiting.
+
+```shell
+$ sq sql --src @sakila/pg 'INSERT INTO account SELECT * FROM big_table'
+^Csq: canceled
+```
+
+- **Saved:** the output is the same as if you hadn't stopped it. That can happen if the statement was
+  about to finish.
+- **Not saved:** `sq` prints `canceled`.
+- **Not known:** `sq` prints `canceled: the write may have been saved`. For example, the server doesn't
+  answer, or a connection proxy doesn't support canceling a statement.
+
+`sq` always says that the write may have been saved if you stop one of these:
+
+- `CALL` or `DO`, because the code that it runs can commit some of its changes.
+- A statement with `CONCURRENTLY`, such as `CREATE INDEX CONCURRENTLY`, which can leave an invalid
+  index.
+- A statement such as `INSERT ... RETURNING`, after it has started to return rows.
 
 ## UUID
 

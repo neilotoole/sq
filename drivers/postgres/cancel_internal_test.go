@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	sqldriver "database/sql/driver"
 	"net"
 	"strings"
 	"sync"
@@ -32,6 +33,7 @@ const longLimit = time.Minute
 // TestCancel_Outcome verifies that the error of a statement that was canceled says
 // whether its changes may have been saved.
 func TestCancel_Outcome(t *testing.T) {
+	t.Parallel()
 	const insert, insertReturning = "INSERT INTO a SELECT 1", "INSERT INTO a SELECT 1 RETURNING b"
 
 	testCases := []struct {
@@ -134,6 +136,7 @@ func TestCancel_NotSent(t *testing.T) {
 
 // TestCancel_DriverWrites verifies the errors of the driver's own methods that write.
 func TestCancel_DriverWrites(t *testing.T) {
+	t.Parallel()
 	testCases := map[string]func(ctx context.Context, d *driveri, db sqlz.DB) error{
 		"copy_table": func(ctx context.Context, d *driveri, db sqlz.DB) error {
 			_, err := d.CopyTable(ctx, db, tablefq.New("a"), tablefq.New("b"), true)
@@ -163,6 +166,32 @@ func TestCancel_DriverWrites(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestCancel_NextRow verifies the error of a query that's canceled while its rows are
+// read. In database/sql, the error of the context usually hides it, but not always.
+func TestCancel_NextRow(t *testing.T) {
+	t.Parallel()
+	srvr, _, g := openCancel(t, stops, longLimit)
+	srvr.sendRow = true
+	sqlConn, err := g.db.Conn(t.Context())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, sqlConn.Close()) }()
+
+	require.NoError(t, withConn(sqlConn, func(c *conn) error {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		got, err := c.QueryContext(ctx, "SELECT 1", nil)
+		require.NoError(t, err)
+		scanner, ok := got.(sqldriver.RowsColumnScanner)
+		require.True(t, ok)
+		require.NoError(t, scanner.NextRow())
+		<-srvr.running
+		cancel()
+		require.ErrorIs(t, scanner.NextRow(), context.Canceled)
+		require.ErrorIs(t, got.Close(), context.Canceled)
+		return nil
+	}))
 }
 
 // TestCancel_ConnUsable verifies that a connection can be used after a statement on it
@@ -227,6 +256,7 @@ func TestCancel_Hold(t *testing.T) {
 
 // TestCancel_CopyIn verifies the outcome of a COPY ... FROM STDIN.
 func TestCancel_CopyIn(t *testing.T) {
+	t.Parallel()
 	for _, on := range []onCancel{stops, ignores} {
 		t.Run(string(on), func(t *testing.T) {
 			t.Parallel()
