@@ -21,7 +21,8 @@
 //	spend --max-usd N       Print "over" if the account's usage this month, at
 //	                        list price, is N dollars or more, else "under".
 //	                        If some usage has no price, it says which, and
-//	                        fails unless the rest is N dollars or more.
+//	                        fails unless the rest is N dollars or more. Free
+//	                        Genie usage counts as $0 while it has no price.
 //	                        It never prints the amount, since CI logs are
 //	                        public. It starts the warehouse if it's stopped.
 //	failures <test.json>    Print the name, elapsed time and error text of
@@ -31,7 +32,8 @@
 //	                        exited early. If the envar isn't valid, print no
 //	                        error text.
 //
-// Output never contains the access token.
+// Output never contains the access token. Errors don't contain the workspace's
+// host or warehouse ID either.
 package main
 
 import (
@@ -181,7 +183,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	if err != nil {
-		fmt.Fprintln(stderr, "dbxfixture:", dbxfixture.Redact(err))
+		fmt.Fprintln(stderr, "dbxfixture:", dbxfixture.RedactForLog(err))
 		return 1
 	}
 	return 0
@@ -232,7 +234,7 @@ func spendStatus(stderr io.Writer, spend dbxfixture.Spend, maxUSD float64) (stri
 	}
 	if spend.USD >= maxUSD {
 		if err != nil {
-			fmt.Fprintln(stderr, "dbxfixture:", dbxfixture.Redact(err))
+			fmt.Fprintln(stderr, "dbxfixture:", dbxfixture.RedactForLog(err))
 		}
 		return "over", nil
 	}

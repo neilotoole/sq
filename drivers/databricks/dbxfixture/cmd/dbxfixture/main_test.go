@@ -171,3 +171,26 @@ func TestSpendStatus(t *testing.T) {
 		})
 	}
 }
+
+// TestError_Redacted tests that a failed request doesn't print the workspace's
+// host or warehouse ID, because CI logs are public.
+func TestError_Redacted(t *testing.T) {
+	// Nothing listens on port 1.
+	t.Setenv(dbxfixture.EnvVar, "databricks://token:"+testToken+"@127.0.0.1:1/sql/1.0/warehouses/abc123")
+	for _, args := range [][]string{
+		{"spend", "--max-usd", "20"},
+		{"sweep"},
+		{"drop", "sq_test_run_gh1_1"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			require.Equal(t, 1, run(context.Background(), args, &stdout, &stderr))
+			require.Empty(t, stdout.String())
+			got := stderr.String()
+			require.Contains(t, got, "[url]")
+			for _, secret := range []string{testToken, "127.0.0.1", "abc123"} {
+				require.NotContains(t, got, secret)
+			}
+		})
+	}
+}

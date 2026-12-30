@@ -462,10 +462,10 @@ using the fixture described in [SAKILA.md](./SAKILA.md#databricks).
   reaches it, they skip the tests, and the job passes with a warning. If the check itself fails,
   the job fails without running the tests. That includes when some usage has no list price and the
   rest is under the limit, because the total could be too low. The log names the SKUs with no price.
-  Free Genie usage (`GENIE_FREE_USAGE`) has no list price, and counts as $0. Release and dispatched
-  runs skip the check and always run. The limit isn't exact: usage data lags by hours, and the check
-  starts the warehouse, which costs a little even when the tests are skipped. Local test runs count
-  toward the usage but aren't limited.
+  Free Genie usage (`GENIE_FREE_USAGE`) has no list price, and counts as $0 unless it's given one.
+  Release and dispatched runs skip the check and always run. The limit isn't exact: usage data lags
+  by hours, and the check starts the warehouse, which costs a little even when the tests are
+  skipped. Local test runs count toward the usage but aren't limited.
 
   The limit is $20 unless the repository variable `SQ_DATABRICKS_CI_BUDGET_MAX_MONTH_USD` is set. To
   change it: `gh variable set SQ_DATABRICKS_CI_BUDGET_MAX_MONTH_USD --body 50`.

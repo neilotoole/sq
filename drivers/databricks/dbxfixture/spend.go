@@ -10,16 +10,20 @@ import (
 
 // spendQuery returns one row: the account's usage so far this calendar month
 // (UTC) in US dollars, at list price; the number of usage records that have no
-// matching price; and the SKU, cloud and unit of each distinct kind of those.
+// price; and the SKU, cloud and unit of each distinct kind of those. A record
+// has no price if no row of list_prices matches it, or if that row's price is
+// null.
 //
 // Free Genie usage doesn't count as having no price. Databricks doesn't bill
-// it, and says that it isn't in list_prices. Paid Genie usage has another SKU.
+// it, and says that it isn't in list_prices. If it ever has a price, it counts.
+// Paid Genie usage has another SKU.
 // See https://docs.databricks.com/aws/en/genie/monitor-cost.
 const spendQuery = `SELECT
   CAST(COALESCE(SUM(u.usage_quantity * p.pricing.effective_list.default), 0) AS DOUBLE),
-  COUNT_IF(p.sku_name IS NULL),
+  COUNT_IF(p.pricing.effective_list.default IS NULL),
   ARRAY_JOIN(ARRAY_SORT(COLLECT_SET(
-    CASE WHEN p.sku_name IS NULL THEN CONCAT_WS(' ', u.sku_name, u.cloud, u.usage_unit) END
+    CASE WHEN p.pricing.effective_list.default IS NULL
+      THEN CONCAT_WS(' ', u.sku_name, u.cloud, u.usage_unit) END
   )), ', ')
 FROM system.billing.usage u
 LEFT JOIN system.billing.list_prices p
@@ -30,7 +34,7 @@ LEFT JOIN system.billing.list_prices p
   AND u.usage_end_time >= p.price_start_time
   AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)
 WHERE u.usage_date >= DATE_TRUNC('MONTH', CURRENT_DATE())
-  AND (p.sku_name IS NOT NULL OR u.sku_name IS DISTINCT FROM 'GENIE_FREE_USAGE')`
+  AND (p.pricing.effective_list.default IS NOT NULL OR u.sku_name IS DISTINCT FROM 'GENIE_FREE_USAGE')`
 
 // Spend is an account's usage in a period, from [Fixture.MonthSpend].
 type Spend struct {
