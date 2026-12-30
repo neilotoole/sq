@@ -116,12 +116,15 @@ func RedactArg(arg string) string {
 	typed := strings.TrimPrefix(arg, "@")
 	if !strings.ContainsAny(typed, ":@;&,?") && !strings.ContainsFunc(typed, unicode.IsSpace) {
 		// It's not a location, unless it's only a password. A name can be typed wrong, as in "prod=eu".
-		if key, _, _ := strings.Cut(typed, "="); key == typed || !location.IsSecretQueryParam(key) {
+		key, _, ok := strings.Cut(typed, "=")
+		key = key[strings.LastIndexByte(key, '.')+1:] // It can be a table, as in "@prod.password=x".
+		if !ok || !location.IsSecretQueryParam(key) {
 			return arg
 		}
 	}
-	// String also leaves out the path of an HTTP URL, which can be a token.
-	if shown := location.Parse(drivertype.None, typed).String(); shown != typed {
+	// More is masked for an unknown driver than for none. String also leaves out the path of an HTTP URL,
+	// which can be a token.
+	if shown := location.Parse("unknown", typed).String(); shown != typed {
 		return shown
 	}
 	return arg

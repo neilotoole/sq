@@ -56,11 +56,11 @@ var (
 
 	// mysqlHost matches a Windows path, or a login, that has what's before the host in the connection
 	// string of MySQL's library, such as "@tcp(" or "@tcp4(".
-	mysqlHost = regexp.MustCompile(`^[A-Za-z]:[/\\].*@\w*\(`)
+	mysqlHost = regexp.MustCompile(`(?s)^[A-Za-z]:[/\\].*@[^()/]*\(`)
 
-	// jdbcURL matches a JDBC URL that has a param. It can follow a directory, because "sq add" makes a
-	// path absolute.
-	jdbcURL = regexp.MustCompile(`(?i)(?:^|[/\\])jdbc:.*=`)
+	// jdbcURL matches the start of a JDBC URL. It can follow a directory, because "sq add" makes a path
+	// absolute.
+	jdbcURL = regexp.MustCompile(`(?i)(?:^|[/\\])jdbc:`)
 
 	// urlLogin matches a login after "://", whose password is up to the last "@" before a delimiter,
 	// as net/url reads it.
@@ -77,7 +77,7 @@ var (
 	loginField    = regexp.MustCompile(fieldStart + `(?:user|user\s+id|uid|username|host|server)\s*=`)
 )
 
-const fieldStart = `(?i)(?:^|[\s/\\;&?,]|odbc:)`
+const fieldStart = `(?i)(?:^|[\s/\\;&?,#]|odbc:)`
 
 // parseFile sets the parts of p, whose shape is the path of a file.
 //
@@ -137,18 +137,24 @@ func (p parsed) hasPathLogin() bool {
 	file := p.parts[0]
 	name, params := p.shape[file.start:file.end], p.shape[file.end:]
 
-	if isUnknown(p.typ) {
-		// It can be the connection string of any driver, such as "server=h;token=x", or for Oracle,
-		// "alice/hunter2@h".
+	switch {
+	case p.typ == drivertype.None:
+		// "sq add" hasn't detected the driver. It can be the connection string of any driver, such as
+		// "server=h;token=x", or for Oracle, "alice/hunter2@h", unless it starts as a path does.
 		delim := strings.IndexAny(name, ":/")
 		isLogin := strings.Contains(name, "=") || delim >= 0 && containsAtSign(name[delim:]+params)
 		// In "a:/pw@tcp(h:3306)/d", the "a:" is a user, not a drive.
-		isPath := pathStart.MatchString(strings.TrimLeft(name, "\x00")) && !mysqlHost.MatchString(name)
-		if passwordField.MatchString(name) || isLogin && !isPath {
+		isPath := pathStart.MatchString(strings.TrimLeft(name, "\x00")) && !mysqlHost.MatchString(name+params)
+		if isLogin && !isPath || passwordField.MatchString(name) {
 			return true
 		}
-	}
-	if jdbcURL.MatchString(p.shape[file.start:]) || passwordField.MatchString(name) && loginField.MatchString(name) {
+	case isUnknown(p.typ):
+		// The name of the driver is probably wrong, so don't try to tell a connection string from a path
+		// such as "/data/year=2026/a.csv".
+		if strings.Contains(name, "=") || containsAtSign(name+params) || jdbcURL.MatchString(name) {
+			return true
+		}
+	case jdbcURL.MatchString(name), passwordField.MatchString(name) && loginField.MatchString(name):
 		return true
 	}
 	for rest := name; ; {

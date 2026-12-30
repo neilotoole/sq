@@ -31,6 +31,8 @@ func TestLocationArg_OmitsPassword(t *testing.T) {
 		"host=h\tpassword=hunter2",
 		"/data/x.duckdb?s3_secret_access_key=hunter2",
 		"h/d?token=hunter2",
+		"a:/hunter2?tail@tcp4(h:3306)/d",
+		"@h.PWD=hunter2",
 	} {
 		for _, args := range [][]string{
 			{"ping", loc},

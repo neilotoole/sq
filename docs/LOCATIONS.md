@@ -34,8 +34,9 @@ it. So it has a parser for each driver:
 | CSV and other documents | Go's `net/http`                                                                                                      | [Paths, and HTTP URLs](#files)                                                            |
 
 A driver that `sq` doesn't know has the grammar of a document. That's one that the user defines, or a
-wrong name in `sq.yml`, such as `mssql`. As the location can then be in any form, it's masked as it is
-with [no driver](#no-driver).
+wrong name in `sq.yml`, such as `mssql`. As the location can then be in any form, there's no attempt to
+tell a password from a path: it's masked in full if it has a `@` in it, or a `=` before the first `?`.
+So `/data/year=2026/a.xml` is too. A URL is masked as it is with [no driver](#no-driver).
 
 If there's no driver, as when `sq add` hasn't found it yet, the scheme decides: `mysql://` gets
 MySQL's grammar, and `https://` gets that of a file's URL. See [No driver](#no-driver) for other text.
@@ -246,7 +247,7 @@ rqlite, Cassandra and Databricks follow the rules for a URL. These are different
   `/data/10:xxxxx@home.csv`.
 - The path is masked in full if it has the URL of something else in it, with a login, or if it's a
   server's connection string: `password=` or `pwd=`, and another field such as `user=`. So is a JDBC
-  URL that has a `=` in it.
+  URL.
 - For HTTP, the name of a param can have any character, such as `$limit`.
 
 ### Short and stripped
@@ -623,9 +624,10 @@ that `sq add` and errors can show it:
   `:` or `/` before an `@`, as in `alice/hunter2@db`. Text that starts as a path does, such as
   `/data/a=b.csv` or `./me@work.csv`, is shown, unless it has `password=` or `pwd=` in it.
 
-`source.RedactArg` uses these rules for a location that the user types in place of a handle, as in
-`sq ping rqlite://alice:hunter2@db`. The error then has `rqlite://alice:xxxxx@db`. But a name with
-only a `=`, such as `prod=eu`, is shown, unless it's like `password=hunter2`.
+`source.RedactArg` uses the rules for a driver that `sq` doesn't know, which mask more, for a location
+that the user types in place of a handle, as in `sq ping rqlite://alice:hunter2@db`. The error then
+has `rqlite://alice:xxxxx@db`. But a name with only a `=`, such as `prod=eu`, is shown, unless it's
+like `password=hunter2`.
 
 ## Checking the parsers against the libraries
 
