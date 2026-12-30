@@ -543,6 +543,12 @@ func (r *resolver) orderKey(sel ast.Node, beforeProj bool) (orderKey, bool) {
 // where payment's columns aren't known, the GROUP BY leaves it to the
 // database, as a single SELECT does.
 //
+// In a having, a name that isn't a group key's, in any case, is that of the
+// result column with that alias, wherever the having is written, though the
+// table can have a column of the name too. For example, amount is the average in
+//
+//	.payment | .staff_id, avg(.amount):amount | group_by(.staff_id) | having(.amount > 4)
+//
 // A having filters the groups, so a name of it that isn't a result column's
 // is a group key: see havingKeyRef. Any other name that could be either is a
 // result column's, such as an aggregate's alias.
@@ -671,6 +677,12 @@ func (r *resolver) queryGroupRef(sel *ast.ColSelectorNode, beforeProj, having bo
 		}
 	}
 
+	if having && result >= 0 && r.sc == nil && isRenamed(r.qm.Cols[result]) && len(r.keySelectors(name)) == 0 {
+		// A column of that name isn't a group key, so it has no single value in
+		// a group. SQLite would use the value of any row.
+		return colRef{kind: refResult, result: result}
+	}
+
 	if !having && result < 0 {
 		result = r.aggregateNamedFold(name)
 	}
@@ -719,6 +731,12 @@ func (r *resolver) queryGroupRef(sel *ast.ColSelectorNode, beforeProj, having bo
 	default:
 		return colRef{}
 	}
+}
+
+// isRenamed returns true if the result column col has an alias, and isn't just a
+// column selected under its own name.
+func isRenamed(col ast.ResultColumn) bool {
+	return col.Alias() != "" && col.Alias() != selectorColName(col)
 }
 
 // aggregates returns true if the result column col holds an aggregate

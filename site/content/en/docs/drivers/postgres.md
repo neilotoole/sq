@@ -128,6 +128,27 @@ prints `canceled`, even if the server didn't answer.
 A `UUID` column is reported as kind `uuid`, and its values are read as lowercase text. When `sq`
 creates a table with a `uuid` column, e.g. on `--insert` into a new table, it uses `UUID`.
 
+## Materialized views
+
+`sq` treats a [materialized view](https://www.postgresql.org/docs/current/rules-materializedviews.html)
+as a view, and lists it only if you have permission to read it.
+
+If a materialized view was created or refreshed `WITH NO DATA`, it isn't filled, and Postgres can't
+read it until you run `REFRESH MATERIALIZED VIEW`. Until then, `sq inspect` shows its columns, but its
+[`row_count`](/docs/inspect/table#table-row_count) is `-1`, which means unknown. The same goes for a
+view that reads it.
+
+[`sq diff --data`](/docs/diff#--data) can't compare a source that has one: it stops with an error.
+With [`--counts`](/docs/diff#compare-row-counts) by itself, `sq diff` prints the other differences, and then an
+error for the unknown count.
+
+## Foreign tables
+
+`sq` treats a [foreign table](https://www.postgresql.org/docs/current/ddl-foreign-data.html) as a
+table. To count its rows, `sq inspect` has to read them from the other server or file, which can be
+slow. If the server isn't available, or the file is missing, `sq inspect` stops with an error. So does
+[`sq diff`](/docs/diff) if you compare the whole source, even with only `--schema`.
+
 ## Inspect field provenance
 
 `sq inspect` populates the fields below from the Postgres system catalogs.
@@ -145,7 +166,7 @@ creates a table with a `uuid` column, e.g. on `--insert` into a new table, it us
 
 ### Per-table fields
 
-| Field       | Source                                                                           |
-| ----------- | -------------------------------------------------------------------------------- |
-| `row_count` | live `SELECT COUNT(*)`                                                           |
-| `size`      | `pg_total_relation_size('tbl')` — table data plus its indexes and TOAST segments |
+| Field       | Source                                                                                                                                   |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `row_count` | live `SELECT COUNT(*)`, or `-1` if Postgres can't read the rows yet, as for a [materialized view](#materialized-views) that isn't filled |
+| `size`      | `pg_total_relation_size('tbl')` — table data plus its indexes and TOAST segments                                                         |
