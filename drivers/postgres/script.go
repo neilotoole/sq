@@ -81,11 +81,52 @@ func txOpen(_ context.Context, sqlConn *sql.Conn) (open bool, err error) {
 func copyIn(ctx context.Context, sqlConn *sql.Conn, stmt string, data io.Reader) (affected int64, err error) {
 	err = withConn(sqlConn, func(c *conn) error {
 		inTx := c.inTx()
-		tag, copyErr := c.Conn().PgConn().CopyFrom(ctx, data, stmt)
+		tag, copyErr := c.Conn().PgConn().CopyFrom(ctx, &cancelReader{ctx: ctx, r: data}, stmt)
 		affected = tag.RowsAffected()
 		return errw(canceledErr(ctx, stmt, inTx, copyErr))
 	})
 	return affected, err
+}
+
+// cancelReader reads from r until ctx is done. Then Read returns the error of ctx,
+// even if r is still waiting for data, such as what the user types.
+//
+// CopyFrom needs that. If the server cancels the COPY, CopyFrom waits for its reader
+// to return. And while the server waits for data, it doesn't act on a request to
+// cancel. The error of the reader has CopyFrom tell it that the COPY failed.
+type cancelReader struct {
+	ctx context.Context
+	r   io.Reader
+	buf []byte
+}
+
+// Read implements io.Reader.
+func (c *cancelReader) Read(p []byte) (n int, err error) {
+	if err = c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	// If ctx is done first, r can still write to the buffer after Read returns. So it
+	// can't be p, and it isn't used again.
+	if len(c.buf) < len(p) {
+		c.buf = make([]byte, len(p))
+	}
+	buf := c.buf[:len(p)]
+	type result struct {
+		err error
+		n   int
+	}
+	done := make(chan result, 1)
+	go func() {
+		var res result
+		res.n, res.err = c.r.Read(buf)
+		done <- res
+	}()
+	select {
+	case res := <-done:
+		return copy(p, buf[:res.n]), res.err
+	case <-c.ctx.Done():
+		return 0, c.ctx.Err()
+	}
 }
 
 // scriptQueryArgs implements driver.ScriptSupport.QueryArgs. By default, pgx

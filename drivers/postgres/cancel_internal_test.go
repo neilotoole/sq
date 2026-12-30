@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	sqldriver "database/sql/driver"
+	"io"
 	"net"
 	"strings"
 	"sync"
@@ -330,23 +331,48 @@ func TestCancel_Hold(t *testing.T) {
 // TestCancel_CopyIn verifies the outcome of a COPY ... FROM STDIN.
 func TestCancel_CopyIn(t *testing.T) {
 	t.Parallel()
-	for _, on := range []onCancel{stops, ignores} {
-		t.Run(string(on), func(t *testing.T) {
+	testCases := []struct {
+		name string
+		on   onCancel
+
+		// wait is true if the COPY is waiting for more data when it's canceled.
+		wait bool
+
+		limit       time.Duration
+		wantUnknown bool
+	}{
+		{name: "stops", on: stops, limit: longLimit},
+		{name: "ignores", on: ignores, limit: 200 * time.Millisecond, wantUnknown: true},
+		{name: "wait_stops", on: stops, wait: true, limit: longLimit},
+		{name: "wait_ignores", on: ignores, wait: true, limit: 200 * time.Millisecond, wantUnknown: true},
+		// Postgres doesn't act on the request while it waits for data.
+		{name: "wait_needs_data", on: needsData, wait: true, limit: longLimit},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srvr, _, g := openCancel(t, on, 200*time.Millisecond)
+			srvr, _, g := openCancel(t, tc.on, tc.limit)
 			conn, err := g.db.Conn(t.Context())
 			require.NoError(t, err)
 			defer func() { _ = conn.Close() }()
 
+			var data io.Reader = strings.NewReader("1\n")
+			if tc.wait {
+				pr, pw := io.Pipe()
+				defer func() { _ = pw.Close() }()
+				data = io.MultiReader(data, pr)
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			go func() {
 				<-srvr.running
 				cancel()
 			}()
-			_, err = copyIn(ctx, conn, "COPY a FROM STDIN", strings.NewReader("1\n"))
+			start := time.Now()
+			_, err = copyIn(ctx, conn, "COPY a FROM STDIN", data)
+			require.Less(t, time.Since(start), longLimit/2)
 			require.ErrorIs(t, err, context.Canceled)
-			require.Equal(t, on == ignores, errz.Has[*driver.CanceledWriteError](err))
+			require.Equal(t, tc.wantUnknown, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
 		})
 	}
 }
@@ -412,6 +438,7 @@ const (
 	hangsUp   onCancel = "hangs_up"
 	shutsDown onCancel = "shuts_down"
 	hasNoKey  onCancel = "has_no_key" // The client can't make a request.
+	needsData onCancel = "needs_data" // A COPY goes on until the client ends the data.
 )
 
 // cancelServer is a fake Postgres server, for the simple protocol. A BEGIN or a SET
@@ -569,6 +596,19 @@ func (s *cancelServer) run(t *testing.T, be *pgproto3.Backend, query string) boo
 		return false
 	case hangsUp:
 		return false
+	case needsData:
+		for {
+			msg, err := be.Receive()
+			if err != nil {
+				return false
+			}
+			if fail, ok := msg.(*pgproto3.CopyFail); ok {
+				be.Send(&pgproto3.ErrorResponse{
+					Severity: "ERROR", Code: errCodeQueryCanceled, Message: "COPY from stdin failed: " + fail.Message,
+				})
+				return true
+			}
+		}
 	case ignores, hasNoKey:
 		<-t.Context().Done()
 		return false
