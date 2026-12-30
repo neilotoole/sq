@@ -216,13 +216,13 @@ func TestQuery_join_inner(t *testing.T) {
 		{
 			// The subquery has an address table too.
 			name:         "single-selector-table/subquery-same-table",
-			in:           `@sakila | .customer | join(.address, .address_id) | .customer.customer_id, .customer.address_id | .[0:5] | join(.address, .customer.address_id) | .address.address`,
+			in:           `@sakila | .customer | join(.address, .address_id) | order_by(.customer.customer_id) | .customer.customer_id, .customer.address_id | .[0:5] | join(.address, .customer.address_id) | .address.address`,
 			wantRecCount: 5,
 		},
 		{
 			// Both have an address table, and .address is the joined one.
 			name:         "single-selector-table/subquery-shared-name",
-			in:           `@sakila | .customer | join(.address, .address_id) | .customer.customer_id, .address.address_id | .[0:5] | join(.address, .address.address_id) | .address.address`,
+			in:           `@sakila | .customer | join(.address, .address_id) | order_by(.customer.customer_id) | .customer.customer_id, .address.address_id | .[0:5] | join(.address, .address.address_id) | .address.address`,
 			wantRecCount: 5,
 		},
 		{
