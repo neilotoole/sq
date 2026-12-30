@@ -14,8 +14,9 @@ upgrade.
 
 ### Added
 
-- **[`sq sql --xlsx`](https://sq.io/docs/cmd/sql#results)** ([#2481]). Several results now each get
-  their own worksheet.
+- **[`sq sql --xlsx`](https://sq.io/docs/cmd/sql#results)** ([#2481]). If you run several
+  queries at once, the Excel file now has a worksheet for the results of each one. Previously, this
+  was an error.
 - **Signed macOS binaries** ([#2532]). macOS no longer blocks `sq` if you
   [download it](https://sq.io/docs/install/other#binaries) with a browser.
 
