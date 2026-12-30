@@ -1138,15 +1138,17 @@ Two [rulesets](https://github.com/neilotoole/sq/rules) protect `master`:
   don't block a merge: they are a signal to the reviewer, not a lock.
 - `master-history` blocks force pushes and deleting the branch. Nobody can bypass it.
 
-[`CODEOWNERS`](../.github/CODEOWNERS) names the code owners. The site maintainer can approve a PR
-that changes only `site/`. Any other PR needs the repo owner's approval.
+[`CODEOWNERS`](../.github/CODEOWNERS) names the code owners. The repo owner owns everything. The
+primary maintainer of sq.io is also a code owner of `site/`, so either of them can approve a PR that
+changes only `site/`. Any other PR needs the repo owner's approval. Authors can't approve their own
+PRs, so the repo owner has to bypass the ruleset to merge their own changes outside `site/`.
 
-Two people can bypass the `master` ruleset, for example to merge their own PR with
-`gh pr merge --squash --admin`. This also bypasses `ci-ok`.
+Both can bypass the `master` ruleset, for example to merge their own PR with
+`gh pr merge --squash --admin`. This also bypasses `ci-ok`, so check CI first.
 
-- The repo owner can bypass it on any PR or push.
-- The site maintainer can bypass it on PRs, but can't push directly to `master`. GitHub can't limit
-  a bypass to a path, so by agreement they use it only on PRs that change nothing outside `site/`.
+- The repo owner, as the only admin, can bypass it on any PR or push.
+- The primary site maintainer can bypass it on PRs, but can't push directly to `master`. GitHub can't
+  limit a bypass to a path. Use this one only on PRs that change nothing outside `site/`.
 
 Require `ci-ok`, not the jobs it sums up. A required check that never reports blocks the PR, and a
 path-filtered workflow such as `DB integration (PR)` never reports on a PR outside its paths.

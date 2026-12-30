@@ -677,7 +677,7 @@ jobs:
           exit 1
 
   ci-ok:
-    # The required status check for master's branch protection. Requiring
+    # The required status check in the master ruleset. Requiring
     # this one job, not each job it needs, means a PR that skips them (a
     # Markdown or site-only PR, or test-windows-full on most PRs) still gets a
     # result, and jobs can be added or renamed without changing the settings.
