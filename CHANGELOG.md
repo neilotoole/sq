@@ -30,6 +30,10 @@ upgrade.
 - ☢️ [#2552]: **Boolean columns in files**. In a CSV or Excel file, or JSON with values such as
   `"yes"`, filters such as `where(.active == true)` silently gave wrong results. They now work, but
   comparing with text, as in `.active == "true"`, no longer does.
+- ☢️ [#2557]: **[Joins](https://sq.io/docs/query/joins#join-conditions)** on a column with its table
+  name, such as `join(.address, .address.address_id)`, silently matched nearly every pair of rows.
+  The column is now compared in the two tables. To join on a boolean column being true, use
+  `.b.active == true`, not `.b.active`.
 - ☢️ [#2384]: **[ClickHouse outer joins](https://sq.io/docs/drivers/clickhouse#outer-joins)**.
   Columns of unmatched rows are now null, not a default such as `0`. To undo this, or if the
   ClickHouse user has `readonly = 1`, add `join_use_nulls=0` to the source's location.
@@ -67,7 +71,8 @@ upgrade.
     on some materialized views.
   - [#2541]: [MariaDB](https://sq.io/docs/drivers/mysql#mariadb): `sq sql` lost the results of a
     block such as `BEGIN NOT ATOMIC ... END`.
-  - [#2525]: [BigQuery](https://sq.io/docs/drivers/bigquery): stalled connections.
+  - [#2525], [#2556]: [BigQuery](https://sq.io/docs/drivers/bigquery): stalled connections, and
+    inserts refused because of a rate limit.
   - [#2526]: [rqlite](https://sq.io/docs/drivers/rqlite): `not authorized` errors with the next
     release, `v10.11.2`.
 
@@ -2614,6 +2619,8 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2548]: https://github.com/neilotoole/sq/pull/2548
 [#2549]: https://github.com/neilotoole/sq/pull/2549
 [#2552]: https://github.com/neilotoole/sq/issues/2552
+[#2556]: https://github.com/neilotoole/sq/pull/2556
+[#2557]: https://github.com/neilotoole/sq/pull/2557
 [#2515]: https://github.com/neilotoole/sq/pull/2515
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
