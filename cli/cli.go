@@ -43,6 +43,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/runtimez"
 	"github.com/neilotoole/sq/libsq/core/shutdown"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 )
 
@@ -224,6 +225,9 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		// source. Closing the run closed that file: Windows can't replace an
 		// open file.
 		err = commitOutputFile(ctx, ru.OutputFile)
+		if ru.DataWritten && errors.Is(err, context.Canceled) {
+			err = driver.NewCanceledWriteError(err)
+		}
 	}
 	return err
 }

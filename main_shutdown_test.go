@@ -16,6 +16,40 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+// TestShutdown_BlockedStderr verifies that sq exits even if nothing reads its stderr.
+func TestShutdown_BlockedStderr(t *testing.T) {
+	t.Parallel()
+
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer r.Close()
+	// Fill the pipe, so that the next write blocks.
+	require.NoError(t, w.SetWriteDeadline(time.Now().Add(100*time.Millisecond)))
+	for err == nil {
+		_, err = w.Write(make([]byte, 1024))
+	}
+	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+
+	cmd := newSQCmd(t, tu.TempDir(t), "")
+	cmd.Env = append(cmd.Env, envarStubHold+"=20s")
+	cmd.Stderr = w
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	require.NoError(t, w.Close())
+	timer := time.AfterFunc(2*time.Minute, func() { _ = cmd.Process.Kill() })
+	defer timer.Stop()
+	_, err = bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+
+	require.NoError(t, cmd.Process.Signal(os.Interrupt))
+	time.Sleep(time.Second)
+	require.NoError(t, cmd.Process.Signal(os.Interrupt))
+	exitErr, ok := errors.AsType[*exec.ExitError](cmd.Wait())
+	require.True(t, ok)
+	require.Equal(t, 1, exitErr.ExitCode(), "it must exit by itself")
+}
+
 // TestShutdown verifies how long an interrupted sq waits for its command, and what it
 // prints.
 func TestShutdown(t *testing.T) {
@@ -59,6 +93,9 @@ func TestShutdown(t *testing.T) {
 			stdout, err := cmd.StdoutPipe()
 			require.NoError(t, err)
 			require.NoError(t, cmd.Start())
+			// If sq hangs, kill it: the test then fails.
+			timer := time.AfterFunc(2*time.Minute, func() { _ = cmd.Process.Kill() })
+			defer timer.Stop()
 			line, err := bufio.NewReader(stdout).ReadString('\n')
 			require.NoError(t, err)
 			require.Equal(t, "ready\n", line)

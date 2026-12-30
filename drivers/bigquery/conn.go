@@ -162,9 +162,6 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 	if err != nil {
 		if ctx.Err() != nil {
 			c.connector.cancelQuery(ctx, label, sentAt)
-			if mayWrite(q.Q) && errors.Is(ctx.Err(), context.Canceled) {
-				return nil, driver.NewCanceledWriteError(ctx.Err())
-			}
 			return nil, errz.Err(ctx.Err())
 		}
 		if isNetworkErr(err) {

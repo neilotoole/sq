@@ -61,6 +61,7 @@ var (
 	_ driver.Provider                  = (*Provider)(nil)
 	_ driver.SQLDriver                 = (*driveri)(nil)
 	_ driver.ExecErrClassifierProvider = (*driveri)(nil)
+	_ driver.QueryWriteDetector        = (*driveri)(nil)
 )
 
 // driveri is the BigQuery implementation of driver.SQLDriver.

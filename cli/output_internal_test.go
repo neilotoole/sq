@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -121,4 +123,26 @@ func TestPrintError_FallbackScrubbed(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(got), "open xxxxx")
 	require.NotContains(t, string(got), password)
+}
+
+// TestInitShutdownNotify verifies that the message of a wait is printed, except if a
+// program may parse stderr as JSON.
+func TestInitShutdownNotify(t *testing.T) {
+	for errFormat, want := range map[format.Format]string{format.Text: "Waiting for x\n", format.JSON: ""} {
+		t.Run(string(errFormat), func(t *testing.T) {
+			var stderr bytes.Buffer
+			ru := &run.Run{ErrOut: &stderr, Shutdown: shutdown.New()}
+			initShutdownNotify(t.Context(), ru, options.Options{OptErrorFormat.Key(): errFormat})
+
+			release := ru.Shutdown.Hold("Waiting for x")
+			force := make(chan os.Signal, 1)
+			waited := make(chan error, 1)
+			go func() { waited <- ru.Shutdown.Wait(force) }()
+			time.Sleep(time.Second)
+			release() // It waits for the message.
+			force <- os.Interrupt
+			require.Error(t, <-waited)
+			require.Equal(t, want, stderr.String())
+		})
+	}
 }

@@ -82,6 +82,11 @@ type Run struct {
 	// either commits or discards it.
 	OutputFile *ioz.OutputFile
 
+	// DataWritten is set once the command has changed data in a source, and is about to
+	// say so. If the user interrupted sq, its --output file is gone by then, so the error
+	// must not suggest that nothing was saved.
+	DataWritten bool
+
 	// Stdin typically is os.Stdin, but can be changed for testing.
 	Stdin *os.File
 

@@ -44,6 +44,9 @@ func execModeFor(sql string) (dialect.ExecMode, error) {
 	}
 }
 
+// QueryMayWrite implements driver.QueryWriteDetector.
+func (d *driveri) QueryMayWrite(query string) bool { return mayWrite(query) }
+
 // mayWrite returns true if any statement in sql isn't known to only read. That
 // includes a block, a CALL, and an EXECUTE IMMEDIATE, whatever they run.
 func mayWrite(sql string) bool {

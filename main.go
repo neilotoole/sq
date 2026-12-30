@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 	_ "time/tzdata"
 
 	"github.com/neilotoole/shelleditor"
@@ -73,7 +74,17 @@ func main() {
 		// So, we give it only so long, although a driver can use grace to ask
 		// for more. A second interrupt means that the user is really serious
 		// about exiting.
-		cli.PrintError(ctx, nil, grace.Wait(stopCh))
+		stopErr := grace.Wait(stopCh)
+		printed := make(chan struct{})
+		go func() {
+			defer close(printed)
+			cli.PrintError(ctx, nil, stopErr)
+		}()
+		select {
+		case <-printed:
+		case <-time.After(time.Second):
+			// Nothing is reading stderr. That must not keep sq from exiting.
+		}
 		os.Exit(1)
 	}()
 

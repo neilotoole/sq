@@ -476,7 +476,7 @@ func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtCl
 	if err != nil {
 		return results.written, PreferWriterErr(err, waitErr)
 	}
-	return results.written, waitErr
+	return results.written, canceledQueryErr(ctx, x.grip, stmt, waitErr)
 }
 
 var _ moreResults = (*scriptResults)(nil)

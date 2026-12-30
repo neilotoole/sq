@@ -196,6 +196,22 @@ func TestGrace_ReleaseWaitsForMessage(t *testing.T) {
 	require.EqualError(t, <-waited, msgForced)
 }
 
+// TestGrace_LateNotify verifies that a message is shown even if SetNotify is called
+// only once Wait is waiting.
+func TestGrace_LateNotify(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := shutdown.New()
+		g.Hold("a")
+		shown := make(chan string, 1)
+		go func() {
+			time.Sleep(time.Second)
+			g.SetNotify(func(msg string) { shown <- msg })
+		}()
+		require.EqualError(t, g.Wait(nil), msgTimeout)
+		require.Len(t, shown, 1)
+	})
+}
+
 // TestGrace_BlockedMessage verifies that the limit holds even if the message can't be
 // shown, as when the terminal's output is paused.
 func TestGrace_BlockedMessage(t *testing.T) {

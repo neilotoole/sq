@@ -11,6 +11,7 @@ import (
 	bq "google.golang.org/api/bigquery/v2"
 
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -134,6 +135,29 @@ func TestShutdown_Query(t *testing.T) {
 	}
 }
 
+// TestShutdown_CancelWhileReading verifies that a query that may have changed something
+// says so if it's canceled while its rows are being read.
+func TestShutdown_CancelWhileReading(t *testing.T) {
+	schema := schemaOf(col("a", "INTEGER"))
+	for sql, wantUnknown := range map[string]bool{"SELECT a FROM b": false, "CALL ds.p()": true} {
+		t.Run(sql, func(t *testing.T) {
+			f, _, grip := openShutdown(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("mine", schema, "page2", rawRowOf("1")) })
+			f.handle(routeResults, func(r *fakeReq) fakeResp {
+				cancel()
+				<-r.Ctx.Done()
+				return fakeResp{drop: true}
+			})
+
+			err := libsq.QuerySQL(ctx, grip, nil, &discardWriter{}, nil, sql)
+			require.ErrorIs(t, err, context.Canceled)
+			requireUnknown(t, wantUnknown, err)
+		})
+	}
+}
+
 // TestShutdown_Limits verifies that the driver gives up in time to report that it
 // doesn't know the outcome.
 func TestShutdown_Limits(t *testing.T) {
@@ -161,6 +185,29 @@ func TestMayWrite(t *testing.T) {
 	} {
 		require.Equal(t, want, mayWrite(sql), sql)
 	}
+}
+
+// discardWriter is a libsq.RecordWriter that ignores its records.
+type discardWriter struct{ done chan struct{} }
+
+// Open implements libsq.RecordWriter.
+func (w *discardWriter) Open(context.Context, context.CancelFunc, record.Meta) (chan<- record.Record, <-chan error,
+	error,
+) {
+	recCh := make(chan record.Record)
+	w.done = make(chan struct{})
+	go func() {
+		defer close(w.done)
+		for range recCh { //nolint:revive // Drain it.
+		}
+	}()
+	return recCh, make(chan error), nil
+}
+
+// Wait implements libsq.RecordWriter.
+func (w *discardWriter) Wait() (int64, error) {
+	<-w.done
+	return 0, nil
 }
 
 // requireUnknown checks whether err says that the outcome of the write isn't known.

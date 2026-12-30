@@ -421,6 +421,16 @@ type ReadOnlyEscapeDetector interface {
 	DetectReadOnlyEscape(loc location.Loc, stmt string) (escape string, err error)
 }
 
+// QueryWriteDetector is an optional interface implemented by a driver that runs some
+// SQL as a query, although it can write, and that can't tell whether the write was
+// saved if the query is canceled. For example, that's so for BigQuery's CALL. If such a
+// query is canceled, its error is a CanceledWriteError.
+type QueryWriteDetector interface {
+	// QueryMayWrite returns true if query, which can have more than one statement,
+	// isn't known to only read. It isn't run.
+	QueryMayWrite(query string) bool
+}
+
 // ReadOnlyReopener is an optional interface implemented by a driver whose
 // databases can hold the data ingested from a document source. After the
 // ingest, [Grips.OpenIngest] can then close the database and reopen it with

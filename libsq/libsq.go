@@ -371,6 +371,20 @@ func ctxDoneErr(ctx context.Context, err error) error {
 	return ctx.Err()
 }
 
+// canceledQueryErr returns the error to report for query, which ended with err. That's
+// err, unless ctx was canceled and query may have written something: see
+// driver.QueryWriteDetector.
+func canceledQueryErr(ctx context.Context, grip driver.Grip, query string, err error) error {
+	if !errors.Is(err, context.Canceled) || !errors.Is(ctx.Err(), context.Canceled) ||
+		errz.Has[*driver.CanceledWriteError](err) {
+		return err
+	}
+	if d, ok := grip.SQLDriver().(driver.QueryWriteDetector); ok && d.QueryMayWrite(query) {
+		return driver.NewCanceledWriteError(err)
+	}
+	return err
+}
+
 // QuerySQL executes the SQL query, writing the results to recw. If db is
 // non-nil, the query is executed against it. Otherwise, the connection is
 // obtained from grip.
@@ -447,11 +461,12 @@ func queryDB(ctx context.Context, grip driver.Grip, db sqlz.DB, recw RecordWrite
 
 func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	recw RecordWriter, hints map[int]kind.Kind, query sqlQuery,
-) error {
+) (err error) {
+	defer func(ctx context.Context) { err = canceledQueryErr(ctx, grip, query.text, err) }(ctx)
 	log := lg.FromContext(ctx)
 	errw := grip.SQLDriver().ErrWrapFunc()
 
-	db, err := queryDB(ctx, grip, db, recw)
+	db, err = queryDB(ctx, grip, db, recw)
 	if err != nil {
 		return err
 	}

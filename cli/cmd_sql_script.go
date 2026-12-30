@@ -108,6 +108,7 @@ func runScript(ctx context.Context, ru *run.Run, src *source.Source, grip driver
 		// Leave stdout to the records.
 		w = ru.Writers.StmtExecErr
 	}
+	ru.DataWritten = true
 	return w.ScriptExecuted(ctx, src, res.Stmts, res.Affected, time.Since(start))
 }
 

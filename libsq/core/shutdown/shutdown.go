@@ -49,6 +49,9 @@ type Grace struct {
 	holds []*hold
 
 	mu sync.Mutex
+
+	// notifyMu has notify called for one message at a time.
+	notifyMu sync.Mutex
 }
 
 // hold is a call of Grace.Hold that hasn't been released.
@@ -93,7 +96,8 @@ func (g *Grace) Hold(msg string) (release func()) {
 	})
 }
 
-// SetNotify sets the function that shows the message of a hold to the user. The
+// SetNotify sets the function that shows the message of a hold to the user. It's
+// called for one message at a time, but not by the goroutine that called Hold. The
 // release func of the hold doesn't return while its message is being shown, so the
 // message never comes after the command's own output.
 func (g *Grace) SetNotify(fn func(msg string)) {
@@ -101,8 +105,9 @@ func (g *Grace) SetNotify(fn func(msg string)) {
 		return
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.notify = fn
+	g.mu.Unlock()
+	g.wake()
 }
 
 // Wait is called once, when the user interrupts sq. It returns an error that says
@@ -112,8 +117,8 @@ func (g *Grace) SetNotify(fn func(msg string)) {
 func (g *Grace) Wait(force <-chan os.Signal) error {
 	start := time.Now()
 	for {
-		pause := g.next(start)
-		if pause <= 0 {
+		pause, ok := g.next(start)
+		if !ok {
 			return errz.New("hard shutdown (timeout)")
 		}
 		select {
@@ -126,18 +131,21 @@ func (g *Grace) Wait(force <-chan os.Signal) error {
 }
 
 // next shows the message that's due, if any. It returns the time until next has to
-// be called again, which is zero or less if the command has had long enough. The
-// user interrupted sq at start.
-func (g *Grace) next(start time.Time) time.Duration {
+// be called again, or false if the command has had long enough. The user interrupted
+// sq at start.
+func (g *Grace) next(start time.Time) (pause time.Duration, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	// Read the clock only once. Otherwise, a message could become due between two
+	// reads, and look like the end of the limit.
+	now := time.Now()
 	limit := start.Add(HoldLimit)
 	if len(g.holds) == 0 {
 		limit = earlier(limit, later(start, g.lastRelease).Add(BaseLimit))
 	}
-	if !time.Now().Before(limit) {
-		return 0
+	if !now.Before(limit) {
+		return 0, false
 	}
 
 	wake := limit
@@ -146,7 +154,7 @@ func (g *Grace) next(start time.Time) time.Duration {
 			continue
 		}
 		due := later(start, h.since).Add(notifyDelay)
-		if time.Now().Before(due) {
+		if now.Before(due) {
 			wake = earlier(wake, due)
 			continue
 		}
@@ -156,10 +164,12 @@ func (g *Grace) next(start time.Time) time.Duration {
 		g.shown[h.msg] = shown
 		go func() {
 			defer close(shown)
+			g.notifyMu.Lock()
+			defer g.notifyMu.Unlock()
 			notify(h.msg)
 		}()
 	}
-	return time.Until(wake)
+	return wake.Sub(now), true
 }
 
 // wake has Wait look at the holds again.

@@ -535,8 +535,12 @@ sq: canceled
 - **Saved:** the output is the same as if you hadn't stopped it.
 - **Not saved:** `sq` prints `canceled`.
 - **Not known:** `sq` prints `canceled: the write may have been saved`. For `--insert`, it prints the
-  number of rows in an `unconfirmed batch`. `CALL`, `BEGIN...END` and `EXECUTE IMMEDIATE` always
-  count as not known.
+  number of rows in an `unconfirmed batch`.
+
+`sq` runs `CALL`, `BEGIN...END` and `EXECUTE IMMEDIATE` as queries, because they can return rows. If you
+stop one of those, `sq` cancels it, but doesn't wait to find out what it saved, so it always says that
+the write may have been saved. With `--output`, it says that too if you stop a write before the file is
+in place, and the file isn't written.
 
 ### Interrupted scripts
 
