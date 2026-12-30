@@ -1,0 +1,347 @@
+package postgres
+
+import (
+	"cmp"
+	"context"
+	sqldriver "database/sql/driver"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
+	"github.com/neilotoole/sq/libsq/driver"
+)
+
+const (
+	// defaultCancelLimit is how long the driver waits for the server's answer to a
+	// statement that was canceled. It must be less than shutdown.HoldLimit.
+	defaultCancelLimit = 8 * time.Second
+
+	// cancelSettle is how long the driver waits after it asks the server to cancel a
+	// statement. The server acknowledges the request before it acts on it. So without
+	// the wait, it could cancel the connection's next statement instead. The value is
+	// the one that pgx uses.
+	cancelSettle = 100 * time.Millisecond
+
+	cancelMsg = "Waiting for Postgres to cancel the statement"
+)
+
+var _ ctxwatch.Handler = (*cancelHandler)(nil)
+
+// cancelHandler is what pgx calls when the context of a statement ends. If it was
+// canceled, cancelHandler asks the server to cancel the statement, and lets pgx wait
+// for the server's answer, which says whether that happened. By default, pgx closes the
+// connection instead, and then the outcome isn't known.
+//
+// There's one for each connection, and pgx calls HandleUnwatchAfterCancel after each
+// HandleCancel.
+//
+// It differs from [pgconn.CancelRequestContextWatcherHandler] in that it doesn't wait if
+// the context's deadline passed, or if the server can't be asked.
+type cancelHandler struct {
+	conn  *pgconn.PgConn
+	log   *slog.Logger
+	grace *shutdown.Grace
+
+	// done ends what HandleCancel started. It's nil if that's nothing.
+	done func()
+
+	limit time.Duration
+}
+
+// newCancelHandler returns the func for [pgconn.Config.BuildContextWatcherHandler].
+func (d *driveri) newCancelHandler(conn *pgconn.PgConn) ctxwatch.Handler {
+	return &cancelHandler{
+		conn:  conn,
+		log:   d.log,
+		grace: d.shutdown,
+		limit: cmp.Or(d.cancelLimit, defaultCancelLimit),
+	}
+}
+
+// HandleCancel implements ctxwatch.Handler.
+func (h *cancelHandler) HandleCancel(ctx context.Context) {
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		h.stopWaiting()
+		return
+	}
+
+	release := h.grace.Hold(cancelMsg)
+	deadline := time.Now().Add(h.limit)
+	_ = h.conn.Conn().SetDeadline(deadline)
+	reqCtx, cancelReq := context.WithDeadline(context.Background(), deadline)
+	reqDone := make(chan struct{})
+	go func() {
+		defer close(reqDone)
+		if err := h.conn.CancelRequest(reqCtx); err != nil && reqCtx.Err() == nil {
+			// For example, a proxy may not support it.
+			h.log.Debug("Failed to ask Postgres to cancel the statement", lga.Err, err)
+			h.stopWaiting()
+			return
+		}
+		time.Sleep(cancelSettle)
+	}()
+
+	h.done = func() {
+		cancelReq()
+		<-reqDone
+		release()
+	}
+}
+
+// HandleUnwatchAfterCancel implements ctxwatch.Handler.
+func (h *cancelHandler) HandleUnwatchAfterCancel() {
+	if h.done != nil {
+		h.done()
+		h.done = nil
+	}
+	_ = h.conn.Conn().SetDeadline(time.Time{})
+}
+
+// stopWaiting has pgx stop waiting for the server, and close the connection.
+func (h *cancelHandler) stopWaiting() {
+	_ = h.conn.Conn().SetDeadline(time.Unix(1, 0))
+}
+
+// connector wraps the connections of a pgx connector in conn.
+type connector struct {
+	sqldriver.Connector
+}
+
+// Connect implements [sqldriver.Connector].
+func (c connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
+	dc, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pgxConn, ok := dc.(*stdlibConn)
+	if !ok {
+		_ = dc.Close()
+		return nil, errz.Errorf("unexpected Postgres connection type %T", dc)
+	}
+	return &conn{pgxConn}, nil
+}
+
+// conn is a pgx connection whose errors say what became of a statement that was
+// canceled. See [conn.canceledErr]. It embeds [stdlib.Conn] for the optional interfaces
+// that it implements.
+type conn struct {
+	*stdlibConn
+}
+
+// stdlibConn is an alias so that the field of conn doesn't hide the Conn method, which
+// returns the [pgx.Conn].
+type stdlibConn = stdlib.Conn
+
+// Ping implements [sqldriver.Pinger].
+func (c *conn) Ping(ctx context.Context) error {
+	return c.canceledErr(ctx, "", false, c.stdlibConn.Ping(ctx))
+}
+
+// ExecContext implements [sqldriver.ExecerContext].
+func (c *conn) ExecContext(ctx context.Context, query string, args []sqldriver.NamedValue) (
+	sqldriver.Result, error,
+) {
+	inTx := c.inTx()
+	res, err := c.stdlibConn.ExecContext(ctx, query, args)
+	return res, c.canceledErr(ctx, query, inTx, err)
+}
+
+// QueryContext implements [sqldriver.QueryerContext].
+func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.NamedValue) (
+	sqldriver.Rows, error,
+) {
+	inTx := c.inTx()
+	r, err := c.stdlibConn.QueryContext(ctx, query, args)
+	return c.newRows(ctx, query, inTx, r, err)
+}
+
+// PrepareContext implements [sqldriver.ConnPrepareContext].
+func (c *conn) PrepareContext(ctx context.Context, query string) (sqldriver.Stmt, error) {
+	prepared, err := c.stdlibConn.PrepareContext(ctx, query)
+	if err != nil {
+		return nil, c.canceledErr(ctx, "", false, err)
+	}
+	stdlibStmt, ok := prepared.(*stdlib.Stmt)
+	if !ok {
+		_ = prepared.Close()
+		return nil, errz.Errorf("unexpected Postgres statement type %T", prepared)
+	}
+	return &stmt{Stmt: stdlibStmt, conn: c, query: query}, nil
+}
+
+// inTx returns true if a transaction is open.
+func (c *conn) inTx() bool {
+	const idle = 'I'
+	return c.Conn().PgConn().TxStatus() != idle
+}
+
+// newRows returns the result of a query: r and err are those of pgx.
+func (c *conn) newRows(ctx context.Context, query string, inTx bool, r sqldriver.Rows, err error) (
+	sqldriver.Rows, error,
+) {
+	if err != nil {
+		return nil, c.canceledErr(ctx, query, inTx, err)
+	}
+	stdlibRows, ok := r.(*stdlib.Rows)
+	if !ok {
+		_ = r.Close()
+		return nil, errz.Errorf("unexpected Postgres rows type %T", r)
+	}
+	return &rows{Rows: stdlibRows, ctx: ctx, conn: c}, nil
+}
+
+// canceledErr returns the error to report for query, which ended with err. That's err,
+// unless ctx was canceled. Then it's a driver.CanceledWriteError if query may have
+// changed something all the same, and otherwise it wraps [context.Canceled]. The query
+// is empty if it only reads. Arg inTx is true if a transaction was open when query
+// started.
+func (c *conn) canceledErr(ctx context.Context, query string, inTx bool, err error) error {
+	if err == nil || !errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, sqldriver.ErrBadConn) {
+		// With ErrBadConn, the server didn't get the query.
+		return err
+	}
+
+	pgErr, answered := errors.AsType[*pgconn.PgError](err)
+	if answered && pgErr.Code != errCodeQueryCanceled {
+		return err
+	}
+	if answered {
+		err = errz.Wrap(ctx.Err(), pgErr.Message)
+	}
+
+	var saved bool
+	switch toks, tokErr := sqlsplit.Tokens(query, sqlsplit.Postgres()); {
+	case inTx:
+		// Without an answer, the connection is closed, and that ends the transaction.
+		saved = !answered && endsTx(toks)
+	case answered:
+		saved = commitsPartway(toks)
+	default:
+		saved = tokErr != nil || mayWrite(toks)
+	}
+	if !saved {
+		return err
+	}
+	if !errors.Is(err, context.Canceled) {
+		// For example, the connection was lost.
+		err = errz.Wrap(ctx.Err(), err.Error())
+	}
+	return driver.NewCanceledWriteError(err)
+}
+
+// stmt is a prepared statement of a conn.
+type stmt struct {
+	*stdlib.Stmt
+	conn  *conn
+	query string
+}
+
+// ExecContext implements [sqldriver.StmtExecContext].
+func (s *stmt) ExecContext(ctx context.Context, args []sqldriver.NamedValue) (sqldriver.Result, error) {
+	inTx := s.conn.inTx()
+	res, err := s.Stmt.ExecContext(ctx, args)
+	return res, s.conn.canceledErr(ctx, s.query, inTx, err)
+}
+
+// QueryContext implements [sqldriver.StmtQueryContext].
+func (s *stmt) QueryContext(ctx context.Context, args []sqldriver.NamedValue) (sqldriver.Rows, error) {
+	inTx := s.conn.inTx()
+	r, err := s.Stmt.QueryContext(ctx, args)
+	return s.conn.newRows(ctx, s.query, inTx, r, err)
+}
+
+// rows is the result of a query of a conn.
+type rows struct {
+	*stdlib.Rows
+	ctx  context.Context
+	conn *conn
+}
+
+// Next implements [sqldriver.Rows].
+func (r *rows) Next(dest []sqldriver.Value) error {
+	err := r.Rows.Next(dest)
+	if err == nil {
+		return nil
+	}
+	// If the query can write, see driveri.QueryMayWrite.
+	return r.conn.canceledErr(r.ctx, "", false, err)
+}
+
+// Close implements [sqldriver.Rows].
+func (r *rows) Close() error {
+	return r.conn.canceledErr(r.ctx, "", false, r.Rows.Close())
+}
+
+// QueryMayWrite implements driver.QueryWriteDetector.
+func (d *driveri) QueryMayWrite(query string, started bool) bool {
+	if !started {
+		// The error of conn.QueryContext says it.
+		return false
+	}
+	toks, err := sqlsplit.Tokens(query, sqlsplit.Postgres())
+	return err != nil || mayWrite(toks)
+}
+
+// readVerbs are the first tokens of the statements that only read, unless they have one
+// of writeWords.
+var readVerbs = []string{"SELECT", "WITH", "TABLE", "VALUES", "(", "SHOW", "EXPLAIN"}
+
+// writeWords are the tokens that a statement such as WITH, "SELECT INTO" or EXPLAIN
+// ANALYZE has if it writes.
+var writeWords = []string{"INSERT", "UPDATE", "DELETE", "MERGE", "INTO", "CREATE", "REFRESH", "EXECUTE"}
+
+// mayWrite returns true if the statement with toks isn't known to only read. It doesn't
+// know what a function does.
+func mayWrite(toks []string) bool {
+	if len(toks) == 0 {
+		return false
+	}
+	if !slices.Contains(readVerbs, strings.ToUpper(toks[0])) {
+		return true
+	}
+	for i, tok := range toks {
+		if !slices.Contains(writeWords, strings.ToUpper(tok)) {
+			continue
+		}
+		// The UPDATE of "SELECT ... FOR UPDATE" and "FOR NO KEY UPDATE" only locks.
+		prev := strings.ToUpper(toks[max(i-1, 0)])
+		if !strings.EqualFold(tok, "UPDATE") || (prev != "FOR" && prev != "KEY") {
+			return true
+		}
+	}
+	return false
+}
+
+// commitsPartway returns true if the statement with toks can commit some of its changes
+// before it's done, when no transaction is open. A procedure and a DO block can have a
+// COMMIT. The likes of CREATE INDEX CONCURRENTLY can leave an invalid index.
+func commitsPartway(toks []string) bool {
+	if len(toks) == 0 {
+		return false
+	}
+	switch strings.ToUpper(toks[0]) {
+	case "CALL", "DO":
+		return true
+	default:
+		return slices.ContainsFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "CONCURRENTLY") })
+	}
+}
+
+// endsTx returns true if the statement with toks can end a transaction and keep its
+// changes.
+func endsTx(toks []string) bool {
+	if len(toks) == 0 {
+		return false
+	}
+	return slices.Contains([]string{"COMMIT", "END", "PREPARE"}, strings.ToUpper(toks[0]))
+}

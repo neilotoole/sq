@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -31,6 +32,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -50,6 +52,10 @@ type Provider struct {
 	// Scrubber gets the password that pgx connects with, which can be from
 	// outside the location, such as from PGPASSWORD or ~/.pgpass. It can be nil.
 	Scrubber *secret.Scrubber
+
+	// Shutdown gives the driver time to cancel a statement when the user
+	// interrupts sq. It can be nil.
+	Shutdown *shutdown.Grace
 }
 
 // DriverFor implements driver.Provider.
@@ -58,15 +64,19 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber, shutdown: p.Shutdown}, nil
 }
 
-var _ driver.SQLDriver = (*driveri)(nil)
+var (
+	_ driver.SQLDriver          = (*driveri)(nil)
+	_ driver.QueryWriteDetector = (*driveri)(nil)
+)
 
 // driveri is the postgres implementation of driver.Driver.
 type driveri struct {
 	log      *slog.Logger
 	scrubber *secret.Scrubber
+	shutdown *shutdown.Grace
 
 	// schema is the schema override of the source that the driver was opened
 	// for, or empty. The session's search_path has it first, but then has the
@@ -75,6 +85,9 @@ type driveri struct {
 	// statements name the schema: see qualify. It's set only on the driver that a
 	// grip returns, not on the one that Provider returns.
 	schema string
+
+	// cancelLimit overrides defaultCancelLimit, if it's not zero. Only tests set it.
+	cancelLimit time.Duration
 }
 
 // withSchema returns a driver like d, but with schma, which may be empty, as its
@@ -83,7 +96,9 @@ func (d *driveri) withSchema(schma string) *driveri {
 	if schma == d.schema {
 		return d
 	}
-	return &driveri{log: d.log, scrubber: d.scrubber, schema: schma}
+	d2 := *d
+	d2.schema = schma
+	return &d2
 }
 
 // qualify returns tbl with d's schema override, if tbl has no schema and d has
@@ -318,11 +333,13 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 	poolCfg.ConnConfig.ConnectTimeout = driver.OptConnOpenTimeout.Get(src.Options)
 
-	connector := stdlib.GetConnector(*poolCfg.ConnConfig, opts...)
+	poolCfg.ConnConfig.BuildContextWatcherHandler = d.newCancelHandler
+
+	pgxConnector := stdlib.GetConnector(*poolCfg.ConnConfig, opts...)
 	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || src.Location.Ambiguous() {
-		connector = redactingConnector{connector}
+		pgxConnector = redactingConnector{pgxConnector}
 	}
-	db := sql.OpenDB(connector)
+	db := sql.OpenDB(connector{pgxConnector})
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	pgx "github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
@@ -70,21 +69,21 @@ func isSelectInto(stmt sqlsplit.Stmt) (bool, error) {
 }
 
 // txOpen implements driver.ScriptSupport.TxOpen.
-func txOpen(_ context.Context, conn *sql.Conn) (open bool, err error) {
-	err = withPgxConn(conn, func(pgxConn *pgx.Conn) error {
-		const idle = 'I'
-		open = pgxConn.PgConn().TxStatus() != idle
+func txOpen(_ context.Context, sqlConn *sql.Conn) (open bool, err error) {
+	err = withConn(sqlConn, func(c *conn) error {
+		open = c.inTx()
 		return nil
 	})
 	return open, err
 }
 
 // copyIn implements driver.ScriptSupport.CopyIn.
-func copyIn(ctx context.Context, conn *sql.Conn, stmt string, data io.Reader) (affected int64, err error) {
-	err = withPgxConn(conn, func(pgxConn *pgx.Conn) error {
-		tag, copyErr := pgxConn.PgConn().CopyFrom(ctx, data, stmt)
+func copyIn(ctx context.Context, sqlConn *sql.Conn, stmt string, data io.Reader) (affected int64, err error) {
+	err = withConn(sqlConn, func(c *conn) error {
+		inTx := c.inTx()
+		tag, copyErr := c.Conn().PgConn().CopyFrom(ctx, data, stmt)
 		affected = tag.RowsAffected()
-		return errw(copyErr)
+		return errw(c.canceledErr(ctx, stmt, inTx, copyErr))
 	})
 	return affected, err
 }
@@ -92,12 +91,12 @@ func copyIn(ctx context.Context, conn *sql.Conn, stmt string, data io.Reader) (a
 // scriptQueryArgs implements driver.ScriptSupport.QueryArgs. By default, pgx
 // caches the columns of each query. If a script then alters a table, and repeats
 // a query of it, Postgres fails with "cached plan must not change result type".
-func scriptQueryArgs(conn *sql.Conn) ([]any, error) {
+func scriptQueryArgs(sqlConn *sql.Conn) ([]any, error) {
 	var args []any
-	err := withPgxConn(conn, func(pgxConn *pgx.Conn) error {
+	err := withConn(sqlConn, func(c *conn) error {
 		// The other modes don't cache anything. One of those can be set in the
 		// location, because a proxy such as PgBouncer needs it.
-		mode := pgxConn.Config().DefaultQueryExecMode
+		mode := c.Conn().Config().DefaultQueryExecMode
 		if mode == pgx.QueryExecModeCacheStatement || mode == pgx.QueryExecModeCacheDescribe {
 			args = []any{pgx.QueryExecModeDescribeExec}
 		}
@@ -106,13 +105,13 @@ func scriptQueryArgs(conn *sql.Conn) ([]any, error) {
 	return args, err
 }
 
-// withPgxConn calls fn with the pgx connection of conn.
-func withPgxConn(conn *sql.Conn, fn func(pgxConn *pgx.Conn) error) error {
-	return errz.Err(conn.Raw(func(driverConn any) error {
-		stdlibConn, ok := driverConn.(*stdlib.Conn)
+// withConn calls fn with the driver's own connection of sqlConn.
+func withConn(sqlConn *sql.Conn, fn func(c *conn) error) error {
+	return errz.Err(sqlConn.Raw(func(driverConn any) error {
+		c, ok := driverConn.(*conn)
 		if !ok {
 			return errz.Errorf("unexpected Postgres connection type %T", driverConn)
 		}
-		return fn(stdlibConn.Conn())
+		return fn(c)
 	}))
 }
