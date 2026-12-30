@@ -32,7 +32,7 @@ These changes affect `sq inspect @sales.orders` and the `tables` array of `sq in
 - ☢️ CSV, TSV and Excel: `sq` now [detects the header row](/docs/source/detect#header-row) in another
   way, which is right more often. For some files, the column names change between those in the file and
   `A`, `B`, and the row count changes by one. To choose yourself, set `--ingest.header` or
-  `--ingest.header=false`.
+  `--ingest.header=false`. ([#2566])
 
 ## v0.61.0 {#v0-61-0}
 
@@ -465,3 +465,4 @@ each revision.
 [#2510]: https://github.com/neilotoole/sq/pull/2510
 [#2533]: https://github.com/neilotoole/sq/pull/2533
 [#2537]: https://github.com/neilotoole/sq/pull/2537
+[#2566]: https://github.com/neilotoole/sq/pull/2566
