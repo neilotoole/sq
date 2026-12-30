@@ -268,7 +268,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   caches their results between runs. Vacuum is a prebuilt binary too. Compiling either tool from
   source adds minutes to the job.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags (see
-  [Why six GoReleaser configs](#why-six-goreleaser-configs)).
+  [Why six GoReleaser configs](#why-six-goreleaser-configs)). `binaries-darwin` also
+  [signs and notarizes](#macos-signing-and-notarization) its binaries.
 - `release-verify`: on `v*` tags. It first generates the [release notes](#release-notes), so a bad
   CHANGELOG section fails within seconds, then runs the
   [JSON Schema release checks](#json-schema-release-checks). The `db-release*` jobs wait for it, but
@@ -595,6 +596,55 @@ config (each envar assigned exactly once, carrying the pin, plus `-Wl,-fatal_war
 upgrade that raises the minimum fails its own PR; and on a release tag, `binaries-darwin` checks
 every architecture slice of the built binaries. GitHub-hosted runners only go back to `macos-15`, so
 CI doesn't run `sq` on older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
+
+### macOS signing and notarization
+
+macOS Gatekeeper blocks a binary downloaded with a browser unless it's signed with an Apple
+Developer ID certificate and notarized, which means Apple has scanned it. `binaries-darwin` does
+both on a release tag, through the `notarize:` block in `.goreleaser-darwin.yml`. It runs during
+`goreleaser build`, so `publish` archives binaries that are already signed. Homebrew makes its own
+builds of `sq`, so this doesn't affect it.
+
+The binaries are signed as `Developer ID Application: Neil O'Toole (KY4LAGE98R)`. The five
+`MACOS_*` secrets are in the [secrets inventory](#secrets-inventory). Without `MACOS_SIGN_P12`, as in
+a local build, GoReleaser skips signing.
+
+Notarization requires the hardened runtime, which restricts what a process can do. `sq` needs two
+exceptions, in [`packages/macos/sq.entitlements`](../packages/macos/sq.entitlements):
+
+| Entitlement                        | Why `sq` needs it                                                                                                               |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `allow-unsigned-executable-memory` | `go-graphviz` uses `wazero`, which generates machine code when `sq` starts. Without this, macOS kills `sq` at startup on arm64. |
+| `disable-library-validation`       | DuckDB extensions aren't signed by our team. Without this, they fail to load.                                                   |
+
+A new dependency that generates code or loads libraries may need another one. Keep comments out of
+the entitlements file, because it's embedded in the signature as is.
+
+GoReleaser fails if Apple rejects a binary or takes over 18 minutes, but not if a missing secret
+makes it skip signing or notarization. So
+[`scripts/check-darwin-signature.sh`](../scripts/check-darwin-signature.sh) then checks each binary's
+signature, team, hardened runtime, timestamp, entitlements and notarization, and that it starts.
+
+If `binaries-darwin` fails, `publish` doesn't run, so there's no GitHub release and no package
+[channel](#channels) is updated. The [Docker images](#docker-images) don't wait for it, so they may
+already be public, including `latest`:
+
+- If Apple's notary service was slow or [down](https://developer.apple.com/system-status/), rerun
+  the job. If a secret was wrong, correct it first. The Docker images are still right.
+- If the fix needs a commit, cancel the run, wait for its publishing jobs to stop, and release the
+  fix as the next patch version. Keep the failed tag: a published tag is never moved. If the failed
+  release had a new JSON Schema revision, see
+  [Recovering from a failed schema release](./RELEASING.md#recovering-from-a-failed-schema-release).
+
+Apple can't attach its notarization ticket to a bare binary, so Gatekeeper looks it up online the
+first time the binary runs. To check a published binary on a Mac:
+
+```shell
+codesign --verify --check-notarization -R=notarized -vv sq
+```
+
+The certificate expires every year. See
+[Renewing the Apple certificate](./RELEASING.md#renewing-the-apple-certificate).
 
 ### Channels
 
@@ -1047,19 +1097,21 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 
 ### Secrets inventory
 
-| Secret                                  | Used by                                                                                                          | For                                                                                                                 |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `GH_PAT`                                | `binaries-*`, `publish`                                                                                          | GoReleaser: release and bucket pushes                                                                               |
-| `GORELEASER_KEY`                        | `binaries-*`, `publish`, `docker-publish`, `docker-publish-full`                                                 | GoReleaser Pro                                                                                                      |
-| `FURY_TOKEN`                            | `publish`                                                                                                        | Gemfury upload                                                                                                      |
-| `AUR_PRIVATE_KEY`                       | `publish`                                                                                                        | AUR package push                                                                                                    |
-| `GITHUB_TOKEN` (built in)               | `docker-publish*`, `release-provenance`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; release download and attestation; PR file listing; site data fetch; Repology tracking issue |
-| `CODECOV_TOKEN`                         | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                                         | Codecov upload                                                                                                      |
-| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                                       | production deploy                                                                                                   |
-| `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                                          | push the data commit to master                                                                                      |
-| `SLQ_CORPUS_PR_TOKEN`                   | `slq-corpus.yml`                                                                                                 | open and update the [SLQ parse corpus refresh PR](#slq-parse-corpus)                                                |
-| `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`, `docker-publish-hub-full`                                                                  | Docker Hub login: image push and attestation referrers                                                              |
-| `SQ_TEST_SRC__SAKILA_DBX`               | `db-databricks.yml`                                                                                              | Databricks workspace location with a scoped access token (see [Databricks](#databricks))                            |
+| Secret                                                              | Used by                                                                                                          | For                                                                                                                 |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GH_PAT`                                                            | `binaries-*`, `publish`                                                                                          | GoReleaser: release and bucket pushes                                                                               |
+| `GORELEASER_KEY`                                                    | `binaries-*`, `publish`, `docker-publish`, `docker-publish-full`                                                 | GoReleaser Pro                                                                                                      |
+| `MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`                             | `binaries-darwin`                                                                                                | Apple Developer ID certificate and private key, as a base64 `.p12`, and its password                                |
+| `MACOS_NOTARY_KEY`, `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER_ID` | `binaries-darwin`                                                                                                | App Store Connect team key for notarization, as a base64 `.p8`, and its IDs                                         |
+| `FURY_TOKEN`                                                        | `publish`                                                                                                        | Gemfury upload                                                                                                      |
+| `AUR_PRIVATE_KEY`                                                   | `publish`                                                                                                        | AUR package push                                                                                                    |
+| `GITHUB_TOKEN` (built in)                                           | `docker-publish*`, `release-provenance`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; release download and attestation; PR file listing; site data fetch; Repology tracking issue |
+| `CODECOV_TOKEN`                                                     | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                                         | Codecov upload                                                                                                      |
+| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID`                             | `site-publish-netlify.yml`                                                                                       | production deploy                                                                                                   |
+| `SITE_DATA_PUSH_TOKEN`                                              | `site-data-nightly.yml`                                                                                          | push the data commit to master                                                                                      |
+| `SLQ_CORPUS_PR_TOKEN`                                               | `slq-corpus.yml`                                                                                                 | open and update the [SLQ parse corpus refresh PR](#slq-parse-corpus)                                                |
+| `DOCKER_USERNAME`, `DOCKER_PASSWORD`                                | `docker-publish-hub`, `docker-publish-hub-full`                                                                  | Docker Hub login: image push and attestation referrers                                                              |
+| `SQ_TEST_SRC__SAKILA_DBX`                                           | `db-databricks.yml`                                                                                              | Databricks workspace location with a scoped access token (see [Databricks](#databricks))                            |
 
 `db-bigquery.yml` has no secret: see [BigQuery](#bigquery).
 
