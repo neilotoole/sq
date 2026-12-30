@@ -158,7 +158,8 @@
 }
 
 .sq-aside {
-  padding-block: 44px;
+  margin-top: clamp(40px, 4vw, 56px);
+  padding-top: 40px;
   border-top: 1px solid var(--sq-edge);
 }
 

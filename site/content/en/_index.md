@@ -34,6 +34,13 @@ For help, `sq help` is your starting point. And then see the [docs](/docs).
 {{< asciicast src="/casts/home-quick.cast" poster="npt:0:25" rows=17 autoPlay=true speed=3 idleTimeLimit=3 >}}
 {{% /hero %}}
 
+{{% block class="sq-aside" %}}
+
+### Let's get this out of the way
+
+`sq` is pronounced like _seek_. Its query language, `SLQ`, is pronounced like _sleek_.
+{{% /block %}}
+
 {{< formats >}}
 
 ## One CLI for all your data wrangling
@@ -42,13 +49,6 @@ Query a database, a spreadsheet or a JSON file the same way, or join one to anot
 each of them: the three shortest R-rated films in the Sakila sample database.
 
 {{< /formats >}}
-
-{{% block class="sq-aside" %}}
-
-### Let's get this out of the way
-
-`sq` is pronounced like _seek_. Its query language, `SLQ`, is pronounced like _sleek_.
-{{% /block %}}
 
 <div class="sq-features">
 
