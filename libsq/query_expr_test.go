@@ -125,6 +125,97 @@ func TestQuery_SQLServerPredicateValue(t *testing.T) {
 	}
 }
 
+// SQL Server accepts only a predicate as a condition, not a value such as a bit
+// column.
+func TestQuery_SQLServerValueCondition(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []queryTestCase{
+		{
+			name:         "column",
+			in:           `@sakila | .customer | where(.active && .customer_id < 50)`,
+			wantSQL:      `SELECT * FROM "customer" WHERE "active" <> 0 AND "customer_id" < 50`,
+			wantRecCount: 48,
+		},
+		{
+			// An operand of == isn't a condition, and a comparison is already a
+			// predicate.
+			name:         "comparison",
+			in:           `@sakila | .customer | where(.active == true && !(.customer_id >= 50))`,
+			wantSQL:      `SELECT * FROM "customer" WHERE "active" = 1 AND NOT ("customer_id" >= 50)`,
+			wantRecCount: 48,
+		},
+		{
+			name:         "parentheses",
+			in:           `@sakila | .customer | where((.active))`,
+			wantSQL:      `SELECT * FROM "customer" WHERE ("active") <> 0`,
+			wantRecCount: 584,
+		},
+		{
+			name:         "literal",
+			in:           `@sakila | .customer | where(.customer_id < 50 && true || false)`,
+			wantSQL:      `SELECT * FROM "customer" WHERE "customer_id" < 50 AND 1 <> 0 OR 0 <> 0`,
+			wantRecCount: 49,
+		},
+		{
+			name:         "literal alone",
+			in:           `@sakila | .customer | where(true)`,
+			wantSQL:      `SELECT * FROM "customer" WHERE 1 <> 0`,
+			wantRecCount: 599,
+		},
+		{
+			name:         "variable",
+			in:           `@sakila | .customer | where(.customer_id < 50 && $v)`,
+			args:         map[string]any{"v": true},
+			wantSQL:      `SELECT * FROM "customer" WHERE "customer_id" < 50 AND 1 <> 0`,
+			wantRecCount: 49,
+		},
+		{
+			// A null is unknown, so neither the condition nor its negation is true.
+			name:         "null",
+			in:           `@sakila | .customer | where(!(.customer_id < 50 && $v) && .customer_id < 60)`,
+			args:         map[string]any{"v": nil},
+			wantRecCount: 10,
+		},
+		{
+			name: "arithmetic",
+			in:   `@sakila | .customer | where(.customer_id - 1 && (.customer_id - 2) && .customer_id < 50)`,
+			wantSQL: `SELECT * FROM "customer" WHERE ("customer_id"-1) <> 0 ` +
+				`AND ("customer_id"-2) <> 0 AND "customer_id" < 50`,
+			wantRecCount: 47,
+		},
+		{
+			// It's passed to the database as it is, because it may be a predicate.
+			name:         "native function",
+			in:           `@sakila | .customer | where(_not(.customer_id == 1) && .active)`,
+			wantSQL:      `SELECT * FROM "customer" WHERE not("customer_id" = 1) AND "active" <> 0`,
+			wantRecCount: 583,
+		},
+		{
+			name: "result column",
+			in:   `@sakila | .customer | where(.customer_id == 1) | .active && .store_id:x`,
+			wantSQL: `SELECT CAST(CASE WHEN "active" <> 0 AND "store_id" <> 0 THEN 1 ` +
+				`WHEN NOT ("active" <> 0 AND "store_id" <> 0) THEN 0 END AS bit) AS "x" ` +
+				`FROM "customer" WHERE "customer_id" = 1`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColKind(0, kind.Bool), assertSinkCellValue(0, 0, true)},
+		},
+		{
+			name: "join",
+			in: `@sakila | .customer | join(.address, ` +
+				`.customer.address_id == .address.address_id && .customer.active) | .customer.customer_id`,
+			wantRecCount: 584,
+		},
+		{
+			name:         "having",
+			in:           `@sakila | .customer | .store_id, count:n | group_by(.store_id) | having(.store_id && .store_id < 2)`,
+			wantRecCount: 1,
+		},
+	} {
+		tc.onlyFor = []drivertype.Type{drivertype.MSSQL}
+		t.Run(tc.name, func(t *testing.T) { execQueryTestCase(t, tc) })
+	}
+}
+
 //nolint:exhaustive
 func TestQuery_expr_where(t *testing.T) {
 	t.Parallel()

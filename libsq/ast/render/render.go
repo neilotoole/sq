@@ -561,6 +561,12 @@ type Renderer struct {
 	// of comparisons and logical expressions in a value position that enclose it.
 	PredicateValue func(node ast.Node, sql string, nullTest bool, depth int) (string, error)
 
+	// ValueCondition optionally converts a value, such as a column or a literal,
+	// to a predicate where the query uses it as a condition, as in
+	// .active && .a > 1. It's the reverse of PredicateValue. The operand arg is
+	// the rendered value, in parentheses if it has an operator.
+	ValueCondition func(operand string) string
+
 	// Operator renders an operator fragment.
 	Operator func(rc *Context, op *ast.OperatorNode) (string, error)
 
