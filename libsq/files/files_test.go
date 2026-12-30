@@ -109,6 +109,12 @@ func TestFiles_DetectType_twoColumnContent(t *testing.T) {
 			wantType: drivertype.JSON,
 		},
 		{
+			// Each line also has two comma-separated fields.
+			name:     "jsona",
+			content:  "[1,2]\n[3,4]\n[5,6]\n",
+			wantType: drivertype.JSONA,
+		},
+		{
 			name:    "two_rows",
 			content: "name,score\nalice,90\n",
 			wantErr: "unable to determine driver type",

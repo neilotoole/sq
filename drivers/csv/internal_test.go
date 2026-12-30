@@ -101,6 +101,36 @@ func TestDetectCSVOrTSV_TwoColumns(t *testing.T) {
 			wantScore: scoreTwoCols,
 		},
 		{
+			// Comma gives the rows different numbers of fields.
+			name:      "tsv_several_commas",
+			input:     "name\tnote\nalice\tred, green, blue\nbob\tone, two, three\ncarl\tp, q, r\n",
+			wantType:  drivertype.TSV,
+			wantScore: scoreTwoCols,
+		},
+		{
+			// Tab gives the rows different numbers of fields.
+			name:      "csv_several_tabs",
+			input:     "k,v\na,x\ty\tz\nb,p\tq\tr\n",
+			wantType:  drivertype.CSV,
+			wantScore: scoreTwoCols,
+		},
+		{
+			// The delimiters tie until the last row, which is outside the
+			// initial sample and has no tab.
+			name:      "csv_tie_in_initial_sample",
+			input:     strings.Repeat("1,East\tWing\n", initialSampleRows) + "2,Main Hall\n",
+			wantType:  drivertype.CSV,
+			wantScore: scoreTwoCols,
+		},
+		{
+			// It scores as CSV, so the JSONA detector must score higher. See
+			// TestFiles_DetectType_twoColumnContent.
+			name:      "jsona",
+			input:     "[1,2]\n[3,4]\n[5,6]\n",
+			wantType:  drivertype.CSV,
+			wantScore: scoreTwoCols,
+		},
+		{
 			name:      "csv_two_rows",
 			input:     "name,score\nalice,90\n",
 			wantType:  drivertype.CSV,

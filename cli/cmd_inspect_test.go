@@ -1181,17 +1181,12 @@ func TestCmdInspect_stdin_ingestFlags(t *testing.T) {
 func TestCmdInspect_stdin_withArg(t *testing.T) {
 	t.Parallel()
 
-	// sq detects this two-column CSV, so --ingest.driver is exercised with
-	// data it can't detect (a single column), and shows that the flag reaches
-	// the piped data.
-	const (
-		twoColCSV    = "name,score\nalice,90\nbob,85\n"
-		singleColCSV = "name\nalice\nbob\n"
-	)
+	// sq doesn't detect a CSV with two columns and only two rows, so
+	// --ingest.driver is needed, and shows that it reaches the piped data.
+	const twoRowCSV = "name,score\nalice,90\n"
 
 	testCases := []struct {
 		name    string
-		data    string // Defaults to twoColCSV.
 		args    []string
 		wantErr string
 		// wantTable is the table the output must describe, else the source.
@@ -1212,7 +1207,6 @@ func TestCmdInspect_stdin_withArg(t *testing.T) {
 			// The flag is no longer ignored: without it, the data isn't
 			// detected, as with no argument.
 			name:    "handle_table_undetected",
-			data:    singleColCSV,
 			args:    []string{"inspect", "--json", "@stdin.data"},
 			wantErr: "unable to detect type of stdin",
 		},
@@ -1222,12 +1216,8 @@ func TestCmdInspect_stdin_withArg(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			data := tc.data
-			if data == "" {
-				data = twoColCSV
-			}
 			fpath := filepath.Join(tu.TempDir(t), "stdin.txt")
-			require.NoError(t, os.WriteFile(fpath, []byte(data), 0o600))
+			require.NoError(t, os.WriteFile(fpath, []byte(twoRowCSV), 0o600))
 			f, err := os.Open(fpath) // Files.AddStdin takes ownership; Files.Close closes f
 			require.NoError(t, err)
 
