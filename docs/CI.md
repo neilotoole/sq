@@ -1147,8 +1147,8 @@ Both can bypass the `master` ruleset, for example to merge their own PR with
 `gh pr merge --squash --admin`. This also bypasses `ci-ok`, so check CI first.
 
 - The repo owner, as the only admin, can bypass it on any PR or push.
-- The primary site maintainer can bypass it on PRs, but can't push directly to `master`. GitHub can't
-  limit a bypass to a path. Use this one only on PRs that change nothing outside `site/`.
+- The primary site maintainer can bypass it on PRs, but can't push directly to `master`. GitHub
+  can't limit a bypass to a path. Use this one only on PRs that change nothing outside `site/`.
 
 Require `ci-ok`, not the jobs it sums up. A required check that never reports blocks the PR, and a
 path-filtered workflow such as `DB integration (PR)` never reports on a PR outside its paths.
