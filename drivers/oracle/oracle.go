@@ -4,6 +4,7 @@ package oracle
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -12,12 +13,14 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/sijms/go-ora/v2" // Registers database/sql driver name "oracle".
+	goora "github.com/sijms/go-ora/v2"
+	"github.com/sijms/go-ora/v2/configurations"
 
+	"github.com/neilotoole/sq/drivers/internal/dbprops"
+	"github.com/neilotoole/sq/drivers/oracle/orshared"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -25,6 +28,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -38,6 +42,10 @@ import (
 // Provider is the Oracle implementation of driver.Provider.
 type Provider struct {
 	Log *slog.Logger
+
+	// Scrubber gets the passwords that go-ora reads from a source's location, or from the wallet
+	// that it names. It can be nil.
+	Scrubber *secret.Scrubber
 }
 
 // DriverFor implements driver.Provider.
@@ -46,14 +54,15 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
 }
 
 var _ driver.SQLDriver = (*driveri)(nil)
 
 // driveri is the Oracle implementation of driver.Driver.
 type driveri struct {
-	log *slog.Logger
+	log      *slog.Logger
+	scrubber *secret.Scrubber
 }
 
 // ConnParams implements driver.SQLDriver.
@@ -226,6 +235,9 @@ func (d *driveri) Renderer() *render.Renderer {
 	r.FunctionResultKinds[ast.FuncNameCount] = kind.Int
 	r.FunctionResultKinds[ast.FuncNameCountUnique] = kind.Int
 	r.FunctionResultKinds[ast.FuncNameRowNum] = kind.Int
+	r.BitwiseNot = renderBitwiseNot
+	// Oracle before 23ai has no boolean type, so NOT applies only to a predicate.
+	r.LogicalNot = render.LogicalNotValueEqualsZero
 	return r
 }
 
@@ -248,24 +260,76 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-// doOpen opens a connection to the Oracle database.
+// knownParseErrors has the text of go-ora's errors for a location, or for its wallet, that never
+// quote the location, and that say more than the name of the param.
+var knownParseErrors = []string{
+	"LOB FETCH value should be either INLINE/PRE (default) or STREAM/POST",
+	"RC2 Wallet decryption is not supported",
+	"TCPS: Invalid SSL Wallet (Magic)",
+	"TIMEOUT value must be an integer",
+	"empty SID and service name",
+	"empty connection servers",
+	"invalid Wallet header",
+	"invalid Wallet header version",
+	"no address passed in connection string",
+	"starting from v2.7.0 this feature (FAILOVER) is not supported and the driver use database/sql package fail over",
+	"starting from v2.7.0 this feature (RETRY TIME) is not supported and the driver use database/sql package fail over",
+	"wallet data too small",
+	"you should specify server/service if you will use wallet",
+}
+
+// connInput returns the DSN that doOpen passes to go-ora, and the config that go-ora reads from it.
+func connInput(src *source.Source) (string, *configurations.ConnectionConfig, error) {
+	dsn, cfg, err := parseLocation(src.Location.Reveal())
+	if err != nil {
+		accepts := func(text string) bool {
+			_, _, parseErr := parseLocation(text)
+			return parseErr == nil
+		}
+		return "", nil, driver.LocationError(src, err, accepts, knownParseErrors...)
+	}
+	return dsn, cfg, nil
+}
+
+// parseLocation implements connInput for loc, the text of a location. The error can quote loc.
+func parseLocation(loc string) (string, *configurations.ConnectionConfig, error) {
+	dsn, err := dsnFromLocation(loc)
+	if err != nil {
+		return "", nil, err
+	}
+	cfg, err := goora.ParseConfig(dsn)
+	if err != nil {
+		return "", nil, errz.Err(err)
+	}
+	return dsn, cfg, nil
+}
+
+// registerPasswords adds the passwords in cfg, which can be from a wallet, to d's scrubber.
+func (d *driveri) registerPasswords(cfg *configurations.ConnectionConfig) {
+	names := []string{string(drivertype.Oracle), cfg.UserID, cfg.ServiceName, cfg.SID}
+	for _, server := range cfg.Servers {
+		names = append(names, server.Addr)
+	}
+	d.scrubber.AddExcept(names, cfg.Password, cfg.OSPassword)
+}
+
+// doOpen opens a connection to the Oracle database. If src has a schema
+// override, it's the current schema of every connection, as on Postgres and
+// MySQL: see schemaConnector.
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
-	// go-ora doesn't parse the location until it connects, and its error for an
-	// invalid URL quotes all of it, including the password.
-	if _, err := url.Parse(src.Location); err != nil {
-		return nil, errz.Wrapf(httpz.URLErrorReason(err), "invalid source location for %s", src.Handle)
-	}
-
-	dsn, err := dsnFromLocation(src.Location)
+	dsn, cfg, err := connInput(src)
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("oracle", dsn)
-	if err != nil {
-		return nil, errw(err)
+	d.registerPasswords(cfg)
+
+	var connector sqldriver.Connector = &goConnector{dsn: dsn}
+	if src.Schema != "" {
+		connector = &schemaConnector{goConnector: goConnector{dsn: dsn}, schema: src.Schema}
 	}
+	db := sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
@@ -284,13 +348,13 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 // TIME ZONE values aren't affected by the option.
 //
 // It returns an error if loc sets the option to something that isn't a time zone
-// name. go-ora ignores such a value, and uses the server's offset.
+// name. go-ora ignores such a value, and uses the server's offset. The error can quote loc.
 func dsnFromLocation(loc string) (string, error) {
 	const param = "SERVER LOCATION"
 
 	u, err := url.Parse(loc)
 	if err != nil {
-		// doOpen has already rejected a location that isn't a valid URL.
+		// go-ora gives the error for this, when it parses the DSN.
 		return loc, nil //nolint:nilerr
 	}
 
@@ -322,8 +386,8 @@ func dsnFromLocation(loc string) (string, error) {
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Oracle {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Oracle, src.Type)
+	if src.Type() != drivertype.Oracle {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Oracle, src.Type())
 	}
 	return src, nil
 }
@@ -443,14 +507,28 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 	return strings.EqualFold(catalog, current), nil
 }
 
-// TableExists implements driver.SQLDriver.
+// TableExists implements driver.SQLDriver. It looks in the current schema,
+// which isn't the login's own if the source has a schema override.
+//
+// A synonym in that schema counts, because rows can be inserted through it, and
+// a table can't be created with its name. ALL_OBJECTS doesn't list a synonym in
+// another user's schema, but ALL_SYNONYMS does if the login can use the object
+// it refers to. A public synonym doesn't count: it isn't in the schema, which
+// can have a table of the same name.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT COUNT(*) FROM user_objects
-WHERE object_name = :1
-  AND object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')`
+	const query = `SELECT
+  (SELECT COUNT(*) FROM all_objects
+    WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+      AND object_name = :1
+      AND object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW'))
+  + (SELECT COUNT(*) FROM all_synonyms
+    WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+      AND synonym_name = :2)
+FROM dual`
 
 	var count int
-	err := db.QueryRowContext(ctx, query, strings.ToUpper(tbl)).Scan(&count)
+	name := strings.ToUpper(tbl)
+	err := db.QueryRowContext(ctx, query, name, name).Scan(&count)
 	if err != nil {
 		return false, errw(err)
 	}
@@ -647,11 +725,12 @@ func (d *driveri) TableColumnTypes(
 	return colTypes, errw(err)
 }
 
-// getTableColumnNames returns the column names for a table.
+// getTableColumnNames returns the column names for a table in the current
+// schema.
 func (d *driveri) getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]string, error) {
 	const query = `SELECT column_name
-FROM user_tab_columns
-WHERE table_name = :1
+FROM all_tab_columns
+WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = :1
 ORDER BY column_id`
 
 	rows, err := db.QueryContext(ctx, query, strings.ToUpper(tblName))
@@ -799,7 +878,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	query, err := driver.InsertSQL(d, destTbl, destColsMeta.Names(), 1)
+	query, err := driver.InsertSQL(d, tablefq.New(destTbl), destColsMeta.Names(), 1)
 	if err != nil {
 		return nil, err
 	}
@@ -856,16 +935,64 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 	return execer, nil
 }
 
-// DBProperties implements driver.SQLDriver.
+// DBProperties implements driver.SQLDriver. A login without access to
+// V$PARAMETER gets basic database, schema, and version properties.
 func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	return getDBProperties(ctx, db)
+	return dbPropertiesWith(ctx, db, getParamProperties, getFallbackDBProperties)
 }
 
-// getDBProperties returns the Oracle session/database properties surfaced by
-// SourceMetadata.DBProperties. It's called both via the SQLDriver.DBProperties
-// method and inline from getSourceMetadata so a single round-trip pattern is
-// shared.
-func getDBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
+func dbPropertiesWith(ctx context.Context, db sqlz.DB,
+	read, fallback func(context.Context, sqlz.DB) (map[string]any, error),
+) (map[string]any, error) {
+	props, err := read(ctx, db)
+	if isErrTableNotExist(err) || hasErrCode(err, orshared.ErrCodeInsufficientPrivileges) {
+		lg.FromContext(ctx).Debug("Cannot read V$PARAMETER, using session properties", lga.Err, err)
+		return fallback(ctx, db)
+	}
+	return props, err
+}
+
+func getParamProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
+	rows, err := db.QueryContext(ctx, "SELECT name, value, type FROM V$PARAMETER ORDER BY name")
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	props := make(map[string]any)
+	for rows.Next() {
+		var (
+			name  string
+			typ   int64
+			value sql.NullString
+		)
+		if err = rows.Scan(&name, &value, &typ); err != nil {
+			return nil, errw(err)
+		}
+		props[name] = convertParam(typ, value)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, errw(err)
+	}
+	return props, nil
+}
+
+func convertParam(typ int64, value sql.NullString) any {
+	if !value.Valid {
+		return nil
+	}
+	switch typ {
+	case 1: // Boolean.
+		if b, err := strconv.ParseBool(value.String); err == nil {
+			return b
+		}
+	case 3, 6: // Integer and big integer.
+		return dbprops.Integer(value.String)
+	}
+	return value.String
+}
+
+func getFallbackDBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
 	props := make(map[string]any)
 
 	const baseQuery = `SELECT

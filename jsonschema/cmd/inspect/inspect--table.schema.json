@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--table.schema.json",
+  "$id": "https://sq.io/jsonschema/rev5/cmd/inspect/inspect--table.schema.json",
   "title": "sq inspect @src.table --json",
   "description": "Table or view metadata.",
   "examples": [
@@ -82,6 +82,22 @@
     },
     "comment": {
       "description": "comment is the table comment. Omitted when empty.",
+      "type": "string",
+      "minLength": 1
+    },
+    "definition": {
+      "description": "definition is the statement that declares the table. It's reported only for a table that couldn't be read, for which it may be the only description available. Omitted otherwise.",
+      "examples": [
+        "CREATE VIRTUAL TABLE docs USING fts5(body)"
+      ],
+      "type": "string",
+      "minLength": 1
+    },
+    "error": {
+      "description": "error is the reason that the table couldn't be read, such as \"no such module: fts5\" for a SQLite virtual table whose module is unavailable. The table is still listed, but its columns and row count are unknown. Omitted if the table was read.",
+      "examples": [
+        "no such module: fts5"
+      ],
       "type": "string",
       "minLength": 1
     },
@@ -175,7 +191,7 @@
       ],
       "properties": {
         "clause": {
-          "description": "clause is the raw, engine-specific CHECK expression text. It is not comparable across engines.",
+          "description": "clause is the raw, engine-specific CHECK expression text. It is not comparable across engines. Empty when the database doesn't let the user see it.",
           "type": "string"
         },
         "name": {
@@ -688,7 +704,7 @@
       ],
       "properties": {
         "definition": {
-          "description": "definition is the original or reconstructed trigger definition in the database dialect.",
+          "description": "definition is the original or reconstructed trigger definition in the database dialect. Omitted when the database doesn't let the user see it.",
           "type": "string",
           "minLength": 1
         },

@@ -112,9 +112,8 @@ func (d *driveri) Dialect() dialect.Dialect {
 		// A BIGNUMERIC has at least 38 digits on either side of the point.
 		IngestDecimal: kind.DecimalRange{IntegerDigits: 38, FractionalDigits: 38},
 
-		Catalog:        true,
-		CatalogConnect: true,
-		TxSupport:      dialect.TxNone,
+		Catalog:   true,
+		TxSupport: dialect.TxNone,
 		StableRead: dialect.StableRead{
 			OrderByColumns: true,
 			Unsortable:     unsortableType,
@@ -182,22 +181,22 @@ func (d *driveri) ExecErrClassifier() driver.ExecErrClassifier {
 // an absolute credentials_file path: see canonicalLocation. A location that's
 // wholly a placeholder is checked when the source is opened.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != Type {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	if src.Type() != Type {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type())
 	}
 
-	if spans, err := secret.RefSpans(src.Location); err == nil && len(spans) == 1 &&
-		spans[0] == [2]int{0, len(src.Location)} {
+	if spans, err := secret.RefSpans(src.Location.Reveal()); err == nil && len(spans) == 1 &&
+		spans[0] == [2]int{0, len(src.Location.Reveal())} {
 		return src, nil
 	}
 
-	loc, err := canonicalLocation(src.Location, os.UserHomeDir, os.Getwd)
+	loc, err := canonicalLocation(src.Location.Reveal(), os.UserHomeDir, os.Getwd)
 	if err != nil {
 		return nil, err
 	}
 
 	src = src.Clone()
-	src.Location = loc
+	src.Location = src.Location.WithText(loc)
 	return src, nil
 }
 
@@ -209,7 +208,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 // not the billing project. The location's dataset belongs to its own project,
 // so with a catalog alone there's no default dataset.
 func (d *driveri) configFor(ctx context.Context, src *source.Source) (config, error) {
-	info, err := parseLocation(src.Location)
+	info, err := parseLocation(src.Location.Reveal())
 	if err != nil {
 		return config{}, errz.Wrapf(err, "open %s", src.Handle)
 	}
@@ -264,9 +263,9 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 	err = withConnector(ctx, db, func(c *connector) error {
 		if c.cfg.Dataset == "" {
 			// Connecting doesn't fail if the project doesn't exist.
-			return checkProject(ctx, c.client, c.cfg.Project)
+			return c.checkProject(ctx, c.cfg.Project)
 		}
-		_, mdErr := c.dataset().Metadata(ctx)
+		_, mdErr := quick(ctx, c.waits, c.dataset().Metadata)
 		return errw(mdErr)
 	})
 	return errz.Wrapf(err, "ping %s", src.Handle)
@@ -375,7 +374,7 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 	}
 	exists := false
 	err := withConnector(ctx, db, func(c *connector) error {
-		err := checkProject(ctx, c.client, catalog)
+		err := c.checkProject(ctx, catalog)
 		switch {
 		case httpCode(err) == http.StatusNotFound:
 			return nil
@@ -398,7 +397,7 @@ func (d *driveri) SchemaExists(ctx context.Context, db sqlz.DB, schma string) (b
 	}
 	exists := false
 	err := withConnector(ctx, db, func(c *connector) error {
-		_, err := c.client.DatasetInProject(c.cfg.Project, schma).Metadata(ctx)
+		_, err := quick(ctx, c.waits, c.client.DatasetInProject(c.cfg.Project, schma).Metadata)
 		if httpCode(err) == http.StatusNotFound {
 			return nil
 		}
@@ -502,7 +501,7 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 		if err := requireDataset(c); err != nil {
 			return err
 		}
-		_, err := c.dataset().Table(tbl).Metadata(ctx, bigquery.WithMetadataView(bigquery.BasicMetadataView))
+		_, err := c.tableMD(ctx, c.dataset().Table(tbl), bigquery.WithMetadataView(bigquery.BasicMetadataView))
 		if httpCode(err) == http.StatusNotFound {
 			return nil
 		}

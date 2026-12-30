@@ -31,8 +31,8 @@ Use "sq config ls -v" to list available options.`,
   # Set base max DB connections
   $ sq config set conn.max-open 10
 
-  # Set max DB connections for source @sakila
-  $ sq config set --src @sakila conn.max-open 50
+  # Set max DB connections for source @sakila/pg
+  $ sq config set --src @sakila/pg conn.max-open 50
 
   # Delete an option (resets to default value)
   $ sq config set -D conn.max-open
@@ -82,8 +82,8 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 
 		// An option of another driver can't be set on the source, but one
 		// already saved there can still be deleted. See #2103.
-		if isOtherDriverOpt(src.Type, opt) && !cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
-			return errOtherDriverOpt(opt, src.Type, src.Handle)
+		if isOtherDriverOpt(src.Type(), opt) && !cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
+			return errOtherDriverOpt(opt, src.Type(), src.Handle)
 		}
 
 		if src.Options == nil {
@@ -91,7 +91,7 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 		}
 
 		o = src.Options
-		opt = optForSrcType(src.Type, opt)
+		opt = optForSrcType(src.Type(), opt)
 	}
 
 	if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -251,11 +252,15 @@ func TestLoad_Cancel(t *testing.T) {
 		// lost is true if the client doesn't get the response to the upload.
 		lost bool
 
-		get             fakeHandler
+		get fakeHandler
+
+		// givesUp is true if the driver looks for the job's state until the limit.
+		givesUp bool
+
 		wantWritten     int
 		wantUnconfirmed int
 	}{
-		{name: "not_found", lost: true, get: notFound, wantUnconfirmed: rows},
+		{name: "not_found", givesUp: true, lost: true, get: notFound, wantUnconfirmed: rows},
 		{
 			name: "stopped",
 			get:  func(r *fakeReq) fakeResp { return respOK(loadJob(r.ID, "DONE", stopped)) },
@@ -278,11 +283,11 @@ func TestLoad_Cancel(t *testing.T) {
 			},
 		},
 		{
-			name: "still_running", wantUnconfirmed: rows,
+			name: "still_running", givesUp: true, wantUnconfirmed: rows,
 			get: func(r *fakeReq) fakeResp { return respOK(loadJob(r.ID, "RUNNING")) },
 		},
 		{
-			name: "unreadable", wantUnconfirmed: rows,
+			name: "unreadable", givesUp: true, wantUnconfirmed: rows,
 			get: func(*fakeReq) fakeResp { return respErr(http.StatusServiceUnavailable, "backendError", "later") },
 		},
 		{
@@ -311,6 +316,9 @@ func TestLoad_Cancel(t *testing.T) {
 				}
 				return tc.get(r)
 			})
+			if tc.givesUp {
+				f.waits.finalState = shortWait
+			}
 
 			bi, err := newInsert(ctx, t, f, "id")
 			require.NoError(t, err)
@@ -476,6 +484,9 @@ func TestLoad_SubmitFails(t *testing.T) {
 			f := newLoadFake(t, col("id", "INTEGER"))
 			f.handle(routeUpload, acceptUploads(f, func(*fakeReq, *fakeUpload) fakeResp { return tc.resp }))
 			f.handle(routeGet, tc.get)
+			if tc.wantUnconfirmed > 0 {
+				f.waits.finalState = shortWait
+			}
 			bi, err := newInsert(t.Context(), t, f, "id")
 			require.NoError(t, err)
 			require.NoError(t, sendRows(bi, rows, intRow))
@@ -554,9 +565,11 @@ func TestLoad_ConnectionDropped(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newLoadFake(t, col("s", "STRING"))
-			started := false
+			// Atomic, because the dropped request has no response that would order the
+			// server's write before the test's read.
+			var started atomic.Bool
 			accept := acceptUploads(f, func(_ *fakeReq, u *fakeUpload) fakeResp {
-				started = true
+				started.Store(true)
 				return respOK(loadJob(u.job.JobReference.JobId, "RUNNING"))
 			})
 			f.handle(routeUpload, func(r *fakeReq) fakeResp {
@@ -578,7 +591,7 @@ func TestLoad_ConnectionDropped(t *testing.T) {
 				require.ErrorContains(t, err, tc.wantErr)
 			}
 			requireCounts(t, bi, tc.wantWritten, 0)
-			require.Equal(t, tc.wantWritten > 0, started, "the report must agree with the server")
+			require.Equal(t, tc.wantWritten > 0, started.Load(), "the report must agree with the server")
 		})
 	}
 }
@@ -610,6 +623,7 @@ func TestLoad_CancelAtEnd(t *testing.T) {
 				}
 				return respOK(loadJob(r.ID, "DONE"))
 			})
+			f.waits.finalState = shortWait // If the upload is cut off, the driver looks for the job until the limit.
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			bi, err := newInsert(ctx, t, f, "id")

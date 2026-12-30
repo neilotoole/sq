@@ -87,7 +87,7 @@ func (w *configWriter) Options(reg *options.Registry, o output.ConfigOptions) er
 		return writeYAML(w.out, w.p, o.Values)
 	}
 
-	opts := reg.Opts()
+	opts := reg.VisibleOpts(o.Values)
 	m := map[string]commonw.VerboseOpt{}
 	for _, opt := range opts {
 		m[opt.Key()] = commonw.NewVerboseOpt(opt, o)

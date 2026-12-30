@@ -225,10 +225,12 @@ Use [`--insert`](https://sq.io/docs/output#insert) to write query results direct
 | Environment      | Command                                                      |
 | ---------------- | ------------------------------------------------------------ |
 | macOS (Homebrew) | `brew install sq`                                            |
-| Linux            | `/bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"`        |
+| Linux            | `sudo /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"`   |
 | Windows (Scoop)  | `scoop install sq`                                           |
 | Docker           | `docker run -it --rm neilotoole/sq zsh`                      |
 | Kubernetes       | `kubectl run sq-shell -it --rm --image=neilotoole/sq -- zsh` |
+
+On Arch or Alpine Linux, use the [Linux instructions](https://sq.io/docs/install#linux) instead.
 
 The Docker and Kubernetes commands start an interactive shell with `sq`, `jq`, `yq`, `sqlite3`,
 and [other tools](./packages/docker/README.md#included-tools). Use `neilotoole/sq:full` for Vim

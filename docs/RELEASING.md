@@ -168,10 +168,31 @@ For each release that changes `sq inspect`, add an entry at the top of the
 [output changelog](../site/content/en/docs/inspect/changelog/index.md). Give it a permanent
 anchor such as `## v0.58.0 {#v0-58-0}`. If PRs have already added changes under
 `## Unreleased {#unreleased}`, change that heading and anchor to the version's instead.
-Link both schema catalogs by revision. Explain how to update scripts, grouping driver examples
-by subject. Check changes that don't affect the schema, including SQL expressions, text headings
-and individual `--dbprops` keys and value types. Keep the field references focused on current
-behavior.
+Link both schema catalogs by revision. Check changes that don't affect the schema, including SQL
+expressions, text headings and individual `--dbprops` keys and value types. Keep the field
+references focused on current behavior.
+
+#### Inspect changelog entry format
+
+The page helps users find the changes that affect their scripts. Keep it short: leave out causes,
+background and changes that users won't notice.
+
+- **Summary.** Start each entry with a short paragraph on the main changes, who they affect and what
+  to check. If the structure of the JSON is the same, say so.
+- **Sections.** Group the changes by the command they affect, in this order: "All commands", "Source
+  output", "Table output", "DB props output", "Catalogs output", "Schemata output" and "Text output".
+  Leave out empty sections. If "Table output" is long, split off "Table output: columns" and group
+  that by database. Only the version headings need permanent anchors.
+- **Opening line.** Start each section with the command that the changes affect, and a link to its
+  field reference. Explain a field here if several bullets depend on it.
+- **Bullets.** Write one bullet per change. Start with the database, then the field or flag. Say what
+  it does now, what it did before if that isn't clear, and what to do about it. End with a link to
+  the PR. Say "now" for new behavior, so it doesn't read as background.
+- **Breaking changes.** Put ☢️ at the start of a bullet if the change can break a script, and list
+  those bullets first in each group.
+- **Examples.** Add a code example only if a sentence can't explain the change.
+
+#### Steps for each release
 
 1. Compare the **previous published binary** with a fresh candidate on the same fixtures.
    With the verified `v0.57.0` binary in `scratch/before/sq`, run these commands from the root.
@@ -189,10 +210,12 @@ behavior.
    It validates each successful `sq inspect` JSON response against that binary's schema.
    Check the saved Oracle catalog error on `v0.57.0` and compare the MySQL and MariaDB
    query results with and without the integer override.
-   Add fixtures for new behavior. Copy short excerpts into the release section, preserving
-   omitted fields, nulls and zeros. Leave raw captures out of Git.
-2. Put the structural comparison below the migration notes. During development you can
-   preview the planned revision with the previous tag and the expected revision number.
+   Add fixtures for new behavior. Use the captures to check each bullet. If an entry needs an
+   example, copy a short excerpt, preserving omitted fields, nulls and zeros. Leave raw captures
+   out of Git.
+2. Include a JSON Schema comparison only if the structure of the JSON changed: a field was added,
+   removed or renamed, or its type or allowed values changed. To find out, run the comparison with
+   the previous tag and the expected revision number.
 
    ```sh
    page=site/content/en/docs/inspect/changelog
@@ -200,7 +223,9 @@ behavior.
      bun site/scripts/inspect-changelog.js --preview rev2 > "$page/v0.58.0.diff.md"
    ```
 
-   Include it with `{{< readfile file="v0.58.0.diff.md" required="true" >}}`.
+   If the file says "No structural changes", delete it, and say in the entry's summary that the
+   structure is the same. Otherwise, include it at the end of the entry, under a "JSON Schema
+   comparison" heading, with `{{< readfile file="v0.58.0.diff.md" required="true" >}}`.
    Use a new filename for each release. Keep past fragments and excerpts unchanged.
    Set `preview_revision: rev2` in the page's front matter and use the planned permanent
    URLs in the Markdown. On a `dev` checkout Hugo links that revision to the development
@@ -217,14 +242,15 @@ behavior.
    diff -u "$page/v0.58.0.diff.md" dist-jsonschema/inspect.diff.md
    ```
 
-   Review any difference. Use the output from the release report for the committed fragment
+   If you left out the comparison, check that `inspect.diff.md` says "No structural changes"
+   instead. Review any difference. Use the output from the release report for the committed fragment
    and check that the two catalog links match the report. A reused revision can have changes
    to values or text output even when the comparison has no tables.
 4. Keep the breaking change summary in `CHANGELOG.md` short and link directly to the release
    section, e.g. `https://sq.io/docs/inspect/changelog/#v0-58-0`. Before tagging, run
    `make -C site ci` and check that the link lands on the right heading in the site preview.
    After publication, open the same link on sq.io and verify both permanent catalog links
-   and the before and after schemas in each table.
+   and the before and after schemas in any comparison tables.
 
 ### First publication and integration
 
@@ -337,10 +363,11 @@ The tag run fails early if the section is missing or uses an
 `[#N]` reference with no link definition at the bottom of `CHANGELOG.md`.
 
 Pushing the tag triggers the release path of the **Main Pipeline**
-([`main.yml`](../.github/workflows/main.yml)): the full suites, every SQL engine at every supported
-version, Databricks and BigQuery, then the GoReleaser builds, `publish`, the Docker image, and the
-post-publish install checks. When the GitHub release is published, sq.io redeploys. For the
-job-by-job detail, see [`CI.md`](./CI.md#on-a-release-tag).
+([`main.yml`](../.github/workflows/main.yml)). It runs the full suites, every SQL engine at every
+supported version, Databricks and BigQuery. The GoReleaser builds don't wait for the tests.
+`publish` and the Docker image jobs each start once the builds and tests they need have passed, and
+the post-publish install checks follow. When the GitHub release is published, sq.io redeploys. For
+the job-by-job detail, see [`CI.md`](./CI.md#on-a-release-tag).
 
 ### Release asset names
 
@@ -352,6 +379,66 @@ inside the zip, breaks Windows updates, and nothing on our side fails. If a chan
 `.goreleaser.yml` does any of these, open a PR against
 [ScoopInstaller/Main](https://github.com/ScoopInstaller/Main) to update the manifest's
 `autoupdate` block when the release ships.
+
+### Renewing the Apple certificate
+
+The macOS binaries are [signed and notarized](./CI.md#macos-signing-and-notarization) with an Apple
+Developer ID certificate that lasts about a year. The current one expires on **January 28, 2028**.
+Once it expires, `binaries-darwin` fails, and only the Docker images can be released. Binaries that
+are already signed keep working, because their signatures are timestamped.
+
+The Apple Developer Program membership also has to be renewed every year.
+
+A few weeks before the certificate expires, the Apple account holder:
+
+1. Creates a certificate signing request in Keychain Access: **Certificate Assistant > Request a
+   Certificate From a Certificate Authority**, saved to disk.
+2. Creates a **Developer ID Application** certificate from it on Apple's
+   [certificates page](https://developer.apple.com/account/resources/certificates/add), and installs
+   the downloaded `.cer` in the login keychain. Don't revoke the old certificate: that would stop
+   the binaries it signed from running.
+3. Exports the certificate and its private key together from Keychain Access as a
+   password-protected `.p12`, kept outside the repo. The old and new certificates have the same name,
+   so check that this is the new one. Homebrew's `openssl` can't read the file, so use the system's:
+
+   ```shell
+   /usr/bin/openssl pkcs12 -in ~/.private_keys/sq-developer-id.p12 -nokeys -clcerts \
+     | /usr/bin/openssl x509 -noout -enddate
+   ```
+
+4. Tests it with a local build, which Apple notarizes. Run this from the repo root. It needs
+   GoReleaser Pro and the notarization key, a `.p8` file. The key's two IDs are on the
+   [App Store Connect API page](https://appstoreconnect.apple.com/access/integrations/api):
+
+   ```shell
+   (
+     printf 'p12 password: '; read -rs MACOS_SIGN_PASSWORD; echo
+     export MACOS_SIGN_PASSWORD
+     export MACOS_SIGN_P12="$(base64 -i ~/.private_keys/sq-developer-id.p12)"
+     export MACOS_NOTARY_KEY="$(base64 -i ~/.private_keys/AuthKey_<key-id>.p8)"
+     export MACOS_NOTARY_KEY_ID=<key-id> MACOS_NOTARY_ISSUER_ID=<issuer-id>
+     goreleaser build --snapshot --clean --single-target -f .goreleaser-darwin.yml &&
+       scripts/check-darwin-signature.sh dist-darwin/*/*/sq
+   )
+   ```
+
+5. Updates the secrets. This stops if it can't read the `.p12`, because `gh` would save an empty
+   secret. The last command prompts for the `.p12` password:
+
+   ```shell
+   (
+     p12="$(base64 -i ~/.private_keys/sq-developer-id.p12)" && [ -n "$p12" ] &&
+       printf '%s' "$p12" | gh secret set MACOS_SIGN_P12 -R neilotoole/sq &&
+       gh secret set MACOS_SIGN_PASSWORD -R neilotoole/sq
+   )
+   ```
+
+6. Updates the expiry date above.
+
+The notarization key doesn't expire, but Apple only lets you download it once. If the `.p8` file is
+lost, create a new team key with the **Developer** role on the App Store Connect API page, update
+`MACOS_NOTARY_KEY` (the `.p8` file, base64-encoded), `MACOS_NOTARY_KEY_ID` and
+`MACOS_NOTARY_ISSUER_ID`, and then revoke the old key.
 
 ### `install.sh`
 

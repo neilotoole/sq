@@ -21,6 +21,7 @@ import (
 	"google.golang.org/api/option"
 
 	"github.com/neilotoole/sq/cli/buildinfo"
+	"github.com/neilotoole/sq/drivers/bigquery/internal/opentrace"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -43,16 +44,43 @@ type config struct {
 	MaxBytesBilled int64
 }
 
-// waits are the limits on waiting for BigQuery after a failure or a cancel.
+// waits are the limits on waiting for BigQuery, and the time between tries.
 type waits struct {
+	// longPoll, if non-nil, returns once a job is done. It can also return early, for any
+	// reason. It's called before each pause of pollStatus.
+	longPoll func(ctx context.Context, job *bigquery.Job)
+
 	// findQuery limits the time to find and cancel a query's job.
 	findQuery time.Duration
 
 	// finalState limits the time to find out what became of a job.
 	finalState time.Duration
 
-	// retry limits the time for which a failing read is tried again.
+	// afterCancel is used in place of finalState once ctx is done, unless it's zero.
+	afterCancel time.Duration
+
+	// interrupted is afterCancel for a statement in a session. It's short, because ending
+	// the session matters more. See session.runOnce.
+	interrupted time.Duration
+
+	// endSession limits the time to end a session. Even that can wait in BigQuery's queue
+	// for more than ten seconds.
+	endSession time.Duration
+
+	// rateLimit limits the time for which a statement that BigQuery refuses, because a
+	// table's definition has changed too often, is sent again. BigQuery counts the changes
+	// of the last ten seconds. See session.run.
+	rateLimit time.Duration
+
+	// retry limits the time for which a failing read is tried again. It also limits the time
+	// for a request that should be quick: see quick.
 	retry time.Duration
+
+	// handshake limits the time for a TLS handshake: see handshakeRetrier.
+	handshake time.Duration
+
+	// poll limits the time for one request of connector.longPoll.
+	poll time.Duration
 
 	// pause is the time between tries. Where it grows, it's the first one.
 	pause time.Duration
@@ -61,13 +89,18 @@ type waits struct {
 	maxPause time.Duration
 }
 
-// defaultWaits are the waits that sq uses. Tests use shorter ones.
+// defaultWaits are the waits that sq uses. The tests have their own.
 var defaultWaits = waits{
-	findQuery:  5 * time.Second,
-	finalState: 10 * time.Second,
-	retry:      time.Minute,
-	pause:      250 * time.Millisecond,
-	maxPause:   2 * time.Second,
+	findQuery:   5 * time.Second,
+	finalState:  10 * time.Second,
+	interrupted: time.Second,
+	endSession:  30 * time.Second,
+	rateLimit:   30 * time.Second,
+	retry:       time.Minute,
+	handshake:   3 * time.Second,
+	poll:        3 * longPollTime,
+	pause:       250 * time.Millisecond,
+	maxPause:    2 * time.Second,
 }
 
 // sleep waits for d. It returns false if ctx is done first.
@@ -106,6 +139,9 @@ type connector struct {
 	// BigQuery sent them, and the labels of any job. It's set with client.
 	rest *bq.Service
 
+	// stepOf names the steps of an open, for the log. Tests replace it.
+	stepOf func(addr string) string
+
 	opts  []option.ClientOption
 	cfg   config
 	waits waits
@@ -119,7 +155,7 @@ var _ sqldriver.Connector = (*connector)(nil)
 // newConnector returns a connector for cfg. It makes no request. The opts are
 // for tests.
 func newConnector(cfg config, opts ...option.ClientOption) *connector {
-	return &connector{cfg: cfg, opts: opts, waits: defaultWaits}
+	return &connector{cfg: cfg, opts: opts, waits: defaultWaits, stepOf: opentrace.StepOf}
 }
 
 // Connect implements driver.Connector.
@@ -156,7 +192,11 @@ func (connectorOnlyDriver) Open(string) (sqldriver.Conn, error) {
 // which checks the login, and gives the location that the client needs. A
 // dataset that doesn't exist isn't an error, because sq opens a source before
 // it checks that the schema exists. The error of a failed open names the
-// source and where the login came from.
+// source and where the login came from. The time that each request took is
+// logged, because the error of a request that stalls doesn't name it.
+//
+// The ctx usually has the time limit of the option conn.open-timeout. If it has
+// none, because the source wasn't opened by driveri.Open, the limit is w.retry.
 func (c *connector) open(ctx context.Context) (*bigquery.Client, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -164,18 +204,32 @@ func (c *connector) open(ctx context.Context) (*bigquery.Client, error) {
 		return c.client, nil
 	}
 
+	callerCtx := ctx
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.waits.retry)
+		defer cancel()
+	}
 	client, rest, err := c.newClients(ctx)
 	if err == nil {
-		client.Location, err = c.checkDataset(ctx, client)
+		traceCtx, trace := opentrace.New(ctx, c.stepOf)
+		client.Location, err = c.checkDataset(traceCtx, client)
+		lg.FromContext(ctx).Debug("Checked BigQuery dataset", logOpenSteps, trace.Summary(err).String())
 	}
 	if err != nil {
+		err = limitErr(callerCtx, ctx, c.waits.retry, err)
 		return nil, errz.Wrapf(errw(err), "open %s with %s", c.cfg.Handle, c.loginSource())
 	}
 	c.client, c.rest = client, rest
 	return client, nil
 }
 
-// newClients returns Google's client, and a REST client with the same options.
+// logOpenSteps is the log attribute for the requests of an open. In CI, "bqfixture
+// opens" reads its value from the log.
+const logOpenSteps = "open_steps"
+
+// newClients returns Google's client, and a REST client. They share one HTTP
+// client, and so one login.
 func (c *connector) newClients(ctx context.Context) (*bigquery.Client, *bq.Service, error) {
 	opts := append([]option.ClientOption{
 		option.WithScopes(bigquery.Scope),
@@ -191,12 +245,20 @@ func (c *connector) newClients(ctx context.Context) (*bigquery.Client, *bq.Servi
 
 	// The clients outlive ctx.
 	ctx = context.WithoutCancel(ctx)
-	client, err := bigquery.NewClient(ctx, c.cfg.BillingProject, opts...)
+	httpClient, endpoint, err := newHTTPClient(ctx, c.waits.handshake, opts)
 	if err != nil {
 		if c.cfg.CredentialsFile == "" && strings.Contains(err.Error(), "could not find default credentials") {
 			// Google's text goes on to link to its docs.
 			return nil, nil, errz.New("bigquery: no login found")
 		}
+		return nil, nil, loginSetupErr(err)
+	}
+	// The clients sign in with the HTTP client. They need the other options too, because if the
+	// billing project is bigquery.DetectProjectID, it's the login's. The endpoint has to be the
+	// one that the HTTP client was made for, which the clients can't always tell from it.
+	opts = append(opts, option.WithHTTPClient(httpClient), option.WithEndpoint(endpoint))
+	client, err := bigquery.NewClient(ctx, c.cfg.BillingProject, opts...)
+	if err != nil {
 		return nil, nil, loginSetupErr(err)
 	}
 	rest, err := bq.NewService(ctx, opts...)
@@ -256,7 +318,7 @@ func (c *connector) loginSource() string {
 // project's datasets instead, to check the login.
 func (c *connector) checkDataset(ctx context.Context, client *bigquery.Client) (location string, err error) {
 	if c.cfg.Dataset == "" {
-		err = checkProject(ctx, client, c.cfg.Project)
+		err = listOneDataset(ctx, client, c.cfg.Project)
 	} else {
 		var md *bigquery.DatasetMetadata
 		if md, err = client.DatasetInProject(c.cfg.Project, c.cfg.Dataset).Metadata(ctx); err == nil {
@@ -270,9 +332,17 @@ func (c *connector) checkDataset(ctx context.Context, client *bigquery.Client) (
 	return location, nil
 }
 
-// checkProject lists one of the project's datasets, which is free. It returns an
-// error if that fails, but not if there are no datasets.
-func checkProject(ctx context.Context, client *bigquery.Client, project string) error {
+// checkProject is listOneDataset with the limit of quick.
+func (c *connector) checkProject(ctx context.Context, project string) error {
+	_, err := quick(ctx, c.waits, func(ctx context.Context) (any, error) {
+		return nil, listOneDataset(ctx, c.client, project)
+	})
+	return err
+}
+
+// listOneDataset lists one of the project's datasets, which is free. It returns
+// an error if that fails, but not if there are no datasets.
+func listOneDataset(ctx context.Context, client *bigquery.Client, project string) error {
 	it := client.Datasets(ctx)
 	it.ProjectID = project
 	it.PageInfo().MaxSize = 1
@@ -286,6 +356,14 @@ func checkProject(ctx context.Context, client *bigquery.Client, project string) 
 // once there's a connection.
 func (c *connector) dataset() *bigquery.Dataset {
 	return c.client.DatasetInProject(c.cfg.Project, c.cfg.Dataset)
+}
+
+// tableMD returns the metadata of tbl, with the limit of quick.
+func (c *connector) tableMD(ctx context.Context, tbl *bigquery.Table, opts ...bigquery.TableMetadataOption,
+) (*bigquery.TableMetadata, error) {
+	return quick(ctx, c.waits, func(ctx context.Context) (*bigquery.TableMetadata, error) {
+		return tbl.Metadata(ctx, opts...)
+	})
 }
 
 // cancelQuery cancels the job of the query that has label, and that was sent

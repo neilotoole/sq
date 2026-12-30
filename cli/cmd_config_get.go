@@ -26,7 +26,7 @@ Use -v to see where the value comes from (source, base or default).`,
   $ sq config get conn.max-open -yv
 
   # Show the value for a source and where it comes from
-  $ sq config get --src @sakila conn.max-open -v`,
+  $ sq config get --src @sakila/pg conn.max-open -v`,
 	}
 
 	addTextFormatFlags(cmd)

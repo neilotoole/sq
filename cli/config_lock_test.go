@@ -3,19 +3,25 @@ package cli_test
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestCmdSrcGroup_ConfigLock verifies that sq src @HANDLE and sq group GROUP
@@ -24,12 +30,17 @@ import (
 func TestCmdSrcGroup_ConfigLock(t *testing.T) {
 	const password = "p_ssW0rd"
 
-	devSrc := source.Source{Handle: "@dev/db", Type: drivertype.Pg, Location: "postgres://localhost/dev"}
-	prodSrc := source.Source{Handle: "@prod/db", Type: drivertype.Pg, Location: "postgres://localhost/prod"}
+	devSrc := source.Source{
+		Handle: "@dev/db", Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),
+	}
+	prodSrc := source.Source{
+		Handle: "@prod/db", Location: location.Parse(drivertype.Pg, "postgres://localhost/prod"),
+	}
 	// newSrc is added by another run while the command under test waits for
 	// the config lock.
 	newSrc := source.Source{
-		Handle: "@prod/new", Type: drivertype.Pg, Location: "postgres://sakila:" + password + "@localhost/new",
+		Handle:   "@prod/new",
+		Location: location.Parse(drivertype.Pg, "postgres://sakila:"+password+"@localhost/new"),
 	}
 
 	testCases := []struct {
@@ -139,4 +150,67 @@ type lockCheckWriter struct {
 func (w *lockCheckWriter) Write(p []byte) (int, error) {
 	require.False(w.tb, w.lock.HeldByProcess())
 	return w.Writer.Write(p)
+}
+
+// TestConfigDir_notWritable verifies that a command that needs the config lock
+// says that the config dir isn't writable, instead of naming the lock file, and
+// that other commands still work.
+func TestConfigDir_notWritable(t *testing.T) {
+	// Don't write to the user's log.
+	t.Setenv(config.EnvarLogEnabled, "false")
+
+	dir := tu.TempDir(t)
+	csvPath := filepath.Join(tu.TempDir(t), "person.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte("uid,name\n1,alice\n"), 0o600))
+	duckPath := filepath.Join(tu.TempDir(t), "new.duckdb")
+	sq := func(args ...string) error {
+		return cli.Execute(t.Context(), nil, io.Discard, io.Discard, append([]string{"--config", dir}, args...))
+	}
+	require.NoError(t, sq("add", csvPath, "--handle", "@person"))
+
+	tu.MakeDirReadOnly(t, dir)
+	notWritable := "config directory isn't writable: " + dir
+
+	require.NoError(t, sq("ls"))
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"config_set", []string{"config", "set", "format", "json"}},
+		{"src", []string{"src", "@person"}},
+		{"rm", []string{"rm", "@person"}},
+		{"add_csv", []string{"add", csvPath, "--handle", "@person2"}},
+		{"add_duckdb", []string{"add", "duckdb://" + duckPath, "--handle", "@duck"}},
+		// It takes the lock, but doesn't save config.
+		{"cache_clear", []string{"cache", "clear"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := sq(tc.args...)
+			require.Equal(t, notWritable, errz.HumanMessage(err))
+			// The log gets the full error.
+			require.ErrorContains(t, err, "config.pid.lock: permission denied")
+		})
+	}
+
+	t.Run("cannot_create", func(t *testing.T) {
+		newDir := filepath.Join(dir, "new")
+		err := cli.Execute(t.Context(), nil, io.Discard, io.Discard,
+			[]string{"--config", newDir, "config", "set", "format", "json"})
+		require.Equal(t, "can't create config directory: "+newDir, errz.HumanMessage(err))
+	})
+}
+
+// TestConfigDir_notWritable_lockFileExists verifies the message if sq can use a
+// lock file that was left in the config dir, but can't write sq.yml.
+func TestConfigDir_notWritable_lockFileExists(t *testing.T) {
+	t.Setenv(config.EnvarLogEnabled, "false")
+
+	dir := tu.TempDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.pid.lock"), nil, 0o600))
+	tu.MakeDirReadOnly(t, dir)
+
+	err := cli.Execute(t.Context(), nil, io.Discard, io.Discard,
+		[]string{"--config", dir, "config", "set", "format", "json"})
+	require.Equal(t, "config directory isn't writable: "+dir, errz.HumanMessage(err))
+	require.ErrorContains(t, err, "failed to save config file: ")
 }

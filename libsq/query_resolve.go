@@ -181,7 +181,7 @@ func (r *resolver) loneInputCol(name string) (inputCol, bool) {
 	case len(r.qm.Joins) > 0, r.sc != nil && r.sc.Cols != nil, r.sc == nil && r.qm.Table == nil:
 		return inputCol{}, false
 	case r.sc == nil:
-		return inputCol{tbl: r.qm.Table.TblAliasOrName().Table, name: name}, true
+		return inputCol{tbl: r.qm.Table.TblAliasOrName(), name: name}, true
 	default:
 		return inputCol{name: name}, true
 	}
@@ -778,14 +778,24 @@ func (r *resolver) resultTakes(name string) bool {
 // unknownNames returns the names, without a table, in the query's group_by and
 // having that a result column has too, and that the query doesn't show to be
 // those of columns that it reads: the keys of the group_by, the names of the
-// having that a key's column has, and the names in the arguments of the having's
-// functions, which mean the input's columns if it has them. Any other name of the
-// having is a result column's: see groupRef. The names differ by more than case.
+// having that a key's column has, the names in the arguments of the having's
+// functions, and the names in the expression of a result column that the having
+// names. The last two mean the input's columns if it has them. Any other name of
+// the having is a result column's: see groupRef. The names differ by more than
+// case.
 func (r *resolver) unknownNames() []string {
 	var names []string
 	add := func(name string) {
 		if !slices.ContainsFunc(names, func(s string) bool { return strings.EqualFold(s, name) }) {
 			names = append(names, name)
+		}
+	}
+	// Each of sels means the input's column of the name, if there's one.
+	addInputs := func(sels []*ast.ColSelectorNode) {
+		for _, sel := range sels {
+			if _, known := r.inputColOf(sel); !known && r.resultTakes(sel.ColName()) {
+				add(sel.ColName())
+			}
 		}
 	}
 	if r.qm.GroupBy != nil {
@@ -803,14 +813,25 @@ func (r *resolver) unknownNames() []string {
 				len(r.keysNamed(name)) == 0 && len(r.keySelectors(name)) > 0 {
 				add(name)
 			}
-		}
-		for _, sel := range argSelectors(r.qm.Having) {
-			if _, known := r.inputColOf(sel); !known && r.resultTakes(sel.ColName()) {
-				add(sel.ColName())
+			if ref.kind == refResult {
+				addInputs(r.havingExprSelectors(ref.result))
 			}
 		}
+		addInputs(argSelectors(r.qm.Having))
 	}
 	return names
+}
+
+// havingExprSelectors returns the column selectors without a table in result
+// column i, if a HAVING that names the column has its expression instead: see
+// pipeline.renderRef. A database that prefers a result column in the whole of a
+// HAVING gets the alias of a result column that's only a selector.
+func (r *resolver) havingExprSelectors(i int) []*ast.ColSelectorNode {
+	col := r.qm.Cols[i]
+	if r.qm.resultColsFirst && selectorColName(col) != "" {
+		return nil
+	}
+	return append(bareSelectors(col), argSelectors(col)...)
 }
 
 // ambiguousKeys returns the tables of two group keys that a name of the query's
@@ -929,7 +950,7 @@ func (r *resolver) havingByAlias(i int, isInner bool) bool {
 // readsTable returns true if qm reads or joins a table that selectors name
 // as tbl: its alias, or its name if it has no alias.
 func (qm *queryModel) readsTable(tbl string) bool {
-	if qm.Table != nil && qm.Table.TblAliasOrName().Table == tbl {
+	if qm.Table != nil && qm.Table.TblAliasOrName() == tbl {
 		return true
 	}
 	return qm.joinsTable(tbl)
@@ -939,7 +960,7 @@ func (qm *queryModel) readsTable(tbl string) bool {
 // its alias, or its name if it has no alias.
 func (qm *queryModel) joinsTable(tbl string) bool {
 	return slices.ContainsFunc(qm.Joins, func(join *ast.JoinNode) bool {
-		return join.Table().TblAliasOrName().Table == tbl
+		return join.Table().TblAliasOrName() == tbl
 	})
 }
 

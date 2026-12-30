@@ -130,7 +130,8 @@ jobs:
           # filter, because some BigQuery cases don't have the handle in their
           # name. test.json holds test output, so it is never printed or
           # uploaded as is: bqfixture prints each failed test's name, time and
-          # error text, redacted, and no other output.
+          # error text, redacted, and no other output, and then the opens'
+          # times, which have no other text from the tests.
           # The -timeout applies to each package's tests, the slowest of which
           # take under 3 minutes on a laptop. The step timeout is longer, to
           # also cover the compile and to leave time to print the failures if a
@@ -141,6 +142,9 @@ jobs:
           rc=$?
           set -e
           "$RUNNER_TEMP/bqfixture" failures test.json || true
+          # Then, how long each request took that opened a source, because the
+          # error of one that stalls doesn't say which it was.
+          "$RUNNER_TEMP/bqfixture" opens test.json || true
           # A parent passes when all its children skip, so also require
           # named leaves to have passed.
           arc=0

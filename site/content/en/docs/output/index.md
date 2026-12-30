@@ -1,6 +1,6 @@
 ---
 title: Output
-description: Output
+description: Print sq results as text, JSON, CSV, Excel and more, or write them to a file or database.
 lead: ""
 draft: false
 images: []
@@ -9,311 +9,416 @@ toc: true
 url: /docs/output
 ---
 
-`sq` can output in many formats, such as `text`, `json` and `csv`. The default is `text`. For a
-single command, use a flag such as `--json`, or the longer form, `--format json`. To change the
-default, set the `format` config option.
-
-`sq` can also write results to a database, using [`--insert`](#insert).
+By default, `sq` prints a text table. To get another format, add a flag such as `--json` or `--csv`:
 
 ```shell
-# Execute a query, and output in CSV
-$ sq '.actor | .first_name, .last_name' --csv
-
-# Alternative --format flag
-$ sq '.actor | .first_name, .last_name' --format csv
-
-# Check default format
-$ sq config get format
-
-# Set config format
-$ sq config set format json
-
-# View list of output formats
-$ sq config set format --help
-...
-Available formats:
-
-  text, csv, tsv, xlsx,
-  json, jsona, jsonl,
-  markdown, html, xlsx, xml, yaml, raw
+$ sq '.actor | .[0:2]' --csv
+actor_id,first_name,last_name,last_update
+1,PENELOPE,GUINESS,2006-02-15T04:34:33Z
+2,NICK,WAHLBERG,2006-02-15T04:34:33Z
 ```
 
-Output formats apply to queries (e.g. `sq .actor --json`) and to other commands
-(e.g. `sq inspect @sakila --yaml`). The available formats depend on the command.
-Use `sq help COMMAND flags` to see all supported formats, for example `sq help sql flags`.
-
-## Modifiers
-
-### verbose
-
-The `--verbose` (`-v`) flag does not affect the output of a `sq` query, but
-it frequently modifies the behavior of other `sq` commands.
-
-![sq -v](sq_verbose.png)
-
-`-v` works with a significant number of `sq` commands. Give it a try.
-It can also be set via [config](/docs/config#verbose).
-
-### header
-
-Some formats optionally display a header row. This is controlled via
-`--header` (`-h`) or `--no-header` (`-H`).
-Or set via [config](/docs/config#header). The default is to print the header.
-
-![sq query header](sq_query_header.png)
-
-### compact
-
-For some formats, the `--compact` (`-c`) flag prints compact instead of
-pretty-printed output. It can also be set via [config](/docs/config#compact).
-
-JSON is the main use case for `--compact`. This example outputs a query in compact JSON (`-jc`),
-followed by the same query in pretty JSON.
-
-![sq query -jc](sq_query_json_compact.png)
-
-### monochrome
-
-Use `--monochrome` (`-M`) flag to output without color. Or set via [config](/docs/config#monochrome).
-
-![sq query -M](sq_query_monochrome.png)
-
-To change the colors themselves, choose a [theme](/docs/config/themes).
-
-### NO_COLOR and FORCE_COLOR
-
-When stdout or stderr is not a terminal, `sq` normally omits ANSI color. Two
-environment variables override that behavior:
-
-- [`NO_COLOR`](https://no-color.org/): any non-empty value disables color (the
-  value itself is ignored).
-- [`FORCE_COLOR`](https://force-color.org/): any non-empty value enables color,
-  except `0` or `false` (case-insensitive), which disable it.
-
-Effective precedence (highest wins):
-
-1. [`--monochrome`](/docs/output#monochrome) (`-M`) or
-   [`monochrome`](/docs/config#monochrome) config: always disables color.
-2. `NO_COLOR` (any non-empty value).
-3. `FORCE_COLOR` (except `0` / `false`, which disable color).
-4. `TERM=dumb`: disables color.
-5. Terminal auto-detection: color only when the stream is a real TTY.
-
-`--monochrome` wins over `FORCE_COLOR`, so `FORCE_COLOR=1 sq --monochrome` prints
-plain text.
-
-### datetime
-
-By default, `sq` outputs timestamps in an [IS08601](https://en.wikipedia.org/wiki/ISO_8601)
-format, in [UTC](https://en.wikipedia.org/wiki/Coordinated_Universal_Time), e.g. `2020-06-11T02:50:54Z`.
-
-You can use [`--format.datetime`](/docs/config/#formatdatetime) to specify a [pre-defined](/docs/config/#formatdatetime)
-format such as `unix` or `RFC3339`. Or you can supply an arbitrary
-[`strftime`](https://pubs.opengroup.org/onlinepubs/009695399/functions/strftime.html)
-format, such as `%Y/%m/%d %H:%M:%S`.
-
-![sq query datetime](sq_query_format_datetime.png)
-
-Similarly [`--format.date`](/docs/config/#formatdate)
-and [`--format.time`](/docs/config/#formattime) control the rendering of
-date and time values.
-
-{{< alert icon="👉" >}}
-Microsoft Excel uses its own format string mechanism,
-thus the [`xlsx`](#xlsx) format has separate but equivalent options:
-[`--format.excel.datetime`](/docs/config/#formatexceldatetime),
-[`--format.excel.date`](/docs/config/#formatexceldate) and [`--format.excel.time`](/docs/config/#formatexceltime)
-
-{{< /alert >}}
-
-There are yet more formatting options available. Check out the full list
-in the [config guide](/docs/config/#output).
-
-### decimal
-
-By default, `sq` renders `decimal` values as quoted strings in the output formats
-that distinguish a number from a string (JSON and YAML), e.g. `"100.5"`. This is
-precision-safe: a decimal beyond the range of a 64-bit float survives losslessly,
-because the value bypasses the consumer's number parser.
-
-Use `--format.decimal=number` to render decimals as bare numbers instead, e.g.
-`100.5`. That is convenient for jq-style consumers, but lossy on read for very
-large values. The default is `string`.
-
-This option affects only JSON and YAML. The [`xlsx`](#xlsx) format writes each decimal as a native
-Excel number if the value fits without losing precision, and as a string cell otherwise. All-text
-formats such as [`csv`](#csv-tsv) don't distinguish numbers from strings.
-
-For the full list of output options, see the [config guide](/docs/config/#output).
+You can also [write the results to a file](#write-to-a-file), or [insert them](#insert) into a
+database.
 
 ## Formats
 
+| Format                  | Flag           | Use it for                                         |
+| ----------------------- | -------------- | -------------------------------------------------- |
+| [`text`](#text)         | `--text` `-t`  | Reading in the terminal. This is the default.      |
+| [`json`](#json)         | `--json` `-j`  | Scripts, and tools such as jq                      |
+| [`jsonl`](#jsonl)       | `--jsonl` `-J` | JSON with one object per line, such as for logs    |
+| [`jsona`](#jsona)       | `--jsona` `-A` | JSON with one array per line, without column names |
+| [`csv`](#csv-tsv)       | `--csv` `-C`   | Spreadsheets and data tools                        |
+| [`tsv`](#csv-tsv)       | `--tsv`        | The same, but separated by tabs                    |
+| [`xlsx`](#xlsx)         | `--xlsx` `-x`  | Microsoft Excel                                    |
+| [`markdown`](#markdown) | `--markdown`   | A table in a document, or a GitHub comment         |
+| [`html`](#html)         | `--html`       | A table on a web page                              |
+| [`xml`](#xml)           | `--xml`        | Tools that need XML                                |
+| [`yaml`](#yaml)         | `--yaml` `-y`  | YAML files, or output that's easy to read          |
+| [`raw`](#raw)           | `--raw` `-r`   | Binary data, such as an image or a PDF             |
+
+Instead of a flag such as `--json`, you can use `--format json` (`-f json`). To change the default
+format, set the [`format`](/docs/config#format) option:
+
+```shell
+$ sq config set format json
+```
+
+Queries can use all of these formats, but other commands support only some of them. To see which
+ones, use `sq help COMMAND flags`, such as `sq help inspect flags`. [`sq inspect`](/docs/inspect) can also
+print [diagrams](/docs/inspect/diagrams).
+
+If a command doesn't support a format, its flag, such as `--csv`, gives an error. But if you choose
+the format with `--format` or the `format` option, the command prints text instead.
+
 ### text
 
-`text` (`-t`) is the default format.
-
-![sq query --text](sq_query_text.png)
+```shell
+$ sq '.actor | .[0:2]'
+actor_id  first_name  last_name  last_update
+1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
+2         NICK        WAHLBERG   2006-02-15T04:34:33Z
+```
 
 ### json
 
-Use `--json` (`-j`) for machine-readable [JSON](https://www.json.org/) output.
-Use [`--compact`](#compact) (`-c`) to omit indentation and extra whitespace.
+For a query, `--json` (`-j`) prints an array with one object per row:
 
-For query results, `sq` prints an array of JSON objects, one per row.
-
-![sq query --json](sq_query_json.png)
-
-Other commands can return different structures depending on their arguments and flags.
-For example, [`sq inspect`](/docs/cmd/inspect#json-output) returns an object for a
-table and an array for a list of catalogs.
-
-#### JSON Schema
-
-On supported commands, replace `--json` with `--jsonschema` to see which fields
-the result contains and which are required. This works offline without running
-the command.
-
-```sh
-sq inspect @sales.orders --jsonschema
-sq inspect @sales --catalogs --jsonschema
+```shell {output=json}
+$ sq '.actor | .[0:2]' --json
+[
+  {
+    "actor_id": 1,
+    "first_name": "PENELOPE",
+    "last_name": "GUINESS",
+    "last_update": "2006-02-15T04:34:33Z"
+  },
+  {
+    "actor_id": 2,
+    "first_name": "NICK",
+    "last_name": "WAHLBERG",
+    "last_update": "2006-02-15T04:34:33Z"
+  }
+]
 ```
 
-See the [JSON Schema guide](/docs/jsonschema) to try a filter on sample output,
-validate a result or browse the [catalog](/docs/jsonschema#schema-catalog).
+To remove the line breaks and extra spaces, add [`--compact`](#compact).
 
-### jsona
+<span id="json-schema"></span>Other commands print different fields. To see which ones, use
+`--jsonschema` instead of `--json`. This doesn't run the command:
 
-`jsona` (`-A`) outputs JSON Array. This is LF-delimited JSON arrays of values, without keys.
+```shell
+$ sq inspect @sakila/pg.actor --jsonschema
+```
 
-![sq query --jsona](sq_query_jsona.png)
+See the [JSON Schema guide](/docs/jsonschema).
 
 ### jsonl
 
-`jsonl` (`-J`) outputs JSON Lines. This is LF-delimited JSON objects.
+`--jsonl` (`-J`) prints [JSON Lines](https://jsonlines.org): one JSON object per line.
 
-![sq query --jsonl](sq_query_jsonl.png)
+```shell {output=json}
+$ sq '.actor | .[0:2]' --jsonl
+{"actor_id": 1, "first_name": "PENELOPE", "last_name": "GUINESS", "last_update": "2006-02-15T04:34:33Z"}
+{"actor_id": 2, "first_name": "NICK", "last_name": "WAHLBERG", "last_update": "2006-02-15T04:34:33Z"}
+```
 
-JSON has no literal for `NaN` or infinity, so `json`, `jsona` and `jsonl` write a
-floating-point `NaN`, `+Inf` or `-Inf` value as `null`, as JavaScript's `JSON.stringify`
-does. The output always parses as strict JSON. A text value such as `"NaN"` is written
-unchanged.
+### jsona
 
-<a id="tsv" />
+`--jsona` (`-A`) prints one JSON array per line. It doesn't include the column names.
 
-<a id="csv" />
+```shell {output=json}
+$ sq '.actor | .[0:2]' --jsona
+[1, "PENELOPE", "GUINESS", "2006-02-15T04:34:33Z"]
+[2, "NICK", "WAHLBERG", "2006-02-15T04:34:33Z"]
+```
+
+<span id="csv"></span><span id="tsv"></span>
 
 ### csv, tsv
 
-`csv` (`-C`) outputs [Comma-Separated Values](https://en.wikipedia.org/wiki/Comma-separated_values).
-Its twin `tsv` (`-T`) outputs [Tab-Separated Values](https://en.wikipedia.org/wiki/Tab-separated_values).
+`--csv` (`-C`) separates the values with commas, and `--tsv` with tabs:
 
-![sq query csv](sq_query_csv_tsv.png)
-
-### markdown
-
-`markdown` outputs markdown tables.
-
-![sq query --markdown](sq_query_markdown.png)
-
-### html
-
-`html` outputs a table in a HTML document.
-
-![sq query --html](sq_query_html.png)
-
-### xml
-
-`xml` (`-X`) outputs an XML document.
-
-![sq query --xml](sq_query_xml.png)
+```shell
+$ sq '.actor | .[0:2]' --tsv
+actor_id	first_name	last_name	last_update
+1	PENELOPE	GUINESS	2006-02-15T04:34:33Z
+2	NICK	WAHLBERG	2006-02-15T04:34:33Z
+```
 
 ### xlsx
 
-`xlsx` (`-x`) outputs an Excel `.xlsx` document.
+`--xlsx` (`-x`) creates an Excel file. Use it with [`--output`](#write-to-a-file):
 
-![sq query --xlsx](sq_query_xlsx.png)
+```shell
+$ sq '.actor | .[0:2]' --xlsx --output actor.xlsx
+```
 
-There are three config options for controlling date/time output.
-Note that these format strings are distinct from [`format.datetime`](https://sq.io/docs/config#formatdatetime)
-and friends, because Excel has its own format string mechanism.
+![An Excel sheet with the first two rows of the actor table](sq_query_xlsx_excel.png)
 
-- [`format.excel.datetime`](/docs/config#formatexceldatetime): Controls datetime format,
-  e.g. `2023-08-03 16:07:01`.
-- [`format.excel.date`](/docs/config#formatexceldatetime): Controls date-only format,
-  e.g. `2023-08-03`.
-- [`format.excel.time`](/docs/config#formatexceldatetime): Controls time-only format,
-  e.g. `4:07 pm`.
+Dates and times in the file use Excel's own formats. To change them, see
+[Dates and times](#datetime).
+
+### markdown
+
+```shell
+$ sq '.actor | .[0:2]' --markdown
+| actor_id | first_name | last_name | last_update |
+| --- | --- | --- | --- |
+| 1 | PENELOPE | GUINESS | 2006-02-15T04:34:33Z |
+| 2 | NICK | WAHLBERG | 2006-02-15T04:34:33Z |
+```
+
+### html
+
+`--html` prints a complete HTML page with one table. Some lines are left out here:
+
+```shell {output=html}
+$ sq '.actor | .[0:2]' --html
+<!doctype html>
+<html>
+...
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>PENELOPE</td>
+      <td>GUINESS</td>
+      <td>2006-02-15T04:34:33Z</td>
+    </tr>
+...
+</html>
+```
+
+### xml
+
+```shell {output=xml}
+$ sq '.actor | .[0:2]' --xml
+<?xml version="1.0"?>
+<records>
+  <record>
+    <actor_id>1</actor_id>
+    <first_name>PENELOPE</first_name>
+    <last_name>GUINESS</last_name>
+    <last_update>2006-02-15T04:34:33Z</last_update>
+  </record>
+  <record>
+    <actor_id>2</actor_id>
+    <first_name>NICK</first_name>
+    <last_name>WAHLBERG</last_name>
+    <last_update>2006-02-15T04:34:33Z</last_update>
+  </record>
+</records>
+```
 
 ### yaml
 
-`yaml` (`-y`) outputs YAML.
-
-![sq query --yaml](sq_query_yaml.png)
+```shell {output=yaml}
+$ sq '.actor | .[0:2]' --yaml
+- actor_id: 1
+  first_name: PENELOPE
+  last_name: GUINESS
+  last_update: 2006-02-15T04:34:33Z
+- actor_id: 2
+  first_name: NICK
+  last_name: WAHLBERG
+  last_update: 2006-02-15T04:34:33Z
+```
 
 ### raw
 
-`--raw` outputs each record field in raw format without any encoding or delimiter.
-
-![sq query --raw](sq_query_raw.png)
-
-This is more commonly used with `BLOB` fields.
-
-![sq query --raw image](sq_query_raw_image.png)
-
-Typically you want to send raw output to a file.
+Use `--raw` (`-r`) to get binary data, such as an image or a PDF, out of a database. It prints the
+exact bytes of each value, with nothing added. For example, if the `product` table has an image in
+its `photo` column, this saves one to a file:
 
 ```shell
-$ sq '.images | .data | .[0]' --raw > gopher.gif; open gopher.gif
+$ sq '.product | where(.id == 1) | .photo' --raw --output photo.png
 ```
 
-![sq query --raw gopher](sq_query_raw_image_gopher.png)
+Select a single value, because `--raw` doesn't put anything between values, not even a line break.
 
-{{< alert icon="👉" >}}
-On macOS, a handy trick is to pipe `BLOB` output directly to `Preview.app`.
+### NULL values
+
+Each format shows `NULL` in its own way:
+
+| Format                           | `NULL` value                               |
+| -------------------------------- | ------------------------------------------ |
+| `text`                           | `NULL`                                     |
+| `json`, `jsonl`, `jsona`, `yaml` | `null`                                     |
+| `csv`, `tsv`                     | An empty field, the same as for empty text |
+| `xlsx`                           | An empty cell                              |
+| `markdown`, `html`               | An empty cell, unless you set another text |
+| `xml`                            | The element is left out                    |
+| `raw`                            | Nothing                                    |
+
+To set the text for `markdown` or `html`, use
+[`--format.markdown.null`](/docs/config#formatmarkdownnull) or
+[`--format.html.null`](/docs/config#formathtmlnull).
+
+JSON can't represent `NaN` or infinity, so `json`, `jsonl` and `jsona` print `null` for those
+numbers too.
+
+## Write to a file
+
+Use `--output` (`-o`) to write the results to a file:
 
 ```shell
-$ sq '.images | .data | .[0]' --raw | open -f -a Preview.app
+$ sq .actor --csv --output actor.csv
 ```
 
-{{< /alert >}}
+If the file exists, `sq` replaces it, but only if the command succeeds. The file's name doesn't
+affect the format, so add a flag such as `--csv` too.
 
 ## Insert
 
-Use the `--insert @SOURCE.TABLE` flag to write records to a table. This
-powerful mechanism can be used to move data from one source to another.
-If the named table does not exist, it is created, except on
-[Cassandra](/docs/drivers/cassandra#writes), where you have to create it first.
+Use `--insert @SOURCE.TABLE` to write the results of a query to a database table. The table can be
+in a different database from the data:
 
 ```shell
-$ sq '.actor | .[0:2]' --insert @sakila/pg12.actor_import
-2 rows inserted into @sakila/pg12.actor_import
+$ sq '.actor | .[0:2]' --insert @sakila/pg.actor_import
+2 rows inserted into @sakila/pg.actor_import
 ```
 
-Option flags, such as `--ingest.header` or `--driver.databricks.ansi-mode`, apply only to the
-sources that the query reads, not to the destination, unless the query reads the destination too.
-To set an option for the destination, use [`sq config set --src`](/docs/config#set).
+The destination has to be a database. To create a CSV or Excel file, for example, use
+[`--output`](#write-to-a-file).
 
-### Insert from stdin
+If the table doesn't exist, `sq` creates it, except on
+[Cassandra](/docs/drivers/cassandra#writes), where you have to create it first.
+
+If the table exists, `sq` adds the rows to it, so running the same command twice can give you
+duplicate rows. The columns are matched by name, and the table must have every column in the
+results.
+
+### Insert from `stdin`
 
 You can pipe a CSV or JSON file into `sq` and insert it straight into a database table.
 The piped data is the [`@stdin`](/docs/query#stdin) source, and its single table is `.data`.
-In these examples, `@sakila_sl3` is a SQLite database.
+In these examples, `@sakila/sl3` is a SQLite database.
 
 ```shell
 # Insert a CSV file
-$ cat actor.csv | sq '.data' --insert @sakila_sl3.actor_import
-200 rows inserted into @sakila_sl3.actor_import
+$ cat actor.csv | sq .data --insert @sakila/sl3.actor_import
+200 rows inserted into @sakila/sl3.actor_import
 
-# Insert a JSON array of objects
-$ echo '[{"first_name":"ALICE","last_name":"SMITH"},{"first_name":"BOB","last_name":"JONES"}]' | sq '.data' --insert @sakila_sl3.person
-2 rows inserted into @sakila_sl3.person
+# Insert JSON
+$ echo '[{"name":"alice","score":90}]' | sq .data --insert @sakila/sl3.score
+1 row inserted into @sakila/sl3.score
 ```
 
 If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
-with `--ingest.driver`.
-For example, `sq` doesn't detect a CSV or TSV file with only one or two columns.
+with `--ingest.driver`. For example, `sq` doesn't detect piped CSV or TSV data that has only one or
+two columns:
 
 ```shell
-$ printf 'name,score\nalice,90\nbob,85\n' | sq '.data' --ingest.driver csv --insert @sakila_sl3.score
-2 rows inserted into @sakila_sl3.score
+$ printf 'name,score\nbob,85\n' |
+  sq .data --ingest.driver csv --insert @sakila/sl3.score
+1 row inserted into @sakila/sl3.score
+```
+
+### Options for the destination
+
+Flags such as `--ingest.header` apply to the source that you're reading from. To set an option for
+the destination, use [`sq config set --src`](/docs/config#set).
+
+<span id="modifiers"></span>
+
+## Output options
+
+These flags change how the output looks. To change the default for any of them, set the
+[config option](/docs/config#output) of the same name.
+
+<span id="header"></span>
+
+### Header row
+
+`text`, `csv`, `tsv` and `xlsx` start with a header row. To leave it out, use `--no-header` (`-H`):
+
+```shell
+$ sq '.actor | .[0:2]' --no-header
+1  PENELOPE  GUINESS   2006-02-15T04:34:33Z
+2  NICK      WAHLBERG  2006-02-15T04:34:33Z
+```
+
+If you've turned the header off in the [config](/docs/config#header), `--header` (`-h`) prints it.
+
+<span id="compact"></span>
+
+### Compact output
+
+`--compact` (`-c`) removes line breaks and extra spaces. It's mostly used with JSON:
+
+```shell {output=json}
+$ sq '.actor | .[0:2] | .actor_id, .first_name' --json --compact
+[{"actor_id":1,"first_name":"PENELOPE"},{"actor_id":2,"first_name":"NICK"}]
+```
+
+<span id="datetime"></span>
+
+### Dates and times
+
+By default, a timestamp looks like `2006-02-15T04:34:33Z`. To change that, use
+[`--format.datetime`](/docs/config#formatdatetime) with a named format, such as `unix`, or a
+[`strftime`](https://pubs.opengroup.org/onlinepubs/009695399/functions/strftime.html) pattern:
+
+```shell
+$ sq '.actor | .first_name, .last_update | .[0:1]' --format.datetime unix
+first_name  last_update
+PENELOPE    1139978073
+
+$ sq '.actor | .first_name, .last_update | .[0:1]' --format.datetime '%Y/%m/%d %H:%M:%S'
+first_name  last_update
+PENELOPE    2006/02/15 04:34:33
+```
+
+For dates and times on their own, use [`--format.date`](/docs/config#formatdate) and
+[`--format.time`](/docs/config#formattime).
+
+If a timestamp has a time zone, the default format includes it, as in `2026-01-02T03:04:05+05:00`.
+To convert timestamps to UTC, use `--format.datetime RFC3339Z`.
+
+Excel has its own patterns, such as `yyyy-mm-dd hh:mm`, so `xlsx` has separate options:
+[`--format.excel.datetime`](/docs/config#formatexceldatetime),
+[`--format.excel.date`](/docs/config#formatexceldate) and
+[`--format.excel.time`](/docs/config#formatexceltime).
+
+<span id="decimal"></span>
+
+### Decimals
+
+In JSON and YAML, `sq` prints a decimal, such as a price, as a string. That keeps every digit,
+because many programs round large numbers when they read them. To print numbers instead, use
+[`--format.decimal=number`](/docs/config#formatdecimal):
+
+```shell {output=json}
+$ sq '.payment | .payment_id, .amount | .[0:1]' --json
+[
+  {
+    "payment_id": 1,
+    "amount": "2.99"
+  }
+]
+
+$ sq '.payment | .payment_id, .amount | .[0:1]' --json --format.decimal=number
+[
+  {
+    "payment_id": 1,
+    "amount": 2.99
+  }
+]
+```
+
+In an `xlsx` file, a decimal is a number unless Excel would round it. If so, it's text.
+
+<span id="monochrome"></span><span id="no_color-and-force_color"></span>
+
+### Color
+
+`sq` prints color in a terminal, but not to a file or a pipe. To choose the colors, see
+[Themes](/docs/config/themes).
+
+To turn color off, use `--monochrome` (`-M`), or set the [`NO_COLOR`](https://no-color.org) envar to
+any value. To keep color when you pipe the output, set
+[`FORCE_COLOR`](https://force-color.org):
+
+```shell
+$ FORCE_COLOR=1 sq .actor | less -R
+```
+
+If you use more than one of these, `--monochrome` comes first, then `NO_COLOR`, then `FORCE_COLOR`.
+Setting `FORCE_COLOR` to `0` or `false` turns color off. So does `TERM=dumb`, unless `FORCE_COLOR`
+is set.
+
+<span id="verbose"></span>
+
+### Verbose output
+
+With many commands, `--verbose` (`-v`) prints more detail. It doesn't change the results of a query.
+
+```shell
+$ sq ls
+@sales_db*  postgres  alice@db.acme.com/sales
+
+$ sq ls -v
+HANDLE     ACTIVE  DRIVER    LOCATION                                  OPTIONS
+@sales_db  active  postgres  postgres://alice:xxxxx@db.acme.com/sales
 ```

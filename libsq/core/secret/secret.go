@@ -37,9 +37,8 @@
 // convert template -> literal (Unescape only for templates with no refs;
 // use Registry.Expand when refs may be present). Storing template bytes
 // in a literal slot (or vice versa), or converting twice, mangles any
-// '$' the value contains. source.Source.SecretsResolved marks an
-// in-memory source whose Location has already been converted to literal
-// form.
+// '$' the value contains. A location.Loc keeps track of which kind its
+// text is: see its Resolved method.
 package secret
 
 import (
@@ -73,6 +72,9 @@ type Resolver interface {
 type Registry struct {
 	resolvers map[string]Resolver
 
+	// scrubber holds the secrets of each source resolved with the Registry.
+	scrubber *Scrubber
+
 	// flight coalesces concurrent resolutions of the same scheme:path
 	// into a single backend hit, mirroring the op resolver. Backends can
 	// be expensive or interactive (keyring does OS-keychain IPC that may
@@ -96,7 +98,16 @@ type Registry struct {
 
 // NewRegistry returns an empty Registry.
 func NewRegistry() *Registry {
-	return &Registry{resolvers: make(map[string]Resolver)}
+	return &Registry{resolvers: make(map[string]Resolver), scrubber: &Scrubber{}}
+}
+
+// Scrubber returns the scrubber that holds the secrets of each source resolved with r. It's nil if
+// r is nil.
+func (r *Registry) Scrubber() *Scrubber {
+	if r == nil {
+		return nil
+	}
+	return r.scrubber
 }
 
 // Register associates resolver with scheme. Subsequent calls with the same

@@ -15,7 +15,7 @@ func TestNewBatchInsert(t *testing.T) {
 		t.Run(handle, func(t *testing.T) {
 			th, src, drvr, _, db := testh.NewWith(t, handle)
 
-			tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, false)
+			tblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, false)
 			conn, err := db.Conn(th.Context)
 			require.NoError(t, err)
 			t.Cleanup(func() {

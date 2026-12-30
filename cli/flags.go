@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
@@ -66,6 +67,9 @@ func getBootstrapFlagValue(flg, flgShort, flgUsage string, osArgs []string) (val
 	osArgs = lo.Without(osArgs, "--help")
 
 	_ = fs.StringP(flg, flgShort, "", flgUsage)
+	// Likewise, pflag treats -h as a request for help unless it's defined, but in
+	// sq it's short for --header.
+	_ = fs.BoolP(flag.Header, flag.HeaderShort, true, flag.HeaderUsage)
 	if err = fs.Parse(osArgs); err != nil {
 		return "", false, errz.Err(err)
 	}

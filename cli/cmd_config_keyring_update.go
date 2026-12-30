@@ -31,7 +31,7 @@ value from stdin (piped data or, if stdin is a TTY, an interactive
 prompt). Stdin is NOT consulted unless -p is set.`,
 		RunE: execConfigKeyringUpdate,
 		Example: `  # Rotate the value at an sq-generated id
-  $ sq config keyring update j2k7m3pxtz 'postgres://alice:newpw@db/sakila'
+  $ sq config keyring update j2k7m3pxtz 'new_password'
 
   # Pipe a value from stdin to keep it out of shell history
   $ sq config keyring update j2k7m3pxtz -p < secret.txt

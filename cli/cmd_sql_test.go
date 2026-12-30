@@ -16,6 +16,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/databricks"
+	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/drivers/userdriver"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -23,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/proj"
@@ -198,7 +200,7 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			// test case fails before the drop_table case can execute.
 			// SQLDriver.DropTable uses ifExists=true, so this is a no-op
 			// when drop_table runs successfully.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			cfg, ok := driverCfgs[handle]
 			if !ok {
@@ -238,7 +240,7 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 						// Oracle stores unquoted identifiers in upper case, so
 						// the JSON key for the projected column is "NAME".
 						nameCol := "name"
-						if src.Type == drivertype.Oracle {
+						if src.Type() == drivertype.Oracle {
 							nameCol = "NAME"
 						}
 
@@ -275,169 +277,130 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 func TestCmdSQL_ExecMode_WithDML(t *testing.T) {
 	t.Parallel()
 
-	// Handles whose databases accept WITH before INSERT, UPDATE and DELETE.
-	handles := []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.MS, sakila.RQ}
-
-	testCases := []struct {
-		name         string
-		sql          string
-		wantAffected int64
-	}{
-		{
-			name: "with_insert",
-			sql: "WITH v(n) AS (SELECT 8 UNION ALL SELECT 9) " +
-				"INSERT INTO test_exec_type (id, name) SELECT n, 'x' FROM v",
-			wantAffected: 2,
-		},
-		{
-			name:         "with_update",
-			sql:          "WITH v(n) AS (SELECT 8) UPDATE test_exec_type SET name = 'y' WHERE id IN (SELECT n FROM v)",
-			wantAffected: 1,
-		},
-		{
-			name: "with_delete",
-			sql: "WITH v(n) AS (SELECT 8 UNION ALL SELECT 9) " +
-				"DELETE FROM test_exec_type WHERE id IN (SELECT n FROM v)",
-			wantAffected: 2,
-		},
-	}
-
-	for _, handle := range handles {
-		t.Run(handle, func(t *testing.T) {
-			t.Parallel()
-
-			th := testh.New(t)
-			src := th.Source(handle) // Will skip test if source not available
-			tbl := stringz.UniqTableName("test_exec_type")
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
-
-			tr := testrun.New(th.Context, t, nil)
-			require.NoError(t, tr.Exec("config", "set", "format", "json"))
-			tr.Reset().Add(*src)
-			require.NoError(t, tr.Exec("sql", "CREATE TABLE "+tbl+" (id INTEGER, name VARCHAR(100))"))
-
-			for _, tc := range testCases {
-				tr.Reset()
-				sql := strings.ReplaceAll(tc.sql, "test_exec_type", tbl)
-				require.NoError(t, tr.Exec("sql", sql), "failed to execute: %s", sql)
-
-				result := tr.BindMap()
-				gotAffected, ok := result["rows_affected"].(float64)
-				require.True(t, ok, "%s: expected 'rows_affected' in output, got: %s", tc.name, tr.Out.String())
-				require.Equal(t, tc.wantAffected, int64(gotAffected), tc.name)
-			}
-
-			tr.Reset()
-			require.NoError(t, tr.Exec("sql", "SELECT COUNT(*) AS n FROM "+tbl))
-			var results []map[string]any
-			tr.Bind(&results)
-			require.Len(t, results, 1)
-			require.EqualValues(t, 0, results[0]["n"])
-		})
-	}
-}
-
-// TestCmdSQL_MultipleStatements tests the behavior of "sq sql" when the SQL
-// string contains multiple statements.
-//
-// This test is skipped because the behavior varies significantly between
-// database drivers, and sq doesn't currently have a strategy for handling
-// these situations consistently.
-//
-// # Observed Driver Behavior (as of 2026-01)
-//
-// When executing "SELECT * FROM t; SELECT * FROM t":
-//
-//   - PostgreSQL: ERROR - "cannot insert multiple commands into a prepared statement"
-//   - MySQL:      ERROR - driver rejects multiple statements
-//   - SQLite:     NO ERROR - silently executes only the first statement
-//   - SQL Server: NO ERROR - silently executes only the first statement
-//
-// When executing "SELECT * FROM t; INSERT INTO t ...":
-//
-//   - PostgreSQL: ERROR
-//   - MySQL:      ERROR
-//   - SQLite:     NO ERROR - silently executes only the first statement (SELECT)
-//   - SQL Server: ERROR
-//
-// When executing "INSERT ...; INSERT ...":
-//
-//   - All drivers: ERROR
-//
-// # Why This Matters
-//
-// The inconsistent behavior is problematic because:
-//  1. Users may not realize only the first statement executed
-//  2. Silent partial execution can lead to data inconsistencies
-//  3. The behavior depends on which database you're connected to
-//
-// # Future Considerations
-//
-// In a future revision, sq could parse out each statement and execute them
-// sequentially. However, this raises questions about output format - how would
-// sq return multiple result sets (e.g., multiple JSON arrays), or a combination
-// of result sets and "rows affected" output? This is not yet clear.
-//
-// At the very least, this test documents the current inconsistent behavior.
-func TestCmdSQL_MultipleStatements(t *testing.T) {
-	t.Skipf("Skipping: multiple-statement behavior varies by driver (see doc comment)")
-
-	t.Parallel()
-
-	// Example error from PostgreSQL:
-	//
-	//   $ sq sql "select * from actor; select * from actor"
-	//   sq: SQL query against @sakila/local/pg failed: select * from actor; select * from actor:
-	//       ERROR: cannot insert multiple commands into a prepared statement (SQLSTATE 42601)
-
 	testCases := []struct {
 		name string
 		sql  string
+		// handles are the sources whose databases accept sql.
+		handles []string
+		// wantAffected is the expected rows_affected, except for ClickHouse,
+		// which doesn't report it.
+		wantAffected int64
+		// wantIDs are the ids in the table afterwards. It has 1, 2 and 3 to
+		// start with.
+		wantIDs []int
 	}{
 		{
-			name: "two_selects",
-			sql:  "SELECT * FROM actor; SELECT * FROM actor",
+			name: "insert",
+			sql: "WITH v AS (SELECT 8 AS n UNION ALL SELECT 9 AS n) " +
+				"INSERT INTO test_exec_type (id, name) SELECT n, 'x' FROM v",
+			handles:      []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.MS, sakila.CH, sakila.RQ},
+			wantAffected: 2,
+			wantIDs:      []int{1, 2, 3, 8, 9},
 		},
 		{
-			name: "select_and_insert",
-			sql:  "SELECT * FROM actor; INSERT INTO actor (actor_id, first_name, last_name) VALUES (9999, 'Test', 'User')",
+			name:         "update",
+			sql:          "WITH v AS (SELECT 2 AS n) UPDATE test_exec_type SET id = 7 WHERE id IN (SELECT n FROM v)",
+			handles:      []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.My, sakila.Maria, sakila.MS, sakila.RQ},
+			wantAffected: 1,
+			wantIDs:      []int{1, 3, 7},
 		},
 		{
-			name: "two_inserts",
-			//nolint:lll
-			sql: "INSERT INTO actor (actor_id, first_name, last_name) VALUES (9998, 'A', 'B'); INSERT INTO actor (actor_id, first_name, last_name) VALUES (9999, 'C', 'D')",
+			name: "delete",
+			sql: "WITH v AS (SELECT 1 AS n UNION ALL SELECT 2 AS n) " +
+				"DELETE FROM test_exec_type WHERE id IN (SELECT n FROM v)",
+			handles:      []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.My, sakila.Maria, sakila.MS, sakila.RQ},
+			wantAffected: 2,
+			wantIDs:      []int{3},
+		},
+		{
+			name:         "replace",
+			sql:          "WITH v AS (SELECT 8 AS n) REPLACE INTO test_exec_type (id, name) SELECT n, 'x' FROM v",
+			handles:      []string{sakila.SL3, sakila.RQ},
+			wantAffected: 1,
+			wantIDs:      []int{1, 2, 3, 8},
+		},
+		{
+			// The leading semicolon and brackets are common in T-SQL.
+			name:         "leading_semicolon_and_brackets",
+			sql:          ";WITH [v] AS (SELECT 1 AS [n]) DELETE FROM [test_exec_type] WHERE [id] IN (SELECT [n] FROM [v])",
+			handles:      []string{sakila.SL3, sakila.MS, sakila.RQ},
+			wantAffected: 1,
+			wantIDs:      []int{2, 3},
 		},
 	}
+
+	// minSemver has the first server version that accepts WITH before UPDATE and
+	// DELETE, for the databases whose older versions are tested.
+	minSemver := map[string]string{sakila.My: "v8.0.0", sakila.Maria: "v12.3.0"}
+
+	for _, tc := range testCases {
+		for _, handle := range tc.handles {
+			t.Run(tc.name+"/"+handle, func(t *testing.T) {
+				t.Parallel()
+
+				th := testh.New(t)
+				src := th.Source(handle) // Will skip test if source not available
+				if minVer, ok := minSemver[handle]; ok {
+					tu.SkipIf(t, !th.DBSemverAtLeast(handle, minVer), "%s: needs server version %s", handle, minVer)
+				}
+
+				createSQL, wantAffected := "CREATE TABLE test_exec_type (id INTEGER, name VARCHAR(100))", tc.wantAffected
+				if handle == sakila.CH {
+					createSQL = "CREATE TABLE test_exec_type (id Int32, name String) ENGINE = MergeTree() ORDER BY id"
+					wantAffected = dialect.RowsAffectedUnsupported
+				}
+
+				tbl := stringz.UniqTableName("test_exec_type")
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
+				tr := testrun.New(th.Context, t, nil).Add(*src)
+				execSQL := func(sql string) {
+					t.Helper()
+					tr.Reset()
+					sql = strings.ReplaceAll(sql, "test_exec_type", tbl)
+					require.NoError(t, tr.Exec("sql", "--json", sql), "failed to execute: %s", sql)
+				}
+
+				execSQL(createSQL)
+				execSQL("INSERT INTO test_exec_type (id, name) VALUES (1, 'a'), (2, 'b'), (3, 'c')")
+
+				execSQL(tc.sql)
+				gotAffected, ok := tr.BindMap()["rows_affected"].(float64)
+				require.True(t, ok, "expected 'rows_affected' in output, got: %s", tr.Out.String())
+				require.Equal(t, wantAffected, int64(gotAffected))
+
+				execSQL("SELECT id FROM test_exec_type ORDER BY id")
+				var rows []struct {
+					ID int `json:"id"`
+				}
+				tr.Bind(&rows)
+				gotIDs := make([]int, len(rows))
+				for i := range rows {
+					gotIDs[i] = rows[i].ID
+				}
+				require.Equal(t, tc.wantIDs, gotIDs)
+			})
+		}
+	}
+}
+
+// TestCmdSQL_MultipleStatements verifies that "sq sql" prints the result of each
+// statement of its argument, on every database. See also TestCmdSQL_Arg.
+func TestCmdSQL_MultipleStatements(t *testing.T) {
+	t.Parallel()
 
 	for _, handle := range sakila.SQLAll() {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
 
 			th := testh.New(t)
-			src := th.Source(handle)
-			if handle == sakila.DBX {
-				// The statements below write to actor, if the engine runs
-				// them.
-				th.DBXWritable()
-			}
-			if handle == sakila.BQ {
-				// The statements below write to actor, if the engine runs
-				// them.
-				th.BQWritable()
-			}
-			tr := testrun.New(th.Context, t, nil).Hush()
-
-			tr.Add(*src)
-			err := tr.Exec("ping")
-			require.NoError(t, err, "source %s should be available: %s", handle, tr.Out)
-
-			for _, tc := range testCases {
-				t.Run(tc.name, func(t *testing.T) {
-					tr.Reset()
-
-					err := tr.Exec("sql", tc.sql)
-					require.Error(t, err, "expected error for multiple statements: %s", tc.sql)
-				})
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*th.Source(handle))
+			require.NoError(t, tr.Exec("sql", "--csv", "--no-header",
+				"SELECT first_name FROM actor WHERE actor_id = 1; SELECT last_name FROM actor WHERE actor_id = 1;"))
+			require.Equal(t, "PENELOPE\nGUINESS\n", tr.Out.String())
+			if handle == sakila.MS {
+				require.Empty(t, tr.ErrOut.String(), "a batch is one statement")
+			} else {
+				require.Contains(t, tr.ErrOut.String(), "2 statements executed")
 			}
 		})
 	}
@@ -594,7 +557,7 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 			// Register cleanup before any DDL runs, so the table is dropped
 			// even if an early require.NoError aborts the test. DropTable
 			// uses ifExists=true under the hood.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From("test_edge_cases")) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New("test_edge_cases")) })
 
 			cfg, ok := driverCfgs[handle]
 			if !ok {
@@ -691,7 +654,7 @@ func TestCmdSQL_Insert(t *testing.T) {
 
 					// To avoid dirtying the destination table, we make a copy
 					// of it (without data).
-					destTbl := th.CopyTable(true, destSrc, tablefq.From(sakila.TblActor), tablefq.T{}, false)
+					destTbl := th.CopyTable(true, destSrc, tablefq.New(sakila.TblActor), tablefq.T{}, false)
 
 					tr := testrun.New(th.Context, t, nil).Add(*originSrc)
 					if destSrc.Handle != originSrc.Handle {
@@ -709,6 +672,32 @@ func TestCmdSQL_Insert(t *testing.T) {
 					require.Equal(t, sakila.TblActorCount, len(sink.Recs))
 				})
 			}
+		})
+	}
+}
+
+// TestCmdSQL_Insert_Synonym verifies that --insert can write to a table through
+// a synonym. On SQL Server, the rows have a value for the table's identity
+// column. See #2360.
+func TestCmdSQL_Insert_Synonym(t *testing.T) {
+	t.Parallel()
+
+	for _, handle := range []string{sakila.MS, sakila.Ora} {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(handle)
+			tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, false)
+			syn := stringz.UniqTableName("actor_syn")
+			th.ExecSQL(src, "CREATE SYNONYM "+syn+" FOR "+tbl)
+			t.Cleanup(func() { th.ExecSQL(src, "DROP SYNONYM "+syn) })
+
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			err := tr.Exec("sql", "--insert="+src.Handle+"."+syn,
+				"SELECT "+strings.Join(sakila.TblActorCols(), ", ")+" FROM "+sakila.TblActor)
+			require.NoError(t, err)
+			require.EqualValues(t, sakila.TblActorCount, th.RowCount(src, tbl))
 		})
 	}
 }
@@ -915,7 +904,7 @@ func TestSQL_ReadOnly_ConflictWithURL(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.Duck).Clone()
 	src.Handle = "@sakila_duck_rw"
-	src.Location += "?access_mode=READ_WRITE"
+	src.Location = src.Location.WithText(src.Location.Reveal() + "?access_mode=READ_WRITE")
 
 	tr := testrun.New(th.Context, t, nil).Add(*src)
 	err := tr.Exec("sql", "--src", src.Handle, "--readonly", "SELECT 1")
@@ -932,7 +921,7 @@ func TestSQL_ROAlias_ConflictWithURL(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.Duck).Clone()
 	src.Handle = "@sakila_duck_rw2"
-	src.Location += "?access_mode=READ_WRITE"
+	src.Location = src.Location.WithText(src.Location.Reveal() + "?access_mode=READ_WRITE")
 
 	tr := testrun.New(th.Context, t, nil).Add(*src)
 	err := tr.Exec("sql", "--src", src.Handle, "--ro", "SELECT 1")
@@ -967,7 +956,7 @@ func TestSQL_ReadOnly_Stdin(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(sakila.Duck).Clone()
 			src.Handle = "@sakila_duck_rw_stdin_" + tc.name
-			src.Location += "?access_mode=READ_WRITE"
+			src.Location = src.Location.WithText(src.Location.Reveal() + "?access_mode=READ_WRITE")
 
 			f, err := os.Open(proj.Abs(sakila.PathCSVActor))
 			require.NoError(t, err)
@@ -1035,8 +1024,7 @@ func TestSQL_ReadOnlyWithInsert_DestStaysRW(t *testing.T) {
 
 	dest := &source.Source{
 		Handle:   "@sakila_duck_dest",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dstPath,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dstPath),
 	}
 
 	destTbl := "ro_insert_dest_" + t.Name()
@@ -1049,6 +1037,172 @@ func TestSQL_ReadOnlyWithInsert_DestStaysRW(t *testing.T) {
 		"SELECT first_name, last_name FROM actor LIMIT 3")
 	require.NoError(t, err,
 		"--readonly should apply to the source only; INSERT into dest must succeed")
+}
+
+// TestSQL_ReadOnly_SelfInsert verifies that --readonly still protects the
+// source if --insert is into the same source. The SQL can write, although it
+// returns rows to insert.
+func TestSQL_ReadOnly_SelfInsert(t *testing.T) {
+	t.Parallel()
+
+	const (
+		errSQLite = "attempt to write a readonly database"
+		errDuckDB = "sql: --readonly can't be used with --insert into the same DuckDB source: @db"
+	)
+	testCases := []struct {
+		name, params string
+		typ          drivertype.Type
+		wantWriteErr string
+		wantReadErr  string
+	}{
+		{name: "sqlite", typ: drivertype.SQLite, wantWriteErr: errSQLite},
+		{name: "sqlite_wal", typ: drivertype.SQLite, params: "?_journal_mode=WAL", wantWriteErr: errSQLite},
+		{name: "sqlite_shared_cache", typ: drivertype.SQLite, params: "?cache=shared", wantWriteErr: errSQLite},
+		{name: "duckdb", typ: drivertype.DuckDB, wantWriteErr: errDuckDB, wantReadErr: errDuckDB},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil).Hush().Add(source.Source{
+				Handle: "@db",
+				Location: location.Parse(tc.typ,
+					tc.typ.String()+"://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "test.db"))+tc.params),
+			})
+			require.NoError(t, tr.Exec("sql", "--src=@db", "CREATE TABLE t AS SELECT 1 AS id"))
+
+			for _, flg := range []string{"--readonly", "--ro"} {
+				err := tr.Reset().Exec("sql", "--src=@db", flg, "--insert=@db.out",
+					"INSERT INTO t VALUES (2) RETURNING id")
+				require.ErrorContains(t, err, tc.wantWriteErr)
+			}
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@db", "--csv", "--no-header", "SELECT id FROM t"))
+			require.Equal(t, "1\n", tr.Out.String(), "the source must not change")
+
+			// The insert itself works, if the driver supports it.
+			err := tr.Reset().Exec("sql", "--src=@db", "--readonly", "--insert=@db.out", "SELECT id FROM t")
+			if tc.wantReadErr != "" {
+				require.EqualError(t, err, tc.wantReadErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@db", "--csv", "--no-header", "SELECT id FROM out"))
+			require.Equal(t, "1\n", tr.Out.String())
+		})
+	}
+}
+
+// TestSQL_ReadOnly_DuckDBAttach verifies that --readonly refuses SQL that
+// attaches a DuckDB file for writing or imports a database, before it runs, and
+// that a document source whose data is in DuckDB refuses it too (gh2322).
+func TestSQL_ReadOnly_DuckDBAttach(t *testing.T) {
+	t.Parallel()
+
+	const (
+		errAttach = " is opened read-only, but the SQL attaches a database for writing"
+		errImport = " is opened read-only, but the SQL imports a database"
+	)
+	testCases := []struct {
+		name string
+		args []string
+		// sql is the input. FILE is the path of the file of @other.
+		sql     string
+		wantErr string
+		// want is the number of rows in @other.t afterward.
+		want string
+	}{
+		{
+			name: "statement", args: []string{"--src=@db", "--readonly"},
+			sql:     "ATTACH 'FILE' AS q (READ_WRITE); INSERT INTO q.t VALUES (2)",
+			wantErr: "sql: @db" + errAttach, want: "1",
+		},
+		{
+			name: "query", args: []string{"--src=@db", "--ro"},
+			sql:     "SELECT 1; ATTACH 'FILE' AS q (READ_WRITE); INSERT INTO q.t VALUES (2)",
+			wantErr: "sql: @db" + errAttach, want: "1",
+		},
+		{
+			name: "insert", args: []string{"--src=@db", "--readonly", "--insert=@dest.t"},
+			sql:     "ATTACH 'FILE' AS q (READ_WRITE); INSERT INTO q.t VALUES (2) RETURNING id",
+			wantErr: "sql: --insert can't be used with several statements", want: "1",
+		},
+		{
+			name: "import", args: []string{"--src=@db", "--readonly"},
+			sql: "IMPORT DATABASE 'x'", wantErr: "sql: @db" + errImport, want: "1",
+		},
+		{
+			name: "access_mode", args: []string{"--src=@db", "--readonly"},
+			sql:     "RESET access_mode; ATTACH 'FILE' AS q; INSERT INTO q.t VALUES (2)",
+			wantErr: "sql: @db is opened read-only, but the SQL changes access_mode", want: "1",
+		},
+		{
+			name: "explain_access_mode", args: []string{"--src=@db", "--readonly"},
+			sql:     "EXPLAIN ANALYZE RESET access_mode; ATTACH 'FILE' AS q; INSERT INTO q.t VALUES (2)",
+			wantErr: "sql: @db is opened read-only, but the SQL changes access_mode", want: "1",
+		},
+		{
+			name: "connect", args: []string{"--src=@db", "--readonly"},
+			sql:     "CONNECT 'FILE' (READ_WRITE)",
+			wantErr: "sql: @db is opened read-only, but the SQL connects to a database for writing", want: "1",
+		},
+		{
+			name: "unknown_statement", args: []string{"--src=@db", "--readonly"},
+			sql:     "DESTROY EXTERNAL RESOURCE x",
+			wantErr: "sql: @db is opened read-only, but the SQL couldn't be checked for writes", want: "1",
+		},
+		{
+			name: "document", args: []string{"--src=@csv"},
+			sql:     "SELECT 1; ATTACH 'FILE' AS q (READ_WRITE); INSERT INTO q.t VALUES (2)",
+			wantErr: "sql: @csv" + errAttach, want: "1",
+		},
+		{
+			name: "read_only_attach", args: []string{"--src=@db", "--readonly"},
+			sql: "ATTACH 'FILE' AS q; SELECT * FROM q.t", want: "1",
+		},
+		{
+			name: "no_flag", args: []string{"--src=@db"},
+			sql: "ATTACH 'FILE' AS q; INSERT INTO q.t VALUES (2)", want: "2",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := tu.TempDir(t)
+			fp := func(name string) string { return filepath.ToSlash(filepath.Join(dir, name)) }
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "a.csv"), []byte("id\n1\n"), 0o600))
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil).Hush().Add(
+				source.Source{
+					Handle: "@db", Location: location.Parse(drivertype.DuckDB, "duckdb://"+fp("db.duckdb")),
+				},
+				source.Source{
+					Handle:   "@other",
+					Location: location.Parse(drivertype.DuckDB, "duckdb://"+fp("other.duckdb")),
+				},
+				source.Source{
+					Handle: "@dest", Location: location.Parse(drivertype.SQLite, "sqlite3://"+fp("dest.db")),
+				},
+				source.Source{
+					Handle: "@csv", Location: location.Parse(drivertype.CSV, filepath.Join(dir, "a.csv")),
+				},
+			).UseDuckDBScratch()
+			for _, src := range []string{"@db", "@other"} {
+				require.NoError(t, tr.Reset().Exec("sql", "--src="+src, "CREATE TABLE t AS SELECT 1 AS id"))
+			}
+
+			err := tr.Reset().Exec(append(append([]string{"sql"}, tc.args...),
+				strings.ReplaceAll(tc.sql, "FILE", fp("other.duckdb")))...)
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+				require.NoFileExists(t, fp("dest.db"))
+			} else {
+				require.NoError(t, err)
+			}
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@other", "--csv", "--no-header", "SELECT count(*) FROM t"))
+			require.Equal(t, tc.want, strings.TrimSpace(tr.Out.String()))
+		})
+	}
 }
 
 // TestSQL_ReadOnly_RejectsWrites verifies a write statement under --readonly
@@ -1071,8 +1225,7 @@ func TestSQL_ReadOnly_RejectsWrites(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@sakila_duck_ro_reject",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dstPath,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dstPath),
 	}
 
 	tr := testrun.New(th.Context, t, nil).Add(*src)
@@ -1106,8 +1259,7 @@ func TestSQL_ReadOnly_OverridesAutomatic(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@sakila_duck_auto",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dstPath + "?access_mode=AUTOMATIC",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dstPath+"?access_mode=AUTOMATIC"),
 	}
 
 	tr := testrun.New(th.Context, t, nil).Add(*src)
@@ -1137,7 +1289,7 @@ func TestSQL_ReadOnly_SrcSchema_DoesNotModifyMtime(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.Duck)
-	path := strings.TrimPrefix(src.Location, "duckdb://")
+	path := strings.TrimPrefix(src.Location.Reveal(), "duckdb://")
 
 	statBefore, err := os.Stat(path)
 	require.NoError(t, err)
@@ -1163,7 +1315,7 @@ func TestSQL_ReadOnly_Insert_SrcSchema_SourceUntouched(t *testing.T) {
 	th := testh.New(t)
 
 	src := th.Source(sakila.Duck)
-	srcPath := strings.TrimPrefix(src.Location, "duckdb://")
+	srcPath := strings.TrimPrefix(src.Location.Reveal(), "duckdb://")
 
 	// Separate temp-copy DuckDB destination so the INSERT has somewhere
 	// to land without touching the shared fixture.
@@ -1179,8 +1331,7 @@ func TestSQL_ReadOnly_Insert_SrcSchema_SourceUntouched(t *testing.T) {
 	require.NoError(t, out.Close())
 	dest := &source.Source{
 		Handle:   "@duck_dest_ro_insert_schema",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dstPath,
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+dstPath),
 	}
 	destTbl := "ro_insert_schema_" + strings.ReplaceAll(t.Name(), "/", "_")
 
@@ -1224,8 +1375,7 @@ func TestSQL_ReadOnly_Conflict_Preempted(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@sakila_duck_conflict_preempt",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + tmpPath + "?access_mode=READ_WRITE",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+tmpPath+"?access_mode=READ_WRITE"),
 	}
 
 	statBefore, err := os.Stat(tmpPath)
@@ -1278,8 +1428,7 @@ func TestCmdSQL_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
 			path := filepath.Join(tu.TempDir(t), "dest.db")
 			dest := source.Source{
 				Handle:   "@dest_" + stringz.Uniq8(),
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.ToSlash(path),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(path)),
 			}
 
 			tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
@@ -1288,6 +1437,68 @@ func TestCmdSQL_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.wantErr)
 			require.NoFileExists(t, path)
+		})
+	}
+}
+
+// TestCmdInsert_ErrorPrefix verifies that SQL and SLQ identify the
+// destination consistently whether the query or the destination writer fails.
+func TestCmdInsert_ErrorPrefix(t *testing.T) {
+	th := testh.New(t)
+	src := source.Source{
+		Handle:   "@seed_" + stringz.Uniq8(),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "seed.db"))),
+	}
+	db := th.OpenDB(&src)
+	_, err := db.ExecContext(th.Context, `CREATE TABLE seed (x INTEGER); INSERT INTO seed VALUES (-1)`)
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name    string
+		args    func(string) []string
+		wantErr string
+	}{
+		{
+			name: "sql_query",
+			args: func(target string) []string {
+				return []string{"sql", "--src", src.Handle, "--insert=" + target, "SELECT * FROM no_such_table"}
+			},
+			wantErr: "no such table",
+		},
+		{
+			name: "sql_writer",
+			args: func(target string) []string {
+				return []string{"sql", "--src", src.Handle, "--insert=" + target, "SELECT x FROM seed"}
+			},
+			wantErr: "CHECK constraint failed",
+		},
+		{
+			name: "slq_writer",
+			args: func(target string) []string {
+				return []string{"slq", "--insert=" + target, src.Handle + ".seed"}
+			},
+			wantErr: "CHECK constraint failed",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// The subtest needs its own Helper, to close dest before its temp
+			// dir is removed. On Windows, an open file can't be removed.
+			th := testh.New(t)
+			dest := source.Source{
+				Handle:   "@dest_" + stringz.Uniq8(),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db"))),
+			}
+			db := th.OpenDB(&dest)
+			_, err := db.ExecContext(th.Context, `CREATE TABLE out (x INTEGER CHECK (x >= 0))`)
+			require.NoError(t, err)
+
+			target := dest.Handle + ".out"
+			tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
+			err = tr.Exec(tc.args(target)...)
+			require.ErrorContains(t, err, "insert "+target+" failed")
+			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }
@@ -1312,6 +1523,24 @@ func TestCmdSQL_Insert_NotQuery(t *testing.T) {
 		{
 			name:         "two_deletes",
 			query:        "DELETE FROM data WHERE id = 1; DELETE FROM data",
+			wantErr:      "--insert can't be used with several statements",
+			wantSrcCount: 3,
+		},
+		{
+			name:         "with_delete",
+			query:        "WITH v AS (SELECT 1 AS n) DELETE FROM data WHERE id IN (SELECT n FROM v)",
+			wantErr:      "--insert requires a query",
+			wantSrcCount: 3,
+		},
+		{
+			name:         "with_replace",
+			query:        "WITH v AS (SELECT 4 AS n) REPLACE INTO data SELECT n FROM v",
+			wantErr:      "--insert requires a query",
+			wantSrcCount: 3,
+		},
+		{
+			name:         "leading_semicolon_delete",
+			query:        "; DELETE FROM data",
 			wantErr:      "--insert requires a query",
 			wantSrcCount: 3,
 		},
@@ -1322,12 +1551,10 @@ func TestCmdSQL_Insert_NotQuery(t *testing.T) {
 			wantSrcCount: 3,
 		},
 		{
-			// The input starts with a query, so it isn't refused before it
-			// runs. The DELETE has run by the time the error is returned.
 			name:         "select_then_delete",
 			query:        "SELECT id FROM data; DELETE FROM data",
-			wantErr:      "returned no columns",
-			wantSrcCount: 0,
+			wantErr:      "--insert can't be used with several statements",
+			wantSrcCount: 3,
 		},
 	}
 
@@ -1337,9 +1564,9 @@ func TestCmdSQL_Insert_NotQuery(t *testing.T) {
 				th := testh.New(t)
 				newSrc := func(name string) source.Source {
 					return source.Source{
-						Handle:   "@" + name + "_" + stringz.Uniq8(),
-						Type:     drivertype.SQLite,
-						Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), name+".db")),
+						Handle: "@" + name + "_" + stringz.Uniq8(),
+						Location: location.Parse(drivertype.SQLite,
+							"sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), name+".db"))),
 					}
 				}
 				src, dest := newSrc("src"), newSrc("dest")
@@ -1379,25 +1606,25 @@ func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
 		name  string
 		typ   drivertype.Type
 		query string
-		want  int
+		want  int // The number of rows, or -1 if there are several statements, which is an error.
 	}{
 		{
 			name:  "temp_table",
 			typ:   drivertype.SQLite,
 			query: "CREATE TEMP TABLE x AS SELECT id FROM data; SELECT * FROM x",
-			want:  3,
+			want:  -1,
 		},
 		{
 			name:  "bracket_name",
 			typ:   drivertype.SQLite,
 			query: "CREATE TEMP TABLE x AS SELECT id AS [it's] FROM data; SELECT [it's] FROM x",
-			want:  3,
+			want:  -1,
 		},
 		{
 			name:  "delete_then_with",
 			typ:   drivertype.SQLite,
 			query: "DELETE FROM data WHERE id = 1; WITH x AS (SELECT id FROM data) SELECT * FROM x",
-			want:  2,
+			want:  -1,
 		},
 		{name: "delete_returning", typ: drivertype.SQLite, query: "DELETE FROM data WHERE id > 1 RETURNING id", want: 2},
 		{name: "paren_select", typ: drivertype.DuckDB, query: "(SELECT id FROM data)", want: 3},
@@ -1405,11 +1632,11 @@ func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
 			name:  "dollar_quote",
 			typ:   drivertype.DuckDB,
 			query: "CREATE TEMP TABLE x AS SELECT $$it's$$ AS a; SELECT a, 'b' AS b FROM x",
-			want:  1,
+			want:  -1,
 		},
 		{name: "summarize", typ: drivertype.DuckDB, query: "SUMMARIZE data", want: 1},
 		{name: "pivot", typ: drivertype.DuckDB, query: "PIVOT data ON id USING count(*)", want: 1},
-		{name: "set_then_select", typ: drivertype.DuckDB, query: "SET threads = 2; SELECT id FROM data", want: 3},
+		{name: "set_then_select", typ: drivertype.DuckDB, query: "SET threads = 2; SELECT id FROM data", want: -1},
 	}
 
 	for _, tc := range testCases {
@@ -1418,18 +1645,16 @@ func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
 			dir := tu.TempDir(t)
 			src := source.Source{
 				Handle:   "@src_" + stringz.Uniq8(),
-				Type:     tc.typ,
-				Location: tc.typ.String() + "://" + filepath.ToSlash(filepath.Join(dir, "src.db")),
+				Location: location.Parse(tc.typ, tc.typ.String()+"://"+filepath.ToSlash(filepath.Join(dir, "src.db"))),
 			}
 			dest := source.Source{
 				Handle:   "@dest_" + stringz.Uniq8(),
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.ToSlash(filepath.Join(dir, "dest.db")),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(dir, "dest.db"))),
 			}
 
 			// Close the source before running sq: DuckDB can't open a file
 			// both read-write and read-only.
-			drvr, err := th.Registry().DriverFor(src.Type)
+			drvr, err := th.Registry().DriverFor(src.Type())
 			require.NoError(t, err)
 			grip, err := drvr.Open(th.Context, &src, driver.ModeReadWrite)
 			require.NoError(t, err)
@@ -1440,7 +1665,12 @@ func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
 			require.NoError(t, grip.Close())
 
 			tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
-			require.NoError(t, tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out", tc.query))
+			err = tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out", tc.query)
+			if tc.want < 0 {
+				require.EqualError(t, err, "sql: --insert can't be used with several statements")
+				return
+			}
+			require.NoError(t, err)
 
 			tr = testrun.New(th.Context, t, tr)
 			require.NoError(t, tr.Exec(dest.Handle+".out | count", "--no-header", "--text"))
@@ -1461,8 +1691,7 @@ func TestCmdSQL_Insert_ReturnsRows_SQLServer(t *testing.T) {
 			src := th.Source(sakila.MS)
 			dest := source.Source{
 				Handle:   "@dest_" + stringz.Uniq8(),
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db")),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db"))),
 			}
 
 			tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
@@ -1484,8 +1713,7 @@ func TestCmdSQL_Insert_SelfMissingFile(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "new.db")
 	src := source.Source{
 		Handle:   "@new_" + stringz.Uniq8(),
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(path),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(path)),
 	}
 
 	tr := testrun.New(th.Context, t, nil).Add(src).Hush()
@@ -1519,14 +1747,13 @@ func TestCmd_SQLiteModeRO(t *testing.T) {
 			th := testh.New(t)
 			src := source.Source{
 				Handle:   h,
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "test.db")),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "test.db"))),
 			}
 			seed := testrun.New(th.Context, t, nil).Add(src).Hush()
 			require.NoError(t, seed.Exec("sql", "--src", h, "CREATE TABLE t (id INTEGER)"))
 			require.NoError(t, seed.Reset().Exec("sql", "--src", h, "INSERT INTO t VALUES (1)"))
 
-			src.Location += "?mode=ro"
+			src.Location = src.Location.WithText(src.Location.Reveal() + "?mode=ro")
 			tr := testrun.New(th.Context, t, nil).Add(src).Hush()
 			err := tr.Exec(tc.args...)
 			require.ErrorContains(t, err, "attempt to write a readonly database")
@@ -1556,7 +1783,9 @@ func TestSQL_ReadOnly_SQLite(t *testing.T) {
 			otherPath := filepath.ToSlash(filepath.Join(dir, "other.db"))
 			newPath := filepath.ToSlash(filepath.Join(dir, "new.db"))
 			newSrc := func(handle, path string) source.Source {
-				return source.Source{Handle: handle, Type: drivertype.SQLite, Location: "sqlite3://" + path}
+				return source.Source{
+					Handle: handle, Location: location.Parse(drivertype.SQLite, "sqlite3://"+path),
+				}
 			}
 
 			seed := newSrc("@seed", path)
@@ -1636,21 +1865,27 @@ func TestCmdInsert_SQLiteSameFile(t *testing.T) {
 		{"slq_new_table", []string{"@a.t", "--insert=@a.t2"}},
 		{"slq_other_handle", []string{"@a.t", "--insert=@b.t2"}},
 		{"slq_active_source", []string{".t", "--insert=@a.t2"}},
+		// With cache=shared, another connection to the destination, opened
+		// during the insert, would undo the fix (#2228).
+		{"sql_shared_cache", []string{"sql", "--src=@a", "--insert=@shared.t2", "SELECT * FROM t"}},
+		{"slq_shared_cache", []string{"@a.t", "--insert=@shared.t2"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			th := testh.New(t)
 			path := filepath.ToSlash(filepath.Join(tu.TempDir(t), "test.db"))
 			a := source.Source{
 				Handle:   "@a",
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + path + "?_cache_size=10&_busy_timeout=10000",
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+path+"?_cache_size=10&_busy_timeout=10000"),
 			}
 			b := a
 			b.Handle = "@b"
+			shared := a
+			shared.Handle = "@shared"
+			shared.Location = shared.Location.WithText(shared.Location.Reveal() + "&cache=shared")
 
 			ctx, cancel := context.WithTimeout(th.Context, 60*time.Second)
 			defer cancel()
-			tr := testrun.New(ctx, t, nil).Add(a, b).Hush()
+			tr := testrun.New(ctx, t, nil).Add(a, b, shared).Hush()
 			require.NoError(t, tr.Exec("src", "@a"))
 			require.NoError(t, tr.Reset().Exec("sql", "--src=@a", `CREATE TABLE t AS
 WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM n WHERE id < 5000)
@@ -1672,6 +1907,67 @@ SELECT id, printf('%0100d', id) AS s FROM n`))
 	}
 }
 
+// TestCmdInsert_SQLiteIngestDB is like TestCmdInsert_SQLiteSameFile, but
+// the query is of a document source, and the destination is the database that
+// the document is ingested into. So the query reads the destination's file,
+// although its own source is the document (#2228).
+func TestCmdInsert_SQLiteIngestDB(t *testing.T) {
+	const wantRows = 5000
+	th := testh.New(t)
+	dir := tu.TempDir(t)
+
+	// Generate the documents.
+	gen := testrun.New(th.Context, t, nil).Hush().Add(source.Source{
+		Handle:   "@gen",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(dir, "gen.db"))),
+	})
+	const genQuery = `WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM n WHERE id < 5000)
+SELECT id, printf('row%0100d', id) AS s FROM n`
+	for _, format := range []string{"csv", "json", "xlsx"} {
+		require.NoError(t, gen.Reset().Exec("sql", "--src=@gen", "--"+format,
+			"--output="+filepath.Join(dir, "doc."+format), genQuery))
+	}
+
+	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.JSON, drivertype.XLSX} {
+		for name, args := range map[string][]string{
+			"sql": {"sql", "--src=@doc", "--insert=@ingest.t2", "SELECT * FROM " + source.MonotableName},
+			"slq": {"@doc." + source.MonotableName, "--insert=@ingest.t2"},
+		} {
+			t.Run(typ.String()+"/"+name, func(t *testing.T) {
+				th := testh.New(t)
+				ctx, cancel := context.WithTimeout(th.Context, 20*time.Second)
+				defer cancel()
+
+				doc := source.Source{
+					Handle:   "@doc",
+					Location: location.Parse(typ, filepath.Join(dir, "doc."+typ.String())),
+				}
+				ingestDB := source.Source{
+					Handle: "@ingest",
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "ingest.db"))+
+							"?_cache_size=10&_busy_timeout=10000"),
+				}
+				tr := testrun.New(ctx, t, nil).Add(doc, ingestDB).Hush()
+				tr.Run.IngestEngine = testh.ScratchEngine{
+					ScratchEngine: sqlite3.ScratchEngine{},
+					NewSourceFn: func(context.Context, string) (*source.Source, func() error, error) {
+						return ingestDB.Clone(), func() error { return nil }, nil
+					},
+				}
+
+				start := time.Now()
+				require.NoError(t, tr.Exec(args...))
+				require.Less(t, time.Since(start), 10*time.Second, "insert waited for the busy timeout")
+
+				require.NoError(t, tr.Reset().Exec("sql", "--src=@ingest", "--csv", "--no-header",
+					"SELECT count(*), count(DISTINCT id) FROM t2"))
+				require.Equal(t, fmt.Sprintf("%d,%d\n", wantRows, wantRows), tr.Out.String())
+			})
+		}
+	}
+}
+
 // TestCmdInspect_SQLiteMemory verifies that "sq inspect" works in each
 // output format for an in-memory SQLite source, which has no file size.
 func TestCmdInspect_SQLiteMemory(t *testing.T) {
@@ -1679,8 +1975,7 @@ func TestCmdInspect_SQLiteMemory(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "mem.db")
 	src := source.Source{
 		Handle:   "@mem",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(path) + "?mode=memory",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(path)+"?mode=memory"),
 	}
 	tr := testrun.New(th.Context, t, nil).Add(src).Hush()
 	for _, format := range []string{"--text", "--json", "--yaml", "--markdown", "--html"} {
@@ -1736,8 +2031,7 @@ func TestCmdInsert_FirstRowScanErrorLeavesDestUntouched(t *testing.T) {
 	// row then fails to scan into an int64.
 	src := source.Source{
 		Handle:   "@bad_" + stringz.Uniq8(),
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db")),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db"))),
 	}
 	db := th.OpenDB(&src)
 	_, err := db.ExecContext(th.Context, `CREATE TABLE src (x INTEGER); INSERT INTO src VALUES ('bad_int')`)
@@ -1766,8 +2060,7 @@ func TestCmdInsert_FirstRowScanErrorLeavesDestUntouched(t *testing.T) {
 			path := filepath.Join(tu.TempDir(t), "dest.db")
 			dest := source.Source{
 				Handle:   "@dest_" + stringz.Uniq8(),
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + filepath.ToSlash(path),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(path)),
 			}
 
 			tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
@@ -1790,8 +2083,7 @@ func TestCmdSQL_Insert_UntypedColumnKeepsValues(t *testing.T) {
 	src := th.Source(sakila.SL3)
 	dest := source.Source{
 		Handle:   "@dest_" + stringz.Uniq8(),
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db")),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db"))),
 	}
 
 	tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
@@ -1830,8 +2122,7 @@ func TestCmdInsert_ServerDestOpenedBeforeQuery(t *testing.T) {
 
 	src := source.Source{
 		Handle:   "@seed_" + stringz.Uniq8(),
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "seed.db")),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "seed.db"))),
 	}
 	db := th.OpenDB(&src)
 	_, err := db.ExecContext(th.Context, `CREATE TABLE seed (x INTEGER); INSERT INTO seed VALUES (1)`)
@@ -1839,8 +2130,7 @@ func TestCmdInsert_ServerDestOpenedBeforeQuery(t *testing.T) {
 
 	dest := source.Source{
 		Handle:   "@bad_pg_" + stringz.Uniq8(),
-		Type:     drivertype.Pg,
-		Location: "postgres://u:p@127.0.0.1:invalid/sakila",
+		Location: location.Parse(drivertype.Pg, "postgres://u:p@127.0.0.1:invalid/sakila"),
 	}
 
 	t.Run("sql", func(t *testing.T) {
@@ -1879,8 +2169,7 @@ func documentActorSources(t *testing.T, th *testh.Helper) map[string]*source.Sou
 		"csv": th.Source(sakila.CSVActor),
 		"json": {
 			Handle:   "@sakila_json_actor_writetest",
-			Type:     drivertype.JSON,
-			Location: proj.Abs("drivers/json/testdata/actor.json"),
+			Location: location.Parse(drivertype.JSON, proj.Abs("drivers/json/testdata/actor.json")),
 		},
 	}
 }
@@ -2093,11 +2382,11 @@ func TestSQL_DocumentSource_MultiStatementWritesRejected(t *testing.T) {
 					tr = tr.Reset()
 					err := tr.Exec(args...)
 					require.Error(t, err, "a trailing write must fail for document sources")
-					wantErr := "readonly"
-					if strings.HasPrefix(stmtName, "query_only") {
+					wantErr := "is read-only: only queries are supported"
+					if stmtName == "query_only_fn_delete" {
 						wantErr = "not authorized"
 					}
-					require.Contains(t, err.Error(), wantErr)
+					require.ErrorContains(t, err, wantErr)
 
 					tr = tr.Reset()
 					require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
@@ -2131,7 +2420,7 @@ func TestSQL_DocumentSource_InsertRejectsWrites(t *testing.T) {
 		{
 			name:    "select_delete",
 			stmt:    "SELECT actor_id FROM data; DELETE FROM data",
-			wantErr: "readonly",
+			wantErr: "can't be used with several statements",
 		},
 	}
 
@@ -2144,9 +2433,9 @@ func TestSQL_DocumentSource_InsertRejectsWrites(t *testing.T) {
 					th := testh.New(t)
 					src := documentActorSources(t, th)[name]
 					dest := source.Source{
-						Handle:   "@dest",
-						Type:     drivertype.SQLite,
-						Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db")),
+						Handle: "@dest",
+						Location: location.Parse(drivertype.SQLite,
+							"sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db"))),
 					}
 					tr := testrun.New(th.Context, t, nil).Hush().Add(*src, dest)
 					if cached {
@@ -2191,104 +2480,57 @@ func TestSQL_DocumentSource_UncachedWritesRejected(t *testing.T) {
 	require.ErrorContains(t, err, "readonly")
 }
 
-// TestSQL_DocumentSource_ScratchSource verifies that a document source
-// ingested into a user's scratch source is protected in the same way, for
-// SQLite and DuckDB (gh2037). A scratch source that can't be closed and then
-// reopened read-only still works, but isn't protected.
-//
-// Each query uses its own run and cache, because a second query of a document
-// source fails if a scratch source is set (gh1798).
-func TestSQL_DocumentSource_ScratchSource(t *testing.T) {
+// TestSQL_DocumentSource_DuckDBScratch verifies that a document source is
+// protected in the same way if it's ingested into DuckDB (gh2037).
+func TestSQL_DocumentSource_DuckDBScratch(t *testing.T) {
 	t.Parallel()
 
-	testCases := []struct {
-		name string
-		typ  drivertype.Type
-		// path is the scratch DB's path. If empty, it's in a temp dir.
-		path    string
-		params  string
-		wantErr string // Error from a write, or empty if it's not refused.
-	}{
-		{name: "sqlite", typ: drivertype.SQLite, wantErr: "readonly"},
-		{name: "duckdb", typ: drivertype.DuckDB, wantErr: "read-only"},
-		{name: "sqlite_auto_vacuum", typ: drivertype.SQLite, params: "?_auto_vacuum=full", wantErr: "readonly"},
-		{name: "sqlite_memory", typ: drivertype.SQLite, params: "?mode=memory"},
-		{name: "duckdb_memory", typ: drivertype.DuckDB, path: ":memory:"},
-		{name: "duckdb_read_write", typ: drivertype.DuckDB, params: "?access_mode=READ_WRITE"},
-	}
+	th := testh.New(t)
+	srcs := documentActorSources(t, th)
+	srcs["xlsx"] = th.Source(sakila.XLSX)
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for name, src := range srcs {
+		tbl := source.MonotableName
+		if src.Type() == drivertype.XLSX {
+			tbl = sakila.TblActor
+		}
+		newRun := func(t *testing.T) *testrun.TestRun {
+			t.Helper()
+			return testrun.New(th.Context, t, nil).Hush().Add(*src).UseDuckDBScratch()
+		}
+
+		t.Run(name+"/query", func(t *testing.T) {
 			t.Parallel()
-			th := testh.New(t)
-			srcs := documentActorSources(t, th)
-			srcs["xlsx"] = th.Source(sakila.XLSX)
-
-			newRun := func(t *testing.T, src *source.Source) (tr *testrun.TestRun, scratch source.Source) {
-				t.Helper()
-				path := tc.path
-				if path == "" {
-					path = filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.db"))
-				}
-				scratch = source.Source{
-					Handle:   "@scratch",
-					Type:     tc.typ,
-					Location: string(tc.typ) + "://" + path + tc.params,
-				}
-				tr = testrun.New(th.Context, t, nil).Hush().Add(*src, scratch)
-				require.NoError(t, tr.Exec("scratch", scratch.Handle))
-				return tr.Reset(), scratch
-			}
-
-			t.Run("query", func(t *testing.T) {
-				tr, _ := newRun(t, srcs["csv"])
-				require.Equal(t, "200", documentActorCount(t, tr, srcs["csv"].Handle))
-			})
-
-			if tc.wantErr == "" {
-				return
-			}
-			for name, src := range srcs {
-				tbl := source.MonotableName
-				if src.Type == drivertype.XLSX {
-					tbl = sakila.TblActor
-				}
-				for _, insert := range []bool{false, true} {
-					t.Run(fmt.Sprintf("write/%s/insert=%v", name, insert), func(t *testing.T) {
-						tr, scratch := newRun(t, src)
-						args := []string{"sql", "--src", src.Handle}
-						if insert {
-							dest := source.Source{
-								Handle:   "@dest",
-								Type:     drivertype.SQLite,
-								Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db")),
-							}
-							tr.Add(dest)
-							args = append(args, "--insert", dest.Handle+".t")
-						}
-						err := tr.Exec(append(args,
-							"WITH x AS (SELECT 1) DELETE FROM "+tbl+" RETURNING actor_id")...)
-						require.ErrorContains(t, err, tc.wantErr)
-						tr = tr.Reset()
-						require.Equal(t, "200",
-							documentActorQuery(t, tr, scratch.Handle, "SELECT count(*) FROM "+tbl))
-					})
-				}
-			}
+			require.Equal(t, "200", documentActorQuery(t, newRun(t), src.Handle, "SELECT count(*) FROM "+tbl))
 		})
+		for _, insert := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/write/insert=%v", name, insert), func(t *testing.T) {
+				t.Parallel()
+				tr := newRun(t)
+				args := []string{"sql", "--src", src.Handle}
+				if insert {
+					dest := source.Source{
+						Handle: "@dest",
+						Location: location.Parse(drivertype.SQLite,
+							"sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db"))),
+					}
+					tr.Add(dest)
+					args = append(args, "--insert", dest.Handle+".t")
+				}
+				err := tr.Exec(append(args,
+					"WITH x AS (SELECT 1) DELETE FROM "+tbl+" RETURNING actor_id")...)
+				require.ErrorContains(t, err, "read-only")
+			})
+		}
 	}
 }
 
-// TestSLQ_DocumentSource_DuckDBScratchSource verifies that with a DuckDB file
-// as the scratch source, a document source can be used in a command that also
-// opens that file for writing: a cross-source join, whose join DB is the
-// scratch source, a diff of two document sources, and an insert into the
-// scratch source. DuckDB can't have one file open both read-only and for
-// writing in one process, so the file must not be reopened read-only.
-func TestSLQ_DocumentSource_DuckDBScratchSource(t *testing.T) {
+// TestSLQ_DocumentSource_DuckDBScratch verifies that with DuckDB as the scratch
+// database, a document source can be used in a command that opens several
+// databases: a cross-source join, and a diff of two document sources.
+func TestSLQ_DocumentSource_DuckDBScratch(t *testing.T) {
 	t.Parallel()
 
-	const insertName = "insert"
 	const joinOn = ", .a.actor_id == .b.actor_id) | count"
 	th := testh.New(t)
 	csvSrc, xlsxSrc, sqliteSrc := th.Source(sakila.CSVActor), th.Source(sakila.XLSX), th.Source(sakila.SL3)
@@ -2314,26 +2556,14 @@ func TestSLQ_DocumentSource_DuckDBScratchSource(t *testing.T) {
 			want: "200",
 		},
 		{name: "diff", args: []string{"diff", "--data", "@sakila_xlsx.actor", "@sakila_csv_actor.data"}},
-		{name: insertName, args: []string{"slq", "@sakila_csv_actor.data", "--insert=@scratch.copied"}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			scratch := source.Source{
-				Handle:   "@scratch",
-				Type:     drivertype.DuckDB,
-				Location: "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb")),
-			}
-			tr := testrun.New(th.Context, t, nil).Hush().Add(*csvSrc, *xlsxSrc, *sqliteSrc, scratch)
-			require.NoError(t, tr.Exec("scratch", scratch.Handle))
-			tr = tr.Reset()
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*csvSrc, *xlsxSrc, *sqliteSrc).UseDuckDBScratch()
 			require.NoError(t, tr.Exec(tc.args...))
 			if tc.want != "" {
 				require.Equal(t, tc.want, strings.TrimSpace(tr.OutString()))
-			}
-			if tc.name == insertName {
-				tr = tr.Reset()
-				require.Equal(t, "200", documentActorQuery(t, tr, scratch.Handle, "SELECT count(*) FROM copied"))
 			}
 		})
 	}
@@ -2444,5 +2674,19 @@ func TestInsertDocumentDestRejected(t *testing.T) {
 			tr = tr.Reset()
 			require.Equal(t, "200", documentActorCount(t, tr, dest.Handle))
 		})
+	}
+}
+
+// TestCmdSQL_RqliteVacuum exercises VACUUM through sq sql against the rqlite
+// integration source. Its rows-affected value is intentionally not asserted:
+// SQLite leaves changes() unchanged for VACUUM, as tracked in gh1661.
+func TestCmdSQL_RqliteVacuum(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	tr := testrun.New(th.Context, t, nil)
+	tr.Add(*src)
+	for _, query := range []string{"VACUUM", "-- lead\n/* block */ vacuum main;"} {
+		tr.Reset()
+		require.NoError(t, tr.Exec("sql", "--", query))
 	}
 }

@@ -22,9 +22,11 @@ import (
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -183,7 +185,7 @@ func TestBuildCreateTableStmt(t *testing.T) {
 		},
 	}
 
-	got := buildCreateTableStmt(tblDef)
+	got := buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef)
 
 	require.Contains(t, got, `CREATE TABLE "actor"`)
 	require.Contains(t, got, `"actor_id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL`)
@@ -194,17 +196,17 @@ func TestBuildCreateTableStmt(t *testing.T) {
 
 func TestBuildUpdateStmt(t *testing.T) {
 	t.Run("with where", func(t *testing.T) {
-		got, err := buildUpdateStmt("actor", []string{"first_name", "last_name"}, "actor_id = ?")
+		got, err := buildUpdateStmt(tablefq.New("actor"), []string{"first_name", "last_name"}, "actor_id = ?")
 		require.NoError(t, err)
 		require.Equal(t, `UPDATE "actor" SET "first_name" = ?, "last_name" = ? WHERE actor_id = ?`, got)
 	})
 	t.Run("no where", func(t *testing.T) {
-		got, err := buildUpdateStmt("actor", []string{"first_name"}, "")
+		got, err := buildUpdateStmt(tablefq.New("actor"), []string{"first_name"}, "")
 		require.NoError(t, err)
 		require.Equal(t, `UPDATE "actor" SET "first_name" = ?`, got)
 	})
 	t.Run("no cols errors", func(t *testing.T) {
-		_, err := buildUpdateStmt("actor", nil, "")
+		_, err := buildUpdateStmt(tablefq.New("actor"), nil, "")
 		require.ErrorContains(t, err, "no columns")
 	})
 }
@@ -328,7 +330,7 @@ func TestBuildCreateTableStmt_ForeignKey(t *testing.T) {
 			}},
 		},
 	}
-	got := buildCreateTableStmt(tblDef)
+	got := buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef)
 	require.Contains(t, got, `CONSTRAINT "film_actor_actor_id_actor_actor_id_fk"`)
 	require.Contains(t, got, `ON DELETE CASCADE ON UPDATE CASCADE`)
 	require.Contains(t, got, `ON DELETE RESTRICT ON UPDATE SET NULL`)
@@ -342,8 +344,7 @@ func Test_DiscoveryError(t *testing.T) {
 	cause := errors.New("tried all peers unsuccessfully. here are the results: detail dump")
 	src := &source.Source{
 		Handle:   "@rq",
-		Location: "rqlite://localhost:4001",
-		Type:     drivertype.Rqlite,
+		Location: location.Parse(drivertype.Rqlite, "rqlite://localhost:4001"),
 	}
 	gorqliteErr := errors.New("tried all peers unsuccessfully. here are the results:\n" +
 		`   peer #0: http://rqlite1:4001/db/query failed due to ` +
@@ -391,7 +392,7 @@ func Test_rewriteAuthError(t *testing.T) {
 		"failed due to got: 401 Unauthorized, message:")
 
 	newSrc := func(loc string) *source.Source {
-		return &source.Source{Handle: "@rq", Location: loc, Type: drivertype.Rqlite}
+		return &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, loc)}
 	}
 
 	t.Run("nil", func(t *testing.T) {
@@ -497,8 +498,7 @@ func Test_grip_MetadataEnrichment(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	src := &source.Source{
 		Handle:   "@rq",
-		Location: "rqlite://localhost:4001",
-		Type:     drivertype.Rqlite,
+		Location: location.Parse(drivertype.Rqlite, "rqlite://localhost:4001"),
 	}
 	g := &grip{db: db, src: src}
 
@@ -551,8 +551,7 @@ SELECT x FROM c WHERE x <= %[2]d`, stringz.DoubleQuote(names[i]), want[i],
 func Test_enrichingSQLDriver_ErrWrapFunc(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@rq",
-		Location: "rqlite://localhost:4001",
-		Type:     drivertype.Rqlite,
+		Location: location.Parse(drivertype.Rqlite, "rqlite://localhost:4001"),
 	}
 	g := &grip{src: src, drvrw: &enrichingSQLDriver{driveri: &driveri{}, src: src}}
 
@@ -824,7 +823,7 @@ func Test_rewritePeerDiscoveryError(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &source.Source{Handle: "@rq", Location: tc.loc, Type: drivertype.Rqlite}
+			src := &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, tc.loc)}
 			got := rewritePeerDiscoveryError(tc.err, src)
 
 			if tc.err == nil {
@@ -1261,4 +1260,14 @@ func TestMetadataForeignKeys_CaseInsensitive(t *testing.T) {
 		require.Len(t, parent.UniqueConstraints, 1)
 		require.Equal(t, "parent", parent.UniqueConstraints[0].Table)
 	}
+}
+
+// TestBuildCreateTableStmt_EmptyColName verifies that a column named "" isn't
+// made the primary key of a table that has none (gh2296).
+func TestBuildCreateTableStmt_EmptyColName(t *testing.T) {
+	tblDef := schema.NewTable("data", []string{"", "a"}, []kind.Kind{kind.Int, kind.Int})
+	require.NotContains(t, buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef), "PRIMARY KEY")
+
+	tblDef.PKColName = "a"
+	require.Contains(t, buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef), `"a" INTEGER PRIMARY KEY`)
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
@@ -21,7 +22,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 	if err != nil {
 		return nil, err
 	}
-	query, err := driver.InsertSQL(d, destTbl, colNames(cols), numRows)
+	query, err := driver.InsertSQL(d, tablefq.New(destTbl), colNames(cols), numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +95,7 @@ func readDestCols(ctx context.Context, db sqlz.DB, tbl string, names []string) (
 		if err = requireDataset(c); err != nil {
 			return err
 		}
-		md, err = c.dataset().Table(tbl).Metadata(ctx, bigquery.WithMetadataView(bigquery.BasicMetadataView))
+		md, err = c.tableMD(ctx, c.dataset().Table(tbl), bigquery.WithMetadataView(bigquery.BasicMetadataView))
 		return errw(err)
 	})
 	if err != nil {

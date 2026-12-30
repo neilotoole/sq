@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -47,7 +48,7 @@ func TestDBWriter_cancelReleasesConnBeforeWait(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, qsink.Recs)
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 	destDB, err := destGrip.DB(ctx)
 	require.NoError(t, err)
@@ -265,8 +266,7 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 	// it scans the first row.
 	badSrc := &source.Source{
 		Handle:   "@bad_" + stringz.Uniq8(),
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db")),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db"))),
 	}
 	_, err := th.OpenDB(badSrc).ExecContext(ctx,
 		`CREATE TABLE src (x INTEGER); INSERT INTO src VALUES ('bad_int')`)
@@ -288,7 +288,7 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			destGrip, err := th.Grips().OpenJoin(ctx, src)
+			destGrip, err := th.Grips().OpenEphemeral(ctx)
 			require.NoError(t, err)
 
 			var opens int
@@ -340,9 +340,8 @@ func TestDBWriter_waitsForSQLiteWriter(t *testing.T) {
 				ctx := th.Context
 				destGrip := th.Open(&source.Source{
 					Handle: "@dest",
-					Type:   drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "dest.db") +
-						"?_busy_timeout=20000&_journal_mode=" + journalMode + tc.params,
+					Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "dest.db")+
+						"?_busy_timeout=20000&_journal_mode="+journalMode+tc.params),
 				})
 				destDB, err := destGrip.DB(ctx)
 				require.NoError(t, err)
@@ -427,7 +426,7 @@ func TestDBWriter_batchFailureStopsBlockedQuery(t *testing.T) {
 	src := th.Source(sakila.SL3)
 	srcGrip := th.Open(src)
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 	destDB, err := destGrip.DB(ctx)
 	require.NoError(t, err)
@@ -469,4 +468,65 @@ UNION ALL SELECT count(*) FROM
 	var count int
 	require.NoError(t, destDB.QueryRowContext(ctx, `SELECT count(*) FROM dest`).Scan(&count))
 	require.Zero(t, count)
+}
+
+// TestDBWriter_duplicateColumnNames verifies that DBWriter creates a destination
+// table and inserts rows using MungedNames when a query result contains
+// duplicate column names, such as a join on a shared column (gh1630).
+func TestDBWriter_duplicateColumnNames(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+
+	// Join actor and film_actor: both tables have actor_id and last_update.
+	qsink, err := th.QuerySQL(src, nil,
+		"SELECT * FROM actor JOIN film_actor ON actor.actor_id = film_actor.actor_id LIMIT 5")
+	require.NoError(t, err)
+	require.Len(t, qsink.Recs, 5)
+	wantCols := []string{
+		"actor_id", "first_name", "last_name", "last_update",
+		"actor_id_1", "film_id", "last_update_1",
+	}
+	require.Equal(t, wantCols, qsink.RecMeta.MungedNames())
+
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
+	require.NoError(t, err)
+
+	writeOnce := func() {
+		w := libsq.NewDBWriter("test", destGrip, "joined_actors", 16,
+			libsq.DBWriterCreateTableIfNotExistsHook("joined_actors"))
+		wCtx, wCancel := context.WithCancel(ctx)
+		recCh, _, openErr := w.Open(wCtx, wCancel, qsink.RecMeta)
+		require.NoError(t, openErr)
+		for _, rec := range qsink.Recs {
+			recCh <- rec
+		}
+		close(recCh)
+		affected, waitErr := w.Wait()
+		require.NoError(t, waitErr)
+		require.Equal(t, int64(len(qsink.Recs)), affected)
+	}
+
+	// First insert creates the destination table with munged column names.
+	writeOnce()
+
+	// Second insert appends into the existing table with the same munged columns.
+	writeOnce()
+
+	destDB, err := destGrip.DB(ctx)
+	require.NoError(t, err)
+	rows, err := destDB.QueryContext(ctx, "SELECT * FROM joined_actors")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rows.Close() })
+
+	gotCols, err := rows.Columns()
+	require.NoError(t, err)
+	require.Equal(t, wantCols, gotCols)
+
+	var rowCount int
+	for rows.Next() {
+		rowCount++
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, 10, rowCount)
 }

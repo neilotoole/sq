@@ -1,6 +1,7 @@
 package location_test
 
 import (
+	"cmp"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -43,6 +44,9 @@ func TestSplitBigQuery(t *testing.T) {
 		{in: "bigquery://example.com%3Apass/d", wantErr: true},
 		{in: "bigquery://p/d%2Fpass", wantErr: true},
 		{in: "bigquery://my pass/d", wantErr: true},
+		{in: "bigquery://p\x00/d", wantErr: true},
+		{in: "bigquery://alice:pass\x00/d", wantErr: true},
+		{in: "bigquery://p/d?credentials_file=pass\x00", wantErr: true},
 		{in: "bigquery://p/pass\td", wantErr: true},
 		{
 			in: "bigquery://${file:/a %b}/${file:/c %d}", project: "${file:/a %b}", dataset: "${file:/c %d}",
@@ -68,6 +72,7 @@ func TestSplitBigQuery(t *testing.T) {
 func TestBigQueryLocation(t *testing.T) {
 	testCases := []struct {
 		loc, project, short string
+		redactLiteral       string // Same as loc if empty.
 	}{
 		{loc: "bigquery://p/d?credentials_file=/k.json", project: "p", short: "p/d"},
 		{
@@ -81,6 +86,8 @@ func TestBigQueryLocation(t *testing.T) {
 		{
 			loc:     "bigquery://p/d?credentials_file=${file:/a&b@c}",
 			project: "p", short: "p/d",
+			// In a resolved location, the '&' starts a param with no value.
+			redactLiteral: "bigquery://p/d?credentials_file=${file:/a&xxxxx",
 		},
 		{
 			loc:     "bigquery://${env:PROJ}/d?credentials_file=${env:CREDS}",
@@ -99,9 +106,9 @@ func TestBigQueryLocation(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
 			require.True(t, location.IsSQL(tc.loc))
-			require.Equal(t, location.Type(location.TypeSQL), location.TypeOf(tc.loc))
+			require.Equal(t, location.Kind(location.KindSQL), location.KindOf(tc.loc))
 
-			fields, err := location.Parse(tc.loc)
+			fields, err := location.ParseFields(tc.loc)
 			require.NoError(t, err)
 			require.Equal(t, drivertype.BigQuery, fields.DriverType)
 			require.Equal(t, "bigquery", fields.Scheme)
@@ -109,12 +116,12 @@ func TestBigQueryLocation(t *testing.T) {
 			require.Equal(t, "d", fields.Name)
 			require.Equal(t, tc.loc, fields.DSN)
 
-			require.False(t, location.HasAmbiguousUserinfo(tc.loc))
-			require.Equal(t, tc.short, location.Short(tc.loc))
-			require.Equal(t, tc.short, location.ShortForDriver(tc.loc, drivertype.BigQuery, false))
-			require.Equal(t, tc.loc, location.Redact(tc.loc))
-			require.Equal(t, tc.loc, location.RedactLiteral(tc.loc))
-			require.Equal(t, tc.loc, location.StripSecrets(tc.loc))
+			require.False(t, location.Parse(drivertype.None, tc.loc).Ambiguous())
+			require.Equal(t, tc.short, location.Parse(drivertype.None, tc.loc).Short())
+			require.Equal(t, tc.short, location.Parse(drivertype.BigQuery, tc.loc).Short())
+			require.Equal(t, tc.loc, location.Parse(drivertype.None, tc.loc).Display())
+			require.Equal(t, cmp.Or(tc.redactLiteral, tc.loc), location.ParseLiteral(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.loc, location.Parse(drivertype.None, tc.loc).Stripped())
 
 			handle, err := source.SuggestHandle(&source.Collection{}, drivertype.None, tc.loc)
 			require.NoError(t, err)
@@ -137,9 +144,9 @@ func TestBigQueryLocation_Invalid(t *testing.T) {
 		"bigquery://p/d?token=" + secret,
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
-			require.NotContains(t, location.Redact(loc), secret)
-			require.NotContains(t, location.Short(loc), secret)
-			if _, err := location.Parse(loc); err != nil {
+			require.NotContains(t, location.Parse(drivertype.None, loc).Display(), secret)
+			require.NotContains(t, location.Parse(drivertype.None, loc).Short(), secret)
+			if _, err := location.ParseFields(loc); err != nil {
 				require.NotContains(t, err.Error(), secret)
 			}
 		})
@@ -166,11 +173,11 @@ func TestBigQueryLocation_PasswordLikeProject(t *testing.T) {
 		"bigquery://example.com:my-proj/ter2?credentials_file=/k@.json&x=@p",
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
-			require.True(t, location.HasAmbiguousUserinfo(loc))
-			require.Equal(t, "xxxxx", location.Redact(loc))
-			require.Equal(t, "xxxxx", location.RedactLiteral(loc))
-			require.Equal(t, "xxxxx", location.Short(loc))
-			require.Equal(t, "xxxxx", location.ShortLiteral(loc))
+			require.True(t, location.Parse(drivertype.None, loc).Ambiguous())
+			require.Equal(t, "bigquery://xxxxx", location.Parse(drivertype.None, loc).Display())
+			require.Equal(t, "bigquery://xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
+			require.Equal(t, "bigquery://xxxxx", location.Parse(drivertype.None, loc).Short())
+			require.Equal(t, "bigquery://xxxxx", location.ParseLiteral(drivertype.None, loc).Short())
 
 			handle, err := source.SuggestHandle(&source.Collection{}, drivertype.None, loc)
 			if err == nil {

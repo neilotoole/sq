@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // newRqliteMockHandler returns a handler that satisfies gorqlite's cluster
@@ -127,8 +128,7 @@ func TestDoOpen_Insecure(t *testing.T) {
 	t.Run("insecure=true succeeds via skip-verify", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@rq_insecure",
-			Type:     drivertype.Rqlite,
-			Location: "rqlite://" + host + "?tls=true&insecure=true",
+			Location: location.Parse(drivertype.Rqlite, "rqlite://"+host+"?tls=true&insecure=true"),
 		}
 		db, err := d.doOpen(ctx, src)
 		require.NoError(t, err)
@@ -139,8 +139,7 @@ func TestDoOpen_Insecure(t *testing.T) {
 	t.Run("without insecure the default path fails cert verification", func(t *testing.T) {
 		src := &source.Source{
 			Handle:   "@rq_verify",
-			Type:     drivertype.Rqlite,
-			Location: "rqlite://" + host + "?tls=true",
+			Location: location.Parse(drivertype.Rqlite, "rqlite://"+host+"?tls=true"),
 		}
 		db, err := d.doOpen(ctx, src)
 		require.NoError(t, err) // The DB connects lazily.
@@ -193,13 +192,13 @@ func TestDoOpen_Timeouts(t *testing.T) {
 			ctxTimeout  time.Duration
 			wantErr     bool
 		}{
-			{name: "open_timeout_connect", slowPath: "/status", openTimeout: 200 * time.Millisecond, wantErr: true},
-			{name: "open_timeout_connect_nodes", slowPath: "/nodes", openTimeout: 200 * time.Millisecond, wantErr: true},
-			{name: "open_timeout_not_query", slowPath: "/db/query", openTimeout: 200 * time.Millisecond},
-			{name: "ctx_connect", slowPath: "/status", ctxTimeout: 200 * time.Millisecond, wantErr: true},
+			{name: "open_timeout_connect", slowPath: "/status", openTimeout: 700 * time.Millisecond, wantErr: true},
+			{name: "open_timeout_connect_nodes", slowPath: "/nodes", openTimeout: 700 * time.Millisecond, wantErr: true},
+			{name: "open_timeout_not_query", slowPath: "/db/query", openTimeout: 700 * time.Millisecond},
+			{name: "ctx_connect", slowPath: "/status", ctxTimeout: 700 * time.Millisecond, wantErr: true},
 			{name: "param_connect", slowPath: "/status", params: "timeout=1", wantErr: true},
 			{name: "param_query", slowPath: "/db/query", params: "timeout=1", wantErr: true},
-			{name: "param_long_query", slowPath: "/db/query", params: "timeout=5", openTimeout: 200 * time.Millisecond},
+			{name: "param_long_query", slowPath: "/db/query", params: "timeout=5", openTimeout: 700 * time.Millisecond},
 			{name: "defaults", slowPath: "/status"},
 		} {
 			t.Run(fmt.Sprintf("%s/insecure_%v", tc.name, insecure), func(t *testing.T) {
@@ -228,8 +227,7 @@ func TestDoOpen_Timeouts(t *testing.T) {
 
 				src := &source.Source{
 					Handle:   "@rq",
-					Type:     drivertype.Rqlite,
-					Location: "rqlite://" + host + "?" + params,
+					Location: location.Parse(drivertype.Rqlite, "rqlite://"+host+"?"+params),
 					Options:  options.Options{},
 				}
 				if tc.openTimeout != 0 {

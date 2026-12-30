@@ -28,9 +28,12 @@ const queryLabel = "sq_query_id"
 // that runs the job.
 const propDatasetProject = "dataset_project_id"
 
-// conn is a connection. It holds no state of its own.
+// conn is a connection. Other than for a script, it holds no state of its own.
 type conn struct {
 	connector *connector
+
+	// session is the BigQuery session that every statement runs in, or nil.
+	session *session
 }
 
 var (
@@ -67,7 +70,9 @@ func (c *conn) BeginTx(context.Context, sqldriver.TxOptions) (sqldriver.Tx, erro
 // Ping implements driver.Pinger. It reads the dataset's metadata, which is
 // free. As in connector.open, a dataset that doesn't exist isn't an error.
 func (c *conn) Ping(ctx context.Context) error {
-	_, err := c.connector.checkDataset(ctx, c.connector.client)
+	_, err := quick(ctx, c.connector.waits, func(ctx context.Context) (string, error) {
+		return c.connector.checkDataset(ctx, c.connector.client)
+	})
 	return err
 }
 
@@ -143,6 +148,9 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 	if err != nil {
 		return nil, err
 	}
+	if c.session != nil {
+		return c.session.query(ctx, c.connector, q)
+	}
 	label, sentAt := uuid.NewString(), time.Now()
 	q.Labels = map[string]string{queryLabel: label}
 	if len(q.ConnectionProperties) > 0 {
@@ -156,7 +164,7 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 			c.connector.cancelQuery(ctx, label, sentAt)
 			return nil, errz.Err(ctx.Err())
 		}
-		if httpCode(err) == 0 && isRetryable(err) {
+		if isNetworkErr(err) {
 			// The network failed, perhaps after the query was sent.
 			warnMayBeRunning(ctx, q, err)
 		}
@@ -176,7 +184,7 @@ func (c *conn) readQuery(ctx context.Context, q *bigquery.Query) (*bigquery.RowI
 
 	job, err := q.Run(ctx)
 	if httpCode(err) == http.StatusConflict {
-		found, findErr := c.connector.waits.findSubmitted(ctx, c.connector.client, q.JobID, false)
+		found, findErr := c.connector.waits.findSubmitted(ctx, c.connector.client, q.JobID, q.Location, false)
 		if findErr != nil {
 			if ctx.Err() == nil {
 				warnMayBeRunning(ctx, q, findErr)
@@ -207,8 +215,16 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []sqldriver.N
 	if err != nil {
 		return nil, newOutcomeError(driver.ExecErrLocal, err)
 	}
+	if c.session != nil {
+		if _, err = c.session.run(ctx, c.connector, q); err != nil {
+			return nil, err
+		}
+		return sqldriver.RowsAffected(c.session.affected), nil
+	}
 	q.JobID = newJobID()
-	st, err := c.connector.waits.runJob(ctx, c.connector.client, q.JobID, q.Run)
+	w := c.connector.waits
+	w.longPoll = c.connector.longPoll
+	st, err := w.runJob(ctx, c.connector.client, q.JobID, q.Run)
 	if err != nil {
 		return nil, err
 	}

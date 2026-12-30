@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -27,6 +28,7 @@ type grip struct {
 	src      *source.Source
 	drvr     *driveri
 	semver   driver.SemverCache
+	readOnly bool
 
 	// closeOnce and closeErr are used to ensure that Close is only called once.
 	// This is particularly relevant to sqlite, as calling Close multiple times
@@ -47,6 +49,16 @@ func (g *grip) SQLDriver() driver.SQLDriver {
 // Source implements driver.Grip.
 func (g *grip) Source() *source.Source {
 	return g.src
+}
+
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, g.readOnly
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
 }
 
 // TableMetadata implements driver.Grip.
@@ -126,13 +138,8 @@ func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool) (*metadata.
 	md.Name = filepath.Base(fp)
 	md.FQName = md.Name + "." + md.Schema
 	// SQLite doesn't support catalog, but we conventionally set it to "default"
-	md.Catalog = "default"
+	md.Catalog = defaultCatalog
 	md.Location = g.src.Location
-
-	md.DBProperties, err = getDBProperties(ctx, g.db)
-	if err != nil {
-		return nil, err
-	}
 
 	if noSchema {
 		return md, nil

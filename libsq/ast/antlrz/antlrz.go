@@ -51,33 +51,11 @@ func (l *TokenExtractor) Offset(prc antlr.ParserRuleContext) (start, stop int) {
 // Extract extracts the raw text of the parser rule from the input. It may panic
 // if the parser rule is not found in the input.
 func (l *TokenExtractor) Extract(prc antlr.ParserRuleContext) string {
-	l.once.Do(func() {
-		l.lines = strings.Split(l.input, "\n")
-	})
-
-	startToken := prc.GetStart()
-	startLine := startToken.GetLine() - 1
-	startCol := runeColToByteCol(l.lines[startLine], startToken.GetColumn())
-
-	stopToken := prc.GetStop()
-	stopLine := stopToken.GetLine() - 1
-	stopCol := runeColToByteCol(l.lines[stopLine], stopToken.GetColumn()) + len(stopToken.GetText())
-
-	if startLine == stopLine {
-		return l.lines[startLine][startCol:stopCol]
-	}
-
-	// multi-line
-	var sb strings.Builder
-	sb.WriteString(l.lines[startLine][startCol:])
-	sb.WriteString("\n")
-	for i := startLine + 1; i < stopLine; i++ {
-		sb.WriteString(l.lines[i])
-		sb.WriteString("\n")
-	}
-	sb.WriteString(l.lines[stopLine][:stopCol])
-
-	return sb.String()
+	// Slice the input, not a line of it: a token can span lines, such as a
+	// quoted identifier that contains a newline, but only its first line is
+	// reported.
+	start, stop := l.Offset(prc)
+	return l.input[start:stop]
 }
 
 // runeColToByteCol converts an ANTLR-reported rune-based column position on a

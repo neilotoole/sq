@@ -21,12 +21,14 @@ import (
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh"
@@ -78,6 +80,9 @@ func New(ctx context.Context, tb testing.TB, from *TestRun) *TestRun { //nolint:
 	}
 
 	tr.Run, tr.Out, tr.ErrOut = newRun(ctx, tb, cfgStore, cacheDir)
+	if from != nil {
+		tr.Run.IngestEngine = from.Run.IngestEngine
+	}
 	o := options.Merge(options.FromContext(ctx), tr.Run.Config.Options)
 	tr.Context = options.NewContext(ctx, o)
 	return tr
@@ -184,6 +189,17 @@ func newRun(ctx context.Context, tb testing.TB,
 func (tr *TestRun) Reset() *TestRun {
 	tr2 := New(tr.Context, tr.T, tr)
 	*tr = *tr2
+	return tr
+}
+
+// UseDuckDBScratch makes sq use DuckDB instead of SQLite for its scratch DBs in
+// this run, and in runs created from it, unless the config or a flag sets
+// driver.OptJoinEngine. Those runs can query a given document source only once,
+// unless ingest caching is disabled: see run.Run.IngestEngine.
+func (tr *TestRun) UseDuckDBScratch() *TestRun {
+	tr.Run.IngestEngine = duckdb.ScratchEngine{}
+	tr.Context = options.NewContext(tr.Context, options.Merge(options.FromContext(tr.Context),
+		options.Options{driver.OptJoinEngine.Key(): driver.JoinEngineDuckDB}))
 	return tr
 }
 

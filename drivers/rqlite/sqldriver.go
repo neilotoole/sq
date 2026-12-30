@@ -8,6 +8,7 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/rqlite/gorqlite"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 )
 
 // sqDBDrvrName is the registration name of sq's wrapper around
@@ -76,15 +79,35 @@ func (d *sqDriver) Open(name string) (driver.Conn, error) {
 }
 
 // sqConn wraps stdlib.Conn so its Prepare returns sqStmt. The embedded
-// *stdlib.Conn keeps gorqlite.Connection's methods (notably
-// WriteParameterizedContext) reachable via conn.Raw, which the
-// writeAtomic helper depends on.
+// *stdlib.Conn keeps gorqlite.Connection's methods reachable via
+// conn.Raw, which the writeAtomic helper depends on.
 type sqConn struct {
 	*stdlib.Conn
+
+	// guard is the transport of the connection's requests. Every write must go
+	// through its write method. It's nil for a connection from sqDriver.Open.
+	guard *writeGuard
+}
+
+// WriteParameterizedContext shadows that of *gorqlite.Connection, to use c.guard.
+func (c *sqConn) WriteParameterizedContext(ctx context.Context, stmts []gorqlite.ParameterizedStatement,
+) (results []gorqlite.WriteResult, err error) {
+	err = c.guard.write(func() (err error) {
+		results, err = c.Conn.WriteParameterizedContext(ctx, stmts)
+		return err
+	})
+	if isUnconfirmedWrite(err) {
+		// The results have gorqlite's error, as if it were the first statement's.
+		return nil, err
+	}
+	return results, err
 }
 
 // Prepare implements driver.Conn.
 func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
+	if !utf8.ValidString(query) {
+		return nil, errNotUTF8("SQL")
+	}
 	s, err := c.Conn.Prepare(query)
 	if err != nil {
 		return nil, err
@@ -93,7 +116,7 @@ func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
 	if !ok {
 		return s, nil
 	}
-	return &sqStmt{Stmt: ss, query: query}, nil
+	return &sqStmt{Stmt: ss, guard: c.guard, query: query}, nil
 }
 
 // sqStmt wraps stdlib.Stmt so its Query / QueryContext return sqRows and its
@@ -104,6 +127,12 @@ func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
 // sqStmt does, and never calls Exec.
 type sqStmt struct {
 	*stdlib.Stmt
+
+	// guard is that of the sqConn.
+	guard *writeGuard
+
+	// unified is the unifiedQuery argument of the next query, or nil.
+	unified *unifiedQuery
 
 	// query is the statement text given to Prepare.
 	query string
@@ -123,20 +152,124 @@ func (s *sqStmt) Query(args []driver.Value) (driver.Rows, error) {
 	return wrapRows(r), err
 }
 
-// QueryContext implements driver.StmtQueryContext.
+// QueryContext implements driver.StmtQueryContext. See also unifiedQuery.
 func (s *sqStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	if unified := s.unified; unified != nil {
+		s.unified = nil
+		return s.queryUnified(ctx, args, unified.strong != nil && *unified.strong)
+	}
 	r, err := s.Stmt.QueryContext(ctx, args)
 	return wrapRows(r), err
+}
+
+// unifiedQuery is an argument for QueryContext that isn't sent to rqlite. It means
+// that the query is for the /db/request endpoint, and not for /db/query, which
+// refuses statements that change something, such as "INSERT ... RETURNING" and
+// "PRAGMA user_version = 1". It also doesn't have the server's temporary tables.
+type unifiedQuery struct {
+	// strong is the argument of queryUnified, when the query runs. Nil is false.
+	strong *bool
+}
+
+// queryUnified runs the statement with the /db/request endpoint. If the statement
+// returns no columns, neither do the rows. If strong is true, the server runs it on
+// its connection for writes. Nothing else can write until the query ends, even if
+// it's canceled.
+func (s *sqStmt) queryUnified(ctx context.Context, args []driver.NamedValue, strong bool) (driver.Rows, error) {
+	stmt := gorqlite.ParameterizedStatement{Query: s.query}
+	for _, arg := range args {
+		stmt.Arguments = append(stmt.Arguments, arg.Value)
+	}
+	var results []gorqlite.RequestResult
+	request := func() (err error) {
+		results, err = s.Conn.RequestParameterizedContext(ctx, []gorqlite.ParameterizedStatement{stmt})
+		return err
+	}
+	if !isReadOnly(s.query) {
+		send := request
+		request = func() error { return s.guard.write(send) }
+	}
+	var err error
+	if strong {
+		err = withStrongConsistency(ctx, s.Conn, request)
+	} else {
+		err = request()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(results) != 1 {
+		return nil, errz.Errorf("rqlite: expected 1 result but got %d", len(results))
+	}
+	rows := &stdlib.Rows{}
+	switch {
+	case results[0].Query != nil:
+		rows.QueryResult = *results[0].Query
+	case hasReturning(s.query):
+		// Before v10.11.2, the server returns the rows only if its own parser can read
+		// the statement, which it can't if a number has an underscore, such as 1_000.
+		// Before v10.10.0, it also needs a space after "RETURNING".
+		return nil, errz.New("rqlite: changes were kept, but the server didn't return the rows of the RETURNING clause")
+	}
+	return wrapRows(rows), nil
+}
+
+// hasReturning returns true if query is a statement with a RETURNING clause.
+func hasReturning(query string) bool {
+	stmt, err := sqlsplit.New(strings.NewReader(query), sqlsplit.SQLite()).Next()
+	return err == nil && stmt.Returning
+}
+
+// withStrongConsistency sets the consistency level of c to strong for fn, and
+// restores it before returning. At a lower level, the server runs a query on one of
+// the connections that it has for reading. That one doesn't have the settings and
+// temporary tables of the connection for writes.
+func withStrongConsistency(ctx context.Context, c *stdlib.Conn, fn func() error) error {
+	name, err := c.ConsistencyLevel()
+	if err != nil {
+		return errz.Err(err)
+	}
+	level, err := gorqlite.ParseConsistencyLevel(name)
+	if err != nil {
+		return errz.Err(err)
+	}
+	if err = c.SetConsistencyLevel(gorqlite.ConsistencyLevelStrong); err != nil {
+		return errz.Err(err)
+	}
+	defer func() {
+		// It fails only if c is closed.
+		lg.WarnIfError(lg.FromContext(ctx), "Restore rqlite consistency level", c.SetConsistencyLevel(level))
+	}()
+	return fn()
+}
+
+// errNotUTF8 returns the error for text that isn't UTF-8. The JSON of a request to
+// the server can't have it, and gorqlite would change it.
+func errNotUTF8(what string) error {
+	return errz.Errorf("rqlite: %s is not valid UTF-8", what)
 }
 
 // ExecContext implements driver.StmtExecContext. For SQL text with no DML it
 // reports zero rows affected: before rqlite v10.9.1, the server's count is
 // SQLite's changes() value, which only DML updates, so for other statements
 // it carries the row count of an earlier INSERT, UPDATE or DELETE, possibly
-// another client's (gh1592, gh1661). The count is the only thing changed;
-// the statement executes as the server sees it.
+// another client's (gh1592, gh1661). The count is the only result
+// adjustment. A single VACUUM runs without the transaction wrapper, because
+// SQLite rejects it within a transaction (gh1662).
 func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	res, err := s.Stmt.ExecContext(ctx, args)
+	var res driver.Result
+	exec := func() error {
+		return s.guard.write(func() (err error) {
+			res, err = s.Stmt.ExecContext(ctx, args)
+			return err
+		})
+	}
+	var err error
+	if isVacuum(s.query) {
+		err = withoutTransaction(ctx, s.Conn, exec)
+	} else {
+		err = exec()
+	}
 	if err != nil {
 		return res, err
 	}
@@ -159,18 +292,29 @@ func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (dri
 // silently corrupting every binary column on the write path (gh775).
 //
 // A nil []byte maps to SQL NULL, matching database/sql convention.
+//
+// Text that isn't UTF-8 is an error. A unifiedQuery is removed from the arguments.
 func (s *sqStmt) CheckNamedValue(nv *driver.NamedValue) error {
+	if unified, ok := nv.Value.(unifiedQuery); ok {
+		s.unified = &unified
+		return driver.ErrRemoveArgument
+	}
 	v, err := driver.DefaultParameterConverter.ConvertValue(nv.Value)
 	if err != nil {
 		return errz.Err(err)
 	}
-	if b, ok := v.([]byte); ok {
-		if b == nil {
+	switch v := v.(type) {
+	case []byte:
+		if v == nil {
 			nv.Value = nil
 		} else {
-			nv.Value = blobParam(b)
+			nv.Value = blobParam(v)
 		}
 		return nil
+	case string:
+		if !utf8.ValidString(v) {
+			return errNotUTF8("text value")
+		}
 	}
 	nv.Value = v
 	return nil

@@ -1,7 +1,6 @@
 package bigquery
 
 import (
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -68,12 +67,6 @@ func newRenderer() *render.Renderer {
 	r.FunctionOverrides[ast.FuncNameIContains] = matcher("STRPOS", " > 0", true)
 	r.FunctionOverrides[ast.FuncNameIStartsWith] = matcher("STARTS_WITH", "", true)
 	r.FunctionOverrides[ast.FuncNameIEndsWith] = matcher("ENDS_WITH", "", true)
-	for _, name := range []string{
-		ast.FuncNameContains, ast.FuncNameStartsWith, ast.FuncNameEndsWith, ast.FuncNameLike,
-		ast.FuncNameIContains, ast.FuncNameIStartsWith, ast.FuncNameIEndsWith, ast.FuncNameILike,
-	} {
-		r.FunctionOverrides[name] = comparison(r.FunctionOverrides[name])
-	}
 	return r
 }
 
@@ -111,43 +104,6 @@ func matcher(sqlFunc, suffix string, ignoreCase bool) funcRenderer {
 			col, lit = "LOWER("+col+")", "LOWER("+lit+")"
 		}
 		return sqlFunc + "(" + col + ", " + lit + ")" + suffix, nil
-	}
-}
-
-// comparison returns a renderer for a function that f can render as a
-// comparison, such as "a LIKE b". If the function is an operand, as in
-// "like(.x, "a%") == false", the result is in parentheses. BigQuery's
-// comparison operators don't associate, so "a LIKE b = c" is a syntax error.
-func comparison(f funcRenderer) funcRenderer {
-	return func(rc *render.Context, fn *ast.FuncNode) (string, error) {
-		sql, err := f(rc, fn)
-		if err != nil || !isOperand(fn) {
-			return sql, err
-		}
-		return "(" + sql + ")", nil
-	}
-}
-
-// isOperand returns true if fn is an operand of an operator other than && and
-// ||, which bind looser than a comparison. It returns false if fn is in
-// parentheses of its own.
-func isOperand(fn *ast.FuncNode) bool {
-	for parent := fn.Parent(); ; parent = parent.Parent() {
-		expr, ok := parent.(*ast.ExprNode)
-		if !ok {
-			return false
-		}
-		children := expr.Children()
-		if len(children) == 1 {
-			if expr.HasParens() {
-				return false
-			}
-			continue
-		}
-		return slices.ContainsFunc(children, func(child ast.Node) bool {
-			op, ok := child.(*ast.OperatorNode)
-			return ok && op.Text() != "&&" && op.Text() != "||"
-		})
 	}
 }
 

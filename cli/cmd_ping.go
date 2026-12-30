@@ -108,7 +108,7 @@ func execPing(cmd *cobra.Command, args []string) error {
 
 				srcs = append(srcs, groupSrcs...)
 			default:
-				return errz.Errorf("invalid arg: %s", arg)
+				return errz.Errorf("invalid arg: %s", source.RedactArg(arg))
 			}
 		}
 	}
@@ -213,7 +213,7 @@ func pingSources(ctx context.Context, dp driver.Provider, reg *secret.Registry, 
 func pingSource(ctx context.Context, dp driver.Provider, reg *secret.Registry, baseOpts options.Options,
 	src *source.Source, timeout time.Duration, resultCh chan<- pingResult,
 ) {
-	drvr, err := dp.DriverFor(src.Type)
+	drvr, err := dp.DriverFor(src.Type())
 	if err != nil {
 		resultCh <- pingResult{src: src, err: err}
 		return

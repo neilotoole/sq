@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
-	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
@@ -17,20 +16,29 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 	// wherever they appear. NULL is a single token, so they change nothing,
 	// and dropping them lets .v == (null) render as IS NULL rather than
 	// IS (NULL), which most databases reject.
-	parens := expr.HasParens() && !isNullLiteral(expr)
+	parens := expr.HasParens() && !isNull(rc, expr)
 
 	var sb strings.Builder
 	if parens {
 		sb.WriteRune('(')
 	}
 
-	children := swapNullFirstComparison(expr.Children())
+	children := swapNullFirstComparison(rc, expr.Children())
 	op := binaryOperator(children)
+	notOp := unaryNotOperator(children)
 	for i, child := range children {
 		var val string
 		var err error
 
+		if i == 0 && notOp != "" {
+			// Rendered with its operand: see renderNot.
+			continue
+		}
+
 		if operand, ok := rc.Operands[child]; ok {
+			if notOp != "" {
+				operand = renderNot(rc, notOp, child, operand)
+			}
 			writeExprFragment(&sb, operand)
 			continue
 		}
@@ -41,12 +49,7 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		case *ast.OperatorNode:
 			val, err = r.Operator(rc, child)
 		case *ast.ArgNode:
-			argVal, ok := rc.Args[child.Key()]
-			if !ok {
-				// It's an error if the arg is not supplied.
-				return "", errz.Errorf("no --arg value found for query variable %s", child.Text())
-			}
-			val = quoteString(rc, argVal)
+			val, err = doArg(rc, child)
 		case *ast.ExprNode:
 			val, err = r.Expr(rc, child)
 		case *ast.LiteralNode:
@@ -62,10 +65,25 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			return "", err
 		}
 
-		if i == 1 && isUnaryOperator(children[0]) && startsWithSign(val) {
+		if notOp != "" {
+			val = renderNot(rc, notOp, child, val)
+		}
+
+		if i == 1 && isUnaryOperator(children[0]) &&
+			(startsWithSign(val) || isBareNot(child) || isMatchFunc(unwrapBare(child))) {
 			// The operand of a unary operator itself starts with a sign, as
 			// in `- -.v`. Oracle rejects consecutive signs ("- -x" and "--x"
-			// alike), so parenthesize the operand: "-(-x)".
+			// alike), so parenthesize the operand: "-(-x)". The same goes for
+			// `-~.v`: Postgres reads "-~" as a single operator. And
+			// `-contains(.v, "x")` renders as a comparison, which binds looser
+			// than the sign.
+			val = "(" + val + ")"
+		}
+
+		if i != 1 && operandNeedsParens(op, child) {
+			// Databases disagree on how some operators group, so the
+			// operand keeps the AST's grouping in parentheses. See
+			// operandNeedsParens.
 			val = "(" + val + ")"
 		}
 
@@ -76,13 +94,6 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			// returns a different value, and -a*2 as -(a*2), which can
 			// overflow where (-a)*2 doesn't. Parenthesize the operand:
 			// a % (-100)*10 and (-a)*2.
-			val = "(" + val + ")"
-		}
-
-		if i != 1 && operandNeedsParens(op, child) {
-			// Databases disagree on how some operators group, so the
-			// operand keeps the AST's grouping in parentheses. See
-			// operandNeedsParens.
 			val = "(" + val + ")"
 		}
 
@@ -97,11 +108,11 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 }
 
 // swapNullFirstComparison returns children with the operands swapped if
-// children is a comparison of the null literal with something else, null
-// first, as in null == .x. Otherwise it returns children unchanged. The
-// comparison renders as IS NULL (see doOperator), and SQL accepts that only
-// after its operand: "x" IS NULL, not NULL IS "x".
-func swapNullFirstComparison(children []ast.Node) []ast.Node {
+// children is a comparison of null with something else, null first, as in
+// null == .x, or $v == .x where $v is null. Otherwise it returns children
+// unchanged. The comparison renders as IS NULL (see doOperator), and SQL
+// accepts that only after its operand: "x" IS NULL, not NULL IS "x".
+func swapNullFirstComparison(rc *Context, children []ast.Node) []ast.Node {
 	if len(children) != 3 {
 		return children
 	}
@@ -109,7 +120,7 @@ func swapNullFirstComparison(children []ast.Node) []ast.Node {
 	if !ok || (op.Text() != "==" && op.Text() != "!=") {
 		return children
 	}
-	if !isNullLiteral(children[0]) || isNullLiteral(children[2]) {
+	if !isNull(rc, children[0]) || isNull(rc, children[2]) {
 		return children
 	}
 	return []ast.Node{children[2], children[1], children[0]}
@@ -129,6 +140,117 @@ func binaryOperator(children []ast.Node) string {
 	return op.Text()
 }
 
+// unaryNotOperator returns "~" or "!" if children, the children of an
+// expression, are that unary operator and its operand. Otherwise it returns "".
+func unaryNotOperator(children []ast.Node) string {
+	if len(children) != 2 {
+		return ""
+	}
+	op, ok := children[0].(*ast.OperatorNode)
+	if !ok || (op.Text() != "~" && op.Text() != "!") {
+		return ""
+	}
+	return op.Text()
+}
+
+// isBareNot reports whether node is a `~x` or `!x` expression that the user
+// didn't parenthesize.
+func isBareNot(node ast.Node) bool {
+	expr, ok := node.(*ast.ExprNode)
+	return ok && !expr.HasParens() && unaryNotOperator(expr.Children()) != ""
+}
+
+// renderNot returns the SQL for the unary operator op, "~" or "!", applied to
+// operand, which renders as val.
+func renderNot(rc *Context, op string, operand ast.Node, val string) string {
+	if op == "~" {
+		if isMatchFunc(unwrapBare(operand)) {
+			// It renders as a comparison, which binds looser than ~.
+			val = "(" + val + ")"
+		}
+		return rc.Renderer.BitwiseNot(val)
+	}
+
+	// The operand is in parentheses, so that NOT applies to all of it. If the
+	// user parenthesized it, as in !(.a == 1), it already is. Parentheses
+	// around null don't render: see doExpr.
+	if expr, ok := operand.(*ast.ExprNode); !ok || !expr.HasParens() || isNull(rc, expr) {
+		val = "(" + val + ")"
+	}
+	return rc.Renderer.LogicalNot(val, isPredicate(operand))
+}
+
+// doBitwiseNot is the default Renderer.BitwiseNot.
+func doBitwiseNot(operand string) string {
+	if startsWithSign(operand) || strings.HasPrefix(operand, "~") || strings.HasPrefix(operand, "NOT ") {
+		// Postgres reads "~-" and "~~" as a single operator.
+		operand = "(" + operand + ")"
+	}
+	return "~" + operand
+}
+
+// doLogicalNot is the default Renderer.LogicalNot.
+func doLogicalNot(operand string, _ bool) string {
+	return "NOT " + operand
+}
+
+// LogicalNotValueEqualsZero is a Renderer.LogicalNot for a database that applies
+// NOT only to a predicate, such as SQL Server, or Oracle before 23ai. A value,
+// such as a bit column, is compared with 0 instead.
+func LogicalNotValueEqualsZero(operand string, isPredicate bool) string {
+	if isPredicate {
+		return doLogicalNot(operand, isPredicate)
+	}
+	return operand + " = 0"
+}
+
+// isPredicate reports whether node renders as a SQL predicate, such as a
+// comparison, rather than as a value, such as a column.
+func isPredicate(node ast.Node) bool {
+	switch node := unwrapExpr(node).(type) {
+	case *ast.ExprNode:
+		children := node.Children()
+		if unaryNotOperator(children) == "!" {
+			return true
+		}
+		op := binaryOperator(children)
+		return isComparisonOperator(op) || isLogicalOperator(op)
+	case *ast.FuncNode:
+		return isMatchFunc(node)
+	}
+	return false
+}
+
+// unwrapBare removes the expressions that hold only node, up to one that the
+// user parenthesized, which renders its own parentheses.
+func unwrapBare(node ast.Node) ast.Node {
+	for {
+		expr, ok := node.(*ast.ExprNode)
+		if !ok || expr.HasParens() || len(expr.Children()) != 1 {
+			return node
+		}
+		node = expr.Children()[0]
+	}
+}
+
+// isMatchFunc reports whether node is a call of contains, like, or a similar
+// function. Most databases render them as a comparison, such as
+// "a" LIKE '%x%'.
+func isMatchFunc(node ast.Node) bool {
+	fn, ok := node.(*ast.FuncNode)
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(fn.FuncName()) {
+	case ast.FuncNameContains, ast.FuncNameStartsWith, ast.FuncNameEndsWith,
+		ast.FuncNameIContains, ast.FuncNameIStartsWith, ast.FuncNameIEndsWith,
+		ast.FuncNameLike, ast.FuncNameILike:
+		return true
+	default:
+		return false
+	}
+}
+
 // operandNeedsParens reports whether child, an operand of the binary operator
 // op, must render in parentheses to keep the grouping SLQ parsed. The renderer
 // emits expressions flat, so the database's precedence decides how flat SQL
@@ -145,13 +267,27 @@ func binaryOperator(children []ast.Node) string {
 //     The databases that have the bitwise operators agree on this one, but
 //     C binds == tighter than &, so it's a common trap and gets parentheses
 //     too.
+//   - An operator other than && and || whose operand is ~x or !x, as in
+//     ~.a + 1 or !.a == .b. SLQ binds ~ and ! tightest. Postgres and DuckDB
+//     bind ~ looser than +, and every database binds NOT looser than =.
+//   - An operator other than && and || whose operand is contains, like, or a
+//     similar function, as in true == contains(.a, "x"). Most databases render
+//     these as a comparison. SQLite and ClickHouse group true = "a" LIKE '%x%'
+//     as (true = "a") LIKE '%x%', and Oracle and BigQuery reject it.
 //
 // An operand that the user already parenthesized keeps those parentheses and
 // gets no more.
 func operandNeedsParens(op string, child ast.Node) bool {
+	child = unwrapBare(child)
+	if isMatchFunc(child) {
+		return op != "" && !isLogicalOperator(op)
+	}
 	expr, ok := child.(*ast.ExprNode)
 	if !ok || expr.HasParens() {
 		return false
+	}
+	if isBareNot(expr) {
+		return op != "" && !isLogicalOperator(op)
 	}
 	childOp := binaryOperator(expr.Children())
 	switch {
@@ -172,6 +308,11 @@ func isComparisonOperator(op string) bool {
 	default:
 		return false
 	}
+}
+
+// isLogicalOperator reports whether op is && or ||.
+func isLogicalOperator(op string) bool {
+	return op == "&&" || op == "||"
 }
 
 // isBitwiseOperator reports whether op is a binary bitwise operator.
@@ -212,7 +353,8 @@ func writeExprFragment(sb *strings.Builder, fragment string) {
 }
 
 // isUnaryOperator reports whether node, the first child of an expression, is
-// a unary operator. A binary operator is never an expression's first child.
+// unary minus or plus. A binary operator is never an expression's first child.
+// See unaryNotOperator for ~ and !.
 func isUnaryOperator(node ast.Node) bool {
 	op, ok := node.(*ast.OperatorNode)
 	return ok && (op.Text() == "-" || op.Text() == "+")
