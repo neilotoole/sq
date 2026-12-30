@@ -449,7 +449,7 @@ func (sc *SubqueryCols) ColName(node ast.Node) (string, bool, error) {
 		col = node.ColName()
 	case *ast.TblColSelectorNode:
 		tbl, col = node.TblName(), node.ColName()
-		if !sc.Tables[tbl] {
+		if node.JoinTable() != nil || !sc.Tables[tbl] {
 			return "", false, nil
 		}
 	default:

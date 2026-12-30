@@ -55,6 +55,9 @@ count
 16044
 ```
 
+If the name is that of the table being joined, as in `join(.address, .address.address_id)`, it's the
+same as giving just the column.
+
 The condition can be any [expression](/docs/query#operators). For example, this query matches only
 payments of more than 11:
 

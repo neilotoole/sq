@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -211,6 +212,18 @@ func TestQuery_join_inner(t *testing.T) {
 			},
 			wantRecCount:  16044,
 			repeatReplace: innerJoins,
+		},
+		{
+			// The subquery has an address table too.
+			name:         "single-selector-table/subquery-same-table",
+			in:           `@sakila | .customer | join(.address, .address_id) | .customer.customer_id, .customer.address_id | .[0:5] | join(.address, .customer.address_id) | .address.address`,
+			wantRecCount: 5,
+		},
+		{
+			// Both have an address table, and .address is the joined one.
+			name:         "single-selector-table/subquery-shared-name",
+			in:           `@sakila | .customer | join(.address, .address_id) | .customer.customer_id, .address.address_id | .[0:5] | join(.address, .address.address_id) | .address.address`,
+			wantRecCount: 5,
 		},
 		{
 			name:         "single-selector-table/subquery",
@@ -564,6 +577,53 @@ func TestQuery_join_cross_source_same_table_name(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, sink.Recs, tc.wantCount)
 			require.Equal(t, []string{"first_name"}, sink.RecMeta.MungedNames())
+		})
+	}
+}
+
+// TestQuery_join_cross_source_same_table_name_loneColumn verifies a join's
+// condition that's only a column with its table name, in a cross-source join
+// that has two tables of the same name. The second is given an alias, such as
+// customer_2, after the query is parsed.
+func TestQuery_join_cross_source_same_table_name_loneColumn(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		in        string // With "@a" and "@b" for the sources.
+		wantOn    string
+		wantCount int64
+	}{
+		{
+			"two_tables", `@a.customer | join(@b.customer, .customer.customer_id)`,
+			`"customer"."customer_id" = "customer_2"."customer_id"`, 599,
+		},
+		{
+			"middle_table", `@a.customer | join(@b.store, .store_id) | join(@b.customer, .store.store_id)`,
+			`"store"."store_id" = "customer_2"."store_id"`, 180805,
+		},
+		{
+			"first_table", `@a.customer | join(@b.store, .store_id) | join(@b.customer, .customer.address_id)`,
+			`"customer"."address_id" = "customer_2"."address_id"`, 599,
+		},
+		{
+			"alias_is_other_table", `@a.store:address | join(@b.customer:c, .store_id) | join(@b.address, .c.address_id)`,
+			`"c"."address_id" = "address_2"."address_id"`, 599,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			qc := &libsq.QueryContext{Collection: th.NewCollection(sakila.SL3, sakila.Duck), Grips: th.Grips()}
+			query := strings.NewReplacer("@a", sakila.SL3, "@b", sakila.Duck).Replace(tc.in) + " | count"
+			sink, err := th.QuerySLQWithContext(query, qc)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantCount, sink.Recs[0][0])
+
+			res, err := libsq.SLQ2SQL(th.Context, qc, query)
+			require.NoError(t, err)
+			require.Contains(t, res.SQL, " ON "+tc.wantOn)
 		})
 	}
 }

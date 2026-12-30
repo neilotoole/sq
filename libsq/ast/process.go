@@ -1,6 +1,9 @@
 package ast
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // narrowTblSel takes a generic selector, and if appropriate, converts it
 // to an *ast.TblSelectorNode.
@@ -154,8 +157,18 @@ func narrowColSel(w *Walker, node Node) error {
 // the column is equal in two tables. Without this, the column's value itself
 // would be the condition, which is true for nearly every pair of rows.
 //
-// If the column names the table that's being joined, the table name says
-// nothing more, so this:
+// If the column names an earlier table, not always the one just before the
+// join, the condition becomes a comparison with the joined table's column. So
+// this:
+//
+//	.customer | join(.rental, .customer_id) | join(.address, .customer.address_id)
+//
+// becomes:
+//
+//	.customer | join(.rental, .customer_id) | join(.address, .customer.address_id == .address.address_id)
+//
+// If it names the table that's being joined, the table name says nothing more,
+// so this:
 //
 //	.customer | join(.address, .address.address_id)
 //
@@ -163,14 +176,10 @@ func narrowColSel(w *Walker, node Node) error {
 //
 //	.customer | join(.address, .address_id)
 //
-// Otherwise, it names an earlier table, not always the one just before the join.
-// The condition becomes a comparison with the joined table's column, so this:
-//
-//	.customer | join(.rental, .customer_id) | join(.address, .customer.address_id)
-//
-// becomes:
-//
-//	.customer | join(.rental, .customer_id) | join(.address, .customer.address_id == .address.address_id)
+// A name can be both, as in "@a.actor | join(@b.actor, .actor.actor_id)". Then
+// it's the earlier table, as it is elsewhere in the query. If the earlier table
+// is inside a subquery, it's the joined one instead, but that isn't known until
+// the query is planned: see JoinNode.BindSharedName.
 func expandJoinCol(_ *Walker, node Node) error {
 	join, ok := node.(*JoinNode)
 	if !ok {
@@ -214,20 +223,84 @@ func expandJoinCol(_ *Walker, node Node) error {
 		return nil
 	}
 
-	tblName := join.Table().TblAliasOrName()
-	if strings.EqualFold(sel.TblName(), tblName) {
-		// The SelectorNode's names are the table and then the column.
-		colSel := *sel.SelectorNode
-		colSel.name0, colSel.name1 = sel.ColName(), ""
-		return nodeReplace(sel, &ColSelectorNode{SelectorNode: &colSel, colName: sel.ColName()})
+	if !namesEarlierTable(join, sel.TblName()) {
+		return pred.SetChildren([]Node{withoutTable(sel)})
 	}
 
 	joinedSel := *sel.SelectorNode
-	joinedSel.name0 = tblName
+	joinedSel.name0 = join.Table().TblAliasOrName()
 	joined, err := newTblColSelectorNode(&joinedSel)
 	if err != nil {
 		return err
 	}
+	joined.joinTbl = join.Table()
 	op := &OperatorNode{baseNode: baseNode{parent: pred, text: "=="}}
 	return pred.SetChildren([]Node{sel, op, joined})
+}
+
+// withoutTable returns the selector of sel's column without its table name.
+func withoutTable(sel *TblColSelectorNode) *ColSelectorNode {
+	// The SelectorNode's names are the table and then the column.
+	colSel := *sel.SelectorNode
+	colSel.name0, colSel.name1 = sel.ColName(), ""
+	return &ColSelectorNode{SelectorNode: &colSel, colName: sel.ColName()}
+}
+
+// BindSharedName is for a join in a query that reads from a subquery. There, a
+// name that both the joined table and one inside the subquery have refers to the
+// joined table. So if the join's condition was only a column with such a table
+// name, it becomes the column alone, undoing the comparison that expandJoinCol
+// made.
+func (n *JoinNode) BindSharedName() error {
+	pred := n.Predicate()
+	if pred == nil || len(pred.Children()) != 3 {
+		return nil
+	}
+	joined, ok := pred.Children()[2].(*TblColSelectorNode)
+	if !ok || joined.JoinTable() == nil {
+		return nil
+	}
+	sel, ok := pred.Children()[0].(*TblColSelectorNode)
+	if !ok || sel.TblName() != joined.TblName() {
+		return nil
+	}
+	return pred.SetChildren([]Node{withoutTable(sel)})
+}
+
+// namesEarlierTable returns true if name, the table name of a column in join's
+// condition, is that of a table before join, and false if it's that of join's
+// own table. An exact match comes first, and then one that ignores case, as some
+// databases do. If the name is neither, namesEarlierTable returns true: the
+// database reports the unknown name.
+func namesEarlierTable(join *JoinNode, name string) bool {
+	var earlier []string
+	for seg := join.Segment().Prev(); seg != nil; seg = seg.Prev() {
+		// Only the first table of a segment is the query's left table. Any other
+		// is one that a later join reads.
+		for _, child := range seg.Children() {
+			var tbl *TblSelectorNode
+			switch child := child.(type) {
+			case *JoinNode:
+				tbl = child.Table()
+			case *TblSelectorNode:
+				tbl = child
+			}
+			if tbl != nil {
+				earlier = append(earlier, tbl.TblAliasOrName())
+				break
+			}
+		}
+	}
+
+	joined := join.Table().TblAliasOrName()
+	switch {
+	case slices.Contains(earlier, name):
+		return true
+	case joined == name:
+		return false
+	case slices.ContainsFunc(earlier, func(s string) bool { return strings.EqualFold(s, name) }):
+		return true
+	default:
+		return !strings.EqualFold(joined, name)
+	}
 }
