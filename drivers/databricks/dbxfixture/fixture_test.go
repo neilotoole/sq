@@ -1,6 +1,7 @@
 package dbxfixture
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -36,6 +37,9 @@ type fakeBackend struct {
 
 	// onCreate, if set, runs at the start of createCatalog.
 	onCreate func(name string)
+
+	// listErr, if set, is returned by listCatalogs.
+	listErr error
 
 	setCommentErr error
 	createdAt     time.Time
@@ -110,6 +114,9 @@ func (b *fakeBackend) getCatalog(_ context.Context, name string) (*catalogInfo, 
 
 func (b *fakeBackend) listCatalogs(context.Context) ([]catalogInfo, error) {
 	b.record("list")
+	if b.listErr != nil {
+		return nil, b.listErr
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var infos []catalogInfo
@@ -279,6 +286,24 @@ func TestEnsureCompleteSameHash(t *testing.T) {
 	_, _, err := f.Ensure(context.Background())
 	require.NoError(t, err)
 	require.Empty(t, be.mutations())
+}
+
+// TestEnsureSweepWarning verifies that a failed sweep doesn't fail Ensure, and
+// that the warning it logs doesn't contain the workspace's host.
+func TestEnsureSweepWarning(t *testing.T) {
+	t.Setenv(EnvVar, testLoc)
+	be := newFakeBackend()
+	f := newTestFixture(t, be)
+	be.catalogs[testCatalog] = &catalogInfo{Name: testCatalog, Comment: completeComment(f.hash)}
+	be.listErr = errors.New(`Get "https://` + f.cfg.Host + `/api": lookup ` + f.cfg.Host + ": no such host")
+	var buf bytes.Buffer
+	f.log = slog.New(slog.NewTextHandler(&buf, nil))
+
+	_, _, err := f.Ensure(context.Background())
+	require.NoError(t, err)
+	require.Contains(t, buf.String(), "Sweep fixture run catalogs")
+	require.Contains(t, buf.String(), "no such host")
+	require.NotContains(t, buf.String(), f.cfg.Host)
 }
 
 func TestEnsureRefuses(t *testing.T) {
