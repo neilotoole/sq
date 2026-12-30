@@ -24,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -42,6 +43,10 @@ const (
 // Provider is the BigQuery implementation of driver.Provider.
 type Provider struct {
 	Log *slog.Logger
+
+	// Shutdown lets the driver ask for more time if the user interrupts sq. It can
+	// be nil.
+	Shutdown *shutdown.Grace
 }
 
 // DriverFor implements driver.Provider.
@@ -49,7 +54,7 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 	if typ != Type {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, shutdown: p.Shutdown}, nil
 }
 
 var (
@@ -60,7 +65,8 @@ var (
 
 // driveri is the BigQuery implementation of driver.SQLDriver.
 type driveri struct {
-	log *slog.Logger
+	log      *slog.Logger
+	shutdown *shutdown.Grace
 
 	// clientOpts are extra options for Google's client, for tests.
 	clientOpts []option.ClientOption
@@ -229,7 +235,9 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	if err != nil {
 		return nil, err
 	}
-	db := sql.OpenDB(newConnector(cfg, d.clientOpts...))
+	c := newConnector(cfg, d.clientOpts...)
+	c.shutdown = d.shutdown
+	db := sql.OpenDB(c)
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }

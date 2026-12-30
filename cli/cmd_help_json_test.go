@@ -54,7 +54,7 @@ func TestJSONSchemaHelp(t *testing.T) {
 	read := func(args ...string) map[string]command {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, append([]string{"help"}, args...)), stderr.String())
+		require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, append([]string{"help"}, args...)), stderr.String())
 		require.Empty(t, stderr.String())
 		var doc struct {
 			JSONSchema buildinfo.JSONSchema `json:"jsonschema"`
@@ -154,7 +154,7 @@ func TestJSONSchemaHelp(t *testing.T) {
 		{"help", "-j", "-f", "text"},
 	} {
 		var out, stderr bytes.Buffer
-		require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, args))
+		require.Error(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, args))
 		require.Empty(t, out.String())
 		require.True(t, json.Valid(stderr.Bytes()))
 	}
@@ -200,7 +200,7 @@ func TestCmdHelp_ErrorFormat(t *testing.T) {
 	} {
 		var out, stderr bytes.Buffer
 		args := append([]string{"help"}, tc.args...)
-		require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, args))
+		require.Error(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, args))
 		require.Empty(t, out.String())
 		if tc.wantJSON {
 			require.True(t, json.Valid(stderr.Bytes()), "args %v: %s", args, stderr.String())

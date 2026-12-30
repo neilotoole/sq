@@ -119,7 +119,7 @@ func (ld *loader) run(ctx context.Context, recCh <-chan []any) (rows int64, err 
 	}
 
 	jobID := newJobID()
-	_, err = ld.connector.waits.runJob(ctx, ld.connector.client, jobID,
+	_, err = ld.connector.runWrite(ctx, ld.connector.waits, jobID,
 		func(ctx context.Context) (job *bigquery.Job, err error) {
 			job, rows, err = ld.upload(ctx, jobID, first, recCh)
 			return job, err

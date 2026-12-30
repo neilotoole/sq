@@ -1,0 +1,187 @@
+// Package shutdown decides how long sq waits for a command to finish after the
+// user interrupts it.
+package shutdown
+
+import (
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+)
+
+const (
+	// BaseLimit is how long an interrupted command has to finish. It starts
+	// again when the last hold is released, so that the command can clean up and
+	// report its outcome.
+	BaseLimit = 2 * time.Second
+
+	// HoldLimit is how long an interrupted command has in all, whatever the
+	// holds. Code that holds needs a limit of its own that's shorter, or else
+	// there's no time to report the outcome.
+	HoldLimit = 10 * time.Second
+
+	// notifyDelay is how long sq waits for a hold before it says so. Most holds
+	// end sooner.
+	notifyDelay = 500 * time.Millisecond
+)
+
+// Grace lets code that's running, such as a database driver, ask for more time
+// when the user interrupts sq. The driver gets the Grace from its Provider. See
+// [Grace.Hold].
+//
+// A nil *Grace is valid: its Hold does nothing.
+type Grace struct {
+	notify func(msg string)
+
+	// changed gets a value when Wait has to look at the holds again.
+	changed chan struct{}
+
+	// lastRelease is when the last hold was released.
+	lastRelease time.Time
+
+	// holds are the current holds, oldest first.
+	holds []*hold
+
+	// shown has a value for each message that notify has been called with. Its
+	// channel is closed when notify returns.
+	shown map[string]chan struct{}
+
+	mu sync.Mutex
+}
+
+// hold is a call of Grace.Hold that hasn't been released.
+type hold struct {
+	since time.Time
+	msg   string
+}
+
+// New returns a new Grace.
+func New() *Grace {
+	return &Grace{changed: make(chan struct{}, 1), shown: map[string]chan struct{}{}}
+}
+
+// Hold asks for up to HoldLimit, instead of BaseLimit, if sq is interrupted
+// before release is called. It's for work that must go on after the command's
+// context is canceled, such as finding out whether a write was saved. Until sq
+// is interrupted, Hold has no effect, so call it before the work starts.
+//
+// The msg tells the user what sq is waiting for, as in "Waiting for BigQuery to
+// confirm the write". It's shown only if the wait isn't short. The release func
+// can be called more than once.
+func (g *Grace) Hold(msg string) (release func()) {
+	if g == nil {
+		return func() {}
+	}
+	h := &hold{msg: msg, since: time.Now()}
+	g.mu.Lock()
+	g.holds = append(g.holds, h)
+	g.mu.Unlock()
+	g.wake()
+
+	return sync.OnceFunc(func() {
+		g.mu.Lock()
+		g.holds = slices.DeleteFunc(g.holds, func(other *hold) bool { return other == h })
+		g.lastRelease = time.Now()
+		shown := g.shown[h.msg]
+		g.mu.Unlock()
+		g.wake()
+		if shown != nil {
+			<-shown
+		}
+	})
+}
+
+// SetNotify sets the function that shows the message of a hold to the user. The
+// release func of the hold doesn't return while its message is being shown, so the
+// message never comes after the command's own output.
+func (g *Grace) SetNotify(fn func(msg string)) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.notify = fn
+}
+
+// Wait is called once, when the user interrupts sq. It returns an error that says
+// why sq has to exit now: either the command has had long enough to finish, or
+// force got a value, because the user interrupted sq again. If the command
+// finishes first, sq exits while Wait is still waiting.
+func (g *Grace) Wait(force <-chan os.Signal) error {
+	start := time.Now()
+	for {
+		pause := g.next(start)
+		if pause <= 0 {
+			return errz.New("hard shutdown (timeout)")
+		}
+		select {
+		case <-time.After(pause):
+		case <-g.changed:
+		case <-force:
+			return errz.New("hard shutdown")
+		}
+	}
+}
+
+// next shows the message that's due, if any. It returns the time until next has to
+// be called again, which is zero or less if the command has had long enough. The
+// user interrupted sq at start.
+func (g *Grace) next(start time.Time) time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	limit := start.Add(HoldLimit)
+	if len(g.holds) == 0 {
+		limit = earlier(limit, later(start, g.lastRelease).Add(BaseLimit))
+	}
+	if !time.Now().Before(limit) {
+		return 0
+	}
+
+	wake := limit
+	for _, h := range g.holds {
+		if g.notify == nil || g.shown[h.msg] != nil {
+			continue
+		}
+		due := later(start, h.since).Add(notifyDelay)
+		if time.Now().Before(due) {
+			wake = earlier(wake, due)
+			continue
+		}
+		// Not in this goroutine, because a write to a terminal can block, and Wait
+		// must return in time even so.
+		notify, shown := g.notify, make(chan struct{})
+		g.shown[h.msg] = shown
+		go func() {
+			defer close(shown)
+			notify(h.msg)
+		}()
+	}
+	return time.Until(wake)
+}
+
+// wake has Wait look at the holds again.
+func (g *Grace) wake() {
+	select {
+	case g.changed <- struct{}{}:
+	default: // There's a value already.
+	}
+}
+
+// earlier returns the earlier of a and b.
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// later returns the later of a and b.
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}

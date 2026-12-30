@@ -340,7 +340,7 @@ func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 			// If the context was canceled, it's probably more accurate
 			// to just return the context error.
 			log.Debug("Error received, but context was done", lga.Err, err)
-			return 0, ctx.Err()
+			return 0, ctxDoneErr(ctx, err)
 		default:
 			return 0, err
 		}
@@ -359,6 +359,16 @@ func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	return affected, nil
+}
+
+// ctxDoneErr returns the error to report for a statement that failed with err after
+// ctx was done. That's the error of ctx, unless err says more: see
+// driver.CanceledWriteError.
+func ctxDoneErr(ctx context.Context, err error) error {
+	if cwe, ok := errz.As[*driver.CanceledWriteError](err); ok {
+		return errz.Err(cwe)
+	}
+	return ctx.Err()
 }
 
 // QuerySQL executes the SQL query, writing the results to recw. If db is
@@ -793,7 +803,7 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 			logErr = ctxErr
 		}
 		log.Debug("Error received, but context was done", lga.Handle, handle, lga.Err, logErr)
-		return nil, ctxErr
+		return nil, ctxDoneErr(ctx, err)
 	}
 	return nil, err
 }

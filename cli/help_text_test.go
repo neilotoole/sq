@@ -28,7 +28,7 @@ func TestCmdHelp_color(t *testing.T) {
 	help := func(args string) string {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args))
+		err := cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(args))
 		require.NoError(t, err, stderr.String())
 		require.Empty(t, stderr.String())
 		return out.String()
@@ -138,19 +138,19 @@ func TestCmdHelp_early(t *testing.T) {
 	t.Setenv(config.EnvarLogEnabled, "false")
 	dest := filepath.Join(dir, "out")
 	var out, stderr bytes.Buffer
-	require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr,
+	require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr,
 		[]string{"--help", "--input", filepath.Join(dir, "missing"), "--output", dest}))
 	require.Contains(t, out.String(), "\x1b[")
 	require.NoFileExists(t, dest)
 
 	for _, args := range []string{"help", "--help", "help --format text"} {
-		err := cli.Execute(t.Context(), nil, shortSchemaWriter{}, &stderr, strings.Fields(args))
+		err := cli.Execute(t.Context(), nil, nil, shortSchemaWriter{}, &stderr, strings.Fields(args))
 		require.ErrorIs(t, err, io.ErrShortWrite, args)
 	}
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "sq.yml"), []byte("invalid: [\n"), 0o600))
 	out.Reset()
-	require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, []string{"help", "inspect", "--format", "text"}))
+	require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, []string{"help", "inspect", "--format", "text"}))
 	require.Contains(t, out.String(), "\x1b[")
 }
 
@@ -235,7 +235,7 @@ Exit codes:
 		if key != "sq" {
 			args := append([]string{"help", "--format=text", "-M"}, strings.Fields(key)...)
 			var out, stderr bytes.Buffer
-			err := cli.Execute(t.Context(), nil, &out, &stderr, append(args, "flags"))
+			err := cli.Execute(t.Context(), nil, nil, &out, &stderr, append(args, "flags"))
 			require.NoError(t, err, "%s: %s", key, stderr.String())
 			page = out.String()
 		}

@@ -42,6 +42,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/runtimez"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/files"
 )
 
@@ -55,12 +56,16 @@ const (
 	msgEmptyQueryString = "query string is empty"
 )
 
-// Execute handles schema requests before bootstrapping the command's Run.
-func Execute(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args []string) error {
+// Execute handles schema requests before bootstrapping the command's Run. If the
+// caller cancels ctx because the user interrupted sq, grace says how long the
+// command can take to finish. It can be nil.
+func Execute(ctx context.Context, grace *shutdown.Grace, stdin *os.File, stdout, stderr io.Writer,
+	args []string,
+) error {
 	if handled, err := tryDiscovery(stdout, stderr, args); handled {
 		return err
 	}
-	ru := &run.Run{Stdin: stdin, Stdout: stdout, Stderr: stderr}
+	ru := &run.Run{Stdin: stdin, Stdout: stdout, Stderr: stderr, Shutdown: grace}
 	return execute(ctx, ru, args, true)
 }
 

@@ -164,7 +164,7 @@ func TestConfigDir_notWritable(t *testing.T) {
 	require.NoError(t, os.WriteFile(csvPath, []byte("uid,name\n1,alice\n"), 0o600))
 	duckPath := filepath.Join(tu.TempDir(t), "new.duckdb")
 	sq := func(args ...string) error {
-		return cli.Execute(t.Context(), nil, io.Discard, io.Discard, append([]string{"--config", dir}, args...))
+		return cli.Execute(t.Context(), nil, nil, io.Discard, io.Discard, append([]string{"--config", dir}, args...))
 	}
 	require.NoError(t, sq("add", csvPath, "--handle", "@person"))
 
@@ -194,7 +194,7 @@ func TestConfigDir_notWritable(t *testing.T) {
 
 	t.Run("cannot_create", func(t *testing.T) {
 		newDir := filepath.Join(dir, "new")
-		err := cli.Execute(t.Context(), nil, io.Discard, io.Discard,
+		err := cli.Execute(t.Context(), nil, nil, io.Discard, io.Discard,
 			[]string{"--config", newDir, "config", "set", "format", "json"})
 		require.Equal(t, "can't create config directory: "+newDir, errz.HumanMessage(err))
 	})
@@ -209,7 +209,7 @@ func TestConfigDir_notWritable_lockFileExists(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.pid.lock"), nil, 0o600))
 	tu.MakeDirReadOnly(t, dir)
 
-	err := cli.Execute(t.Context(), nil, io.Discard, io.Discard,
+	err := cli.Execute(t.Context(), nil, nil, io.Discard, io.Discard,
 		[]string{"--config", dir, "config", "set", "format", "json"})
 	require.Equal(t, "config directory isn't writable: "+dir, errz.HumanMessage(err))
 	require.ErrorContains(t, err, "failed to save config file: ")

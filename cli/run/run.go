@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -116,6 +117,10 @@ type Run struct {
 	// at connect time, and holds the secrets to mask in errors and the log. It's
 	// created by initRun, and preRun registers the resolvers.
 	SecretRegistry *secret.Registry
+
+	// Shutdown lets a driver ask for more time if the user interrupts sq. It's
+	// nil if nothing handles interrupts, as in tests.
+	Shutdown *shutdown.Grace
 
 	// Files manages file access.
 	Files *files.Files

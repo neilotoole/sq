@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 )
 
@@ -93,6 +94,7 @@ type waits struct {
 var defaultWaits = waits{
 	findQuery:   5 * time.Second,
 	finalState:  10 * time.Second,
+	afterCancel: 8 * time.Second, // Less than shutdown.HoldLimit, to leave time to report it.
 	interrupted: time.Second,
 	endSession:  30 * time.Second,
 	rateLimit:   30 * time.Second,
@@ -141,6 +143,10 @@ type connector struct {
 
 	// stepOf names the steps of an open, for the log. Tests replace it.
 	stepOf func(addr string) string
+
+	// shutdown lets the connector ask for more time if the user interrupts sq. It
+	// can be nil.
+	shutdown *shutdown.Grace
 
 	opts  []option.ClientOption
 	cfg   config
@@ -392,9 +398,17 @@ func (c *connector) cancelKnownQuery(ctx context.Context, job *bigquery.Job) {
 // logJobID is the log attribute for a job's ID.
 const logJobID = "job_id"
 
+// These are shown to the user if sq is interrupted, and has to wait for BigQuery.
+const (
+	msgConfirmWrite = "Waiting for BigQuery to confirm the write"
+	msgCancelQuery  = "Waiting for BigQuery to cancel the query"
+)
+
 // tryCancel calls fn until it succeeds, for at most c.waits.findQuery. If it
 // doesn't succeed, a warning is logged, with attrs, which identify the query.
 func (c *connector) tryCancel(ctx context.Context, attrs []any, fn func(ctx context.Context) error) {
+	// A query that keeps running is billed.
+	defer c.shutdown.Hold(msgCancelQuery)()
 	log := lg.FromContext(ctx).With(attrs...)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.waits.findQuery)
 	defer cancel()
