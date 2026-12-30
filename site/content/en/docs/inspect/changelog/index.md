@@ -33,6 +33,15 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
   `postgres://alice:${env:PW}@db.acme.com/sales`. Before, it was `xxxxx`. If your script looks for
   `xxxxx`, allow for a placeholder too. ([#2510])
 
+### Table output
+
+This change affects `sq inspect @sales.orders` and the `tables` array of `sq inspect @sales`
+([field reference](/docs/inspect/table)).
+
+- ☢️ ClickHouse: [`row_count`](/docs/inspect/table#table-row_count) is now `-1`, which means unknown,
+  if ClickHouse doesn't report a count, as for most views and `Distributed` tables. Before, it was
+  `0`. If you add up row counts, skip negative values. ([#2533])
+
 ## v0.60.0 {#v0-60-0}
 
 Check the keys and value types your scripts read from `--dbprops` on ClickHouse, Oracle, rqlite,
@@ -417,3 +426,4 @@ each revision.
 [#2493]: https://github.com/neilotoole/sq/pull/2493
 [#2506]: https://github.com/neilotoole/sq/pull/2506
 [#2510]: https://github.com/neilotoole/sq/pull/2510
+[#2533]: https://github.com/neilotoole/sq/pull/2533
