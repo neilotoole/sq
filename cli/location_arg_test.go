@@ -9,6 +9,8 @@ import (
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
 )
 
 // TestLocationArg_OmitsPassword tests commands that take the name of a source, group or table, when
@@ -54,9 +56,6 @@ func TestLocationArg_OmitsPassword(t *testing.T) {
 			{"diff", loc, "@foo"},
 			{"diff", "@foo", loc},
 			{"sql", "--src", loc, "SELECT 1"},
-			{"sql", "--src.schema", loc, "SELECT 1"},
-			{"inspect", "--src.schema", loc},
-			{"--src.schema", loc, ".actor"},
 			{"add", "--handle", loc, "/tmp/x.csv"},
 			{"add", "--driver", loc, "/tmp/x.csv"},
 			{"add", "--driver", loc, "foo://h/d"},
@@ -74,4 +73,30 @@ func TestLocationArg_OmitsPassword(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestLocationArg_SchemaFlag is like TestLocationArg_OmitsPassword, for --src.schema. A command reads
+// that only if there's a source.
+func TestLocationArg_SchemaFlag(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	for _, loc := range []string{
+		"postgres://alice:hunter2@db.example.com/sakila",
+		"alice:hunter2@tcp(h:3306)/sakila",
+		"host=h password=hunter2",
+	} {
+		for _, args := range [][]string{
+			{"sql", "--src.schema", loc, "SELECT 1"},
+			{"inspect", "--src.schema", loc},
+			{"--src.schema", loc, ".actor"},
+		} {
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			err := tr.Exec(args...)
+			require.ErrorContains(t, err, "must be a name, not a location", args)
+			require.NotContains(t, tr.Out.String()+tr.ErrOut.String()+err.Error(), "hunter2", args)
+		}
+	}
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	require.ErrorContains(t, tr.Exec("sql", "--src.schema", "sales;", "SELECT 1"), `invalid catalog.schema "sales;"`)
 }
