@@ -363,21 +363,39 @@ including when preparing a numbered revision. Older revisions stay on sq.io. The
 - Use `bun run gen:syntax-css` to regenerate the syntax highlight theme. The themes (light and dark)
   are specified in [generate-syntax-css.sh](./generate-syntax-css.sh).
 
-### Install page theme
+### New theme
 
-The [install page](content/en/docs/install/_index.md) has its own look: no left sidebar, a hero
-header, numbered sections, and the table of contents in a right-hand rail. A breadcrumb replaces the
-main menu. It's a trial of a new theme for the docs.
+The [home page](content/en/_index.md) and the [install page](content/en/docs/install/_index.md) use a
+new theme, which will replace Doks on the rest of the site. It has its own stylesheet, so a page that
+uses it loads none of the SCSS.
 
-A page opts in with `layout: install-doc` in its front matter. The hero shows the page's `lead`, which
-can contain Markdown.
+To move a page to the new theme, add `newTheme: true` to its front matter. To move every page, set
+`newTheme = true` in [`params.toml`](config/_default/params.toml).
 
-- Layout: [`layouts/docs/install-doc.html`](layouts/docs/install-doc.html). `baseof.html`,
-  `header.html` and `script-footer.html` also check for it.
-- Styles: [`assets/scss/layouts/_install-doc.scss`](assets/scss/layouts/_install-doc.scss), under the
-  body class `install-doc-poc`.
-- Table of contents: [`layouts/partials/docs/toc-rail.html`](layouts/partials/docs/toc-rail.html), and
-  [`assets/js/docs-toc-rail.js`](assets/js/docs-toc-rail.js), which highlights the current section.
+#### Change the color
+
+Set `accent` in [`params.toml`](config/_default/params.toml) to `green`, `red`, `blue` or `black`. Each
+has a light and a dark version.
+
+To compare them on the local server, add `?accent=blue` to a URL. The choice lasts until you close the
+tab. To build the site in another color without editing the file, set `HUGO_PARAMS_ACCENT=blue`.
+
+#### Where things are
+
+| Path                                                | What it holds                                                      |
+| --------------------------------------------------- | ------------------------------------------------------------------ |
+| [`assets/css/theme/`](assets/css/theme)             | Plain CSS, joined in filename order. Colors are in `10-tokens.css` |
+| [`layouts/partials/theme/`](layouts/partials/theme) | The top bar, footer, docs page and navigation rail                 |
+| [`assets/js/docs-rail.js`](assets/js/docs-rail.js)  | Marks the current section in the navigation rail                   |
+| [`data/docs_nav.toml`](data/docs_nav.toml)          | The links between docs pages, for both themes                      |
+| [`data/formats.toml`](data/formats.toml)            | The sources and output formats on the home page                    |
+
+On a docs page, the navigation rail on the right replaces both the sidebar and the table of contents.
+It lists every docs page, and the current page opens to show its sections.
+
+The home page is Markdown. The `hero`, `feature`, `formats` and `block` shortcodes in
+[`layouts/shortcodes/`](layouts/shortcodes) lay it out, and a comment at the top of each one says how to
+use it.
 
 ### Asciinema
 

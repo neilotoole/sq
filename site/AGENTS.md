@@ -137,6 +137,8 @@ The `content/en/docs/cmd/` directory contains auto-generated help text for sq co
 ### Assets Pipeline
 
 - `assets/scss/` - SCSS stylesheets compiled by Hugo Pipes
+- `assets/css/theme/` - Plain CSS for the new theme, on pages with `newTheme: true`. See
+  [New theme](README.md#new-theme)
 - `assets/js/` - JavaScript bundled with esbuild
 - `static/` - Static assets served as-is
   - `static/casts/` - Asciinema terminal recordings (.cast files)

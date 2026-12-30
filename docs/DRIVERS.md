@@ -190,7 +190,7 @@ past drivers shipped without some of them. Work through the list.
    only 23ai was tested.
 10. **Places that list every driver**:
     - the `sq driver ls` output in [`README.md`](../README.md);
-    - [`site/layouts/index.html`](../site/layouts/index.html);
+    - [`site/data/formats.toml`](../site/data/formats.toml), for the home page;
     - the generated command help under `site/content/en/docs/cmd/`, including
       `driver-ls.output.txt`: run `make install`, then `bun run gen:cmd-help` in `site/` (see
       [AGENTS.md](../AGENTS.md#generated-site-docs)). The script runs the `sq` on your `PATH`,
