@@ -101,6 +101,9 @@ group("describe", () => {
     ["no entry", null],
     ["an unknown state", { ...issue, state: "new-state" }],
     ["no title", { ...issue, state: "open", title: undefined }],
+    ["no author", { ...issue, state: "open", author: undefined }],
+    ["no date", { ...issue, state: "open", date: undefined }],
+    ["an invalid date", { ...issue, state: "open", date: "soon" }],
   ])("%s has no card", (_, card) => {
     expect(describe(card, fresh, now)).toBeNull();
   });

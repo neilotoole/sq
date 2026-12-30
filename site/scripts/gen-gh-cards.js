@@ -95,10 +95,10 @@ function toCard(item) {
 
 /**
  * Turn GitHub's response into cards. An item that no longer exists, or that's in
- * a repo that refuses access, has no card.
+ * a repo that refuses access, is null, so that sq.io doesn't show an old card for it.
  * @param {ReturnType<typeof collectRefs>} refs - As passed to buildQuery.
  * @param {any} response
- * @returns {Record<string, object>} Cards by key; see refKey.
+ * @returns {Record<string, object | null>} Cards by key; see refKey.
  * @throws {Error} If GitHub reports any other error, or returns no cards.
  */
 function toCards(refs, response) {
@@ -113,13 +113,12 @@ function toCards(refs, response) {
   const cards = {};
   refs.forEach((ref, i) => {
     const item = response.data[`r${i}`]?.item;
-    if (item) {
-      cards[keyOf(ref)] = toCard(item);
-    } else {
+    cards[keyOf(ref)] = item ? toCard(item) : null;
+    if (!item) {
       console.warn(`gen-gh-cards: ${keyOf(ref)} isn't available; it won't have a card`);
     }
   });
-  if (Object.keys(cards).length === 0) {
+  if (!Object.values(cards).some(Boolean)) {
     throw new Error("GitHub returned no cards");
   }
   return cards;
@@ -143,7 +142,8 @@ async function main(outFile) {
   const cards = toCards(refs, await res.json());
   const data = { checkedAt: new Date().toISOString(), cards };
   fs.writeFileSync(outFile, `${JSON.stringify(data, null, 1)}\n`);
-  console.log(`gen-gh-cards: wrote ${Object.keys(cards).length} cards to ${outFile}`);
+  const count = Object.values(cards).filter(Boolean).length;
+  console.log(`gen-gh-cards: wrote ${count} cards for ${refs.length} links to ${outFile}`);
 }
 
 if (require.main === module) {

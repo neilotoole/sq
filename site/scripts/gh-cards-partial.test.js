@@ -47,8 +47,9 @@ test.each(["issue", "pr"])("a page with a link to an %s loads the cards", (page)
   expect(src).toMatch(/^\/js\/gh-cards\.min\.[0-9a-f]+\.js$/);
   // js.Build includes gh-cards-lib.js.
   expect(read(src)).toContain("Closed as not planned");
-  // The icons' license requires their copyright notice.
+  // The icons' license requires both notices.
   expect(read(src)).toContain("Copyright (c) 2026 GitHub Inc.");
+  expect(read(src)).toContain("Permission is hereby granted, free of charge");
 });
 
 test("a page without one doesn't", () => {

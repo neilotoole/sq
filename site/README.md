@@ -226,9 +226,13 @@ The browser gets the data from sq.io and never contacts GitHub:
    and PR that `content/` and `layouts/` link to on `master`. It replaces the only commit on the
    `site-gh-cards` branch with the result, `gh-cards.json`. If a run fails, the last file stays.
 2. A rewrite in `static/_redirects` serves that file at `/gh-cards.json`.
-3. Each site build saves a copy as `/gh-cards-saved.json`. The page uses it if it can't load
-   `/gh-cards.json`, or for a link that's on the released site but no longer on `master`. With
-   neither, the links work without cards.
+3. Each site build saves a copy as `/gh-cards-saved.json`. The page uses it if:
+   - it can't load `/gh-cards.json`
+   - a link is on the released site but no longer on `master`
+   - the entry in `/gh-cards.json` is one that the released script can't show
+
+If neither file has a card for a link, the link works without one. An issue or PR that's no longer
+available on GitHub has a `null` entry in `/gh-cards.json`, and gets no card.
 
 A local build has no `/gh-cards.json`, so it uses the saved copy. `make site-local` doesn't fetch
 one unless you set `SQ_SITE_OFFLINE=0`. To see cards for links you've just added, write the copy

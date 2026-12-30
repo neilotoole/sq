@@ -20,8 +20,28 @@ const SVG = "http://www.w3.org/2000/svg";
 
 /*!
  * Octicons (https://github.com/primer/octicons)
+ *
+ * MIT License
+ *
  * Copyright (c) 2026 GitHub Inc.
- * Licensed under MIT (https://github.com/primer/octicons/blob/main/LICENSE)
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
  */
 const ICONS = {
   "issue-opened":
@@ -58,12 +78,17 @@ function loadCards(url) {
 }
 
 // Find what a link's card says. The hourly data covers the links on master, so it
-// can lack a link that's still on the released site. The saved copy may have it.
+// can lack a link that's still on the released site, or have an entry that this
+// script is too old to show. The saved copy may have a card that works.
 async function findCard(link) {
   const key = refKey(link.href);
   for (const url of SOURCES) {
     const data = await loadCards(url);
     const card = data?.cards?.[key];
+    // The item is no longer available on GitHub, so don't show an old card for it.
+    if (card === null) {
+      return null;
+    }
     const info = describe(card, data?.checkedAt);
     if (info) {
       return { ...info, title: card.title };

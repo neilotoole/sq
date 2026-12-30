@@ -97,7 +97,7 @@ test("toCards keeps line counts for a PR only, and names a deleted author", () =
   expect(one(issue({}))).not.toHaveProperty("additions");
 });
 
-test("toCards drops an item that no longer exists", () => {
+test("toCards marks an item that no longer exists", () => {
   const response = {
     data: { r0: { item: null }, r1: pr({}), r2: null },
     errors: [
@@ -105,13 +105,20 @@ test("toCards drops an item that no longer exists", () => {
       { type: "NOT_FOUND", path: ["r2"], message: "gone" },
     ],
   };
-  expect(Object.keys(toCards(refs, response))).toEqual(["neilotoole/sq#2"]);
+  expect(toCards(refs, response)).toEqual({
+    "golang/go#1": null,
+    "neilotoole/sq#2": expect.objectContaining({ state: "open" }),
+    "neilotoole/sq#10": null,
+  });
 });
 
-test("toCards drops an item in a repo that refuses access", () => {
+test("toCards marks an item in a repo that refuses access", () => {
   const errors = [{ type: "FORBIDDEN", path: ["r0"], message: "IP allow list" }];
   const response = { data: { r0: null, r1: pr({}), r2: issue({}) }, errors };
-  expect(Object.keys(toCards(refs, response))).toEqual(["neilotoole/sq#2", "neilotoole/sq#10"]);
+  const cards = toCards(refs, response);
+  expect(cards["golang/go#1"]).toBeNull();
+  expect(cards["neilotoole/sq#2"].type).toBe("pr");
+  expect(cards["neilotoole/sq#10"].type).toBe("issue");
   delete errors[0].path;
   expect(() => toCards(refs, response)).toThrow("IP allow list");
 });
