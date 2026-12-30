@@ -525,7 +525,9 @@ Things that have bitten contributors, beyond those covered above:
   `!x` renders as `NOT (x)`, since only some databases have `!` (MySQL does,
   as a synonym for `NOT`; Postgres doesn't). SQL Server, and Oracle before
   23ai, apply `NOT` only to a predicate, so `!.bit_col` renders as
-  `("bit_col") = 0` on both (`Renderer.LogicalNot`). ClickHouse and Oracle have
+  `("bit_col") = 0` on both (`Renderer.LogicalNot`). Similarly, SQL Server
+  accepts only a predicate as a condition, so `.bit_col && .a > 1` renders as
+  `"bit_col" <> 0 AND "a" > 1` there (`Renderer.ValueCondition`). ClickHouse and Oracle have
   no `~` operator, so `~x` renders as `bitNot(x)` and `-(x)-1` there
   (`Renderer.BitwiseNot`). MySQL's `~` returns an unsigned integer, so `~x`
   renders as `CAST(~(x) AS SIGNED)`, to match the other databases. The
