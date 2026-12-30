@@ -62,9 +62,9 @@ Beyond the Keep a Changelog baseline:
   for writing entries on this page.
 - **Some versions have no entry**, such as `v0.18.1`. That usually means there was a problem with the
   release process, not a change to `sq`.
-- **Reference issues** near the start of an entry, with link definitions at the
-  bottom of the file. Use fenced code blocks with language hints (`shell`,
-  `sql`, `json`, …), indented two spaces when nested under a list item:
+- **Put issue and PR references first** in each entry, including nested ones, after any marker and
+  followed by a colon. Add their link definitions at the bottom of the file. Use fenced code blocks
+  with language hints (`shell`, `sql`, `json`, …), indented two spaces when nested under a list item:
 
   ```markdown
   - [#338]: The [`having`](https://sq.io/docs/query#having) function is now implemented.
@@ -76,15 +76,16 @@ Beyond the Keep a Changelog baseline:
   [#338]: https://github.com/neilotoole/sq/issues/338
   ```
 
-- **Group related changes** by what users can do. For a consolidated entry, start with a
-  bold feature name after any marker, followed by the issue and PR references in parentheses.
-  Keep breaking changes and upgrade instructions visible. Link to the docs for details.
+- **Group related changes** by what users can do. For a consolidated entry, put a bold feature name
+  after the references, as in `- ☢️ [#2527], [#2537]: **sq diff**.` If each nested bullet has its own
+  references, the parent needs none. Keep breaking changes and upgrade instructions visible. Link to
+  the docs for details.
 - **Credit contributors and issue reporters** once per relevant entry. For one person, append
   `(🫡: [@user](https://github.com/user))` to the bullet describing their change. For several
   people, list their linked handles in the last nested bullet, separated by commas.
 
   ```markdown
-  - **Remote files** ([#1797], [#1814]). Fixed duplicate downloads and hangs.
+  - [#1797], [#1814]: **Remote files**. Fixed duplicate downloads and hangs.
     - 🫡: [@khoipn21](https://github.com/khoipn21), [@jaden2dev](https://github.com/jaden2dev)
   ```
 
