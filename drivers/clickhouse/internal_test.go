@@ -737,6 +737,7 @@ func TestGetTablesMetadata_MaxOpenOne(t *testing.T) {
 
 	require.Equal(t, "actor_view", tables[1].Name)
 	require.Equal(t, sqlz.TableTypeView, tables[1].TableType)
+	require.Equal(t, int64(-1), tables[1].RowCount, "a null total_rows is an unknown count")
 	require.Nil(t, tables[1].Size)
 	require.Len(t, tables[1].Columns, 1)
 	require.Equal(t, "actor_id", tables[1].Columns[0].Name)

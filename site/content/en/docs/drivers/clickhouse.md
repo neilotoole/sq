@@ -249,11 +249,25 @@ On servers that expose a `database` setting, that setting describes the session'
 
 #### Per-table fields
 
-| Field       | Source                                                                                            |
-| ----------- | ------------------------------------------------------------------------------------------------- |
-| `row_count` | `total_rows` from `system.tables` (note: approximate for some engines such as `MergeTree` family) |
-| `size`      | `total_bytes` from `system.tables`                                                                |
-| `layout`    | `sorting_key`, `partition_key` and `engine_full` (for sort directions) from `system.tables`       |
+| Field       | Source                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| `row_count` | `total_rows` from `system.tables`. See [Row counts](#row-counts)                            |
+| `size`      | `total_bytes` from `system.tables`                                                          |
+| `layout`    | `sorting_key`, `partition_key` and `engine_full` (for sort directions) from `system.tables` |
+
+#### Row counts
+
+If ClickHouse doesn't report how many rows a table or view has, `sq` doesn't count them, because that
+could run an expensive query. The row count is then unknown: an empty cell in text output, and `-1`
+in JSON and YAML. This happens for:
+
+- Views, except for a materialized view that stores its own rows. If you created it with `TO`, the
+  rows are in another table.
+- Tables with some engines, such as `Distributed`, `File` and `TinyLog`.
+
+To count the rows, query the table, as in `sq '@sakila/ch.film_list | count'`.
+
+After a `DELETE`, the count of a `MergeTree` table can still include the deleted rows for a while.
 
 ## Related
 

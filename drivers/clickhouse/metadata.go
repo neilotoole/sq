@@ -139,7 +139,10 @@ type tableRow struct {
 // order of tableRow.dest:
 //   - name: Table name
 //   - engine: ClickHouse engine type (MergeTree, View, MaterializedView, etc.)
-//   - total_rows: Row count (may be approximate for some engines)
+//   - total_rows: Row count. It's null if ClickHouse doesn't know the count
+//     without reading the rows, as for a view, unless it's a materialized view
+//     that stores its own rows, or for a Distributed table. The count of a
+//     MergeTree table can include rows that a DELETE only marked as deleted.
 //   - total_bytes: Storage size in bytes
 //   - sorting_key, partition_key, engine_full: the table's layout (see
 //     buildLayout).
@@ -158,13 +161,20 @@ func (r *tableRow) dest() []any {
 //
 // Views (engine "View" or "MaterializedView") have TableType set to
 // sqlz.TableTypeView. All other engines are considered tables.
+//
+// If total_rows is null, RowCount is -1, unknown. sq doesn't count the rows
+// itself, because that could run an expensive query.
 func (r *tableRow) table(ctx context.Context, db sqlz.DB, dbName string) (*metadata.Table, error) {
 	tbl := &metadata.Table{
 		Name:        r.name,
 		FQName:      dbName + "." + r.name,
 		DBTableType: r.engine,
 		TableType:   tableTypeFromEngine(r.engine),
-		RowCount:    r.totalRows.Int64,
+		RowCount:    -1, // Unknown.
+	}
+
+	if r.totalRows.Valid {
+		tbl.RowCount = r.totalRows.Int64
 	}
 
 	if r.totalBytes.Valid {
