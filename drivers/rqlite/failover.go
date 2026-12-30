@@ -41,12 +41,12 @@ type writeGuard struct {
 	// http.Client's timeout, and doesn't always say which it was.
 	ctx context.Context //nolint:containedctx // It's only for the write.
 
-	// cancelLimit is how long to wait for the outcome of a write that's canceled.
-	cancelLimit time.Duration
-
 	// unconfirmed is an unconfirmedWriteError for the current write, once it may have completed
 	// without sq knowing. Otherwise, it's nil.
 	unconfirmed error
+
+	// cancelLimit is how long to wait for the outcome of a write that's canceled.
+	cancelLimit time.Duration
 
 	// writing is true during a call to write.
 	writing bool
@@ -103,11 +103,12 @@ func (g *writeGuard) roundTripWrite(req *http.Request) (*http.Response, error) {
 	defer stop()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	defer context.AfterFunc(g.ctx, func() {
+	unwatch := context.AfterFunc(g.ctx, func() {
 		if !connected.Load() {
 			cancel()
 		}
-	})()
+	})
+	defer unwatch()
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GetConn: func(string) { connected.Store(false) },
 		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },

@@ -22,6 +22,7 @@ import (
 type connector struct {
 	// transport is used for every request.
 	transport http.RoundTripper
+	grace     *shutdown.Grace
 	dsn       string
 
 	// openTimeout limits the time that Connect takes.
@@ -30,8 +31,6 @@ type connector struct {
 	// reqTimeout limits the time that each HTTP request takes, including those
 	// that Connect makes.
 	reqTimeout time.Duration
-
-	grace *shutdown.Grace
 
 	// cancelLimit is that of writeGuard. If it's zero, it's defaultCancelLimit.
 	cancelLimit time.Duration
