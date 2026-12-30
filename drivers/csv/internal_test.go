@@ -69,8 +69,9 @@ func Test_isCSV(t *testing.T) {
 }
 
 // TestDetectCSVOrTSV_TwoColumns verifies that a consistent two-column CSV or
-// TSV with at least three rows is detected (#2453), while shorter or
-// irregular text still scores below the detection threshold.
+// TSV with at least three rows is detected (#2453), while shorter text, and
+// irregular text that averages two fields per row or fewer, still score below
+// the detection threshold.
 func TestDetectCSVOrTSV_TwoColumns(t *testing.T) {
 	t.Parallel()
 
@@ -121,6 +122,21 @@ func TestDetectCSVOrTSV_TwoColumns(t *testing.T) {
 			input:     strings.Repeat("1,East\tWing\n", initialSampleRows) + "2,Main Hall\n",
 			wantType:  drivertype.CSV,
 			wantScore: scoreTwoCols,
+		},
+		{
+			// One row is short, so reading it as TSV gives an error. Reading it
+			// as CSV would split every row at its one comma.
+			name:      "tsv_short_row_comma_in_every_row",
+			input:     "id\tname, first\tnote\n1\tSmith, Al\tok\n2\tJones, Bo\n3\tKing, Cy\tok\n",
+			wantType:  drivertype.TSV,
+			wantScore: scoreRaggedTabs,
+		},
+		{
+			// As above, but the odd row is outside the initial sample.
+			name:      "tsv_long_row_after_initial_sample",
+			input:     strings.Repeat("1\tOslo, NO\n", initialSampleRows) + "2\tParis, FR\textra\n",
+			wantType:  drivertype.TSV,
+			wantScore: scoreRaggedTabs,
 		},
 		{
 			// It scores as CSV, so the JSONA detector must score higher. See

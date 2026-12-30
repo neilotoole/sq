@@ -85,7 +85,8 @@ func TestFiles_DetectType(t *testing.T) {
 
 // TestFiles_DetectType_twoColumnContent verifies that content detection
 // recognizes a consistent two-column CSV or TSV with at least three rows,
-// while JSON keeps priority and shorter or irregular text stays undetected.
+// while JSON keeps priority. Shorter text, and irregular text that averages two
+// fields per row or fewer, stay undetected.
 func TestFiles_DetectType_twoColumnContent(t *testing.T) {
 	testCases := []struct {
 		name     string

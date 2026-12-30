@@ -130,6 +130,11 @@ const (
 	// (e.g. tab for a TSV whose values contain commas) beats one that doesn't,
 	// even with only two columns.
 	scoreRagged float32 = 0.55
+	// scoreRaggedTabs is used instead of scoreRagged when every record has a
+	// tab. It's above scoreTwoCols, because a tab in every row is stronger
+	// evidence than one comma in every row. Such data is probably TSV with a
+	// malformed row, which should be an error, not split at the commas.
+	scoreRaggedTabs float32 = 0.65
 )
 
 // isCSV returns a score indicating the confidence that cr is reading
@@ -143,6 +148,7 @@ func isCSV(ctx context.Context, cr *csv.Reader, maxRecords int) (score float32) 
 	var avgFields float32
 	firstFieldCount := -1
 	consistent := true
+	delimInEveryRecord := true
 
 	for range maxRecords {
 		select {
@@ -163,6 +169,9 @@ func isCSV(ctx context.Context, cr *csv.Reader, maxRecords int) (score float32) 
 		}
 		totalFieldCount += len(rec)
 		recordCount++
+		if len(rec) < 2 {
+			delimInEveryRecord = false
+		}
 		if firstFieldCount < 0 {
 			firstFieldCount = len(rec)
 		} else if len(rec) != firstFieldCount {
@@ -194,9 +203,12 @@ func isCSV(ctx context.Context, cr *csv.Reader, maxRecords int) (score float32) 
 		return scoreProbably
 	default:
 		// avgFields > 2
-		if !consistent {
-			return scoreRagged
+		if consistent {
+			return scoreYes
 		}
-		return scoreYes
+		if delimInEveryRecord && cr.Comma == csvw.Tab {
+			return scoreRaggedTabs
+		}
+		return scoreRagged
 	}
 }
