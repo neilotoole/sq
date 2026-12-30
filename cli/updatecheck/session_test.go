@@ -3,6 +3,7 @@ package updatecheck
 import (
 	"context"
 	"errors"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -140,6 +141,31 @@ func TestSession_noCacheDir(t *testing.T) {
 	require.Equal(t, 0, calls())
 }
 
+func TestSession_unwritableCache(t *testing.T) {
+	t.Parallel()
+	tu.SkipWindows(t, "a read-only dir doesn't block writes on Windows")
+	tu.SkipIf(t, os.Geteuid() == 0, "root can write to a read-only dir")
+
+	ctx := context.Background()
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	fetch, calls := countingFetch("0.60.0")
+	c := sessionChecker(t, &now, fetch)
+	require.NoError(t, writeCache(c.CacheDir, cacheEntry{LatestVersion: "v0.60.0", CheckedAt: now}))
+	require.NoError(t, os.Chmod(c.CacheDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(c.CacheDir, 0o700) })
+
+	// The notice can't be recorded, so it would show after every command.
+	require.Empty(t, c.Start(ctx, "v0.50.0").Finish(ctx, ExitGrace))
+
+	// The same goes for the lookup, once it's due.
+	now = now.Add(CheckInterval)
+	require.Empty(t, c.Start(ctx, "v0.50.0").Finish(ctx, time.Second))
+	require.Equal(t, 0, calls())
+
+	require.NoError(t, os.Chmod(c.CacheDir, 0o700))
+	require.Equal(t, "v0.60.0", c.Start(ctx, "v0.50.0").Finish(ctx, time.Second))
+}
+
 func TestSession_fetchKeepsNoticeState(t *testing.T) {
 	t.Parallel()
 
@@ -181,6 +207,11 @@ func TestSession_noNotice(t *testing.T) {
 		{
 			name:    "before_upgrade",
 			entry:   &cacheEntry{LatestVersion: "v0.49.0", CheckedAt: now, CheckedBy: "v0.49.0"},
+			version: "v0.50.0",
+		},
+		{
+			name:    "formula_lags",
+			entry:   &cacheEntry{LatestVersion: "v0.49.0", CheckedAt: now, CheckedBy: "v0.50.0"},
 			version: "v0.50.0",
 		},
 		{
@@ -236,14 +267,18 @@ func TestSession_stop(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	started := make(chan struct{})
 	c := sessionChecker(t, &now, func(ctx context.Context) (string, error) {
+		close(started)
 		<-ctx.Done()
 		return "", ctx.Err()
 	})
 	require.NoError(t, writeCache(c.CacheDir, cacheEntry{LatestVersion: "v0.60.0", CheckedAt: now.Add(-CheckInterval)}))
 
 	// Stop ends the lookup without a notice, so the notice isn't recorded.
-	c.Start(ctx, "v0.50.0").Stop()
+	s := c.Start(ctx, "v0.50.0")
+	<-started
+	s.Stop()
 
 	entry, ok := readCache(c.CacheDir)
 	require.True(t, ok)

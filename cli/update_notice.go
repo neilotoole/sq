@@ -30,11 +30,14 @@ func startUpdateSession(
 	}
 
 	inv := updatecheck.Invocation{
-		Getenv:         os.Getenv,
-		Command:        cmd.CommandPath(),
-		Completing:     completing,
-		Version:        cmd.Flags().Changed(flag.Version),
-		StdoutTerminal: noticeIsTerminal(ru.Stdout),
+		Getenv:     os.Getenv,
+		Command:    cmd.CommandPath(),
+		Completing: completing,
+		Version:    cmd.Flags().Changed(flag.Version),
+		Help:       isCommandGroup(cmd),
+		// Some commands, such as "sq db dump catalog", write the --output file
+		// themselves, so ru.Stdout is still the terminal.
+		StdoutTerminal: noticeIsTerminal(ru.Stdout) && !cmdFlagChanged(cmd, flag.FileOutput),
 		StderrTerminal: noticeIsTerminal(ru.Stderr),
 	}
 	if !updatecheck.InvocationAllows(inv) {

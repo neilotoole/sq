@@ -3,6 +3,8 @@ package cli_test
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,6 +12,9 @@ import (
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 const wantNotice = "sq v0.60.0 is available (you have v0.50.0). To upgrade: see https://sq.io/docs/install#upgrade\n" +
@@ -47,44 +52,66 @@ func TestUpdateNotice(t *testing.T) {
 
 func TestUpdateNotice_none(t *testing.T) {
 	ctx := context.Background()
+	outFile := filepath.Join(tu.TempDir(t), "out.txt")
+	addSL3 := func(t *testing.T, tr *testrun.TestRun) {
+		t.Helper()
+		tr.Add(*testh.New(t).Source(sakila.SL3))
+	}
 
 	testCases := []struct {
 		name  string
 		args  []string
-		setup func(t *testing.T)
-		// fetches is true if the command may look up the latest release.
-		fetches bool
+		setup func(t *testing.T, tr *testrun.TestRun)
+		// wantCalls is the number of lookups. In the other cases, a lookup fails
+		// the test.
+		wantCalls int
 		// wantErr is true if the command fails.
 		wantErr bool
 	}{
-		{name: "failed_command", args: []string{"inspect", "@does_not_exist"}, fetches: true, wantErr: true},
 		// sq version makes its own lookup in a terminal, but shows no notice.
-		{name: "version", args: []string{"version"}, fetches: true},
-		{name: "version_flag", args: []string{"--version"}, fetches: true},
+		{name: "version", args: []string{"version"}, wantCalls: 1},
+		{name: "version_flag", args: []string{"--version"}, wantCalls: 1},
 		{name: "help", args: []string{"help"}},
+		{name: "command_group", args: []string{"tbl"}},
 		{name: "completion", args: []string{"__complete", "ls", ""}},
-		{name: "turn_off", args: []string{"config", "set", "update.check", "false"}},
-		{name: "ci", args: []string{"ls"}, setup: func(t *testing.T) {
+		{name: "cache_clear", args: []string{"cache", "clear"}},
+		{name: "output", args: []string{"sql", "SELECT 1", "--output", outFile}, setup: addSL3},
+		// This command handles --output itself. It fails because SQLite has no
+		// dump tool, but only after sq decides whether to check.
+		{
+			name: "dump_output", args: []string{"db", "dump", "catalog", sakila.SL3, "--output", outFile},
+			setup: addSL3, wantErr: true,
+		},
+		{name: "ci", args: []string{"ls"}, setup: func(t *testing.T, _ *testrun.TestRun) {
 			t.Helper()
 			t.Setenv("CI", "true")
 		}},
 		{
 			name: "envar", args: []string{"ls"},
-			setup: func(t *testing.T) {
+			setup: func(t *testing.T, _ *testrun.TestRun) {
 				t.Helper()
 				t.Setenv(updatecheck.EnvarNoUpdateCheck, "1")
 			},
 		},
 		{
-			name: "not_terminal", args: []string{"ls"},
-			setup: func(t *testing.T) {
+			name: "stdout_not_terminal", args: []string{"ls"},
+			setup: func(t *testing.T, tr *testrun.TestRun) {
 				t.Helper()
-				t.Cleanup(cli.SetNoticeIsTerminalForTest(func(io.Writer) bool { return false }))
+				stderr := tr.Run.Stderr
+				t.Cleanup(cli.SetNoticeIsTerminalForTest(func(w io.Writer) bool { return w == stderr }))
+			},
+		},
+		{
+			name: "stderr_not_terminal", args: []string{"ls"},
+			setup: func(t *testing.T, tr *testrun.TestRun) {
+				t.Helper()
+				stdout := tr.Run.Stdout
+				t.Cleanup(cli.SetNoticeIsTerminalForTest(func(w io.Writer) bool { return w == stdout }))
 			},
 		},
 		{
 			name: "nix", args: []string{"ls"},
-			setup: func(t *testing.T) {
+			setup: func(t *testing.T, _ *testrun.TestRun) {
 				t.Helper()
 				t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelNix, false))
 			},
@@ -94,16 +121,14 @@ func TestUpdateNotice_none(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			setupUpdateNotice(t)
+			tr := testrun.New(ctx, t, nil)
 			if tc.setup != nil {
-				tc.setup(t)
+				tc.setup(t, tr)
 			}
 
-			// The default testrun fetch fails the test if it's called, so
-			// the other cases also verify that no request was made.
-			tr := testrun.New(ctx, t, nil)
-			if tc.fetches {
-				fetch, _ := fakeFetch("0.60.0")
-				tr.Run.UpdateChecker.Fetch = fetch
+			var calls func() int
+			if tc.wantCalls > 0 {
+				tr.Run.UpdateChecker.Fetch, calls = fakeFetch("0.60.0")
 			}
 
 			err := tr.Exec(tc.args...)
@@ -112,8 +137,60 @@ func TestUpdateNotice_none(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
+			if calls != nil {
+				require.Equal(t, tc.wantCalls, calls())
+			}
+			// A failed command stops its lookup, maybe before the fetch, so
+			// also check that no lookup was started.
+			require.Nil(t, tr.Run.UpdateSession)
 			require.NotContains(t, tr.ErrOut.String(), "is available")
 			require.NotContains(t, tr.OutString(), "is available")
 		})
 	}
+}
+
+// TestUpdateNotice_turnOff verifies that turning checks off makes no lookup,
+// and neither does the next command.
+func TestUpdateNotice_turnOff(t *testing.T) {
+	setupUpdateNotice(t)
+
+	// The testrun's default fetch fails the test if it's called.
+	tr := testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("config", "set", "update.check", "false"))
+	require.Nil(t, tr.Run.UpdateSession)
+
+	tr.Reset()
+	require.NoError(t, tr.Exec("ls"))
+	require.Nil(t, tr.Run.UpdateSession)
+	require.Empty(t, tr.ErrOut.String())
+}
+
+// TestUpdateNotice_failedCommand verifies that a command that fails during its
+// lookup stops the lookup, and shows only the error.
+func TestUpdateNotice_failedCommand(t *testing.T) {
+	setupUpdateNotice(t)
+
+	tr := testrun.New(context.Background(), t, nil)
+	tr.Add(*testh.New(t).Source(sakila.SL3))
+
+	// The command reads its script from stdin, so it can't fail until the
+	// lookup has started.
+	stdin, script, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stdin.Close() })
+	tr.Run.Stdin = stdin
+
+	fetchErr := make(chan error, 1)
+	tr.Run.UpdateChecker.Fetch = func(ctx context.Context) (string, error) {
+		_, _ = script.WriteString("SELECT * FROM does_not_exist;")
+		_ = script.Close()
+		<-ctx.Done()
+		fetchErr <- context.Cause(ctx)
+		return "", ctx.Err()
+	}
+
+	require.Error(t, tr.Exec("sql", "--script", "-"))
+	// Without the stop, the lookup would end later, with DeadlineExceeded.
+	require.ErrorIs(t, <-fetchErr, context.Canceled)
+	require.NotContains(t, tr.ErrOut.String(), "is available")
 }

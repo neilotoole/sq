@@ -87,7 +87,12 @@ type Invocation struct {
 	// Version is true when the --version flag is set.
 	Version bool
 
-	// StdoutTerminal is true if stdout is a terminal.
+	// Help is true if the command only prints its help, as a command group
+	// such as "sq tbl" does.
+	Help bool
+
+	// StdoutTerminal is true if the command's output goes to a terminal. It's
+	// false if --output is set.
 	StdoutTerminal bool
 
 	// StderrTerminal is true if stderr is a terminal.
@@ -98,7 +103,8 @@ type Invocation struct {
 // get an update notice: commands about sq itself, which have their own
 // update reporting or no place for a notice, and full-screen commands. The
 // config commands are here so that "sq config set update.check false" doesn't
-// make a request before it turns checks off.
+// make a request before it turns checks off, and the cache commands so that a
+// check doesn't write to the cache that "sq cache clear" is clearing.
 var noticeExcludedCmds = []string{
 	"sq version",
 	"sq help",
@@ -107,14 +113,16 @@ var noticeExcludedCmds = []string{
 	"sq skill",
 	"sq explore",
 	"sq config",
+	"sq cache",
 }
 
 // InvocationAllows reports whether a command may check for updates in the
 // background and show a notice. It allows only commands that a person is
-// watching: both stdout and stderr are terminals, sq isn't in CI, and the
-// command isn't excluded.
+// probably watching: both stdout and stderr are terminals, sq isn't in CI, and
+// the command isn't excluded. That includes a command in a shell script that
+// was started at a terminal, because sq can't tell the difference.
 func InvocationAllows(inv Invocation) bool {
-	if inv.Completing || inv.Version || !inv.StdoutTerminal || !inv.StderrTerminal {
+	if inv.Completing || inv.Version || inv.Help || !inv.StdoutTerminal || !inv.StderrTerminal {
 		return false
 	}
 	for _, excluded := range noticeExcludedCmds {

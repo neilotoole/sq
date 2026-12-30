@@ -93,7 +93,8 @@ func (s *Session) Finish(ctx context.Context, grace time.Duration) string {
 
 // takeNotice returns the latest known release if it's newer than version and
 // sq hasn't shown a notice for it within noticeInterval, and records the
-// notice in the cache. Otherwise it returns the empty string.
+// notice in the cache. Otherwise, or if it can't record the notice, it returns
+// the empty string: without the record, every command would show the notice.
 func (c *Checker) takeNotice(ctx context.Context, version string) string {
 	entry, ok := readCache(c.CacheDir)
 	if !ok || IsDevVersion(version) {
@@ -110,6 +111,9 @@ func (c *Checker) takeNotice(ctx context.Context, version string) string {
 	}
 
 	entry.NotifiedAt, entry.NotifiedVersion = c.now().UTC(), latest
-	lg.WarnIfError(lg.FromContext(ctx), "Write update check cache", writeCache(c.CacheDir, entry))
+	if err := writeCache(c.CacheDir, entry); err != nil {
+		lg.WarnIfError(lg.FromContext(ctx), "Update notice skipped: write update check cache", err)
+		return ""
+	}
 	return latest
 }
