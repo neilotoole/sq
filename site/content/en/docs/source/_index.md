@@ -7,6 +7,9 @@ images: []
 weight: 1110
 toc: true
 url: /docs/source
+sidebar_skip: true
+docs_navigation: true
+card_list: false
 ---
 
 A _source_ is a database or file that `sq` can query, such as a Postgres database or a CSV file.
@@ -472,6 +475,9 @@ $ cat actor.csv | sq inspect
 
 The piped data becomes a source with the handle [`@stdin`](/docs/query#stdin). If `sq` can't detect
 the data's format, or detects the wrong format, specify the driver, e.g. `--ingest.driver csv`.
+
+To see how `sq` works out a file's format, header row and column types, and what to do if it gets
+them wrong, see [Detect](/docs/source/detect).
 
 {{< alert icon="👉" >}}
 `sq` can't cache piped data, so it ingests the data every time. If you're going to use the same data

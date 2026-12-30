@@ -313,7 +313,7 @@ sq: insert @sakila/bq.amounts failed: insert into amounts: 0 rows written: row 1
 ### Tables that `sq` creates
 
 When `--insert` creates the destination table, it types each column by its
-[kind](/docs/detect#kinds):
+[kind](/docs/source/detect#kinds):
 
 | Kind                                | BigQuery type |
 | ----------------------------------- | ------------- |
@@ -374,7 +374,7 @@ columns. An insert matches columns by name, not by position.
 
 ## Type mapping
 
-`sq` maps BigQuery types to [kinds](/docs/detect#kinds) as follows:
+`sq` maps BigQuery types to [kinds](/docs/source/detect#kinds) as follows:
 
 | BigQuery type                    | Kind       | Notes                                                       |
 | -------------------------------- | ---------- | ----------------------------------------------------------- |

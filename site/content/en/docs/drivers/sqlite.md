@@ -31,7 +31,7 @@ $ sq add ./sakila.db --handle @sakila/sl3
 @sakila/sl3  sqlite3  sakila.db
 ```
 
-`sq` usually can [detect](/docs/detect#driver-type) that a file is a SQLite datafile, but in the event
+`sq` usually can [detect](/docs/source/detect#driver-type) that a file is a SQLite datafile, but in the event
 it doesn't, you can explicitly specify the driver type:
 
 ```shell
