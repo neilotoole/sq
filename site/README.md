@@ -7,7 +7,7 @@ This directory is the source for the [sq.io](https://sq.io) website inside the
 This site is built using:
 
 - [Hugo](https://gohugo.io) site generator
-- [Doks](https://getdoks.org) theme
+- Its own theme, in plain CSS (see [Theme](#theme))
 - [Bun](https://bun.sh) tooling
 - [Netlify](https://www.netlify.com) hosting
 
@@ -247,7 +247,6 @@ Other **package.json** scripts (call with `bun run …`):
 | `bun run preview`              | Build and serve locally at http://localhost:1313               |
 | `bun run gen:cmd-help`         | Regenerate command help files in `content/en/docs/cmd/`        |
 | `bun run gen:inspect-examples` | Regenerate the full `sq inspect` output in `examples/inspect/` |
-| `bun run gen:syntax-css`       | Regenerate syntax highlighting CSS                             |
 
 ### Regenerating Command Documentation
 
@@ -359,18 +358,11 @@ including when preparing a numbered revision. Older revisions stay on sq.io. The
 
 ## Misc
 
-- Doks comes with [commands](https://getdoks.org/docs/prologue/commands/) for common tasks.
-- Use `bun run gen:syntax-css` to regenerate the syntax highlight theme. The themes (light and dark)
-  are specified in [generate-syntax-css.sh](./generate-syntax-css.sh).
+### Theme
 
-### New theme
-
-The [home page](content/en/_index.md) and the [install page](content/en/docs/install/_index.md) use a
-new theme, which will replace Doks on the rest of the site. It has its own stylesheet, so a page that
-uses it loads none of the SCSS.
-
-To move a page to the new theme, add `newTheme: true` to its front matter. To move every page, set
-`newTheme = true` in [`params.toml`](config/_default/params.toml).
+Every page uses one theme, with no CSS framework. Hugo joins the files in
+[`assets/css/theme/`](assets/css/theme) in filename order into one stylesheet, and bundles the scripts in
+[`assets/js/`](assets/js).
 
 #### Change the color
 
@@ -382,20 +374,36 @@ tab. To build the site in another color without editing the file, set `HUGO_PARA
 
 #### Where things are
 
-| Path                                                | What it holds                                                      |
-| --------------------------------------------------- | ------------------------------------------------------------------ |
-| [`assets/css/theme/`](assets/css/theme)             | Plain CSS, joined in filename order. Colors are in `10-tokens.css` |
-| [`layouts/partials/theme/`](layouts/partials/theme) | The top bar, footer, docs page and navigation rail                 |
-| [`assets/js/docs-rail.js`](assets/js/docs-rail.js)  | Marks the current section in the navigation rail                   |
-| [`data/docs_nav.toml`](data/docs_nav.toml)          | The links between docs pages, for both themes                      |
-| [`data/formats.toml`](data/formats.toml)            | The sources and output formats on the home page                    |
+| Path                                                | What it holds                                                                  |
+| --------------------------------------------------- | ------------------------------------------------------------------------------ |
+| [`10-tokens.css`](assets/css/theme/10-tokens.css)   | Colors, type sizes, corner radii and spacing. Other files use these variables  |
+| [`50-code.css`](assets/css/theme/50-code.css)       | Code blocks, their syntax colors, and terminal recordings                      |
+| [`layouts/partials/theme/`](layouts/partials/theme) | The top bar, footer, docs page, "On this page" rail and search dialog          |
+| [`assets/js/palette.js`](assets/js/palette.js)      | The search dialog                                                              |
+| [`assets/js/docs-rail.js`](assets/js/docs-rail.js)  | Marks the current section in the rail                                          |
+| [`data/docs_nav.toml`](data/docs_nav.toml)          | The groups and order of the docs pages, for the search dialog and `/docs`      |
+| [`data/formats.toml`](data/formats.toml)            | The logos and the output examples on the home page                             |
+| [`static/fonts/vendor/`](static/fonts/vendor)       | The fonts, [Geist and Geist Mono](https://vercel.com/font), with their license |
 
-On a docs page, the navigation rail on the right replaces both the sidebar and the table of contents.
-It lists every docs page, and the current page opens to show its sections.
+#### Find a page
 
-The home page is Markdown. The `hero`, `feature`, `formats` and `block` shortcodes in
+On a docs page, the rail on the right lists the sections of that page. To go to another page, press ⌘K,
+Ctrl+K or `/`. The dialog lists every docs page by group, and searches the pages and their sections. It
+loads its index, `search.json`, the first time it opens.
+
+A section with `section_nav: true` in its `_index.md`, such as `/docs/inspect`, also shows its pages as
+tabs under the title.
+
+#### The home page
+
+The home page is Markdown. The `hero`, `formats`, `feature` and `block` shortcodes in
 [`layouts/shortcodes/`](layouts/shortcodes) lay it out, and a comment at the top of each one says how to
 use it.
+
+To add a source, add it to `sources` in [`data/formats.toml`](data/formats.toml), and put its logo in
+[`assets/images/logos/`](assets/images/logos) as an SVG that uses `currentColor`. The database logos are
+from [Simple Icons](https://simpleicons.org), except the `rqlite` logo, which is from
+[rqlite.io](https://rqlite.io). They're trademarks of their owners.
 
 ### Asciinema
 
@@ -405,7 +413,7 @@ the [gohugo-asciinema](https://github.com/cljoly/gohugo-asciinema) Hugo module.
 Typically, casts are stored in `./static/casts`. To include a cast, use this shortcode:
 
 ```gotemplate
-{{< asciicast src="/casts/home-quick.cast" theme="monokai" poster="npt:0:20" rows="10" speed="1.5" idleTimeLimit="3" >}}
+{{< asciicast src="/casts/home-quick.cast" poster="npt:0:20" rows=10 speed=1.5 idleTimeLimit=3 >}}
 ```
 
 - `poster="npt:0:20"` specifies that the "poster" or cover image should be taken from 0m20s into the
@@ -424,20 +432,19 @@ It probably means that the hugo module cache is out of whack. Run `make deps` an
 
 - [Netlify](https://docs.netlify.com/)
 - [Hugo](https://gohugo.io/documentation/)
-- [Doks](https://getdoks.org/)
 
 ## Communities
 
 - [sq discussions](https://github.com/neilotoole/sq/discussions)
 - [Netlify Community](https://community.netlify.com/)
 - [Hugo Forums](https://discourse.gohugo.io/)
-- [Doks Discussions](https://github.com/h-enk/doks/discussions)
 
 ## Acknowledgements
 
 - Special thanks to [Netlify](https://www.netlify.com), who provide
   free hosting for [sq.io](https://sq.io) via
   their [open source program](https://www.netlify.com/open-source/).
+- The site began with the [Doks theme](https://github.com/h-enk/doks), and some of its layouts remain.
 - A bunch of stuff has been lifted from the [Docsy theme](https://www.docsy.dev).
 
 [![Deploys by Netlify](https://www.netlify.com/v3/img/components/netlify-dark.svg)](https://www.netlify.com)

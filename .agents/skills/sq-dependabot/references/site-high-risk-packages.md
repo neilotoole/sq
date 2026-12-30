@@ -8,11 +8,6 @@ this list.
 - Build-time image processing; can change dimensions, formats and page weight.
 - Hold. Check key doc pages and images on the deploy preview.
 
-## `flexsearch` (T4)
-
-- Client-side search and the index build.
-- Try the site search on the preview before merging.
-
 ## `netlify-cli` (T2; can fail Layer A while Site CI passes)
 
 - A site devDependency, so a bump runs the **new** package's `postinstall`

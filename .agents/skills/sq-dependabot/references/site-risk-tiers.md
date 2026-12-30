@@ -11,8 +11,8 @@ Classify every `site/` bump before deciding whether it joins the roll-up.
 
 ## T1: low
 
-- Minor or patch bumps to build helpers with no config change (`@babel/*`,
-  `postcss`, `postcss-cli`, `autoprefixer`)
+- Minor or patch bumps to build helpers with no config change (`shx`, `exec-bin`,
+  `serve`)
 - A PR that touches only `site/package.json` and `site/bun.lock` for one direct
   dependency
 
@@ -23,7 +23,8 @@ Classify every `site/` bump before deciding whether it joins the roll-up.
 - `netlify-cli`, `@netlify/plugin-lighthouse`, `netlify-plugin-submit-sitemap`
 - `hugo-installer` (a postinstall that downloads Hugo, so it can fail Netlify's
   install stage the way `netlify-cli` does)
-- `esbuild`, `katex` (both `0.x`, where a minor can break)
+- `esbuild` (`0.x`, where a minor can break)
+- `mermaid` (draws diagrams in the browser; check `/docs/inspect/diagrams`)
 - `asciinema-player` (loads in the browser; check the preview's CSP)
 
 **Validation:** `make ci`; Layer A with the Lighthouse scores; Layer B; consider
@@ -31,8 +32,6 @@ Classify every `site/` bump before deciding whether it joins the roll-up.
 
 ## T3: high (hold; its own PR)
 
-- `bootstrap` or `@fullhuman/postcss-purgecss` majors (purgecss can strip CSS
-  that pages need)
 - Anything that needs a change under `site/config/`, `site/layouts/` or the
   build scripts
 
@@ -42,7 +41,6 @@ check of the preview.
 ## T4: critical (manual QA)
 
 - Image pipeline (`@hyas/images`)
-- Search (`flexsearch`)
 
 **Action:** hold for manual QA on the deploy preview, visual and Lighthouse.
 See [site-high-risk-packages.md](site-high-risk-packages.md).
