@@ -11,25 +11,27 @@
     (slice "Overview" "/docs")
     (slice "Install" "/docs/install")
     (slice "Tutorial" "/docs/tutorial")
+    (slice "Cookbook" "/docs/cookbook")
     (slice "Concepts" "/docs/concepts")
   )
   (slice
     (slice "Sources" "/docs/source")
     (slice "Drivers" "/docs/drivers")
-    (slice "Detect" "/docs/detect")
+    (slice "Secrets" "/docs/secrets")
   )
   (slice
     (slice "Query Guide" "/docs/query")
     (slice "Inspect Guide" "/docs/inspect")
-    (slice "Output" "/docs/output")
-    (slice "JSON Schema" "/docs/jsonschema")
     (slice "Diff" "/docs/diff")
-    (slice "Errors" "/docs/errors")
+    (slice "Output" "/docs/output")
   )
   (slice
     (slice "Config" "/docs/config")
     (slice "Themes" "/docs/config/themes")
-    (slice "Secrets" "/docs/secrets")
+  )
+  (slice
+    (slice "JSON Schema" "/docs/jsonschema")
+    (slice "Errors" "/docs/errors")
     (slice "Agent Skills" "/docs/agent-skills")
   )
 -}}
@@ -58,7 +60,7 @@
 </ul>
 {{ end -}}
 <ul class="list-unstyled collapsible-sidebar docs-nav-group">
-  {{ range slice (slice "Commands" "/docs/cmd") (slice "Cookbook" "/docs/cookbook") -}}
+  {{ range slice (slice "Commands" "/docs/cmd") -}}
   {{ $url := index . 1 -}}
   {{ $active := in $currentPage.RelPermalink $url -}}
   <li class="mb-1">

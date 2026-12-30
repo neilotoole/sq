@@ -22,6 +22,9 @@
 # link to a section, such as /docs/overview#issues, keeps its fragment.
 /docs/overview /docs/ 301
 
+# Detect is now under Sources.
+/docs/detect /docs/source/detect/ 301
+
 # The former "Develop" docs moved into the repo (contributor docs live in the
 # repo, not on sq.io). Redirect the old URLs to the relevant repo pages.
 /docs/develop/sakila https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md 301

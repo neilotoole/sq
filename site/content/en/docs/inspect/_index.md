@@ -403,7 +403,7 @@ Excel and database files keep their own table names. For example, an Excel file 
 sheet.
 
 If `sq` can't detect the format of the data, or gets it wrong, specify the driver with the
-`--ingest.driver` flag, such as `--ingest.driver csv`. See [Detect](/docs/detect#driver-type).
+`--ingest.driver` flag, such as `--ingest.driver csv`. See [Detect](/docs/source/detect#driver-type).
 
 If you want to inspect the same data more than once, [add it as a source](/docs/source#add) instead.
 `sq` can [cache](/docs/source#ingest) the data from a file, but not from a pipe.
