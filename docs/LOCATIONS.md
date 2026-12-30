@@ -189,7 +189,7 @@ it's shown as `xxxxx`.
 - If there's no login, a placeholder in the hosts counts as a `:`, since it can supply one.
 - The last row is for a `/` that's typed for the `:`, as in Oracle's `alice/hunter2@db`.
 - The rule doesn't apply if every host is an IPv6 address in brackets. Without them, as SQL Server
-  allows, it does: `dba::2024` can be a user and the start of a password. The last row doesn't apply
+  and MySQL allow, it does: `dba::2024` can be a user and the start of a password. The last row doesn't apply
   if there's no host, as in `mysql:///run/a@b.sock/d`, or if every host of a Postgres URL is the path
   of a socket.
 
@@ -245,7 +245,8 @@ rqlite, Cassandra and Databricks follow the rules for a URL. These are different
   `user:password@`. A name such as `/data/10:30@home.csv` has that shape too, so it's shown as
   `/data/10:xxxxx@home.csv`.
 - The path is masked in full if it has the URL of something else in it, with a login, or if it's a
-  server's connection string: `password=` or `pwd=`, and another field such as `user=`.
+  server's connection string: `password=` or `pwd=`, and another field such as `user=`. So is a JDBC
+  URL that has a `=` in it.
 - For HTTP, the name of a param can have any character, such as `$limit`.
 
 ### Short and stripped
@@ -508,7 +509,7 @@ location = ref {any} | url                  (* what follows the ref isn't parsed
 url      = [scheme ":"] "//" [user [":" password] "@"] host {"," host}
            ["/" path] ["?" [params]] ["#" fragment]
 host     = [name | "[" IPv6 address "]"] [":" port]
-         | IPv6 address                     (* only for SQL Server, and with no zone *)
+         | IPv6 address                     (* only for SQL Server and MySQL, and with no zone *)
 params   = [param] {"&" [param]}
 param    = ref {ref} | name "=" value | bare
 ```
@@ -532,7 +533,9 @@ param    = ref {ref} | name "=" value | bare
   `mysql://alice:hunter2:3306/d`. There's one exception: if the port is too long for an integer,
   go-ora uses 1521.
 - go-mssqldb can also connect to an IPv6 address without brackets. All of it is the host, and there's
-  no port. In `sqlserver://fe80::1:1433`, the `1433` is the end of the address.
+  no port. In `sqlserver://fe80::1:1433`, the `1433` is the end of the address. The same goes for
+  MySQL, but only if the address ends in a group of decimal digits, as in `mysql://2001:db8::1/d`.
+  `net/url` takes that group for a port, and if it's empty, `sq` adds the default port to the address.
 
 Three of `sq`'s own drivers use it too:
 
@@ -632,7 +635,7 @@ database and, for some, params. `sq` can accept text that the library rejects.
 
 | Test                         | Library              | Differences that are allowed                                                                                                                                                                                                                                                                             |
 | ---------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FuzzParsePostgres`          | pgx                  | `sq` rejects a location if every host has an `@`                                                                                                                                                                                                                                                         |
+| `FuzzParsePostgres`          | pgx                  | `sq` rejects a location if every host in a `host` param has an `@`                                                                                                                                                                                                                                       |
 | `FuzzParseURL_SQLServer`     | go-mssqldb           | Only those for all URLs                                                                                                                                                                                                                                                                                  |
 | `FuzzParseURL_MySQL`         | dburl, go-sql-driver | dburl drops a password that has no user. It doesn't encode a `:` in the user, or an `@`, `/` or `?` in the path, so go-sql-driver splits the location somewhere else. If it finds a param in the path, `sq` must mask all of the location. The test skips `strict`, a param that makes the library panic |
 | `FuzzParseURL_ClickHouse`    | clickhouse-go        | `sq` rejects an IPv6 host with text before the `[`, which the library ignores                                                                                                                                                                                                                            |
@@ -641,7 +644,7 @@ database and, for some, params. `sq` can accept text that the library rejects.
 
 For all four `FuzzParseURL_` tests, `sq` can reject a port over 65535, a second `:` in a host that
 has no brackets, and a NUL in the fragment. For SQL Server, it can't reject that `:` if the host is
-an IPv6 address with no zone. In
+an IPv6 address with no zone. For MySQL, it can't if the address doesn't end in a `:` either. In
 [`url_test.go`](../libsq/source/location/url_test.go), a function checks for each difference, and
 its comment gives the reason.
 
