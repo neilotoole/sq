@@ -363,10 +363,11 @@ The tag run fails early if the section is missing or uses an
 `[#N]` reference with no link definition at the bottom of `CHANGELOG.md`.
 
 Pushing the tag triggers the release path of the **Main Pipeline**
-([`main.yml`](../.github/workflows/main.yml)): the full suites, every SQL engine at every supported
-version, Databricks and BigQuery, then the GoReleaser builds, `publish`, the Docker image, and the
-post-publish install checks. When the GitHub release is published, sq.io redeploys. For the
-job-by-job detail, see [`CI.md`](./CI.md#on-a-release-tag).
+([`main.yml`](../.github/workflows/main.yml)). It runs the full suites, every SQL engine at every
+supported version, Databricks and BigQuery. The GoReleaser builds don't wait for the tests.
+`publish` and the Docker image jobs each start once the builds and tests they need have passed, and
+the post-publish install checks follow. When the GitHub release is published, sq.io redeploys. For
+the job-by-job detail, see [`CI.md`](./CI.md#on-a-release-tag).
 
 ### Release asset names
 
@@ -378,6 +379,66 @@ inside the zip, breaks Windows updates, and nothing on our side fails. If a chan
 `.goreleaser.yml` does any of these, open a PR against
 [ScoopInstaller/Main](https://github.com/ScoopInstaller/Main) to update the manifest's
 `autoupdate` block when the release ships.
+
+### Renewing the Apple certificate
+
+The macOS binaries are [signed and notarized](./CI.md#macos-signing-and-notarization) with an Apple
+Developer ID certificate that lasts about a year. The current one expires on **January 28, 2028**.
+Once it expires, `binaries-darwin` fails, and only the Docker images can be released. Binaries that
+are already signed keep working, because their signatures are timestamped.
+
+The Apple Developer Program membership also has to be renewed every year.
+
+A few weeks before the certificate expires, the Apple account holder:
+
+1. Creates a certificate signing request in Keychain Access: **Certificate Assistant > Request a
+   Certificate From a Certificate Authority**, saved to disk.
+2. Creates a **Developer ID Application** certificate from it on Apple's
+   [certificates page](https://developer.apple.com/account/resources/certificates/add), and installs
+   the downloaded `.cer` in the login keychain. Don't revoke the old certificate: that would stop
+   the binaries it signed from running.
+3. Exports the certificate and its private key together from Keychain Access as a
+   password-protected `.p12`, kept outside the repo. The old and new certificates have the same name,
+   so check that this is the new one. Homebrew's `openssl` can't read the file, so use the system's:
+
+   ```shell
+   /usr/bin/openssl pkcs12 -in ~/.private_keys/sq-developer-id.p12 -nokeys -clcerts \
+     | /usr/bin/openssl x509 -noout -enddate
+   ```
+
+4. Tests it with a local build, which Apple notarizes. Run this from the repo root. It needs
+   GoReleaser Pro and the notarization key, a `.p8` file. The key's two IDs are on the
+   [App Store Connect API page](https://appstoreconnect.apple.com/access/integrations/api):
+
+   ```shell
+   (
+     printf 'p12 password: '; read -rs MACOS_SIGN_PASSWORD; echo
+     export MACOS_SIGN_PASSWORD
+     export MACOS_SIGN_P12="$(base64 -i ~/.private_keys/sq-developer-id.p12)"
+     export MACOS_NOTARY_KEY="$(base64 -i ~/.private_keys/AuthKey_<key-id>.p8)"
+     export MACOS_NOTARY_KEY_ID=<key-id> MACOS_NOTARY_ISSUER_ID=<issuer-id>
+     goreleaser build --snapshot --clean --single-target -f .goreleaser-darwin.yml &&
+       scripts/check-darwin-signature.sh dist-darwin/*/*/sq
+   )
+   ```
+
+5. Updates the secrets. This stops if it can't read the `.p12`, because `gh` would save an empty
+   secret. The last command prompts for the `.p12` password:
+
+   ```shell
+   (
+     p12="$(base64 -i ~/.private_keys/sq-developer-id.p12)" && [ -n "$p12" ] &&
+       printf '%s' "$p12" | gh secret set MACOS_SIGN_P12 -R neilotoole/sq &&
+       gh secret set MACOS_SIGN_PASSWORD -R neilotoole/sq
+   )
+   ```
+
+6. Updates the expiry date above.
+
+The notarization key doesn't expire, but Apple only lets you download it once. If the `.p8` file is
+lost, create a new team key with the **Developer** role on the App Store Connect API page, update
+`MACOS_NOTARY_KEY` (the `.p8` file, base64-encoded), `MACOS_NOTARY_KEY_ID` and
+`MACOS_NOTARY_ISSUER_ID`, and then revoke the old key.
 
 ### `install.sh`
 

@@ -90,8 +90,8 @@ func TestLs_ShortConnectionStrings(t *testing.T) {
 	require.NoError(t, tr.Exec("ls"))
 	got := tr.OutString()
 	require.NotContains(t, got, "synthetic")
-	require.Contains(t, got, `DSN="alice@example.com:xxxxx@tcp(db:3306)/reports"`)
-	require.Contains(t, got, `URL="https://example.test/report;access_token=xxxxx"`)
+	require.Contains(t, got, "Server=db;DSN=xxxxx\n") // SQL Server has no such field, so all of it is masked.
+	require.Contains(t, got, "Server=db;URL=xxxxx")
 	require.Contains(t, got, `${env:PG_DSN}xxxxx`)
 }
 
@@ -241,14 +241,13 @@ func TestExpandRevealMatrix(t *testing.T) {
 		},
 		{
 			// Shape B: the placeholder is embedded in the password field of a
-			// URL. Without --expand the redactor masks the password position
-			// (the placeholder text is consumed along with the credential).
-			// With --reveal the raw location is shown verbatim. With
+			// URL. Without --expand the placeholder is shown, because it isn't
+			// a secret. With --reveal the raw location is shown verbatim. With
 			// --expand the env var is resolved and then the password redacted
 			// (or shown with --reveal).
 			shape:      "B_composition_env",
 			loc:        composeLoc,
-			none:       []string{"postgres://alice:" + redactedPass + "@db/sakila"},
+			none:       []string{composeLoc},
 			reveal:     []string{composeLoc},
 			expand:     []string{"postgres://alice:" + redactedPass + "@db/sakila"},
 			revealExpd: []string{"postgres://alice:" + envPass + "@db/sakila"},
@@ -596,7 +595,7 @@ func TestCmdLs_SignedHTTPQuery(t *testing.T) {
 					"https://example.test/data.csv?part=1&sig=${env:SQ_TEST_SIGNED_QUERY}&key="+canary),
 			})
 			require.NoError(t, tr.Exec("ls", format, "--expand"))
-			require.Contains(t, tr.OutString(), "part=1")
+			require.Contains(t, tr.OutString(), "part=xxxxx")
 			require.Contains(t, tr.OutString(), "sig=xxxxx")
 			require.Contains(t, tr.OutString(), "key=xxxxx")
 			require.NotContains(t, tr.OutString(), canary)

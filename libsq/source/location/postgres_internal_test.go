@@ -10,8 +10,7 @@ import (
 
 func parsePostgresTemplate(t *testing.T, text string) parsed {
 	t.Helper()
-	p, ok := locData{typ: drivertype.Pg, text: text}.parse()
-	require.True(t, ok, text)
+	p := locData{typ: drivertype.Pg, text: text}.parse()
 	return p
 }
 

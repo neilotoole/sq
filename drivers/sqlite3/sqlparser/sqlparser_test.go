@@ -263,6 +263,87 @@ func TestExtractCreateTableStmtColDefs_EscapedQuotes(t *testing.T) {
 	}
 }
 
+// TestExtractCreateTableStmt_NewlineInIdent verifies that identifiers that
+// contain a newline are extracted, and that their offsets round-trip. ANTLR
+// reports only the line that such a token starts on.
+func TestExtractCreateTableStmt_NewlineInIdent(t *testing.T) {
+	type wantCol struct {
+		raw     string
+		rawName string
+		name    string
+	}
+
+	testCases := []struct {
+		name         string
+		stmt         string
+		wantRawTable string
+		wantTable    string
+		wantCols     []wantCol
+	}{
+		{
+			name:         "column_first",
+			stmt:         "CREATE TABLE \"data\" (\"na\nme\" TEXT, \"id\" INTEGER)",
+			wantRawTable: `"data"`,
+			wantTable:    "data",
+			wantCols: []wantCol{
+				{raw: "\"na\nme\" TEXT", rawName: "\"na\nme\"", name: "na\nme"},
+				{raw: `"id" INTEGER`, rawName: `"id"`, name: "id"},
+			},
+		},
+		{
+			name:         "column_last",
+			stmt:         "CREATE TABLE \"data\" (\"id\" INTEGER, \"na\nme\" TEXT)",
+			wantRawTable: `"data"`,
+			wantTable:    "data",
+			wantCols: []wantCol{
+				{raw: `"id" INTEGER`, rawName: `"id"`, name: "id"},
+				{raw: "\"na\nme\" TEXT", rawName: "\"na\nme\"", name: "na\nme"},
+			},
+		},
+		{
+			name:         "table",
+			stmt:         "CREATE TABLE \"da\nta\" (\"id\" INTEGER)",
+			wantRawTable: "\"da\nta\"",
+			wantTable:    "da\nta",
+			wantCols:     []wantCol{{raw: `"id" INTEGER`, rawName: `"id"`, name: "id"}},
+		},
+		{
+			name:         "table_and_columns_multiline_stmt",
+			stmt:         "CREATE TABLE \"名\n前\" (\n  `a\r\n\nb` TEXT\n    NOT NULL,\n  [é\nc] INTEGER\n)",
+			wantRawTable: "\"名\n前\"",
+			wantTable:    "名\n前",
+			wantCols: []wantCol{
+				{raw: "`a\r\n\nb` TEXT\n    NOT NULL", rawName: "`a\r\n\nb`", name: "a\r\n\nb"},
+				{raw: "[é\nc] INTEGER", rawName: "[é\nc]", name: "é\nc"},
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ident, err := sqlparser.ExtractTableIdentFromCreateTableStmt(tc.stmt)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantRawTable, ident.RawTable)
+			require.Equal(t, tc.wantTable, ident.Table)
+			require.Equal(t, ident.RawTable,
+				tc.stmt[ident.TableOffset:ident.TableOffset+len(ident.RawTable)])
+
+			colDefs, err := sqlparser.ExtractCreateTableStmtColDefs(tc.stmt)
+			require.NoError(t, err)
+			require.Len(t, colDefs, len(tc.wantCols))
+			for i, want := range tc.wantCols {
+				cd := colDefs[i]
+				require.Equal(t, want.raw, cd.Raw)
+				require.Equal(t, want.rawName, cd.RawName)
+				require.Equal(t, want.name, cd.Name)
+				require.Equal(t, cd.Raw, tc.stmt[cd.InputOffset:cd.InputOffset+len(cd.Raw)])
+				require.Equal(t, cd.RawName, tc.stmt[cd.RawNameOffset:cd.RawNameOffset+len(cd.RawName)])
+				require.Equal(t, cd.RawType, tc.stmt[cd.RawTypeOffset:cd.RawTypeOffset+len(cd.RawType)])
+			}
+		})
+	}
+}
+
 // TestExtractCreateTableStmtColDefs_Offsets_NameVsType is the offset
 // counterpart to gh750: when a column name shares a prefix with its type
 // token (or equals it outright), substring-based rewrites can clobber the

@@ -46,6 +46,7 @@ func newSLQCmd() *cobra.Command {
 	// it runs the statement as given, with no full-scan check.
 	cmd.Flags().Bool(flag.RenderSQL, false, flag.RenderSQLUsage)
 	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
+	addOptionFlag(cmd.Flags(), driver.OptJoinEngine)
 
 	addQueryVarFlags(cmd)
 
@@ -107,7 +108,7 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		//
 		// In this scenario, the query '1+2' would typically be executed
 		// against the active source. However, libsq will fall back to
-		// using a scratch DB (i.e. embedded SQLite) if there's no
+		// using a scratch DB (see driver.OptJoinEngine) if there's no
 		// active source, so we allow progress to continue.
 	}
 

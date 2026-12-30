@@ -15,7 +15,7 @@ func sourceOptionsModel() schemagen.Model {
 	reg := &options.Registry{}
 	RegisterDefaultOpts(reg)
 	props := make(map[string]schemagen.Property)
-	for _, opt := range reg.Opts() {
+	for _, opt := range reg.VisibleOpts(nil) {
 		if !opt.HasTag(options.TagSource) {
 			continue
 		}

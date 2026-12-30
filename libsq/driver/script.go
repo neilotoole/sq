@@ -25,8 +25,17 @@ type ScriptSupport struct {
 
 	// Classify says how to run stmt. An error is for a statement that can't run in
 	// a script. It isn't for invalid SQL: the database's own error for that is
-	// better. See DefaultStmtClass.
+	// better. If stmt can't run outside a script either, because the client has to
+	// send or save its data, the error is from sqlsplit.NewClientDataError. See
+	// DefaultStmtClass.
 	Classify func(stmt sqlsplit.Stmt) (StmtClass, error)
+
+	// IsPartial, if non-nil, returns true if stmt, which ends with the first semicolon in
+	// it, is only the start of a statement. It's for a database in which a script has to
+	// say that a statement has semicolons in its body, as with MySQL's DELIMITER command.
+	// The argument of "sq sql" may have such a statement without that, and is then sent
+	// whole.
+	IsPartial func(stmt sqlsplit.Stmt) bool
 
 	// TxOpen returns true if conn has a transaction open, whether or not it has
 	// changed anything. It's called once, after the script's last statement.
@@ -35,7 +44,8 @@ type ScriptSupport struct {
 	// Start, if non-nil, prepares conn for the script. It's called before the first
 	// statement, and must not send anything to the database. The function that it
 	// returns is called when the script has ended, whether or not it failed, and just
-	// before conn is closed.
+	// before conn is closed. libsq.ExecStmt, which runs a statement by itself, calls
+	// neither Start nor TxOpen, so the other functions must work without Start.
 	Start func(conn *sql.Conn) (end func(ctx context.Context), err error)
 
 	// Check, if non-nil, is called after TxOpen, if that returned false. Its error is
@@ -56,7 +66,8 @@ type ScriptSupport struct {
 
 	// Affected, if non-nil, returns the number of rows that the last query changed.
 	// It's for a database in which one query can both change rows and return others.
-	// It's called once the query has completed.
+	// It's called once the query has completed. Without Start, it can return
+	// dialect.RowsAffectedUnsupported, if the number isn't known.
 	Affected func() int64
 
 	// ErrLine, if non-nil, returns the line of the script where stmt failed with err,
@@ -84,6 +95,14 @@ type StmtClass struct {
 	// statements, but it means something else, or nothing. For a Query, it's the
 	// rows that it returns that count, unless there's a ScriptSupport.Affected.
 	ChangesRows bool
+
+	// QueryAlone is true for a statement that isn't a Query in a script, because nobody
+	// needs its rows there, but is one if it runs by itself. See libsq.ExecStmt.
+	QueryAlone bool
+
+	// QueryArgs is true for a Query that needs ScriptSupport.QueryArgs even if it isn't
+	// in a script. See libsq.ExecStmt.
+	QueryArgs bool
 }
 
 // DefaultStmtClass returns the StmtClass of stmt, for a database without any

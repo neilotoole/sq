@@ -201,7 +201,7 @@ func TestShort_Databricks(t *testing.T) {
 		{
 			name: "workspace_suffix_partly_encoded",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "%3Fo=123?catalog=c",
-			want: ws + "/c",
+			want: "databricks://xxxxx",
 		},
 		{
 			name: "workspace_suffix_fully_encoded",
@@ -211,17 +211,17 @@ func TestShort_Databricks(t *testing.T) {
 		{
 			name: "workspace_suffix_placeholder",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "%3Fo=${env:WS}?catalog=c",
-			want: ws + "/c",
+			want: "databricks://xxxxx",
 		},
 		{
 			name: "id_ampersand_equals",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443/sql/1.0/warehouses/abc&catalog=evil",
-			want: ws,
+			want: "databricks://xxxxx",
 		},
 		{
 			name: "escaped_keys_raw_equals_in_value",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?%63atalog=qa;east&%73chema=a=b",
-			want: ws + "/qa%3Beast.a%3Db",
+			want: ws + "/qa%3Beast.xxxxx",
 		},
 		{
 			name: "placeholder_host",
@@ -261,7 +261,7 @@ func TestShort_Databricks(t *testing.T) {
 		{
 			name: "reserved_chars_escaped",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=r%26d&schema=a%3Db",
-			want: ws + "/r%26d.a%3Db",
+			want: ws + "/r%26d.xxxxx",
 		},
 		{
 			name: "newline_escaped",
@@ -332,7 +332,7 @@ func TestShort_Databricks(t *testing.T) {
 		{
 			name: "no_port",
 			loc:  "databricks://token:dapiSECRET@" + host + wh + "?catalog=c",
-			want: ws + "/c",
+			want: "databricks://xxxxx",
 		},
 		{
 			name: "dot_in_names_escaped",
@@ -395,6 +395,16 @@ func TestShort_Databricks(t *testing.T) {
 			want: "alice%40example.com@" + ws + "/c",
 		},
 		{
+			name: "user_no_password", // It's probably the token.
+			loc:  "databricks://dapiSECRET@" + host + ":443" + wh + "?catalog=c",
+			want: "xxxxx@" + ws + "/c",
+		},
+		{
+			name: "user_empty_password",
+			loc:  "databricks://dapiSECRET:@" + host + ":443" + wh + "?catalog=c",
+			want: "xxxxx@" + ws + "/c",
+		},
+		{
 			name: "dot_only_host",
 			loc:  "databricks://token:dapiSECRET@.:443" + wh + "?catalog=c",
 			want: "./c",
@@ -402,7 +412,7 @@ func TestShort_Databricks(t *testing.T) {
 		{
 			name: "ipv6_unbracketed_double_colon",
 			loc:  "databricks://token:dapiSECRET@2001:db8::" + wh + "?catalog=c",
-			want: "2001:db8::/c",
+			want: "databricks://xxxxx",
 		},
 		{
 			name: "host_line_separator_escaped",

@@ -113,6 +113,7 @@ classDiagram
             +DB(ctx) *sql.DB
             +Source() *Source
             +SQLDriver() SQLDriver
+            +BackingSource() *Source, bool
             +QualifyTable(tblName) tablefq.T
             +SourceMetadata(ctx, noSchema) *metadata.Source
             +Close() error
@@ -451,9 +452,11 @@ The gaps that table papers over:
    in `drivers/json/ingest.go`.
 5. **Header row detection**: CSV, TSV and XLSX all use `driver.DetectHeaderRow` in
    `libsq/driver/ingest.go`. The first row is a header if, in some column, its value is a different
-   kind from the values below it and doesn't fit them. It builds on `driver.DetectHeaderKinds`,
-   which uses `driver.HeaderDetectKind` to count UUIDs as text and compare numeric kinds alike,
-   even when a column needs text storage to preserve integer precision.
+   kind from the values below it and doesn't fit them. If every column with values below the first
+   row is text, the first row is a header unless it looks like data (`isTextHeader`).
+   `DetectHeaderRow` builds on `driver.DetectHeaderKinds`, which uses `driver.HeaderDetectKind` to
+   count UUIDs as text and compare numeric kinds alike, even when a column needs text storage to
+   preserve integer precision.
 6. **Output writers**: the record writers under `cli/output/` that switch on kind, such as
    `tablew`, `xlsxw`, `xmlw` and `yamlw`.
 7. **Insert munging**: `DefaultInsertMungeFunc` and `mungeSetZeroValue` in
@@ -470,8 +473,8 @@ The gaps that table papers over:
 
 ## Driver Framework
 
-The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go) and
-[`grip.go`](../libsq/driver/grip.go):
+The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go),
+[`grip.go`](../libsq/driver/grip.go) and [`scratch.go`](../libsq/driver/scratch.go):
 
 - **`Provider`** is a factory: `DriverFor(drivertype.Type)` returns a `Driver`. One provider can
   serve several types (the CSV provider serves `csv` and `tsv`).
@@ -482,10 +485,18 @@ The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go) and
   and catalog listing, `RecordMeta`, DDL (`CreateTable`, `AlterTableAddColumn`, `DropTable`, ...)
   and insert and update statements. Document drivers don't implement it.
 - **`Grip`** is an open source: its `*sql.DB`, its `SQLDriver` and its metadata. Its `QualifyTable`
-  decides the name that a query uses for one of the source's tables. `driver.Grips` caches
-  connections by source handle, catalog and schema overrides, and access mode. It also manages the
-  scratch databases that document drivers ingest into (`OpenIngest`), and those that execute
-  queries, such as cross-source joins (`NewScratch`).
+  decides the name that a query uses for one of the source's tables. Its `BackingSource` says which
+  database holds the data, and whether that's open read-only. For a document source, that's the
+  database that the document was ingested into. `driver.Grips` caches connections by source handle,
+  catalog and schema overrides, and access mode. It also manages the scratch databases that document
+  drivers ingest into (`OpenIngest`), and those that execute queries, such as cross-source joins
+  (`NewScratch`).
+- **`ScratchEngine`** is a type of database that `sq` can use for its scratch databases. It
+  supplies the database's source, creates the tables that rows are copied to, writes a value as SQL,
+  and says whether a column can hold a value exactly. SQLite and DuckDB have one each,
+  `sqlite3.ScratchEngine` and `duckdb.ScratchEngine`. `driver.ScratchEngines` says which one is used
+  for ingesting documents, and which one for executing queries. Both are SQLite's by default. The
+  [`join.engine`](#the-joinengine-option) option changes the second.
 
 Every driver `sq` ships is registered with the `driver.Registry` in `FinishRunInit`, in
 [`cli/run.go`](../cli/run.go), which is the definitive list. SQL drivers' providers take only a
@@ -505,10 +516,21 @@ renders the SQL and returns a [`queryPlan`](../libsq/exec_plan.go), which has th
   (`driver.PlanTableRead`). There are none if the target is a source.
 - **The final query.**
 
-Planning creates no scratch database and reads no rows, though opening a document source can ingest
-it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the plan. `ExecSLQ` executes the
-plan. If the target is a source, that's only the final query. If it's a scratch database, `ExecSLQ`
-first creates the database and copies the rows of each read to it.
+Planning creates no scratch database and doesn't read the rows of the query's tables. It can query a
+source for metadata, such as the names of a table's columns, and opening a document source can
+ingest it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the plan.
+
+`ExecSLQ` executes the plan:
+
+1. If the target is a scratch database, a [`joinEngine`](../libsq/join_engine.go) creates it, with
+   each read available as a table. There are two: `copyEngine`, for SQLite, copies the rows of every
+   read. `attachEngine`, for DuckDB, attaches what it can, and copies the rest: see
+   [below](#the-joinengine-option).
+2. It executes the statements that have to come before the query on the same connection, if any. Some
+   are the caller's, such as those that start a transaction for `sq diff`. Others are from rendering
+   the query, such as MySQL's that set a variable. If planning needed that connection to check a
+   column, it has already executed the caller's.
+3. It executes the final query, and then any statements that clean up after it.
 
 [GRAMMAR.md](./GRAMMAR.md#how-slq-becomes-sql) covers the path from SLQ text to a typed
 [`ast.AST`](../libsq/ast/ast.go): a list of segments, each holding nodes such as
@@ -525,13 +547,69 @@ set:
 - `FunctionNames`, to rename an SLQ function: Postgres maps `schema()` to `current_schema` and
   `catalog()` to `current_database`; MySQL maps `schema()` to `DATABASE`.
 - `FunctionOverrides`, to render a function itself. SQLite and rqlite have no real schema
-  concept, so both render `schema()` as a SQL fragment,
-  `(SELECT name FROM pragma_database_list ORDER BY seq limit 1)`. Overrides also harmonize
-  results across engines: `avg()` is cast to a float and `sum()` to a decimal where the native
-  return type would differ ([#594](https://github.com/neilotoole/sq/issues/594),
+  concept, so both render `schema()` as a SQL fragment: SQLite as
+  `(SELECT name FROM pragma_database_list ORDER BY seq limit 1)`, and rqlite, whose only schema
+  is `main`, as `(SELECT 'main')`. Overrides also harmonize results across engines:
+  `avg()` is cast to a float and `sum()` to a decimal where the native return type would differ ([#594](https://github.com/neilotoole/sq/issues/594),
   [#839](https://github.com/neilotoole/sq/issues/839)).
 - `FunctionResultKinds` and `QuoteString`: see
   [DRIVERS.md](./DRIVERS.md#optional-hooks).
+
+### The `join.engine` option
+
+`driver.OptJoinEngine` is the engine of the join DB and the ephemeral DB: `sqlite` (the default) or
+`duckdb`. Documents are still ingested into SQLite with either.
+
+DuckDB is there to be compared with SQLite, and isn't ready for users, so the option is hidden. It
+has the tag `options.TagHidden`: `sq config set` and `sq config get` accept it, as does the
+`--join.engine` flag of `sq` and `sq slq`, but `sq config ls`, `sq config edit` and shell completion show it
+only if it's set. Help and the published schemas never do, so an editor that checks `sq.yml` against its
+schema marks the option as an error. `sq` still accepts it.
+
+A `ScratchEngine` that also implements `driver.TableAttacher` can read a table where it is, instead
+of copying it. DuckDB's does so for the tables of a DuckDB source: it attaches the source's file
+read-only, and creates a view with the name that the query has for the table. It copies these:
+
+- A table in a file that's open for writing, such as that of the `--insert` destination. DuckDB
+  doesn't attach a file that the same process has open for writing.
+- A view, or a table with a generated column, because its values can depend on the connection.
+- A table with a column that `viewColumn` can't convert to the type that a copy has. That's so for a
+  list, array, struct, map, union, JSON, `INTERVAL`, `BIT`, `BIGNUM`, `TIMETZ` or `TIMESTAMP_NS` column,
+  a `DECIMAL` that doesn't fit in `DECIMAL(38,9)`, and any type that `sq` doesn't know.
+- A table of a source whose location has params other than `access_mode`.
+- A table that DuckDB returns an error for. `sq` logs a warning.
+
+A query has the same result with an attached table as with a copy of it. So the view converts each
+column to the type that the column has in a copy: an integer to `BIGINT`, an enum to `VARCHAR`, and a
+`TIMESTAMP WITH TIME ZONE` to a `TIMESTAMP` in UTC. If a column kept its type, DuckDB would convert the
+other side of a comparison to that type. For example, the text `1.501` would match a `DECIMAL(5,2)` of
+`1.50`. The differences are in values that a copy can't hold, and that fail the query if the table is copied:
+
+- A `HUGEINT` with more than 29 digits is an error only if the query uses its column.
+- The date or timestamp `infinity`, a timestamp after the year 294246, and the `TIME` value `24:00:00`
+  aren't errors. `sq` shows and inserts them as it does for a query on the source, except that the
+  `infinity` of a `TIMESTAMP_S` or `TIMESTAMP_MS` is that of a `TIMESTAMP`.
+
+DuckDB's `rowid` also isn't available for an attached table.
+
+`sq` attaches what's at the file's path when the join starts. If another process replaces the file
+after `sq` opens the source, an attached table is from the new file, and a copied one is from the old.
+
+DuckDB's columns have strict types, and SQLite's don't. This is what each does with a copied value
+that doesn't fit:
+
+| Value                                                                 | SQLite                  | DuckDB         |
+| --------------------------------------------------------------------- | ----------------------- | -------------- |
+| Number or boolean in a column of unknown or mixed type                | Kept as it is           | Stored as text |
+| Binary data in a column of any other type, or of unknown type         | Kept as it is           | Error          |
+| Time with nanoseconds, with a UTC offset (time of day), or `24:00:00` | Copied without checking | Error          |
+| Text that isn't a date or a time in a column of that type             | Copied without checking | Error          |
+| Decimal with more digits than the column has                          | Copied without checking | Error          |
+
+The errors come from `ScratchEngine.Holds`, which is checked for each value that's copied if the
+engine's `ChecksCopies` is true. DuckDB's returns false for any value that it doesn't know the
+column to hold. For SQLite, `ChecksCopies` is false, and only the rows that a
+`driver.TableReadPlanner` reads are checked.
 
 ### Pipeline planning and name resolution
 

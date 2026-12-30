@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/mv/mv--group.schema.json",
+  "$id": "https://sq.io/jsonschema/rev5/cmd/mv/mv--group.schema.json",
   "title": "sq mv staging sakila --json",
   "description": "The renamed group with its sources and subgroups.",
   "examples": [
@@ -185,7 +185,7 @@
           "type": "integer"
         },
         "retry.max-interval": {
-          "description": "Max interval between retries",
+          "description": "Max total time to spend retrying",
           "type": "string"
         }
       }

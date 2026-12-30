@@ -91,7 +91,7 @@ func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Ta
 		if err := requireDataset(c); err != nil {
 			return err
 		}
-		return createTable(ctx, c.dataset().Table(tblDef.Name), md)
+		return c.createTable(ctx, c.dataset().Table(tblDef.Name), md)
 	})
 }
 
@@ -124,12 +124,14 @@ func newTableMetadata(tblDef *schema.Table) (*bigquery.TableMetadata, error) {
 // createTable creates tbl through the API, which bills nothing. Any error is an
 // outcomeError, whose class is ExecErrUnconfirmed if the table may have been
 // created.
-func createTable(ctx context.Context, tbl *bigquery.Table, md *bigquery.TableMetadata) error {
+func (c *connector) createTable(ctx context.Context, tbl *bigquery.Table, md *bigquery.TableMetadata) error {
 	if err := ctx.Err(); err != nil {
 		return newOutcomeError(driver.ExecErrLocal, err)
 	}
 	tries := &attempts{}
-	err := tbl.Create(tries.trace(ctx), md)
+	_, err := quick(tries.trace(ctx), c.waits, func(ctx context.Context) (any, error) {
+		return nil, tbl.Create(ctx, md)
+	})
 	if err == nil {
 		return nil
 	}
@@ -170,12 +172,12 @@ func copyTable(ctx context.Context, c *connector, db sqlz.DB, from, to tablefq.T
 	dest := c.client.DatasetInProject(to.Catalog, to.Schema).Table(to.Table)
 
 	basic := bigquery.WithMetadataView(bigquery.BasicMetadataView)
-	srcMD, err := src.Metadata(ctx, basic)
+	srcMD, err := c.tableMD(ctx, src, basic)
 	if err != nil {
 		return 0, errw(err)
 	}
 	// A copy job would write to a table that's empty.
-	switch _, err = dest.Metadata(ctx, basic); {
+	switch _, err = c.tableMD(ctx, dest, basic); {
 	case err == nil:
 		return 0, errz.Errorf("bigquery: {%s} already exists", to.Table)
 	case httpCode(err) != http.StatusNotFound:
@@ -193,7 +195,7 @@ func copyTable(ctx context.Context, c *connector, db sqlz.DB, from, to tablefq.T
 	case copyData:
 		err = execDDL(ctx, db, "CREATE TABLE "+to.Render(enquote)+" AS SELECT * FROM "+from.Render(enquote))
 	default:
-		err = createTable(ctx, dest, &bigquery.TableMetadata{Schema: srcMD.Schema})
+		err = c.createTable(ctx, dest, &bigquery.TableMetadata{Schema: srcMD.Schema})
 	}
 	if err != nil {
 		if classifyExecErr(err, true) == driver.ExecErrUnconfirmed {
@@ -205,7 +207,7 @@ func copyTable(ctx context.Context, c *connector, db sqlz.DB, from, to tablefq.T
 		return 0, nil
 	}
 
-	destMD, err := dest.Metadata(ctx)
+	destMD, err := c.tableMD(ctx, dest)
 	if err != nil {
 		// The copy is done, so this isn't a reason to fail.
 		lg.FromContext(ctx).Warn("Can't get the row count of the new table", lga.Table, to.Table, lga.Err, errw(err))

@@ -210,6 +210,31 @@ columns:
 
 Full output: [`table-sakila_pg-actor_info.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-actor_info.yaml)
 
+### `error` {#table-error}
+
+jq: `.error` · string
+{.field-meta}
+
+The reason that `sq` couldn't read the table. The table is still listed, but without its columns, and
+its [`row_count`](#table-row_count) is `-1`. Not present for a table that `sq` can read.
+
+At present, only a SQLite [virtual table](/docs/drivers/sqlite#unreadable-virtual-tables) can have an
+error. To list the tables that have one:
+
+```shell
+$ sq inspect @docs --json | jq -r '.tables[] | select(.error) | "\(.name): \(.error)"'
+sq: warning: failed to read @docs.search: unknown tokenizer: icu
+search: unknown tokenizer: icu
+```
+
+### `definition` {#table-definition}
+
+jq: `.definition` · string
+{.field-meta}
+
+The statement that declares the table. Present only if the table has an [`error`](#table-error). For
+a view's query, see [`view_definition`](#table-view_definition).
+
 ### `row_count` {#table-row_count}
 
 jq: `.row_count` · integer
@@ -218,9 +243,11 @@ jq: `.row_count` · integer
 The number of rows in the table or view. Always present.
 
 A count of `-1` means the number of rows is unknown, as for a view on
-[Databricks](/docs/drivers/databricks#row-counts) or [BigQuery](/docs/drivers/bigquery#inspect), any
-[Cassandra](/docs/drivers/cassandra#inspect) table, or a SQL Server view that can't be counted, such
-as most views that the login can't read. Leave those out when you add up counts:
+[Databricks](/docs/drivers/databricks#row-counts) or [BigQuery](/docs/drivers/bigquery#inspect), most
+views and some tables on [ClickHouse](/docs/drivers/clickhouse#row-counts), any
+[Cassandra](/docs/drivers/cassandra#inspect) table, a SQL Server view that can't be counted, such
+as most views that the login can't read, or a table with an [`error`](#table-error). Leave those out
+when you add up counts:
 
 ```shell
 $ sq inspect @sakila/pg --json | jq '[.tables[].row_count | select(. >= 0)] | add'
@@ -646,6 +673,10 @@ Each entry has the same fields, whichever list it's in:
 | `ref_columns` | array of strings | The referenced columns, in the same order as `columns`. Always present.                                    |
 | `on_delete`   | string           | The action on `DELETE` of a referenced row, such as `CASCADE`, `RESTRICT`, `SET NULL` or `NO ACTION`.      |
 | `on_update`   | string           | The action on `UPDATE` of a referenced row.                                                                |
+
+In SQLite, a foreign key can leave out the referenced columns, as in `REFERENCES film`. `sq` then
+reports the primary key of the referenced table. If that table doesn't exist, has no primary key, or
+is a virtual table, the entry in `ref_columns` is an empty string.
 
 For example, Postgres `film` references `language`, and `film_actor` references `film`:
 

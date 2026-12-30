@@ -404,6 +404,8 @@ var testWaits = waits{
 	endSession:  30 * time.Second,
 	rateLimit:   30 * time.Second,
 	retry:       30 * time.Second,
+	handshake:   30 * time.Second,
+	poll:        30 * time.Second,
 	pause:       5 * time.Millisecond,
 	maxPause:    20 * time.Millisecond,
 }

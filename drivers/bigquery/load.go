@@ -84,7 +84,7 @@ func newLoader(ctx context.Context, c *connector, destTbl string, destColNames [
 		return nil, err
 	}
 	tbl := c.dataset().Table(destTbl)
-	md, err := tbl.Metadata(ctx, bigquery.WithMetadataView(bigquery.BasicMetadataView))
+	md, err := c.tableMD(ctx, tbl, bigquery.WithMetadataView(bigquery.BasicMetadataView))
 	if err != nil {
 		return nil, errw(err)
 	}

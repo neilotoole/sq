@@ -72,6 +72,9 @@ type Resolver interface {
 type Registry struct {
 	resolvers map[string]Resolver
 
+	// scrubber holds the secrets of each source resolved with the Registry.
+	scrubber *Scrubber
+
 	// flight coalesces concurrent resolutions of the same scheme:path
 	// into a single backend hit, mirroring the op resolver. Backends can
 	// be expensive or interactive (keyring does OS-keychain IPC that may
@@ -95,7 +98,16 @@ type Registry struct {
 
 // NewRegistry returns an empty Registry.
 func NewRegistry() *Registry {
-	return &Registry{resolvers: make(map[string]Resolver)}
+	return &Registry{resolvers: make(map[string]Resolver), scrubber: &Scrubber{}}
+}
+
+// Scrubber returns the scrubber that holds the secrets of each source resolved with r. It's nil if
+// r is nil.
+func (r *Registry) Scrubber() *Scrubber {
+	if r == nil {
+		return nil
+	}
+	return r.scrubber
 }
 
 // Register associates resolver with scheme. Subsequent calls with the same

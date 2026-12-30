@@ -29,6 +29,17 @@ func Address(handle, table string) string {
 // ParseAddress accepts a source handle or a single table selector. An
 // omitted handle refers to the active source.
 func ParseAddress(input string) (handle, table string, err error) {
+	if handle, table, err = parseAddress(input); err == nil {
+		return handle, table, nil
+	}
+	// Look at all of input, because a password can have a period in it.
+	if shown := source.RedactArg(input); shown != input {
+		err = errz.Errorf("invalid table selector: %q: must be a name, not a location", shown)
+	}
+	return "", "", err
+}
+
+func parseAddress(input string) (handle, table string, err error) {
 	handle, table, hasTable := strings.Cut(strings.TrimSpace(input), ".")
 	if handle != "" || !hasTable {
 		if err = source.ValidHandle(handle); err != nil {

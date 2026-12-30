@@ -344,6 +344,12 @@ func TestCopyTarget(t *testing.T) {
 		{"COPY (SELECT a FROM t) TO STDOUT", false, true},
 		{"COPY t TO stdin", false, true},
 		{"COPY t TO 'stdout'", false, false},
+		{"COPY s.from TO STDOUT", false, true},
+		{"COPY (SELECT a / 100.) TO STDOUT", false, true},
+		{"COPY (SELECT round(a / 100.) FROM t WHERE b < 5.) TO STDOUT", false, true},
+		{"COPY s.to /* a */ (b) TO STDOUT", false, true},
+		{"COPY s.to FROM STDIN", true, false},
+		{"COPY s.from TO 'x.csv'", false, false},
 		{"COPY FROM DATABASE a TO b", true, false},
 		{"COPY t", false, false},
 	}
@@ -372,6 +378,40 @@ func TestSplitter_Offset(t *testing.T) {
 			_, err := sp.Next()
 			require.ErrorIs(t, err, io.EOF)
 			require.Equal(t, int64(len(input)), sp.Offset())
+		})
+	}
+}
+
+func TestSplitter_Lead(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		rules  *sqlsplit.Rules
+		script string
+		want   [][2]string // The Lead and Text of each statement.
+	}{
+		{"hint", sqlsplit.Postgres(), "/*+ SeqScan(t) */ SELECT 1", [][2]string{{"/*+ SeqScan(t) */ ", "SELECT 1"}}},
+		{
+			"second", sqlsplit.Postgres(), "SELECT 1; -- b\nSELECT 2 -- c",
+			[][2]string{{"", "SELECT 1;"}, {" -- b\n", "SELECT 2"}},
+		},
+		{"empty_stmts", sqlsplit.Postgres(), "/* a */;; SELECT 1", [][2]string{{" ", "SELECT 1"}}},
+		{"bom", sqlsplit.Postgres(), "\uFEFF-- a\nSELECT 1", [][2]string{{"-- a\n", "SELECT 1"}}},
+		{"no_break_space", sqlsplit.DuckDB(), "\u00A0SELECT 1", [][2]string{{"\u00A0", "SELECT 1"}}},
+		{"delimiter", sqlsplit.MySQL(), "# a\nDELIMITER //\n# b\nSELECT 1//", [][2]string{{"# b\n", "SELECT 1"}}},
+		{"version_comment", sqlsplit.MySQL(), " /*!40101 SELECT 1 */", [][2]string{{" ", "/*!40101 SELECT 1 */"}}},
+		{"batch", sqlsplit.SQLServer(), "-- a\nSELECT 1", [][2]string{{"", "-- a\nSELECT 1"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got [][2]string
+			for sp := sqlsplit.New(strings.NewReader(tc.script), tc.rules); ; {
+				stmt, err := sp.Next()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				require.NoError(t, err)
+				got = append(got, [2]string{stmt.Lead, stmt.Text})
+			}
+			require.Equal(t, tc.want, got)
 		})
 	}
 }

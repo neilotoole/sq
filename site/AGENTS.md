@@ -292,8 +292,8 @@ add a source called `@sakila`: `sq` then refuses `@sakila/pg`, because a handle 
 share a name.
 
 The home page and the `sq explore` page still use older handles, to match their recordings and
-screenshots. So does `sq`'s help text (`cmd/*.help.txt`), which is generated from the Go code: don't
-edit those files by hand.
+screenshots. So does some of `sq`'s help text (`cmd/*.help.txt`), which is generated from the Go
+code: don't edit those files by hand.
 
 When you change a handle on a page, change it in all of the page's commands, output and
 screenshots. The `@sakila_*` handles in the Go tests are separate, and stay as they are.
@@ -336,6 +336,24 @@ command page whose only heading is "Reference". Don't set `toc: false`.
 Section pages (`_index.md`) render through `layouts/docs/list.html`, which shows the TOC only
 when the page sets `toc: true`. Set it on any section page with headings, such as
 `/docs/drivers`.
+
+### Mermaid diagrams
+
+A `mermaid` code block becomes a diagram, as it does on GitHub:
+
+````markdown
+```mermaid
+flowchart LR
+  A[CSV] --> B[(Scratch DB)]
+```
+````
+
+The browser draws it, in the site's light or dark theme. Only a page with a diagram loads
+[Mermaid](https://mermaid.js.org), which adds about 225 KB for a simple flowchart or ER diagram. If
+the block has a syntax error, the build still succeeds, but the page shows the source and logs an
+error to the browser console. So look at each new diagram in the local site.
+
+To show the source instead, nest the block in a `markdown` block, as above.
 
 ### Asciinema Terminal Recordings
 

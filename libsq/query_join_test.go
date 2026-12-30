@@ -274,7 +274,7 @@ func TestQuery_join_others(t *testing.T) {
 			wantSQL: `SELECT * FROM "actor" LEFT JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM `actor` LEFT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
-				drivertype.ClickHouse: "SELECT * FROM `actor` LEFT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
+				drivertype.ClickHouse: "SELECT * FROM `actor` LEFT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` SETTINGS join_use_nulls = 1",
 			},
 			wantRecCount:  sakila.TblFilmActorCount,
 			repeatReplace: []string{string(jointype.Left), jointype.LeftAlias},
@@ -288,7 +288,7 @@ func TestQuery_join_others(t *testing.T) {
 			wantSQL: `SELECT * FROM "actor" LEFT OUTER JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM `actor` LEFT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
-				drivertype.ClickHouse: "SELECT * FROM `actor` LEFT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
+				drivertype.ClickHouse: "SELECT * FROM `actor` LEFT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` SETTINGS join_use_nulls = 1",
 			},
 			wantRecCount:  sakila.TblFilmActorCount,
 			repeatReplace: []string{string(jointype.LeftOuter), jointype.LeftOuterAlias},
@@ -302,7 +302,7 @@ func TestQuery_join_others(t *testing.T) {
 			wantSQL: `SELECT * FROM "actor" RIGHT JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM `actor` RIGHT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
-				drivertype.ClickHouse: "SELECT * FROM `actor` RIGHT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
+				drivertype.ClickHouse: "SELECT * FROM `actor` RIGHT JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` SETTINGS join_use_nulls = 1",
 			},
 			wantRecCount:  sakila.TblFilmActorCount,
 			repeatReplace: []string{string(jointype.Right), jointype.RightAlias},
@@ -316,7 +316,7 @@ func TestQuery_join_others(t *testing.T) {
 			wantSQL: `SELECT * FROM "actor" RIGHT OUTER JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT * FROM `actor` RIGHT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
-				drivertype.ClickHouse: "SELECT * FROM `actor` RIGHT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
+				drivertype.ClickHouse: "SELECT * FROM `actor` RIGHT OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` SETTINGS join_use_nulls = 1",
 			},
 			wantRecCount:  sakila.TblFilmActorCount,
 			repeatReplace: []string{string(jointype.RightOuter), jointype.RightOuterAlias},
@@ -329,7 +329,7 @@ func TestQuery_join_others(t *testing.T) {
 			in:      `@sakila | .actor | full_outer_join(.film_actor, .actor_id)`,
 			wantSQL: `SELECT * FROM "actor" FULL OUTER JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id"`,
 			override: driverMap{
-				drivertype.ClickHouse: "SELECT * FROM `actor` FULL OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`",
+				drivertype.ClickHouse: "SELECT * FROM `actor` FULL OUTER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` SETTINGS join_use_nulls = 1",
 			},
 			// Note that MySQL doesn't support full outer join.
 			onlyFor:       []drivertype.Type{drivertype.SQLite, drivertype.Rqlite, drivertype.Pg, drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle},
@@ -461,6 +461,31 @@ func TestQuery_join_cross_source_same_table_name(t *testing.T) {
 			require.Len(t, sink.Recs, tc.wantCount)
 			require.Equal(t, []string{"first_name"}, sink.RecMeta.MungedNames())
 		})
+	}
+}
+
+// TestQuery_join_cross_source_untyped_numeric_view checks that an expression
+// column in a SQLite view retains numeric storage and comparisons in the join DB.
+func TestQuery_join_cross_source_untyped_numeric_view(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	query := fmt.Sprintf(
+		`%s.sales_by_film_category | join(%s.category, .category == .name) | `+
+			`where(.total_sales > 500) | order_by(.total_sales) | .category, .total_sales`,
+		sakila.SL3, sakila.SL3Whitespace,
+	)
+	sink, err := th.QuerySLQ(query, nil)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 16)
+	require.Equal(t, "Music", sink.Recs[0][0])
+	require.Equal(t, "Sports", sink.Recs[15][0])
+	var previous float64
+	for _, rec := range sink.Recs {
+		value, ok := rec[1].(float64)
+		require.True(t, ok, "sales value %v is %T, not float64", rec[1], rec[1])
+		require.Greater(t, value, previous)
+		previous = value
 	}
 }
 

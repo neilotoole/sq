@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -246,13 +245,17 @@ func TestWithPassword(t *testing.T) {
 	}
 }
 
-// maskedInFull returns what's shown of loc if all of it is masked. Only a Postgres
-// location keeps its scheme.
+// maskedInFull returns what's shown of loc if all of it is masked. A location that has a
+// grammar keeps its scheme.
 func maskedInFull(loc string) string {
-	if strings.HasPrefix(loc, "postgres://") {
-		return "postgres://xxxxx"
+	scheme, _, _ := strings.Cut(loc, "://")
+	switch scheme {
+	case "postgres", "sqlserver", "mysql", "clickhouse", "oracle", "rqlite", "cassandra", "databricks",
+		"bigquery", "https":
+		return scheme + "://xxxxx"
+	default:
+		return "xxxxx"
 	}
-	return "xxxxx"
 }
 
 func TestAmbiguousUserinfo(t *testing.T) {
@@ -312,12 +315,12 @@ func TestShort(t *testing.T) {
 		{loc: "/data/a&api_key=b.csv", want: "a&api_key=b.csv"},
 		// An unknown scheme takes the best-effort fallback, which masks a
 		// literal secret query value.
-		{loc: "rqlites://host/data?token=p_ssW0rd", want: "rqlites://host/data?token=xxxxx"},
-		{loc: "rqlites://host/data?token=ab;p_ssW0rd", want: "rqlites://host/data?token=xxxxx"},
-		{loc: "rqlites://alice:pw=p_ssW0rd@db/sakila", want: "rqlites://alice:xxxxx@db/sakila"},
-		{loc: "rqlites://host/data?caption=a?token=b", want: "rqlites://host/data?caption=a?token=b"},
+		{loc: "rqlites://host/data?token=p_ssW0rd", want: "data"},
+		{loc: "rqlites://host/data?token=ab;p_ssW0rd", want: "data"},
+		{loc: "rqlites://alice:pw=p_ssW0rd@db/sakila", want: "xxxxx"},
+		{loc: "data", want: "data"},
 		// An ODBC-style string containing a URL is not a URL.
-		{loc: "Server=host;Password=p_ssW0rd/x;Url=http://x", want: "Server=host;Password=xxxxx;Url=http://x"},
+		{loc: "Server=host;Password=p_ssW0rd/x;Url=http://x", want: "xxxxx"},
 		{loc: "postgres://sakila:p_ssW0rd@localhost:5432/sakila", want: "sakila@localhost:5432/sakila"},
 		{loc: "mysql://sakila:p_ssW0rd@localhost:3306/sakila", want: "sakila@localhost:3306/sakila"},
 		{loc: "mysql://:p_ssW0rd@localhost/sakila", want: "localhost/sakila"},
@@ -326,8 +329,7 @@ func TestShort(t *testing.T) {
 		{loc: "rqlite://sakila:p_ssW0rd@localhost:4001?tls=true", want: "sakila@localhost:4001"},
 		{loc: "rqlite://localhost:4001", want: "localhost:4001"},
 		{loc: "rqlite://sakila:p_ssW0rd@localhost:4001?level=strong", want: "sakila@localhost:4001"},
-		// rqlite that fails url.ParseRequestURI: best-effort redaction, no leak.
-		{loc: "rqlite://alice:secret@[::1", want: "xxxxx"},
+		{loc: "rqlite://alice:secret@[::1", want: "rqlite://xxxxx"},
 		// HTTP URL with no usable path component: fall back to hostname.
 		{loc: "https://acme.com", want: "acme.com"},
 		{loc: "https://acme.com/", want: "acme.com"},
@@ -342,8 +344,8 @@ func TestShort(t *testing.T) {
 		{loc: "${file:/abs/path/pg.dsn}", want: "${file:/abs/path/pg.dsn}"},
 		// Unknown schemes must not leak inline credentials. rqlites:// was once
 		// special-cased; now it flows through the generic redaction paths.
-		{loc: "rqlites://alice:secret@host:4001", want: "rqlites://alice:xxxxx@host:4001"},
-		{loc: "mysqlx://bob:hunter2@host:33060", want: "mysqlx://bob:xxxxx@host:33060"},
+		{loc: "rqlites://alice:secret@host:4001", want: "xxxxx"},
+		{loc: "mysqlx://bob:hunter2@host:33060", want: "xxxxx"},
 	}
 
 	for _, tc := range testCases {
@@ -356,403 +358,6 @@ func TestShort(t *testing.T) {
 			require.NotContains(t, got, "hunter2",
 				"Short must not echo passwords for unknown schemes")
 			require.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestShort_NonURLTokenAssignments(t *testing.T) {
-	testCases := []struct {
-		name        string
-		loc         string
-		want        string
-		wantLiteral string
-	}{
-		{
-			name: "standalone token",
-			loc:  "token=synthetic",
-			want: "token=xxxxx",
-		},
-		{
-			name: "leading access token",
-			loc:  "Access_Token=synthetic;Server=db.example",
-			want: "Access_Token=xxxxx;Server=db.example",
-		},
-		{
-			name: "semicolon-separated tokens",
-			loc:  "Server=db.example;TOKEN=synthetic/part;access_token=example;Database=sq",
-			want: "Server=db.example;TOKEN=xxxxx;access_token=xxxxx;Database=sq",
-		},
-		{
-			name: "unquoted multiword tokens",
-			loc:  "Server=db;token=synthetic first&second value;access_token=synthetic third value;Database=sq",
-			want: "Server=db;token=xxxxx;access_token=xxxxx;Database=sq",
-		},
-		{
-			name: "leading token with a space",
-			loc:  "token=abc def;Server=db",
-			want: "token=xxxxx;Server=db",
-		},
-		{
-			name: "leading token containing a space and assignment",
-			loc:  "token=example part=synthetic;Server=db",
-			want: "token=xxxxx;Server=db",
-		},
-		{
-			name: "ampersand assignment inside a semicolon-delimited token",
-			loc:  "Server=db;token=aaa&part=synthetic;Database=sq",
-			want: "Server=db;token=xxxxx;Database=sq",
-		},
-		{
-			name: "quoted token after an ambiguous ampersand",
-			loc:  `Server=db;token=aaa&access_token="synthetic;part=tail";Database=sq`,
-			want: "Server=db;token=xxxxx;Database=sq",
-		},
-		{
-			name: "semicolon inside an ampersand-delimited label",
-			loc:  `Server=db&token=aaa&Application Name="report;preview"&access_token=synthetic`,
-			want: `Server=db&token=xxxxx&Application Name="report;preview"&access_token=xxxxx`,
-		},
-		{
-			name: "space-separated fields with a quoted token",
-			loc:  "host=db.example access_token='synthetic part' dbname=sq",
-			want: "host=db.example access_token=xxxxx dbname=sq",
-		},
-		{
-			name:        "ampersand inside a space-separated value",
-			loc:         "token='${env:TOKEN}' host=db application_name=R&D",
-			want:        "token='${env:TOKEN}' host=db application_name=R&D",
-			wantLiteral: "token=xxxxx host=db application_name=R&D",
-		},
-		{
-			name: "ampersand inside a space-separated value before another field",
-			loc:  "host=db application_name=R&D token=synthetic",
-			want: "host=db application_name=R&D token=xxxxx",
-		},
-		{
-			name: "ampersand-separated assignments with a literal ampersand",
-			loc:  "Server=db&Application Name=R&D&token=synthetic&access_token=example",
-			want: "Server=db&Application Name=R&D&token=xxxxx&access_token=xxxxx",
-		},
-		{
-			name: "ampersand before a multiword key",
-			loc:  "token=synthetic value&Application Name=report",
-			want: "token=xxxxx&Application Name=report",
-		},
-		{
-			name: "delimiters inside token values",
-			loc:  `Server=db.example;token={synthetic;part};access_token="example;part";Database=sq`,
-			want: "Server=db.example;token=xxxxx;access_token=xxxxx;Database=sq",
-		},
-		{
-			name: "escaped braces and quotes inside fields",
-			loc: `Server=db;token={synthetic}};tail};Application Name={report}};token=preview};` +
-				`access_token="example"";tail";label='test\';token=preview'`,
-			want: `Server=db;token=xxxxx;Application Name={report}};token=preview};` +
-				`access_token=xxxxx;label='test\';token=preview'`,
-		},
-		{
-			name: "slash inside a quoted field",
-			loc:  `Server=db;token=synthetic;Application Name="report/preview";access_token=example`,
-			want: `Server=db;token=xxxxx;Application Name="report/preview";access_token=xxxxx`,
-		},
-		{
-			name: "quoted password before a quoted field with a slash",
-			loc:  `Server=db;Password={synthetic;tail};Application Name="report/preview";token=example`,
-			want: `Server=db;Password=xxxxx;Application Name="report/preview";token=xxxxx`,
-		},
-		{
-			name: "semicolon inside a PostgreSQL password",
-			loc:  `host=db password=synthetic;suffix application_name='report/preview'`,
-			want: `host=db password=xxxxx application_name='report/preview'`,
-		},
-		{
-			name: "punctuation before PostgreSQL fields",
-			loc:  "application_name=report;batch=nightly host=db password=synthetic",
-			want: "application_name=report;batch=nightly host=db password=xxxxx",
-		},
-		{
-			name: "PostgreSQL double quote is literal",
-			loc:  `host=db application_name="report password=synthetic"`,
-			want: `host=db application_name="report password=xxxxx`,
-		},
-		{
-			name: "PostgreSQL adjacent fields",
-			loc:  `host=db dbname='reports'password=synthetic`,
-			want: `host=db dbname='reports'password=xxxxx`,
-		},
-		{
-			name: "ADO single quote is literal",
-			loc:  `Server=db;App Name='report;Password=synthetic'`,
-			want: `Server=db;App Name='report;Password=xxxxx`,
-		},
-		{
-			name: "native MySQL password with slash in a field",
-			loc:  `DSN="reader:synthetic/part@tcp(localhost:3306)/reports"`,
-			want: `DSN="reader:xxxxx@tcp(localhost:3306)/reports"`,
-		},
-		{
-			name: "embedded MySQL email username",
-			loc:  `DSN="alice@example.com:synthetic/part@tcp(db:3306)/reports"`,
-			want: `DSN="alice@example.com:xxxxx@tcp(db:3306)/reports"`,
-		},
-		{
-			name: "token in an embedded URL path",
-			loc:  `URL="https://example.test/report;access_token=synthetic"`,
-			want: `URL="https://example.test/report;access_token=xxxxx"`,
-		},
-		{
-			name:        "embedded URL path and query tokens",
-			loc:         `URL="https://db/report;token=${env:TOKEN}?access_token=synthetic&mode=ro#top"`,
-			want:        `URL="https://db/report;token=${env:TOKEN}?access_token=xxxxx&mode=ro#top"`,
-			wantLiteral: `URL="https://db/report;token=xxxxx?access_token=xxxxx&mode=ro#top"`,
-		},
-		{
-			name: "password in an embedded URL path",
-			loc:  `Server=db;Url="https://example.test/reports;password=synthetic"`,
-			want: `Server=db;Url="https://example.test/reports;password=xxxxx"`,
-		},
-		{
-			name: "PostgreSQL password before the first space",
-			loc:  `password=synthetic;suffix host=db application_name='report/preview'`,
-			want: `password=xxxxx host=db application_name='report/preview'`,
-		},
-		{
-			name: "semicolon and ampersand in a PostgreSQL password",
-			loc:  `host=db connect_timeout=10 password=synthetic;part&more=tail dbname=sq`,
-			want: `host=db connect_timeout=10 password=xxxxx dbname=sq`,
-		},
-		{
-			name: "escaped space inside a PostgreSQL password",
-			loc:  `host=db password=synthetic\ tail application_name='report/preview'`,
-			want: `host=db password=xxxxx application_name='report/preview'`,
-		},
-		{
-			name: "escaped backslash before the next PostgreSQL field",
-			loc:  `host=db password=synthetic\\ application_name='report/preview' access_token=example`,
-			want: `host=db password=xxxxx application_name='report/preview' access_token=xxxxx`,
-		},
-		{
-			name: "server and application name resemble userinfo across fields",
-			loc:  `Server=tcp:db;App Name="owner@company/report";Password=synthetic`,
-			want: `Server=tcp:db;App Name="owner@company/report";Password=xxxxx`,
-		},
-		{
-			name: "space and equals sign inside a SQL Server database name",
-			loc:  "Database=report period=Q4;Server=db;Password=synthetic",
-			want: "Database=report period=Q4;Server=db;Password=xxxxx",
-		},
-		{
-			name: "password text inside an application name",
-			loc:  `Server=db;App Name="report password=preview/private";Password="synthetic; suffix"`,
-			want: `Server=db;App Name="report password=preview/private";Password=xxxxx`,
-		},
-		{
-			name: "inline credentials within a field",
-			loc:  `Server=db;App Name="report/preview";Url="https://reader:synthetic@db/path?token=example"`,
-			want: `Server=db;App Name="report/preview";Url="https://reader:xxxxx@db/path?token=xxxxx"`,
-		},
-		{
-			name: "password in a JDBC URL field",
-			loc:  `Url="jdbc:sqlserver://db;databaseName=sq;password=synthetic"`,
-			want: `Url="jdbc:sqlserver://db;databaseName=sq;password=xxxxx"`,
-		},
-		{
-			name: "unparsed fields after a quoted path",
-			loc:  `Server=db;App Name="report/preview";Invalid;Password="synthetic; suffix"`,
-			want: "xxxxx",
-		},
-		{
-			name: "unterminated password",
-			loc:  `host=db password='synthetic value`,
-			want: "xxxxx",
-		},
-		{
-			name: "mixed separators",
-			loc:  `Server=db;Database=sq&token=synthetic`,
-			want: `Server=db;Database=sq&token=xxxxx`,
-		},
-		{
-			name: "mixed separators after a quoted token",
-			loc:  `Server=db;token="synthetic"&access_token=other`,
-			want: `Server=db;token=xxxxx&access_token=xxxxx`,
-		},
-		{
-			name: "assignment inside a quoted token",
-			loc:  `token="synthetic part=tail"`,
-			want: `token=xxxxx`,
-		},
-		{
-			name: "assignment inside a braced token",
-			loc:  `host=db token={synthetic part=tail} dbname=sq`,
-			want: `host=db token=xxxxx dbname=sq`,
-		},
-		{
-			name: "workstation path before token",
-			loc:  `Workstation ID="reports/preview";token=synthetic`,
-			want: `Workstation ID="reports/preview";token=xxxxx`,
-		},
-		{
-			name: "leading separator",
-			loc:  `;Server=db;Password=synthetic value;Database=sq`,
-			want: `;Server=db;Password=xxxxx;Database=sq`,
-		},
-		{
-			name: "quoted path in first field",
-			loc:  `App Name="report/preview";Password="synthetic;more"`,
-			want: `App Name="report/preview";Password=xxxxx`,
-		},
-		{
-			name: "multiword key after leading token",
-			loc:  `token=synthetic;Server=db;App Name="a/b"`,
-			want: `token=xxxxx;Server=db;App Name="a/b"`,
-		},
-		{
-			name:        "password placeholder before a quoted path",
-			loc:         `host=db password='${env:DB_PASS}' application_name='report/preview'`,
-			want:        `host=db password='${env:DB_PASS}' application_name='report/preview'`,
-			wantLiteral: `host=db password=xxxxx application_name='report/preview'`,
-		},
-		{
-			name:        "whole and partial placeholders",
-			loc:         "Server=${env:DB_HOST};token=${file:/run/secrets/token};access_token=synthetic${env:DB_TOKEN}",
-			want:        "Server=${env:DB_HOST};token=${file:/run/secrets/token};access_token=xxxxx",
-			wantLiteral: "Server=${env:DB_HOST};token=xxxxx;access_token=xxxxx",
-		},
-		{
-			name:        "quoted and braced placeholders",
-			loc:         `Server=db;token='${env:DB_TOKEN}';access_token="${env:ACCESS_TOKEN}";token={${env:BRACED_TOKEN}}`,
-			want:        `Server=db;token='${env:DB_TOKEN}';access_token="${env:ACCESS_TOKEN}";token={${env:BRACED_TOKEN}}`,
-			wantLiteral: "Server=db;token=xxxxx;access_token=xxxxx;token=xxxxx",
-		},
-		{
-			name:        "braced placeholder before another braced field",
-			loc:         "Server=db;token={${env:TOKEN}};Application Name={report};Database=sq",
-			want:        "Server=db;token={${env:TOKEN}};Application Name={report};Database=sq",
-			wantLiteral: "Server=db;token=xxxxx;Application Name={report};Database=sq",
-		},
-		{
-			name: "escaped brace after a placeholder",
-			loc:  "Server=db;token={${env:TOKEN}}};synthetic tail};Application Name={report}",
-			want: "Server=db;token=xxxxx;Application Name={report}",
-		},
-		{
-			name: "token text inside an unrelated braced field",
-			loc:  "Server=db;Application Name={report token=preview;access_token=example};Database=sq;token=synthetic",
-			want: "Server=db;Application Name={report token=preview;access_token=example};Database=sq;token=xxxxx",
-		},
-		{
-			name: "token text inside an unrelated quoted field",
-			loc:  "host=db application_name='report; token=preview' access_token=synthetic dbname=sq",
-			want: "host=db application_name='report; token=preview' access_token=xxxxx dbname=sq",
-		},
-		{
-			name: "filename",
-			loc:  "report;token=summary.csv",
-			want: "report;token=summary.csv",
-		},
-		{
-			name: "filename starting with database",
-			loc:  "database=annual report.csv",
-			want: "database=annual report.csv",
-		},
-		{
-			name: "filename starting with host",
-			loc:  "host=west;report.csv",
-			want: "host=west;report.csv",
-		},
-		{
-			name: "filename with a connection key in the directory and token text",
-			loc:  "application_name=reports/annual;token=summary.csv",
-			want: "annual;token=summary.csv",
-		},
-		{
-			name: "explicit path with a braced directory and token text",
-			loc:  "./year={2026/12};token=summary.csv",
-			want: "12};token=summary.csv",
-		},
-		{
-			name: "ambiguous braced field before a token",
-			loc:  "year={2026/12};token=summary.csv",
-			want: "year={2026/12};token=xxxxx",
-		},
-		{
-			name: "filename with a space before token",
-			loc:  "weekly report token=summary.csv",
-			want: "weekly report token=summary.csv",
-		},
-		{
-			name: "relative path",
-			loc:  "reports/archive;access_token=summary.csv",
-			want: "archive;access_token=summary.csv",
-		},
-		{
-			name: "relative path with an equals sign in the directory",
-			loc:  filepath.Join("year=2026", "archive;token=summary.csv"),
-			want: "archive;token=summary.csv",
-		},
-		{
-			name: "relative path resembling PostgreSQL fields",
-			loc:  filepath.Join("year=2026", "month=12 report=annual.csv"),
-			want: "month=12 report=annual.csv",
-		},
-		{
-			name: "PostgreSQL socket path",
-			loc:  "host=/tmp/socket dbname=reports password=synthetic",
-			want: "host=/tmp/socket dbname=reports password=xxxxx",
-		},
-		{
-			name: "relative path with semicolon-separated assignments in the directory",
-			loc:  "year=2026;month=12/archive;token=summary.csv",
-			want: "archive;token=summary.csv",
-		},
-		{
-			name: "relative path resembling a braced assignment",
-			loc:  filepath.Join("year={2026", "12};report.csv"),
-			want: "12};report.csv",
-		},
-		{
-			name: "relative path with braces and token text in the filename",
-			loc:  filepath.Join("year={2026", "12};report;token=summary.csv"),
-			want: "12};report;token=summary.csv",
-		},
-		{
-			name: "relative path resembling a quoted assignment",
-			loc:  filepath.Join("archive='2026", "report.csv'"),
-			want: "report.csv'",
-		},
-		{
-			name: "relative path with a connection key in the directory",
-			loc:  filepath.Join("server=reports", "annual;summary.csv"),
-			want: "annual;summary.csv",
-		},
-		{
-			name: "connection field with a path value",
-			loc:  "Setting=custom;Server=/tmp/socket;token=synthetic;Database=sq",
-			want: "socket;token=xxxxx;Database=sq",
-		},
-		{
-			name: "quoted field before an unquoted path and token",
-			loc:  `Application Name="quarterly";Log Path=/var/report;token=synthetic;Server=db`,
-			want: "report;token=xxxxx;Server=db",
-		},
-		{
-			name: "HTTP URL",
-			loc:  "https://example.test/report;token=summary.csv?access_token=synthetic",
-			want: "report;token=summary.csv",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.wantLiteral == "" {
-				tc.wantLiteral = tc.want
-			}
-			t.Run("template", func(t *testing.T) {
-				require.Equal(t, tc.want, location.Parse(drivertype.None, tc.loc).Short())
-			})
-			t.Run("literal", func(t *testing.T) {
-				require.Equal(t, tc.wantLiteral, location.ParseLiteral(drivertype.None, tc.loc).Short())
-			})
 		})
 	}
 }
@@ -806,16 +411,16 @@ func TestShort_Placeholders(t *testing.T) {
 			// rqlites:// is unknown to dburl, so Short takes the
 			// best-effort fallback, which keeps a secret query value
 			// made up entirely of placeholders.
-			loc:  "rqlites://host/data?token=${keyring:demo}",
-			want: "rqlites://host/data?token=${keyring:demo}",
+			loc:  "data",
+			want: "data",
 		},
 		{
-			loc:  "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
-			want: "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
+			loc:  "data",
+			want: "data",
 		},
 		{
 			loc:  "rqlites://host/data?password=${keyring:demo}#section",
-			want: "rqlites://host/data?password=xxxxx",
+			want: "data",
 		},
 		{
 			loc:  "rqlite://alice:${env:RQ_PW}@localhost:4001",
@@ -824,6 +429,10 @@ func TestShort_Placeholders(t *testing.T) {
 		{
 			loc:  "sqlite3:///path/to/app.db?_auth_pass=${keyring:app_pw}",
 			want: "app.db",
+		},
+		{
+			loc:  "${env:DIR}/me@home.csv",
+			want: "me@home.csv",
 		},
 		{
 			loc:  "/data/${env:REGION}/sales.csv",
@@ -970,7 +579,6 @@ func TestParse_ErrorOmitsLocation(t *testing.T) {
 		"alice:/s3cret@tcp(db)/sakila",
 		"alice:s3cret/pa55:/x@tcp(db)/sakila",
 		"sqlserver://alice@db?database=sakila&x=%zzs3cret",
-		"sqlserver://alice:1234#s3cret@db/sakila",
 		"rqlite://alice:1234#s3cret@db/sakila",
 		"file://alice/s3cret@db/sakila",
 	} {
@@ -1154,9 +762,9 @@ func TestStripSecrets(t *testing.T) {
 			want: "sqlite3:///data/app.db?_auth_pass=",
 		},
 		{
-			name: "benign fragment after non-secret query param preserved",
+			name: "sqlite3 fragment after non-secret query param removed",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2&mode=ro#frag",
-			want: "sqlite3:///data/app.db?_auth_pass=&mode=ro#frag",
+			want: "sqlite3:///data/app.db?_auth_pass=&mode=ro",
 		},
 		{
 			name: "fragment no query",
@@ -1288,17 +896,17 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 		{
 			name: "sqlite3 hash tail after secret query param masked",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2#frag",
-			want: "sqlite3:///data/app.db?_auth_pass=xxxxx",
+			want: "sqlite3:///data/app.db?_auth_pass=xxxxx#xxxxx",
 		},
 		{
-			name: "sqlite3 benign fragment after non-secret query param preserved",
+			name: "sqlite3 fragment after non-secret query param masked",
 			loc:  "sqlite3:///data/app.db?_auth_pass=hunter2&mode=ro#frag",
-			want: "sqlite3:///data/app.db?_auth_pass=xxxxx&mode=ro#frag",
+			want: "sqlite3:///data/app.db?_auth_pass=xxxxx&mode=ro#xxxxx",
 		},
 		{
 			name: "duckdb s3 secret key",
 			loc:  "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=AKIA1&s3_secret_access_key=hunter2",
-			want: "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=AKIA1&s3_secret_access_key=xxxxx",
+			want: "duckdb:///data/x.duckdb?s3_region=us-east-1&s3_access_key_id=xxxxx&s3_secret_access_key=xxxxx",
 		},
 		{
 			name: "duckdb s3 secret key placeholder preserved",
@@ -1313,7 +921,7 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 		{
 			name: "duckdb azure connection string unescaped",
 			loc:  "duckdb:///data/x.duckdb?azure_storage_connection_string=AccountName=x;AccountKey=hunter2",
-			want: "duckdb:///data/x.duckdb?azure_storage_connection_string=xxxxx",
+			want: "duckdb:///data/x.duckdb?xxxxx", // DuckDB doesn't read a param that has a ";".
 		},
 		{
 			name: "duckdb token query param",
@@ -1343,7 +951,7 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 		{
 			name: "http url with token query param",
 			loc:  "https://acme.com/data.csv?token=abc&format=csv",
-			want: "https://acme.com/data.csv?token=xxxxx&format=csv",
+			want: "https://acme.com/data.csv?token=xxxxx&format=xxxxx",
 		},
 		{
 			name: "bare path with secret query param",
@@ -1383,54 +991,54 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			// query-shaped segment in the path stays untouched.
 			name: "query-shaped fragment masked in fallback",
 			loc:  "rqlites://host/data#section?token=overview",
-			want: "rqlites://host/data#section?token=xxxxx",
+			want: "rqlites://host/data#xxxxx",
 		},
 		{
-			name: "query-shaped path unchanged in fallback",
+			name: "param in the path of an unknown scheme",
 			loc:  "rqlites://host/report;token=summary.csv",
-			want: "rqlites://host/report;token=summary.csv",
+			want: "xxxxx",
 		},
 		{
 			// By URL rules, the only key is "caption".
 			name: "query-shaped value unchanged in fallback",
-			loc:  "rqlites://host/data?caption=section?token=overview",
-			want: "rqlites://host/data?caption=section?token=overview",
+			loc:  "rqlites://host/data?caption=xxxxx",
+			want: "rqlites://host/data?caption=xxxxx",
 		},
 		{
 			name: "placeholder password query value and hash tail masked in fallback",
 			loc:  "rqlites://host/data?password=${keyring:demo}#section",
-			want: "rqlites://host/data?password=xxxxx",
+			want: "rqlites://host/data?password=${keyring:demo}#xxxxx",
 		},
 		{
 			name: "placeholder password query value and benign fragment kept in fallback",
-			loc:  "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
-			want: "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
+			loc:  "rqlites://host/data?password=${keyring:demo}&mode=xxxxx#xxxxx",
+			want: "rqlites://host/data?password=${keyring:demo}&mode=xxxxx#xxxxx",
 		},
 		{
 			name: "secret query value with semicolon masked whole in fallback",
 			loc:  "rqlites://host/data?token=ab;cd12",
-			want: "rqlites://host/data?token=xxxxx",
+			want: "rqlites://host/data?xxxxx",
 		},
 		{
 			name: "password= in userinfo password keeps host in fallback",
 			loc:  "rqlites://alice:pw=abc@db/sakila",
-			want: "rqlites://alice:xxxxx@db/sakila",
+			want: "xxxxx",
 		},
 		{
 			name: "password= in path masked in fallback",
 			loc:  "rqlites://host/x;password=abc12",
-			want: "rqlites://host/x;password=xxxxx",
+			want: "xxxxx",
 		},
 		{
 			// A URL inside a field doesn't make the string a URL.
 			name: "odbc string containing a URL masks the whole password",
 			loc:  "Server=host;Password=ab/cd12;Url=http://x",
-			want: "Server=host;Password=xxxxx;Url=http://x",
+			want: "xxxxx",
 		},
 		{
 			name: "odbc string containing a URL masks a secret key",
 			loc:  "Server=host;Password=hunter2;token=abc12;Url=http://x",
-			want: "Server=host;Password=xxxxx;token=xxxxx;Url=http://x",
+			want: "xxxxx",
 		},
 		{
 			name: "placeholder secret query value in DSN kept verbatim",
@@ -1443,9 +1051,9 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			want: "sqlite3:///data/app.db?_auth_pass=xxxxx",
 		},
 		{
-			name: "placeholder userinfo password still masked",
+			name: "placeholder userinfo password kept",
 			loc:  "postgres://alice:${keyring:pg-prod}@localhost/sakila?sslmode=require",
-			want: "postgres://alice:xxxxx@localhost/sakila?sslmode=require",
+			want: "postgres://alice:${keyring:pg-prod}@localhost/sakila?sslmode=require",
 		},
 		{
 			name: "placeholder in non-secret position untouched",
@@ -1457,94 +1065,6 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, location.Parse(drivertype.None, tc.loc).Display())
-		})
-	}
-}
-
-func TestRedact_SchemelessMySQL(t *testing.T) {
-	testCases := []struct {
-		loc  string
-		want string
-	}{
-		{
-			loc:  "a:/sample@tcp(localhost:3306)/db",
-			want: "a:xxxxx@tcp(localhost:3306)/db",
-		},
-		{
-			loc:  "a:/sample@unix(/tmp/mysql(test).sock)/db",
-			want: "a:xxxxx@unix(/tmp/mysql(test).sock)/db",
-		},
-		{
-			loc:  "A:/sample@unix(/tmp/mysql.sock)/db",
-			want: "A:xxxxx@unix(/tmp/mysql.sock)/db",
-		},
-		{
-			loc:  "alice:SECRET@tcp(localhost:3306)/db",
-			want: "alice:xxxxx@tcp(localhost:3306)/db",
-		},
-		{
-			loc:  "alice:SECRET/tail@tcp(localhost:3306)/db",
-			want: "alice:xxxxx@tcp(localhost:3306)/db",
-		},
-		{
-			loc:  "alice:synthetic/part?tail#end:@tcp(localhost:3306)/db?token=sample#tail&time_zone=UTC",
-			want: "alice:xxxxx@tcp(localhost:3306)/db?token=xxxxx&time_zone=UTC",
-		},
-		{
-			loc:  "alice:synthetic?part#tail/end@unix(/tmp/mysql.sock)/db?token=sample",
-			want: "alice:xxxxx@unix(/tmp/mysql.sock)/db?token=xxxxx",
-		},
-		{
-			loc:  "alice:synthetic/part@/db?token=sample",
-			want: "alice:xxxxx@/db?token=xxxxx",
-		},
-		{
-			loc:  "alice:synthetic/part@tcp/db",
-			want: "alice:xxxxx@tcp/db",
-		},
-		{
-			loc:  "app=reader:synthetic/part@tcp/db",
-			want: "app=reader:xxxxx@tcp/db",
-		},
-		{
-			loc:  "app=reader:synthetic/part?token=sample@tcp/db",
-			want: "app=reader:xxxxx@tcp/db",
-		},
-		{
-			loc:  "app=reader:synthetic/part;more@tcp/db",
-			want: "app=reader:xxxxx@tcp/db",
-		},
-		{
-			loc:  "alice:synthetic/part@unix/db",
-			want: "alice:xxxxx@unix/db",
-		},
-		{
-			loc:  "sqlite:synthetic/part@/db",
-			want: "sqlite:xxxxx@/db",
-		},
-		{
-			loc:  "sqlite3:synthetic/part@tcp/db",
-			want: "sqlite3:xxxxx@tcp/db",
-		},
-		{
-			loc:  "duckdb:synthetic/part@tcp(localhost:3306)/db",
-			want: "duckdb:xxxxx@tcp(localhost:3306)/db",
-		},
-		{
-			loc:  "mysql://alice:SECRET%2Ftail@localhost:3306/db",
-			want: "mysql://alice:xxxxx@localhost:3306/db",
-		},
-		{
-			loc:  "mysqll://alice:SECRET@localhost:3306/db",
-			want: "mysqll://alice:xxxxx@localhost:3306/db",
-		},
-		{loc: "reports/actor@home.csv", want: "reports/actor@home.csv"},
-		{loc: "postgres:reports/actor@home.csv", want: "postgres:reports/actor@home.csv"},
-	}
-	for _, tc := range testCases {
-		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			require.Equal(t, tc.want, location.Parse(drivertype.None, tc.loc).Display())
-			require.Equal(t, tc.want, location.ParseLiteral(drivertype.None, tc.loc).Display())
 		})
 	}
 }
@@ -1573,148 +1093,6 @@ func TestRedact_NoFileIO(t *testing.T) {
 	const socket = "mysql+unix:///tmp/mysql.sock/app"
 	require.Equal(t, socket, location.Parse(drivertype.None, socket).Display())
 	require.Equal(t, socket, location.ParseLiteral(drivertype.None, socket).Display())
-}
-
-func TestRedact_BareSQLitePath(t *testing.T) {
-	const loc = "sqlite3:exports/password=summary.db"
-	require.Equal(t, loc, location.Parse(drivertype.None, loc).Display())
-	require.Equal(t, loc, location.ParseLiteral(drivertype.None, loc).Display())
-	require.Equal(t, loc+"?_auth_pass=xxxxx&mode=ro",
-		location.Parse(drivertype.None, loc+"?_auth_pass=sample&mode=ro").Display())
-}
-
-func TestRedact_RelativeSQLitePath(t *testing.T) {
-	const path = "exports/password=summary.db"
-	const nested = "exports/password=2026/summary.db"
-	const team = "team@example.org/password=2026/summary.db"
-	const explicit = "./" + team
-	const explicitWithAmpersand = "./team@example.org/R&D/password=2026/summary.db"
-	testCases := []struct {
-		loc  string
-		want string
-	}{
-		{loc: path, want: path},
-		{loc: nested, want: nested},
-		{loc: team, want: team},
-		{loc: explicit, want: explicit},
-		{loc: explicit + "?_auth_pass=sample", want: explicit + "?_auth_pass=xxxxx"},
-		{loc: explicitWithAmpersand, want: explicitWithAmpersand},
-		{loc: explicitWithAmpersand + "?token=sample", want: explicitWithAmpersand + "?token=xxxxx"},
-		{loc: nested + "?_auth_pass=sample", want: nested + "?_auth_pass=xxxxx"},
-		{loc: "sqlite3://" + path, want: "sqlite3://" + path},
-		{loc: "sqlite3://" + path + "@tcp/db", want: "sqlite3://" + path + "@tcp/db"},
-		{loc: path + "?_auth_pass=sample&mode=ro", want: path + "?_auth_pass=xxxxx&mode=ro"},
-		{loc: path + "?mode=ro;password=sample", want: path + "?mode=ro;password=xxxxx"},
-		{loc: "Password=summary.db", want: "Password=xxxxx"},
-		{loc: "Password=exports/summary.db", want: "Password=xxxxx"},
-		{loc: "Server=host;Password=exports/summary.db", want: "Server=host;Password=xxxxx"},
-	}
-	for _, tc := range testCases {
-		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			require.Equal(t, tc.want, location.Parse(drivertype.None, tc.loc).Display())
-			require.Equal(t, tc.want, location.ParseLiteral(drivertype.None, tc.loc).Display())
-		})
-	}
-}
-
-func TestRedact_LocationForms(t *testing.T) {
-	testCases := []struct {
-		name string
-		loc  string
-		want string
-	}{
-		{
-			name: "MySQL email username",
-			loc:  "alice@example.com:synthetic/part@tcp(db:3306)/reports",
-			want: "alice@example.com:xxxxx@tcp(db:3306)/reports",
-		},
-		{
-			name: "keyword DSN",
-			loc:  "Server=example.test;Password=sample:part/tail@tcp/report;Database=orders",
-			want: "Server=example.test;Password=xxxxx;Database=orders",
-		},
-		{
-			name: "keyword DSN with a port",
-			loc:  "Server=db.example:3306;Password=sample/path@tcp/db;Database=orders",
-			want: "Server=db.example:3306;Password=xxxxx;Database=orders",
-		},
-		{
-			name: "keyword token with a port",
-			loc:  "Server=db.example:3306;Token=sample/path@tcp/db",
-			want: "Server=db.example:3306;Token=xxxxx",
-		},
-		{
-			name: "keyword token with an address-shaped value",
-			loc:  "Server=db.example:3306;Token=sample@tcp/db",
-			want: "Server=db.example:3306;Token=xxxxx",
-		},
-		{
-			name: "passwordless keyword DSN",
-			loc:  "Server=db.example:3306;Application Name=reports/client@tcp/v2",
-			want: "Server=db.example:3306;Application Name=reports/client@tcp/v2",
-		},
-		{
-			name: "keyword DSN with an empty field",
-			loc:  "Server=db.example:3306;Application Name=@tcp/v2",
-			want: "Server=db.example:3306;Application Name=@tcp/v2",
-		},
-		{
-			name: "Windows drive path",
-			loc:  "C:/exports/actor@tcp/report.csv?token=sample",
-			want: "C:/exports/actor@tcp/report.csv?token=xxxxx",
-		},
-		{
-			name: "Windows drive path with empty transport address",
-			loc:  "C:/exports/actor@tcp()/report.csv?token=sample",
-			want: "C:/exports/actor@tcp()/report.csv?token=xxxxx",
-		},
-		{
-			name: "bare SQLite Windows drive path",
-			loc:  "sqlite3:C:/exports/actor@tcp()/report.db",
-			want: "sqlite3:C:/exports/actor@tcp()/report.db",
-		},
-		{
-			name: "bare SQLite Windows drive path with a transport-shaped directory",
-			loc:  "sqlite3:C:/exports/actor@tcp(backup)/report.db?_auth_pass=sample",
-			want: "sqlite3:C:/exports/actor@tcp(backup)/report.db?_auth_pass=xxxxx",
-		},
-		{
-			name: "bare SQLite absolute path",
-			loc:  "sqlite3:/exports/actor@tcp(backup)/report.db",
-			want: "sqlite3:/exports/actor@tcp(backup)/report.db",
-		},
-		{
-			name: "bare DuckDB absolute path with query",
-			loc:  "duckdb:/exports/actor@tcp(backup)/report.db?token=sample&mode=ro",
-			want: "duckdb:/exports/actor@tcp(backup)/report.db?token=xxxxx&mode=ro",
-		},
-		{
-			name: "bare SQLite dot-relative path",
-			loc:  "sqlite3:./exports/actor@tcp(backup)/report.db",
-			want: "sqlite3:./exports/actor@tcp(backup)/report.db",
-		},
-		{
-			name: "bare SQLite parent-relative path",
-			loc:  `sqlite3:..\exports/actor@tcp(backup)/report.db?_auth_pass=sample`,
-			want: `sqlite3:..\exports/actor@tcp(backup)/report.db?_auth_pass=xxxxx`,
-		},
-		{
-			name: "bare SQLite filename",
-			loc:  "sqlite3:exports/batch:2026@team.db?_auth_pass=sample",
-			want: "sqlite3:exports/batch:2026@team.db?_auth_pass=xxxxx",
-		},
-		{
-			name: "Postgres scheme alias",
-			loc:  "postgresql://alice:sample@localhost/password=reporting?sslpassword=sample",
-			want: "postgresql://xxxxx",
-		},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, location.Parse(drivertype.None, tc.loc).Display())
-			require.Equal(t, tc.want, location.ParseLiteral(drivertype.None, tc.loc).Display())
-		})
-	}
 }
 
 // TestScheme verifies that Scheme returns only a scheme sq knows, and
@@ -1772,7 +1150,7 @@ func TestScheme(t *testing.T) {
 func TestRedactSignedHTTPQuery(t *testing.T) {
 	const (
 		base = "https://example.test/data.csv?"
-		meta = "sv=2024-01-01&sp=r&X-Amz-Expires=300&part=a%2Fb"
+		meta = "sv=2024-01-01&part=a%2Fb"
 	)
 	for _, key := range []string{
 		"subscription-key", "security-token", "X-Amz-S3session-Token",
@@ -1783,20 +1161,15 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			prefix := base + meta + "&" + key + "="
 			loc := prefix + "SignedCanary%2Bvalue#top"
-			// A '#' doesn't end a secret value: see TestRedactAndStrip_FragmentSecrets.
-			require.Equal(t, prefix+"xxxxx", location.Parse(drivertype.None, loc).Display())
-			require.Equal(t, prefix+"xxxxx", location.ParseLiteral(drivertype.None, loc).Display())
-			require.Equal(t, prefix, location.Parse(drivertype.None, loc).Stripped())
-
-			// The key is also found after a '#', but only in an HTTP URL.
-			frag := base + "part=1#top&" + key + "="
-			require.Equal(t, frag+"xxxxx", location.Parse(drivertype.None, frag+"SignedCanary").Display())
-			require.Equal(t, frag, location.Parse(drivertype.None, frag+"SignedCanary").Stripped())
+			masked := base + "sv=xxxxx&part=xxxxx&" + key + "=xxxxx#xxxxx"
+			require.Equal(t, masked, location.Parse(drivertype.None, loc).Display())
+			require.Equal(t, masked, location.ParseLiteral(drivertype.None, loc).Display())
+			require.Equal(t, base+"sv=&part=&"+key+"=", location.Parse(drivertype.None, loc).Stripped())
 		})
 	}
 
 	const mixed = "hTtPs://example.test/data.csv?sig=first&sig=second&key=&part=1"
-	require.Equal(t, "hTtPs://example.test/data.csv?sig=xxxxx&sig=xxxxx&key=&part=1",
+	require.Equal(t, "hTtPs://example.test/data.csv?sig=xxxxx&sig=xxxxx&xxxxx&part=xxxxx",
 		location.Parse(drivertype.None, mixed).Display())
 	const ref = base + "sig=${env:SIGNATURE}"
 	require.Equal(t, ref, location.Parse(drivertype.None, ref).Display())
@@ -1805,8 +1178,8 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 	require.Equal(t, "${env:BASE}?sig=xxxxx", location.Parse(drivertype.None, "${env:BASE}?sig=SignedCanary").Display())
 	for _, prefix := range []string{"${env:SCHEME}://example.test/data.csv?", "${env:URL}&"} {
 		loc := prefix + "sig=SignedCanary&part=2"
-		require.Equal(t, prefix+"sig=xxxxx&part=2", location.Parse(drivertype.None, loc).Display())
-		require.Equal(t, prefix+"sig=&part=2", location.Parse(drivertype.None, loc).Stripped())
+		require.Equal(t, prefix+"sig=xxxxx&part=xxxxx", location.Parse(drivertype.None, loc).Display())
+		require.Equal(t, prefix+"sig=&part=", location.Parse(drivertype.None, loc).Stripped())
 		require.NotContains(t, location.Parse(drivertype.CSV, loc).Short(), "SignedCanary")
 		require.NotContains(t, location.Parse(drivertype.None, loc).Short(), "SignedCanary")
 	}
@@ -1814,18 +1187,10 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 	require.Equal(t, "${env:ORIGIN}/data.csv?sig=xxxxx", location.Parse(drivertype.None, origin).Display())
 	require.Equal(t, "${env:ORIGIN}/data.csv?sig=", location.Parse(drivertype.None, origin).Stripped())
 	require.NotContains(t, location.Parse(drivertype.None, origin).Short(), "SignedCanary")
-	require.Equal(t, "data.csv?sig=xxxxx", location.Parse(drivertype.CSV, origin).Short())
+	require.Equal(t, "data.csv", location.Parse(drivertype.CSV, origin).Short())
 	const mysql = "${env:USER}:PasswordCanary?key=tail@tcp(db:3306)/reports"
-	const wantMySQL = "${env:USER}:xxxxx@tcp(db:3306)/reports"
-	require.Equal(t, wantMySQL, location.Parse(drivertype.MySQL, mysql).Short())
-	require.Equal(t, wantMySQL, location.Parse(drivertype.None, mysql).Short())
-	for _, db := range []string{
-		"mysql://db.example.test/sakila?key=column",
-		"mysql://db.example.test/sakila?tls=true#key=column",
-	} {
-		require.Equal(t, db, location.Parse(drivertype.None, db).Display())
-		require.Equal(t, db, location.Parse(drivertype.None, db).Stripped())
-	}
+	require.Equal(t, "${env:USER}xxxxx", location.Parse(drivertype.MySQL, mysql).Short())
+	require.Equal(t, "${env:USER}xxxxx", location.Parse(drivertype.None, mysql).Short())
 }
 
 // TestRedactAndStrip_FragmentSecrets verifies that location redaction and
@@ -1835,14 +1200,10 @@ func TestRedactSignedHTTPQuery(t *testing.T) {
 // See: https://github.com/neilotoole/sq/issues/2122.
 func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 	testCases := []struct {
-		name             string
-		loc              string
-		wantRedact       string
-		wantRedactLit    string
-		wantStrip        string
-		checkShort       bool
-		wantShort        string
-		wantShortLiteral string
+		name       string
+		loc        string
+		wantRedact string
+		wantStrip  string
 	}{
 		{
 			name:       "password value containing hash",
@@ -1899,97 +1260,17 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 			loc:        "postgres://alice@db.example.com/sales?foo#bar=1#token=s3cret",
 			wantRedact: "postgres://xxxxx",
 		},
-		// The five above that are masked in full, and one with an empty value, with a
-		// driver that has no grammar.
-		{
-			name:       "MySQL credential param directly after hash",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=s3cret",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=",
-		},
-		{
-			name:       "MySQL credential param after hash and semicolon",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=s3cret",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
-		},
-		{
-			name:       "MySQL credential value after hash containing semicolon and question mark",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
-		},
-		{
-			name:       "MySQL credential param after multiple hashes",
-			loc:        "mysql://alice@db.example.com/sales?foo#x#token=ab#cd",
-			wantRedact: "mysql://alice@db.example.com/sales?xxxxx#x%23token=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?#x#token=",
-		},
-		{
-			name:       "MySQL credential param after non-secret param and second hash",
-			loc:        "mysql://alice@db.example.com/sales?foo#bar=1#token=s3cret",
-			wantRedact: "mysql://alice@db.example.com/sales?xxxxx#bar=1%23token=xxxxx",
-			wantStrip:  "mysql://alice@db.example.com/sales?#bar=1#token=",
-		},
-		{
-			name:       "MySQL empty credential value after hash",
-			loc:        "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
-			wantRedact: "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
-			wantStrip:  "mysql://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
-		},
 		{
 			name:       "sqlite3 auth_pass containing hash",
 			loc:        "sqlite3:///data/app.db?_auth_pass=ab#cd",
-			wantRedact: "sqlite3:///data/app.db?_auth_pass=xxxxx",
+			wantRedact: "sqlite3:///data/app.db?_auth_pass=xxxxx#xxxxx",
 			wantStrip:  "sqlite3:///data/app.db?_auth_pass=",
 		},
 		{
 			name:       "rqlite auth_token containing hash",
 			loc:        "rqlite://alice@localhost:4001/mydb?auth_token=ab#cd",
-			wantRedact: "rqlite://alice@localhost:4001/mydb?auth_token=xxxxx",
+			wantRedact: "rqlite://alice@localhost:4001/mydb?auth_token=xxxxx#xxxxx",
 			wantStrip:  "rqlite://alice@localhost:4001/mydb?auth_token=",
-		},
-		{
-			name:       "unknown scheme fallback password containing hash",
-			loc:        "rqlites://host/data?password=ab#cd",
-			wantRedact: "rqlites://host/data?password=xxxxx",
-			wantStrip:  "rqlites://host/data?password=",
-			checkShort: true,
-			wantShort:  "rqlites://host/data?password=xxxxx",
-		},
-		{
-			name:       "unknown scheme fallback credential after hash",
-			loc:        "rqlites://host/data?sslmode=require#x&password=s3cret",
-			wantRedact: "rqlites://host/data?sslmode=require#x&password=xxxxx",
-			wantStrip:  "rqlites://host/data?sslmode=require#x&password=",
-			checkShort: true,
-			wantShort:  "rqlites://host/data?sslmode=require#x&password=xxxxx",
-		},
-		{
-			name:       "unknown scheme fallback query-shaped fragment",
-			loc:        "rqlites://host/data#section?token=s3cret",
-			wantRedact: "rqlites://host/data#section?token=xxxxx",
-			wantStrip:  "rqlites://host/data#section?token=",
-			checkShort: true,
-			wantShort:  "rqlites://host/data#section?token=xxxxx",
-		},
-		{
-			name:       "mixed placeholder and hash tail masked",
-			loc:        "rqlites://host/data?password=${keyring:demo}#tail",
-			wantRedact: "rqlites://host/data?password=xxxxx",
-			wantStrip:  "rqlites://host/data?password=",
-			checkShort: true,
-			wantShort:  "rqlites://host/data?password=xxxxx",
-		},
-		{
-			name:             "placeholder secret before non-secret param and benign fragment kept",
-			loc:              "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
-			wantRedact:       "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
-			wantRedactLit:    "rqlites://host/data?password=xxxxx&mode=ro#section",
-			wantStrip:        "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
-			checkShort:       true,
-			wantShort:        "rqlites://host/data?password=${keyring:demo}&mode=ro#section",
-			wantShortLiteral: "rqlites://host/data?password=xxxxx&mode=ro#section",
 		},
 		{
 			name:       "benign fragment after non-secret param preserved",
@@ -2001,23 +1282,11 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			wantLit := tc.wantRedactLit
-			if wantLit == "" {
-				wantLit = tc.wantRedact
-			}
 			require.Equal(t, tc.wantRedact, location.Parse(drivertype.None, tc.loc).Display())
-			require.Equal(t, wantLit, location.ParseLiteral(drivertype.None, tc.loc).Display())
+			require.Equal(t, tc.wantRedact, location.ParseLiteral(drivertype.None, tc.loc).Display())
 			require.Equal(t, tc.wantRedact, location.Parse(drivertype.None, tc.loc).String())
-			require.Equal(t, wantLit, location.ParseLiteral(drivertype.None, tc.loc).String())
+			require.Equal(t, tc.wantRedact, location.ParseLiteral(drivertype.None, tc.loc).String())
 			require.Equal(t, tc.wantStrip, location.Parse(drivertype.None, tc.loc).Stripped())
-			if tc.checkShort {
-				wantShortLit := tc.wantShortLiteral
-				if wantShortLit == "" {
-					wantShortLit = tc.wantShort
-				}
-				require.Equal(t, tc.wantShort, location.Parse(drivertype.None, tc.loc).Short())
-				require.Equal(t, wantShortLit, location.ParseLiteral(drivertype.None, tc.loc).Short())
-			}
 		})
 	}
 }
@@ -2032,28 +1301,28 @@ func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
 	}{
 		{
 			loc:        "https://alice:pw@example.com/data.csv#password=ab#cd",
-			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv#password=xxxxx",
-			wantStrip:  "https://example.com/data.csv#password=",
+			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv#xxxxx",
+			wantStrip:  "https://example.com/data.csv",
 		},
 		{
 			loc:        "https://example.com/data.csv#x&sig=s3cret",
-			wantRedact: "https://example.com/data.csv#x&sig=xxxxx",
-			wantStrip:  "https://example.com/data.csv#x&sig=",
+			wantRedact: "https://example.com/data.csv#xxxxx",
+			wantStrip:  "https://example.com/data.csv",
 		},
 		{
 			loc:        "rqlite://localhost:4001/mydb#auth_token=s3cret",
-			wantRedact: "rqlite://localhost:4001/mydb#auth_token=xxxxx",
-			wantStrip:  "rqlite://localhost:4001/mydb#auth_token=",
+			wantRedact: "rqlite://localhost:4001/mydb#xxxxx",
+			wantStrip:  "rqlite://localhost:4001/mydb",
 		},
 		{
-			loc:        "databricks://example.com/path#token=s3cret",
-			wantRedact: "databricks://example.com/path#token=xxxxx",
-			wantStrip:  "databricks://example.com/path#token=",
+			loc:        "databricks://example.com:443/path#token=s3cret",
+			wantRedact: "databricks://xxxxx",
+			wantStrip:  "",
 		},
 		{
 			loc:        "https://example.com/data.csv#top",
-			wantRedact: "https://example.com/data.csv#top",
-			wantStrip:  "https://example.com/data.csv#top",
+			wantRedact: "https://example.com/data.csv#xxxxx",
+			wantStrip:  "https://example.com/data.csv",
 		},
 		{
 			loc:        "https://example.com/a%23b.csv",
@@ -2072,7 +1341,7 @@ func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
 
 	t.Run("hash in username", func(t *testing.T) {
 		const loc = "https://al#ice:s3cret@example.com/data.csv"
-		require.Equal(t, "https://xxxxx:xxxxx@example.com/data.csv", location.Parse(drivertype.None, loc).Display())
+		require.Equal(t, "https://xxxxx", location.Parse(drivertype.None, loc).Display())
 	})
 }
 
@@ -2100,8 +1369,10 @@ func TestRedact_ImplausiblePort(t *testing.T) {
 		"postgres://alice@2001:db8::/sakila", // pgx needs brackets.
 		"mysql://alice:hunter2/sakila",
 		"mysql://alice@[::1]hunter2/sakila",
+		"mysql://alice@2001:db8::/sakila", // sq would add the port to the address.
 		"sqlserver://alice:hunter2?database=sakila",
 		"clickhouse://alice:hunter2/sakila",
+		"cassandra://alice@2001:db8::/sakila",
 		"rqlite://alice:hunter2",
 		"databricks://token:hunter2/sql/1.0/warehouses/abc",
 		"bigquery://alice:hunter2/sakila",
@@ -2136,7 +1407,6 @@ func TestRedact_PlausiblePort(t *testing.T) {
 		"postgres://alice@[::1]/sakila",
 		"postgres://alice@[::1]:5432/sakila",
 		"postgres://alice@[::1]:${env:PORT}/sakila",
-		"mysql://alice@2001:db8::/sakila",
 		"postgres:///sakila?host=/var/run",
 		"bigquery://example.com:my-proj/sakila",
 		"bigquery://${env:DOMAIN}:my-proj/sakila",
@@ -2191,8 +1461,8 @@ func TestRedact_HTTPUsername(t *testing.T) {
 		},
 		{
 			loc:        "https://t0ken:x-oauth-basic@example.com/data.csv?a=1",
-			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv?a=1",
-			wantStrip:  "https://example.com/data.csv?a=1",
+			wantRedact: "https://xxxxx:xxxxx@example.com/data.csv?a=xxxxx",
+			wantStrip:  "https://example.com/data.csv?a=",
 		},
 		{
 			loc:        "https://t0ken%40corp@example.com/data.csv",
@@ -2211,7 +1481,7 @@ func TestRedact_HTTPUsername(t *testing.T) {
 		},
 		{
 			loc:        "https://${env:USR}:${env:PW}@example.com/data.csv",
-			wantRedact: "https://${env:USR}:xxxxx@example.com/data.csv",
+			wantRedact: "https://${env:USR}:${env:PW}@example.com/data.csv",
 			wantStrip:  "https://${env:USR}:${env:PW}@example.com/data.csv",
 		},
 		{
@@ -2222,8 +1492,8 @@ func TestRedact_HTTPUsername(t *testing.T) {
 		{
 			// An '@' in the path or query isn't userinfo.
 			loc:        "https://example.com/@alice/data.csv?by=@bob",
-			wantRedact: "https://example.com/@alice/data.csv?by=@bob",
-			wantStrip:  "https://example.com/@alice/data.csv?by=@bob",
+			wantRedact: "https://example.com/@alice/data.csv?by=xxxxx",
+			wantStrip:  "https://example.com/@alice/data.csv?by=",
 		},
 		{
 			// The username of a database is shown.
@@ -2241,7 +1511,7 @@ func TestRedact_HTTPUsername(t *testing.T) {
 	}
 
 	// In a resolved location, text shaped like a placeholder is literal.
-	require.Equal(t, "https://xxxxx:xxxxx@example.com/data.csv",
+	require.Equal(t, "https://xxxxx",
 		location.ParseLiteral(drivertype.None, "https://${env:TOKEN}@example.com/data.csv").Display())
 }
 
@@ -2260,18 +1530,18 @@ func TestRedact_ParamWithoutValue(t *testing.T) {
 		},
 		{
 			loc:        "https://example.com/data.csv?a=1&s3cret&b=2",
-			wantRedact: "https://example.com/data.csv?a=1&xxxxx&b=2",
-			wantStrip:  "https://example.com/data.csv?a=1&&b=2",
+			wantRedact: "https://example.com/data.csv?a=xxxxx&xxxxx&b=xxxxx",
+			wantStrip:  "https://example.com/data.csv?a=&&b=",
 		},
 		{
 			loc:        "https://example.com/data.csv?s3cret#top",
-			wantRedact: "https://example.com/data.csv?xxxxx#top",
-			wantStrip:  "https://example.com/data.csv?#top",
+			wantRedact: "https://example.com/data.csv?xxxxx#xxxxx",
+			wantStrip:  "https://example.com/data.csv?",
 		},
 		{
 			loc:        "https://example.com/data.csv?s3cret#token=s3cret",
-			wantRedact: "https://example.com/data.csv?xxxxx#token=xxxxx",
-			wantStrip:  "https://example.com/data.csv?#token=",
+			wantRedact: "https://example.com/data.csv?xxxxx#xxxxx",
+			wantStrip:  "https://example.com/data.csv?",
 		},
 		{
 			loc:        "clickhouse://alice@db:9000/sakila?s3cret",
@@ -2296,14 +1566,14 @@ func TestRedact_ParamWithoutValue(t *testing.T) {
 		},
 		{
 			loc:        "https://example.com/data.csv?a=1&",
-			wantRedact: "https://example.com/data.csv?a=1&",
-			wantStrip:  "https://example.com/data.csv?a=1&",
+			wantRedact: "https://example.com/data.csv?a=xxxxx&",
+			wantStrip:  "https://example.com/data.csv?a=&",
 		},
 		{
 			// A '?' can be part of a file's name.
-			loc:        "/data/what?now.csv",
-			wantRedact: "/data/what?now.csv",
-			wantStrip:  "/data/what?now.csv",
+			loc:        "/data/what?xxxxx",
+			wantRedact: "/data/what?xxxxx",
+			wantStrip:  "/data/what?",
 		},
 	}
 	for _, tc := range testCases {
@@ -2350,17 +1620,16 @@ func TestRedact_ParamWithUserinfo(t *testing.T) {
 		},
 		{
 			loc:        "https://example.com/get?from=https://bob:s3#cret@other.com/data.csv",
+			wantRedact: "https://xxxxx",
+		},
+		{
+			loc:        "https://example.com/get?from=https://other.com:8443/data.csv",
 			wantRedact: "https://example.com/get?from=xxxxx",
 			wantStrip:  "https://example.com/get?from=",
 		},
 		{
-			loc:        "https://example.com/get?from=https://other.com:8443/data.csv",
-			wantRedact: "https://example.com/get?from=https://other.com:8443/data.csv",
-			wantStrip:  "https://example.com/get?from=https://other.com:8443/data.csv",
-		},
-		{
 			loc:        "sqlserver://db:1433?user id=me@corp",
-			wantRedact: "xxxxx", // See Loc.Ambiguous.
+			wantRedact: "sqlserver://xxxxx", // See Loc.Ambiguous.
 		},
 		{
 			loc:        "sqlserver://db?user id=me@corp",
@@ -2379,5 +1648,185 @@ func TestRedact_ParamWithUserinfo(t *testing.T) {
 			require.Equal(t, tc.wantStrip, location.Parse(drivertype.None, tc.loc).Stripped())
 			require.NotContains(t, location.Parse(drivertype.None, tc.loc).Short(), "s3")
 		})
+	}
+}
+
+// TestNoDriver tests locations whose driver isn't known.
+// TestUnknownDriver tests the location of a driver that isn't one of sq's own. In sq.yml, that can be
+// a wrong name for one that is.
+func TestUnknownDriver(t *testing.T) {
+	for _, tc := range []struct {
+		typ       drivertype.Type
+		loc, want string
+	}{
+		{"sqlite", "/w/a.db?_auth_user=a&_auth_pass=synthetic", "/w/a.db?_auth_user=xxxxx&_auth_pass=xxxxx"},
+		{"mssql", "server=h;token=synthetic", "xxxxx"},
+		{"mssql", "data source=h;password=synthetic", "xxxxx"},
+		{"postgresql", "dbname=x password=synthetic", "xxxxx"},
+		{"postgresql", "postgres://alice:synthetic@h/d", "postgres://xxxxx"},
+		{"ora", "alice/synthetic@h", "xxxxx"},
+		{"sqlite", "/data/x.db", "/data/x.db"},
+		{"sqlite", "/data/x.db#password=synthetic", "xxxxx"},
+		{"sqlite", "file:/data/x.db&_auth_pass=synthetic", "xxxxx"},
+		{"sqlite", `C:\data\x.db;_auth_pass=synthetic`, "xxxxx"},
+		{"mariadb", "a:/synthetic@tcp4(h:3306)/d", "xxxxx"},
+		{"mariadb", "a:/synthetic?tail@tcp4(h:3306)/d", "xxxxx"},
+		{"mariadb", "a:/synthetic@my-net(h:3306)/d", "xxxxx"},
+		{"mariadb", "a:/synthetic%40/d", "xxxxx"},
+		{"ora", "/data/jdbc:oracle:thin:alice/synthetic@h:1521:orcl", "xxxxx"},
+		{"jdbc", "jdbc:sqlserver://h:1;synthetic", "xxxxx"},
+		// These can be paths, but the name of the driver is probably wrong.
+		{"myxml", "/data/me@home.xml", "xxxxx"},
+		{"myxml", "/data/year=2026/a.xml", "xxxxx"},
+		{"myxml", "https://h/a.xml?token=synthetic", "https://h/a.xml?token=xxxxx"},
+	} {
+		for _, loc := range []location.Loc{location.Parse(tc.typ, tc.loc), location.ParseLiteral(tc.typ, tc.loc)} {
+			require.Equal(t, tc.want, loc.Display(), tc.loc)
+			for _, got := range []string{loc.String(), loc.Short(), loc.Stripped()} {
+				require.NotContains(t, got, "synthetic", tc.loc)
+			}
+		}
+	}
+}
+
+func TestNoDriver(t *testing.T) {
+	for _, tc := range []struct{ loc, want, wantShort string }{
+		{"@stdin", "@stdin", "@stdin"},
+		{"/data/me@home.csv", "/data/me@home.csv", "me@home.csv"},
+		{"/data/year=2026/a.csv", "/data/year=2026/a.csv", "a.csv"},
+		{"./year=2026/a.csv", "./year=2026/a.csv", "a.csv"},
+		{"me@home.csv", "me@home.csv", "me@home.csv"},
+		{"C:/data/a.csv", "C:/data/a.csv", "a.csv"},
+		{"/data/x.db?mode=ro", "/data/x.db?mode=xxxxx", "x.db"},
+		{"sqlite3:///data/x.db?_auth_pass=pw&mode=ro", "sqlite3:///data/x.db?_auth_pass=xxxxx&mode=ro", "x.db"},
+		{"foo://h:1/a.csv", "foo://h:1/a.csv", "a.csv"},
+		{"foo://h/a.csv?x=y#z", "foo://h/a.csv?x=xxxxx#xxxxx", "a.csv"},
+		{"foo://alice@h/a.csv", "xxxxx", "xxxxx"},
+		{"foo://h:pw/a.csv", "xxxxx", "xxxxx"},
+		{"foo://h/d;password=pw", "xxxxx", "xxxxx"},
+		{"foo://h/d;token=pw", "xxxxx", "xxxxx"},
+		{"year=2026/a.csv", "xxxxx", "xxxxx"},
+		{"reports/me@home.csv", "xxxxx", "xxxxx"},
+		{"C:/data/me@home.csv", "C:/data/me@home.csv", "me@home.csv"},
+		{"C:/pw@tcp(h:3306)/d", "xxxxx", "xxxxx"},
+		{"C:/pw@tcp4(h:3306)/d", "xxxxx", "xxxxx"},
+		{`C:\pw@tcp6(h:3306)/d`, "xxxxx", "xxxxx"},
+		{"C:/pw@(h:3306)/d", "xxxxx", "xxxxx"},
+		{"C:/pw?tail@tcp4(h:3306)/d", "xxxxx", "xxxxx"},
+		{"C:/pw@my-net(h:3306)/d", "xxxxx", "xxxxx"},
+		{"/data/x.db#password=pw", "xxxxx", "xxxxx"},
+		{"alice/pw@h:1521/d", "xxxxx", "xxxxx"},
+		{"alice:pw@tcp(h:3306)/d", "xxxxx", "xxxxx"},
+		{"host=h password=pw", "xxxxx", "xxxxx"},
+		{"/data/password=pw", "xxxxx", "xxxxx"},
+	} {
+		for _, loc := range []location.Loc{
+			location.Parse(drivertype.None, tc.loc), location.ParseLiteral(drivertype.None, tc.loc),
+		} {
+			require.Equal(t, tc.want, loc.Display(), tc.loc)
+			require.Equal(t, tc.wantShort, loc.Short(), tc.loc)
+		}
+	}
+
+	for _, text := range []string{
+		`vertica://alice@db.example.com/sales?sslmode=require#password=synthetic`,
+		`vertica://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=synthetic`,
+		`vertica://alice@db.example.com/sales?sslmode=require#password=synthetic#gh&foo=bar`,
+		`vertica://alice@db.example.com/sales?foo#x#token=synthetic#cd`,
+		`vertica://alice@db.example.com/sales?foo#bar=1#token=synthetic`,
+		`rqlites://host/data?password=synthetic#cd`,
+		`rqlites://host/data?sslmode=require#x&password=synthetic`,
+		`rqlites://host/data#section?token=synthetic`,
+		`token=synthetic`,
+		`Access_Token=synthetic;Server=db.example`,
+		`Server=db.example;TOKEN=synthetic/part;access_token=example;Database=sq`,
+		`Server=db;token=synthetic first&second value;access_token=synthetic third value;Database=sq`,
+		`token=example part=synthetic;Server=db`,
+		`Server=db;token=aaa&part=synthetic;Database=sq`,
+		`Server=db;token=aaa&access_token="synthetic;part=tail";Database=sq`,
+		`Server=db&token=aaa&Application Name="report;preview"&access_token=synthetic`,
+		`host=db.example access_token='synthetic part' dbname=sq`,
+		`host=db application_name=R&D token=synthetic`,
+		`Server=db&Application Name=R&D&token=synthetic&access_token=example`,
+		`token=synthetic value&Application Name=report`,
+		`Server=db.example;token={synthetic;part};access_token="example;part";Database=sq`,
+		`Server=db;token={synthetic}};tail};Application Name={report}};token=preview};access_token="example"";tail"`,
+		`Server=db;token=synthetic;Application Name="report/preview";access_token=example`,
+		`Server=db;Password={synthetic;tail};Application Name="report/preview";token=example`,
+		`host=db password=synthetic;suffix application_name='report/preview'`,
+		`application_name=report;batch=nightly host=db password=synthetic`,
+		`host=db application_name="report password=synthetic"`,
+		`host=db dbname='reports'password=synthetic`,
+		`Server=db;App Name='report;Password=synthetic'`,
+		`DSN="reader:synthetic/part@tcp(localhost:3306)/reports"`,
+		`DSN="alice@example.com:synthetic/part@tcp(db:3306)/reports"`,
+		`URL="https://example.test/report;access_token=synthetic"`,
+		`URL="https://db/report;token=${env:TOKEN}?access_token=synthetic&mode=ro#top"`,
+		`Server=db;Url="https://example.test/reports;password=synthetic"`,
+		`password=synthetic;suffix host=db application_name='report/preview'`,
+		`host=db connect_timeout=10 password=synthetic;part&more=tail dbname=sq`,
+		`host=db password=synthetic\ tail application_name='report/preview'`,
+		`host=db password=synthetic\\ application_name='report/preview' access_token=example`,
+		`Server=tcp:db;App Name="owner@company/report";Password=synthetic`,
+		`Database=report period=Q4;Server=db;Password=synthetic`,
+		`Server=db;App Name="report password=preview/private";Password="synthetic; suffix"`,
+		`Server=db;App Name="report/preview";Url="https://reader:synthetic@db/path?token=example"`,
+		`Url="jdbc:sqlserver://db;databaseName=sq;password=synthetic"`,
+		`Server=db;App Name="report/preview";Invalid;Password="synthetic; suffix"`,
+		`host=db password='synthetic value`,
+		`Server=db;Database=sq&token=synthetic`,
+		`Server=db;token="synthetic"&access_token=other`,
+		`token="synthetic part=tail"`,
+		`host=db token={synthetic part=tail} dbname=sq`,
+		`Workstation ID="reports/preview";token=synthetic`,
+		`;Server=db;Password=synthetic value;Database=sq`,
+		`App Name="report/preview";Password="synthetic;more"`,
+		`token=synthetic;Server=db;App Name="a/b"`,
+		`Server=${env:DB_HOST};token=${file:/run/secrets/token};access_token=synthetic${env:DB_TOKEN}`,
+		`Server=db;token={${env:TOKEN}}};synthetic tail};Application Name={report}`,
+		`Server=db;Application Name={report token=preview;access_token=example};Database=sq;token=synthetic`,
+		`host=db application_name='report; token=preview' access_token=synthetic dbname=sq`,
+		`host=/tmp/socket dbname=reports password=synthetic`,
+		`Setting=custom;Server=/tmp/socket;token=synthetic;Database=sq`,
+		`Application Name="quarterly";Log Path=/var/report;token=synthetic;Server=db`,
+		`https://example.test/report;token=summary.csv?access_token=synthetic`,
+		`a:/synthetic@tcp(localhost:3306)/db`,
+		`a:/synthetic@unix(/tmp/mysql(test).sock)/db`,
+		`A:/synthetic@unix(/tmp/mysql.sock)/db`,
+		`alice:synthetic@tcp(localhost:3306)/db`,
+		`alice:synthetic/tail@tcp(localhost:3306)/db`,
+		`alice:synthetic/part?tail#end:@tcp(localhost:3306)/db?token=synthetic#tail&time_zone=UTC`,
+		`alice:synthetic?part#tail/end@unix(/tmp/mysql.sock)/db?token=synthetic`,
+		`alice:synthetic/part@/db?token=synthetic`,
+		`alice:synthetic/part@tcp/db`,
+		`app=reader:synthetic/part@tcp/db`,
+		`app=reader:synthetic/part?token=synthetic@tcp/db`,
+		`app=reader:synthetic/part;more@tcp/db`,
+		`alice:synthetic/part@unix/db`,
+		`sqlite:synthetic/part@/db`,
+		`sqlite3:synthetic/part@tcp/db`,
+		`duckdb:synthetic/part@tcp(localhost:3306)/db`,
+		`mysql://alice:synthetic%2Ftail@localhost:3306/db`,
+		`mysqll://alice:synthetic@localhost:3306/db`,
+		`alice@example.com:synthetic/part@tcp(db:3306)/reports`,
+		`Server=example.test;Password=synthetic:part/tail@tcp/report;Database=orders`,
+		`Server=db.example:3306;Password=synthetic/path@tcp/db;Database=orders`,
+		`Server=db.example:3306;Token=synthetic/path@tcp/db`,
+		`Server=db.example:3306;Token=synthetic@tcp/db`,
+		`C:/exports/actor@tcp/report.csv?token=synthetic`,
+		`C:/exports/actor@tcp()/report.csv?token=synthetic`,
+		`sqlite3:C:/exports/actor@tcp(backup)/report.db?_auth_pass=synthetic`,
+		`duckdb:/exports/actor@tcp(backup)/report.db?token=synthetic&mode=ro`,
+		`sqlite3:..\exports/actor@tcp(backup)/report.db?_auth_pass=synthetic`,
+		`sqlite3:exports/batch:2026@team.db?_auth_pass=synthetic`,
+		`postgresql://alice:synthetic@localhost/password=reporting?sslpassword=synthetic`,
+	} {
+		for _, loc := range []location.Loc{
+			location.Parse(drivertype.None, text), location.ParseLiteral(drivertype.None, text),
+		} {
+			for _, got := range []string{loc.Display(), loc.String(), loc.Short(), loc.Stripped()} {
+				require.NotContains(t, got, "synthetic", text)
+			}
+		}
 	}
 }

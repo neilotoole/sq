@@ -1260,6 +1260,96 @@ func TestAlterTableColumnKinds_PreservesAutoincrementSeq(t *testing.T) {
 		"AUTOINCREMENT must continue from the preserved sequence (seq+1), not MAX(rowid)+1")
 }
 
+// TestSchemaOverride verifies that the methods that change a table use the
+// source's schema override, and so fail if the schema doesn't have the table, or
+// doesn't exist (gh2378).
+func TestSchemaOverride(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	db := th.OpenDB(src)
+	tbl := "gh2378_" + stringz.Uniq8()
+	t.Cleanup(func() {
+		th.DropTable(src, tablefq.New(tbl))
+		th.DropTable(src, tablefq.New(tbl+"_new"))
+	})
+	for _, stmt := range []string{
+		"CREATE TABLE %s (id INTEGER PRIMARY KEY AUTOINCREMENT, val INTEGER)",
+		"INSERT INTO %s VALUES (1, 1), (10, 2)",
+		"DELETE FROM %s WHERE id = 10",
+	} {
+		_, err := db.ExecContext(th.Context, fmt.Sprintf(stmt, tbl))
+		require.NoError(t, err)
+	}
+	open := func(schma string) (*source.Source, driver.SQLDriver) {
+		src := src.Clone()
+		src.Handle += "_" + schma
+		src.Schema = schma
+		return src, th.Open(src).SQLDriver()
+	}
+	vals, text := []string{"val"}, []kind.Kind{kind.Text}
+
+	for _, schma := range []string{"nope", "temp"} {
+		src, drvr := open(schma)
+		exists, err := drvr.TableExists(th.Context, db, tbl)
+		require.NoError(t, err)
+		require.False(t, exists)
+		_, err = drvr.Truncate(th.Context, src, tbl, true)
+		require.ErrorContains(t, err, "no such table: "+schma+"."+tbl)
+		require.Error(t, drvr.AlterTableColumnKinds(th.Context, db, tbl, vals, text))
+		require.Error(t, drvr.AlterTableAddColumn(th.Context, db, tbl, "c", kind.Text))
+		require.Error(t, drvr.AlterTableRenameColumn(th.Context, db, tbl, "val", "c"))
+		require.Error(t, drvr.AlterTableRename(th.Context, db, tbl, tbl+"_new"))
+		_, err = drvr.PrepareUpdateStmt(th.Context, db, tbl, vals, "")
+		require.Error(t, err)
+		require.Error(t, drvr.CreateTable(th.Context, db, schema.NewTable(tbl+"_new", vals, text)))
+	}
+
+	mainSrc, drvr := open("main")
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tbl, vals, text))
+	var seq int
+	const seqQuery = "SELECT seq FROM sqlite_sequence WHERE name = ?"
+	require.NoError(t, db.QueryRowContext(th.Context, seqQuery, tbl).Scan(&seq))
+	require.Equal(t, 10, seq)
+	require.NoError(t, drvr.AlterTableAddColumn(th.Context, db, tbl, "c", kind.Text))
+	require.NoError(t, drvr.AlterTableRenameColumn(th.Context, db, tbl, "c", "d"))
+	affected, err := drvr.Truncate(th.Context, mainSrc, tbl, true)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), affected)
+	require.NoError(t, db.QueryRowContext(th.Context, seqQuery, tbl).Scan(&seq))
+	require.Zero(t, seq)
+	require.NoError(t, drvr.AlterTableRename(th.Context, db, tbl, tbl+"_new"))
+}
+
+// TestInsert_RejectedWritesNothing verifies that if the server reports that an
+// INSERT failed, none of its rows are written, and that the driver's classifier says
+// so. By itself, SQLite would keep the rows before the one that fails.
+func TestInsert_RejectedWritesNothing(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	drvr, db := th.Open(src).SQLDriver(), th.OpenDB(src)
+	tbl := "gh2378_" + stringz.Uniq8()
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
+	_, err := db.ExecContext(th.Context, fmt.Sprintf("CREATE TABLE %s (id INTEGER UNIQUE ON CONFLICT FAIL)", tbl))
+	require.NoError(t, err)
+
+	execer, err := drvr.PrepareInsertStmt(th.Context, db, tbl, []string{"id"}, 3)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, execer.Close()) })
+	_, err = execer.Exec(th.Context, 1, 2, 1)
+	require.ErrorContains(t, err, "UNIQUE constraint failed")
+	require.Equal(t, driver.ExecErrRejected, driver.ExecErrClassifierFor(drvr)(err, true))
+
+	var count int
+	require.NoError(t, db.QueryRowContext(th.Context, "SELECT count(*) FROM "+tbl).Scan(&count))
+	require.Zero(t, count)
+}
+
 // TestAlterTableColumnKinds_QuotedIdentifier reproduces gh752: a column
 // declared with any of SQLite's four legal identifier-quoting styles
 // (double-quote, single-quote, backtick, square brackets) used to fail the

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/src/src.schema.json",
+  "$id": "https://sq.io/jsonschema/rev5/cmd/src/src.schema.json",
   "title": "sq src --json",
   "description": "The active data source, or null when none is active.",
   "examples": [
@@ -144,7 +144,7 @@
           "type": "integer"
         },
         "retry.max-interval": {
-          "description": "Max interval between retries",
+          "description": "Max total time to spend retrying",
           "type": "string"
         }
       }

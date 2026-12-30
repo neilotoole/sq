@@ -37,6 +37,23 @@ func TestExpand_NonURLWholeValue(t *testing.T) {
 	require.Equal(t, "secret-value", got)
 }
 
+func TestExpandValues(t *testing.T) {
+	reg := newReg(t, map[string]string{"u": "alice", "p": "p@ss$$1"})
+	text, values, err := reg.ExpandValues(context.Background(), "postgres://${keyring:u}:${keyring:p}@db/$$${keyring:u}")
+	require.NoError(t, err)
+	require.Equal(t, "postgres://alice:p%40ss$$1@db/$alice", text)
+	require.Equal(t, []string{"alice", "p@ss$$1", "alice"}, values)
+
+	text, values, err = reg.ExpandValues(context.Background(), "abc$$def")
+	require.NoError(t, err)
+	require.Equal(t, "abc$def", text)
+	require.Empty(t, values)
+
+	_, values, err = reg.ExpandValues(context.Background(), "${keyring:u}${keyring:nope}")
+	require.ErrorIs(t, err, secret.ErrNotFound)
+	require.Empty(t, values)
+}
+
 func TestExpand_UnknownScheme(t *testing.T) {
 	reg := newReg(t, nil)
 	_, err := reg.Expand(context.Background(), "${vault:foo}")

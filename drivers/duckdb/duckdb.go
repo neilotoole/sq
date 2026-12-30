@@ -180,7 +180,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 		lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
 		return nil, err
 	}
-	g := &grip{log: d.log, db: db, src: src, drvr: drvr}
+	g := &grip{log: d.log, db: db, src: src, drvr: drvr, readOnly: opensReadOnly(src, mode)}
 	g.semver.Prime(ver)
 	return g, nil
 }
@@ -294,7 +294,7 @@ func schemaInitFn(ctx context.Context, schemaName string) func(sqldriver.ExecerC
 // a file path, with an optional query suffix.
 func dsnFromLocation(loc string) (string, error) {
 	if !strings.HasPrefix(loc, Prefix) {
-		return "", errz.Errorf("invalid duckdb location: %q", loc)
+		return "", errz.Errorf("invalid duckdb location: missing %q prefix", Prefix)
 	}
 	return loc[len(Prefix):], nil
 }
@@ -959,6 +959,9 @@ type grip struct {
 	// file; calling Close multiple times can produce file-handle errors on
 	// Windows.
 	closeOnce sync.Once
+
+	// readOnly is true if DuckDB has the database open read-only.
+	readOnly bool
 }
 
 var _ driver.Grip = (*grip)(nil)
@@ -976,6 +979,11 @@ func (g *grip) SQLDriver() driver.SQLDriver {
 // Source implements driver.Grip.
 func (g *grip) Source() *source.Source {
 	return g.src
+}
+
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, g.readOnly
 }
 
 // QualifyTable implements driver.Grip. In X.TABLE, DuckDB takes X to be a

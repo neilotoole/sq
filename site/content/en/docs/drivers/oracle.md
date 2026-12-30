@@ -205,8 +205,9 @@ table names.
 container table also appears in `ALL_TABLES`. When inspecting a single table or view,
 `sq` looks up its type in `ALL_OBJECTS` for the same owner.
 
-**Synonyms** (resolving through `ALL_SYNONYMS` to base objects, including DB
-links) are not implemented yet.
+`sq inspect` doesn't list or describe **synonyms**. Queries can use them, and `--insert` can write to
+a table through a synonym that's in the current schema. A public synonym isn't in that schema, so
+`--insert` creates a table of that name there instead.
 
 `--dbprops` and verbose JSON or YAML report the initialization parameters in `V$PARAMETER`.
 Without access to that view, the map contains `db_name` and `current_schema` from `SYS_CONTEXT`

@@ -1,6 +1,6 @@
 ---
 title: Secrets
-description: How sq handles passwords, the OS keyring, and ${scheme:path} placeholders.
+description: Keep passwords out of sq's config file, and out of its output.
 lead: ""
 draft: false
 images: []
@@ -9,489 +9,558 @@ toc: true
 url: /docs/secrets
 ---
 
-`sq` treats credentials with two independent mechanisms: **redaction** keeps
-secrets out of display output, and **placeholders** keep secrets out of the
-[config](/docs/config) file itself. The two stack rather than compete. This page
-explains both, plus the `--reveal` and `--expand` flags that opt out.
-
-## Overview
-
-Redaction is the display default. Anywhere `sq` prints a source location,
-URL-style passwords show as `xxxxx`:
-
-```text
-@sakila/pg  postgres  postgres://alice:xxxxx@db.acme.com/sakila
-```
-
-Placeholders are opt-in. Replace an inline credential with `${scheme:path}`
-and `sq` fetches the real value at connect time:
+A source's [_location_](/docs/concepts#location) tells `sq` where to find the data.
+[`sq add`](/docs/cmd/add) saves it in the [config file](/docs/config#location), `sq.yml`. For a
+file, it's the path or URL of the file:
 
 ```yaml
-location: postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sakila
+location: /data/sales.csv
 ```
 
-The password isn't in `sq.yml`; `sq` reads it from the OS keyring at the
-opaque ID `j2k7m3pxtz` whenever the source connects. Four schemes ship in
-the box: [`keyring`](#keyring), [`env`](#env), [`file`](#file), and
-[`op`](#op) for 1Password.
-
-Two global flags opt out of the defaults:
-
-- [`--reveal`](#redaction) prints the redacted secret instead of `xxxxx`.
-- [`--expand`](#expanding-placeholders) resolves placeholders and prints the
-  value they fetch.
-
-Both can expose plaintext, but in different ways: `--reveal` shows what
-`sq` already has loaded, while `--expand` pulls plaintext **out** of an
-external resolver into the display.
-
-[`sq config export`](/docs/cmd/config-export) is a backup tool, not a
-display tool, and writes locations verbatim: placeholders are preserved
-and inline plaintext is dumped as-is. Treat the exported file the same as
-`sq.yml` itself (mode `0600` by default).
-
-## Redaction
-
-`sq` redacts URL-style passwords in the location of a source when that
-location is printed. These are masked the same way:
-
-- Secret-bearing query parameters, such as Postgres's `?sslpassword=`,
-  SQLite's `?_auth_pass=` or DuckDB's `?s3_secret_access_key=`.
-- A query parameter whose value has its own username or password, such as
-  a proxy URL, and one with no value, as in `?hunter2`.
-- The username in an HTTP URL, because it can be an access token.
-
-If `sq` can't tell which part of a location is the password, it masks the
-whole location. For example, `postgres://alice:hunter2/sakila` has no host,
-so the password is where the port should be.
-
-For a source
+For a database, it's the connection string, which often includes a password:
 
 ```yaml
-- handle: "@sakila/pg"
-  driver: postgres
-  location: postgres://alice:hunter2@db.acme.com/sakila
+location: postgres://alice:hunter2@db.acme.com/sales
 ```
 
-`sq ls -v` displays the password as `xxxxx`:
+By default, `sq` saves the password in `sq.yml` as plain text, with the rest of the location. On
+macOS and Linux, `sq` creates that file so that only your user can read it. But the password is
+still easy to leak: for example, if you commit the file to git, or copy it to another computer.
 
-```shell
-$ sq ls -v
-HANDLE      ACTIVE  DRIVER    LOCATION                                   OPTIONS
-@sakila/pg  active  postgres  postgres://alice:xxxxx@db.acme.com/sakila
-```
+Instead, you can keep the password in your operating system's keyring, an environment variable
+(_envar_), a separate file, or 1Password. `sq.yml` then contains only a placeholder, and `sq` gets
+the password when it connects.
 
-To see the underlying value, pass the global `--reveal` flag:
+Wherever you keep your secrets, `sq` [hides](#redaction) the ones that it recognizes when it shows
+a location.
 
-```shell
-$ sq ls -v --reveal
-HANDLE      ACTIVE  DRIVER    LOCATION                                     OPTIONS
-@sakila/pg  active  postgres  postgres://alice:hunter2@db.acme.com/sakila
-```
+<span id="overview"></span>
+<span id="choosing-a-scheme"></span>
 
-For Postgres, `sq` shows the value of a query parameter only if it knows that
-the value is safe to show, as for `sslmode`. It masks any other value, even if
-it isn't a secret. For example, `options` can set anything, so it's masked:
+## Where to keep secrets
 
-```shell
-$ sq ls -v
-HANDLE      ACTIVE  DRIVER    LOCATION                                                                 OPTIONS
-@sakila/pg  active  postgres  postgres://alice:xxxxx@db.acme.com/sakila?sslmode=require&options=xxxxx
-```
+<div class="wide-table">
 
-`--reveal` is a display flip on data that `sq` already has loaded. It applies
-to every command that prints a source location, plus
-[`sq config keyring get`](/docs/cmd/config-keyring-get), where it controls
-whether the stored value is printed.
+| Where                  | Placeholder                      | Good for                                                          |
+| ---------------------- | -------------------------------- | ----------------------------------------------------------------- |
+| `sq.yml` (the default) | None                             | A database with nothing to protect, such as a local test database |
+| [OS keyring](#keyring) | `${keyring:sales_pw}`            | Your own computer                                                 |
+| [Envar](#env)          | `${env:SALES_PW}`                | CI, which can usually set envars for you                          |
+| [Separate file](#file) | `${file:/run/secrets/sales_pw}`  | Docker and Kubernetes, which mount secrets                        |
+| [1Password](#op)       | `${op://Private/sales/password}` | Passwords that you already keep in 1Password                      |
 
-`--reveal` does **not** fetch placeholders. If a source's location is
-`postgres://alice:${keyring:abc}@db/sakila`, `--reveal` prints the placeholder
-itself, not the keyring value. Use [`sq config keyring get`](/docs/cmd/config-keyring-get)
-to inspect a keyring value directly.
+</div>
 
-{{< alert icon="👉" >}}
-The [`secrets.reveal`](/docs/config#secretsreveal) config option (default
-`false`) controls the same behavior persistently:
+You can use a different one for each source.
 
-```shell
-# Turn off redaction for this user, persistently
-$ sq config set secrets.reveal true
-```
+Other secret managers, such as HashiCorp Vault or AWS Secrets Manager, can usually put a secret in
+an [envar](#env) or a [file](#file), and `sq` can read it from there. If you'd like `sq` to read
+from one directly, tell us in [#2496](https://github.com/neilotoole/sq/issues/2496).
 
-`--reveal` is the per-invocation form of the same control. Setting
-`secrets.reveal: true` is equivalent to passing `--reveal` on every
-command.
-{{< /alert >}}
+## Keyring
 
-## Placeholders
-
-A source's `location` may contain one or more `${scheme:path}` placeholders.
-Each placeholder is resolved at connect time by the named scheme:
-
-```yaml
-location: postgres://alice:${keyring:j2k7m3pxtz}@db/sakila
-location: postgres://alice:${env:DB_PROD_PASSWORD}@db/sakila
-location: postgres://alice:${file:/run/secrets/db_prod_pw}@db/sakila
-location: postgres://alice:${file:~/.sq/db_prod_pw}@db/sakila
-```
-
-A placeholder can fill any segment of the location, or the whole thing:
-
-```yaml
-# Whole conn string: the keyring entry holds the entire URL
-location: ${keyring:j2k7m3pxtz}
-
-# Composition: only the password is fetched
-location: postgres://alice:${env:DB_PW}@db.acme.com/sakila
-```
-
-`sq` ships with four schemes: `keyring`, `env`, `file`, and `op`.
-
-Put all of a secret in the placeholder. `sq` can show text that's right next to
-a placeholder, because it can't tell that it's part of the secret.
-
-### Literal dollar signs
-
-The `location` value is a template: write `$$` for a literal `$`. At connect
-time, `sq` reduces each `$$` to `$` and resolves any `${scheme:path}`
-placeholders, so the driver receives the literal form.
-
-```yaml
-# Driver receives: postgres://alice:pa$$word@db/sakila
-location: postgres://alice:pa$$$$word@db/sakila
-
-# Driver receives the literal text ${env:HOME}, not the env var value
-location: postgres://alice:$${env:HOME}@db/sakila
-```
-
-A lone `$` that doesn't form a `${scheme:path}` placeholder (e.g. an inline
-password like `p$ssw0rd`) is already literal and needs no escaping.
-
-Escaping applies to location values you write yourself (the `sq add` location
-argument, or hand-edited config). A password supplied via
-[`sq add -p`](/docs/cmd/add) is a literal: `sq` escapes it for you before
-splicing it into the stored location.
-
-When upgrading a config created before `v0.54.0` (which had no placeholder
-syntax), `sq` automatically escapes any source location that would otherwise
-be reinterpreted, so existing sources connect exactly as before. The
-pre-upgrade config is [backed up](/docs/config#upgrades) verbatim first.
-
-### URL encoding
-
-When a placeholder is in the `user:password@host` part of a URL, `sq` percent-encodes the resolved
-value for you, so characters such as `@`, `:` and `/` work. Store the raw password. If you encode it
-yourself, it ends up encoded twice.
-
-Whole-conn-string placement (`location: ${keyring:abc}`) skips userinfo
-splicing entirely: the resolved value is used as the complete location
-string, so the resolver is responsible for any escaping the driver
-requires.
-
-### Choosing a scheme
-
-| Environment            | Recommended scheme    | Why                                                                               |
-| ---------------------- | --------------------- | --------------------------------------------------------------------------------- |
-| Dev laptop             | [`keyring`](#keyring) | Plaintext never lives on disk; OS handles the storage and prompting.              |
-| CI runner              | [`env`](#env)         | CI systems already inject secrets as environment variables.                       |
-| Container / Kubernetes | [`file`](#file)       | Secrets are typically mounted into the container as files (e.g. `/run/secrets/`). |
-| Shared / team secrets  | [`op`](#op)           | 1Password is the team source of truth; `sq` reads it via the `op` CLI.            |
-
-The schemes are not mutually exclusive: an `sq.yml` may use `keyring` for one
-source, `env` for another, and inline plaintext for a third.
-
-### `keyring`
-
-An _OS keyring_ is the operating system's encrypted credential store, unlocked
-by the user's login session and reachable by apps running as that user.
-Storing a secret there keeps it off disk in plaintext while letting `sq`
-fetch it at connect time. Every major OS ships one, under a different name:
-
-- **macOS:** [Keychain][keychain]
-- **Windows:** [Credential Manager][cred-mgr]
-- **Linux:** [Secret Service][secret-svc] ([GNOME Keyring][gnome-keyring], [KWallet][kwallet], etc.)
-
-`${keyring:<path>}` reads from whichever of these is active on the host
-running `sq`.
+A keyring is where your operating system keeps passwords, encrypted. It's unlocked when you log in.
+`sq` works with [Keychain][keychain] on macOS, [Credential Manager][cred-mgr] on Windows, and the
+[Secret Service][secret-svc] on Linux, such as [GNOME Keyring][gnome-keyring] or
+[KWallet][kwallet]. A Linux server or container often has no keyring: use an [envar](#env) or a
+[separate file](#file) there.
 
 [keychain]: https://support.apple.com/guide/keychain-access/welcome/mac
 [cred-mgr]: https://learn.microsoft.com/en-us/windows/win32/secauthn/credential-manager
-[secret-svc]: https://specifications.freedesktop.org/secret-service-spec/latest/
+[secret-svc]: https://specifications.freedesktop.org/secret-service/latest/
 [gnome-keyring]: https://wiki.gnome.org/Projects/GnomeKeyring
 [kwallet]: https://apps.kde.org/kwalletmanager5/
 
-The typical pattern is [`sq add --store keyring DSN`](/docs/cmd/add), which
-mints an opaque 10-character ID (e.g. `j2k7m3pxtz`), writes the full conn
-string to the keyring at that ID, and stores a bare placeholder in YAML:
+<span id="keep-only-the-password-in-the-keyring"></span>
 
-```yaml
-- handle: "@sakila/pg"
-  driver: postgres
-  location: ${keyring:j2k7m3pxtz}
-```
+### Add a source
 
-The driver type stays in YAML (so `sq` can pick the right driver before
-resolving the keyring), but everything else (username, host, port,
-database, password, query parameters) lives in the keyring entry. One
-keyring entry, one source, no composition. The same layout is produced
-by [`sq config keyring migrate`](/docs/cmd/config-keyring-migrate).
-
-For shared credentials or password-only composition (e.g.
-`postgres://alice:${keyring:my_db_pw}@db/sakila`), hand-create an entry
-with a meaningful path:
+Use `--store keyring`. With `-p`, `sq` prompts for the password, so it doesn't end up in your shell
+history:
 
 ```shell
-$ sq config keyring create my_db_pw -p < secret.txt
+$ sq add postgres://alice@db.acme.com/sales --handle @sales_db -p --store keyring
+Password: [ENTER]
+@sales_db  postgres  alice@db.acme.com/sales
 ```
 
-then reference it by hand in `sq.yml`:
+`sq` saves the password in the keyring. In `sq.yml`, a placeholder takes its place, with the ID of
+the keyring entry, `j2k7m3pxtz`:
 
 ```yaml
-location: postgres://alice:${keyring:my_db_pw}@db/sakila
-```
-
-For management operations (rotate, migrate inline passwords, list
-references), see the [`sq config keyring`](/docs/cmd/config-keyring)
-command group.
-
-### `env`
-
-`${env:<VAR>}` reads the named environment variable at connect time.
-
-```yaml
-location: postgres://alice:${env:DB_PROD_PASSWORD}@db.acme.com/sakila
-location: ${env:DB_PROD_CONN_STR}
-```
-
-If the variable is unset, the source fails to connect with an error naming
-the variable. `env` is read-only: `sq` consults the value but never sets it.
-
-### `file`
-
-`${file:<path>}` reads file contents at connect time, trimming a single
-trailing newline. Path forms accepted:
-
-- Absolute path: `${file:/run/secrets/db_pw}`
-- Tilde home: `${file:~/.sq/db_pw}` (current user's home)
-- Empty-authority file URI: `${file:///run/secrets/db_pw}`
-
-Relative paths and remote `file://host/path` forms are rejected.
-
-`file` is read-only: `sq` consults the file but never writes to it.
-
-### `op`
-
-`${op://<vault>/<item>/[<section>/]<field>}` reads a value from 1Password
-via the [`op` CLI](https://developer.1password.com/docs/cli/) using
-1Password's
-[secret-reference syntax](https://developer.1password.com/docs/cli/secret-reference-syntax/)
-verbatim. The user must already be signed in: biometric, `op signin`, or a
-service-account token in `OP_SERVICE_ACCOUNT_TOKEN`.
-
-```yaml
-- handle: "@sakila/pg"
+- handle: "@sales_db"
   driver: postgres
-  location: ${op://Private/sakila/dsn} # whole DSN
-- handle: "@sakila/composed"
-  driver: postgres
-  location: postgres://alice:${op://Private/sakila/password}@db/sakila
+  location: postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sales
 ```
 
-Notes:
-
-- Requires `op` v2 or newer on `PATH`.
-- The URI body is passed to `op read` verbatim; `sq` does not parse vault,
-  item, section, or field names.
-- Within one `sq` invocation, the same `${op://...}` placeholder is
-  resolved at most once (per-process cache), so biometric prompts and
-  network round-trips do not multiply.
-- `op` is read-only: `--store op` is not a thing. To put a secret into
-  1Password, use the `op` CLI directly.
-- "Item not found" surfaces as the standard `secret not found` message;
-  other failures (not signed in, network) surface `op`'s own `stderr`.
-
-**`sq add` shortcut.** [`sq add`](/docs/cmd/add) accepts the bare
-`op://<vault>/<item>/<field>` form that 1Password's "Copy Secret Reference"
-puts on the clipboard, as sugar for the full `${op://...}` placeholder:
+To check that `sq` can get the password and connect, use [`sq ping`](/docs/cmd/ping):
 
 ```shell
-# Use either form. The bare form is stored as ${op://...} in sq.yml.
-$ sq add 'op://Private/sakila/dsn' --handle @sakila/pg
-$ sq add '${op://Private/sakila/dsn}' --handle @sakila/pg
+$ sq ping @sales_db
+@sales_db      13ms  pong
 ```
 
-If the resolved value is only a password, not a full DSN, `sq add` fails with an error and adds no
-source. This is easy to mix up in 1Password, because its default field is named `password` whichever
-one you store there. The error names the placeholder and points to three ways to recover:
-
-1. Store a full DSN at that field, e.g. `postgres://alice:hunter2@db/sakila`.
-2. Use composition: `sq add 'postgres://alice:${op://Private/sakila/password}@db/sakila'`.
-3. Pass `--driver <type>` to skip driver inference entirely.
-
-<a id="verifying-a-source"></a>
-
-### Verifying placeholders resolve
-
-Once a source uses placeholders, the obvious question is "did sq actually
-resolve them correctly?" The answer is [`sq ping`](/docs/cmd/ping):
+`--store keyring` also works for a location with another secret in it, such as the access token of a
+CSV file on a website, or DuckDB's `s3_secret_access_key` parameter:
 
 ```shell
-$ sq ping @sakila/pg
-@sakila/pg  130ms  pong
+$ sq add 'https://acme.com/sales.csv?token=abc123' --handle @sales_csv --store keyring
+@sales_csv  csv  sales.csv
 ```
 
-`sq ping` opens a real connection, so it has to resolve every placeholder in the source's location.
-If a keyring entry is missing, an envar is unset or a file doesn't exist, `sq ping` returns the
-underlying error with the source's handle.
+If there's more than one secret, each has its own keyring entry. `sq add` gives an error if it can't
+tell which part of the location is the secret. That's usually because the password has a special
+character in it, such as `/`, that isn't [encoded](#url-encoding).
 
-<a id="substitution"></a>
+To always use the keyring when you add a source with a password or other secret, set
+[`secrets.store`](/docs/config#secretsstore):
 
-## Expanding placeholders
+```shell
+$ sq config set secrets.store keyring
+```
 
-`--expand` replaces `${scheme:path}` placeholders with their resolved values wherever `sq` displays
-a source's location. It works with every kind of placeholder: `keyring`, `env`, `file` and `op`
-(1Password). Every subcommand accepts the flag, but it affects only the commands that print a
-location.
+### Move existing passwords
 
-### On display commands
+If `sq.yml` already contains passwords or other secrets, use
+[`sq config keyring migrate`](/docs/cmd/config-keyring-migrate) to move them to the keyring:
 
-These commands show a source's location:
+```shell
+$ sq config keyring migrate --all
+HANDLE       STATUS   DETAIL
+@sales_db    migrate  postgres://alice:${keyring:<new-id>}@db.acme.com/sales
+@billing_db  migrate  postgres://bob:${keyring:<new-id>}@${env:DB_CLUSTER}.db.acme.com/billing
+@hr_db       skip     invalid mysql location: invalid port at byte 15
+Proceed with migration? [y/N] y
+HANDLE       STATUS    DETAIL
+@sales_db    migrated  postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sales
+@billing_db  migrated  postgres://bob:${keyring:b1j5adn52w}@${env:DB_CLUSTER}.db.acme.com/billing
+```
 
-- [`sq src`](/docs/cmd/src), [`sq ls`](/docs/cmd/ls) and [`sq inspect`](/docs/cmd/inspect)
-- [`sq add`](/docs/cmd/add) and [`sq mv`](/docs/cmd/mv), which print the source when they finish
-- [`sq ping`](/docs/cmd/ping), in JSON or YAML output
+It moves each password or other secret, and leaves the rest of the location in `sq.yml`. For a
+database server, a secret is anything that `sq ls -v` [hides](#redaction).
 
-Two flags control what you see, and you can combine them. `--expand` shows the resolved value
-instead of the placeholder. `--reveal` shows passwords instead of redacting them.
+In the URL of a file, such as a CSV file, a param is a secret only if it has a name that's often used
+for one, such as `token`, `key` or `sig`. If your URL has a secret in another param, put a
+[placeholder](#placeholders) there yourself.
 
-{{< alert icon="👉" >}}
-`sq ping`'s text and CSV output do not include a Location column, so
-`--expand` has no visible effect there. Use `--json` or `--yaml` to see
-the per-source location.
-{{< /alert >}}
+If `sq` can't tell which part of a location is the secret, it lists the source as `skip`, and the
+secret stays in `sq.yml`. Here, the location of `@hr_db` is `mysql://carol:hunt/er2@db.acme.com/hr`.
+The `/` in the password isn't [encoded](#url-encoding), so `sq` can't read it. Correct the location
+with [`sq config edit @hr_db`](/docs/cmd/config-edit), and then run `migrate` again.
 
-For a source whose YAML location is `${keyring:abc}` and whose keyring entry
-holds `postgres://alice:hunter2@db.acme.com/sakila`:
+Older copies of `sq.yml` still contain the passwords. They can be in git, or in the
+[backup](/docs/config#upgrades) that `sq` makes when it upgrades the file. Delete the copies, or
+change the passwords.
 
-| Flags               | Displayed location                            |
-| ------------------- | --------------------------------------------- |
-| (none)              | `${keyring:abc}`                              |
-| `--reveal`          | `${keyring:abc}`                              |
-| `--expand`          | `postgres://alice:xxxxx@db.acme.com/sakila`   |
-| `--expand --reveal` | `postgres://alice:hunter2@db.acme.com/sakila` |
+### Share a password
 
-If `sq` can't resolve a source's placeholder, because of a missing keyring entry, an unset envar or
-an unreadable file, it shows the placeholder as is and continues. That way, one broken source
-doesn't hide the rest of the listing.
+Sources can share a keyring entry, so when the password changes, you update it in one place. First,
+save the password with [`sq config keyring create`](/docs/cmd/config-keyring-create). Choose any
+name for it, such as `sales_pw`:
 
-This applies only to display. Commands that connect, such as `sq inspect` and `sq ping`, still fail
-if a secret they need is missing.
+```shell
+$ sq config keyring create sales_pw -p
+Password: [ENTER]
+```
 
-### On `sq config export`
+Then add each source, with a placeholder where the password would be:
 
-[`sq config export`](/docs/cmd/config-export) dumps the live config to YAML
-for backups. By default the export is a faithful copy of `sq.yml`:
-`${scheme:path}` placeholders are written verbatim, and inline credentials
-(plaintext URLs) are dumped exactly as they appear in the file.
+```shell
+$ sq add 'postgres://alice:${keyring:sales_pw}@db.acme.com/sales' --handle @sales_db
+@sales_db  postgres  alice@db.acme.com/sales
+```
 
-With `--expand`, every `${scheme:path}` placeholder is resolved and the
-resolved value is spliced inline into the exported location. The output is
-a self-contained snapshot suitable for moving between machines, at the cost
-of writing every referenced secret in plaintext (which is exactly the point
-of `--expand`).
+The single quotes stop your shell from replacing the `${…}` itself.
 
-The exported file is itself a config, so any `$` in a resolved value is written as
-[`$$`](#literal-dollar-signs). The export then connects in exactly the same way when used as
-`sq.yml`. To see the literal values, use a display command, such as `sq ls -v --expand --reveal`.
+If you've already added a source, use [`sq config edit @sales_db`](/docs/cmd/config-edit) instead.
+It opens the source's config in your editor, where you can change the location.
+
+### Change a password
+
+[`sq ls -v`](/docs/cmd/ls) shows the ID of the source's keyring entry:
+
+```shell
+$ sq ls -v
+HANDLE     ACTIVE  DRIVER    LOCATION                                                  OPTIONS
+@sales_db  active  postgres  postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sales
+```
+
+Update that entry, and type the new password at the prompt:
+
+```shell
+$ sq config keyring update j2k7m3pxtz -p
+Password: [ENTER]
+```
+
+If the password is the user's password in a URL, as here, type the real password. But for
+[a few URLs](#encode-the-password), such as one with a Unix socket, you have to encode it. If the
+password is anywhere else, type it as the location needs it: see [URL encoding](#url-encoding).
+
+<span id="whole-location"></span>
+
+In `sq` v0.60.0 and earlier, `--store keyring` and `migrate` put the whole location in the keyring.
+Such a source still works. In `sq ls -v`, its location is only a placeholder,
+`${keyring:j2k7m3pxtz}`. To change its password, update the entry with the whole location, such as
+`postgres://alice:NEW_PASSWORD@db.acme.com/sales`. To see what's in the entry now, use
+[`sq config keyring get`](/docs/cmd/config-keyring-get) with `--reveal`.
+
+<span id="managing-keyring-entries"></span>
+
+### Clean up
+
+[`sq rm`](/docs/cmd/rm) removes a source, but not its keyring entry, because something else might
+still use the entry: another source, or another [config directory](/docs/config#location). You might
+also want it for a source that you add later.
+
+To see your keyring entries, and which sources use them, run
+[`sq config keyring ls`](/docs/cmd/config-keyring-ls):
+
+```shell
+$ sq config keyring ls
+STATUS      PATH        HANDLE     DRIVER
+referenced  sales_pw    @sales_db  postgres
+orphan      j2k7m3pxtz
+```
+
+- **`referenced`:** a source in your config uses the keyring entry.
+- **`orphan`:** no source in your config uses it.
+- **`missing`:** a source uses it, but it isn't in the keyring, so that source can't connect.
+
+If you don't need an orphan anymore, delete it with
+[`sq config keyring rm`](/docs/cmd/config-keyring-rm).
+
+You can also delete all the orphans at once, but be careful if you have more than one config
+directory. They all share your user account's single keyring, but `sq` checks only the current
+config, so an orphan here could still be in use by another config. Run `sq config keyring ls` with
+each config first. If none of them needs the orphans, use
+[`sq config keyring prune`](/docs/cmd/config-keyring-prune). It deletes them without asking, so
+preview with `--dry-run` first.
+
+<span id="env"></span>
+
+## Envars
+
+`${env:NAME}` loads the value of the environment variable `NAME`. It can be part of the location:
 
 ```yaml
-# Live config: location uses a keyring placeholder
-- handle: "@sakila/pg"
-  driver: postgres
-  location: postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sakila
+location: postgres://alice:${env:SALES_PW}@db.acme.com/sales
 ```
 
-```shell {output=yaml}
-# Default: placeholder preserved
-$ sq config export | grep '@sakila/pg' -A1
-- handle: '@sakila/pg'
-  location: postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sakila
+Or all of it:
 
-# --expand: keyring value fetched and inlined
-$ sq config export --expand | grep '@sakila/pg' -A1
-- handle: '@sakila/pg'
-  location: postgres://alice:hunter2@db.acme.com/sakila
+```yaml
+location: ${env:SALES_DB_LOCATION}
 ```
 
-When `--output` is used, the exported file is created with mode `0600`,
-since it may contain credentials regardless of whether `--expand` was set.
+The envar then contains the whole location. For example:
 
-`sq config export --expand` keeps strict-abort semantics on resolver
-failure (unlike the lenient display commands). An export is a snapshot for
-transfer, and a half-resolved snapshot is the wrong artifact.
+```text
+postgres://alice:hunter2@db.acme.com/sales
+```
 
-### Reveal vs expand
+You can use more than one, and not only for secrets. Here, `DB_CLUSTER` chooses the server:
 
-Both flags can produce plaintext secrets, but they're not interchangeable.
+```yaml
+location: postgres://alice:${env:SALES_PW}@${env:DB_CLUSTER}.db.acme.com/sales
+```
 
-| Concern                        | `--reveal`                                           | `--expand`                                                                                    |
-| ------------------------------ | ---------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Purpose                        | Show secret data already loaded                      | Fetch placeholder values and splice them in                                                   |
-| Source of the printed value    | The current in-memory config                         | External resolvers: OS keyring, env, file                                                     |
-| Applies to                     | Any command that prints a location or keyring value  | Any command that prints a source location; also [`sq config export`](/docs/cmd/config-export) |
-| What you see for a placeholder | The placeholder text (e.g. `${keyring:abc}`)         | The resolved value; display commands show a password as `xxxxx` unless you add `--reveal`     |
-| Failure mode                   | Cannot fail; it is just a display flip               | Lenient per source on display commands; strict-abort on `sq config export`                    |
-| Risk                           | Reveals plaintext already in `sq.yml` or the keyring | Pulls plaintext **out** of resolvers into terminal, log, or exported-file output              |
+If `DB_CLUSTER` is `east`, `sq` connects to `east.db.acme.com`.
 
-Use `--reveal` to read configuration; use `--expand` to take a portable
-backup or to diagnose what a source actually resolves to. Don't reach for
-`--expand` when `--reveal` is what you want.
+`sq` doesn't save the envar's value: it reads it each time that it connects. So the envar must
+already be set wherever you run `sq`. For example, if you set it with `export` in one terminal, it
+isn't set in another terminal, or in a cron job. If it's missing, `sq`
+[can't connect](#if-a-secret-cant-be-found).
 
-## Managing keyring entries
+<span id="file"></span>
 
-Most users never touch the keyring directly: [`sq add --store keyring`](/docs/cmd/add)
-and the [`secrets.store`](/docs/config#secretsstore) option write entries
-automatically. For management operations (rotate, migrate inline passwords,
-list references), see the [`sq config keyring`](/docs/cmd/config-keyring)
-command group.
+## Files
 
-## Threat model
+`${file:PATH}` loads the contents of the file at `PATH`:
 
-The keyring scheme is a useful step up from plaintext in `sq.yml`, but it
-is not a sandbox. The threats it does, and does not, address:
+```yaml
+location: postgres://alice:${file:/run/secrets/sales_pw}@db.acme.com/sales
+```
 
-**Protects against:**
+If the file ends with a newline, `sq` leaves it out. If it ends with several, `sq` leaves out only
+the last one.
 
-- Accidentally committing `sq.yml` to git with plaintext credentials.
-- Plaintext credentials sitting unprotected on disk in `~/.config/sq/sq.yml`.
-- Casual inspection of `sq.yml` by a sibling process or backup tool that
-  doesn't also have the user's keyring unlocked.
+The path can start with `~/`, for your home directory. If you give `sq add` a relative path, it
+saves the absolute path. If you edit `sq.yml` yourself, a relative path is an error.
 
-**Does not protect against:**
+You can also write `${file:///run/secrets/sales_pw}`, which means the same path.
 
-- A compromised user account: anything running as the user can read the
-  user's keyring once it is unlocked.
-- Malware in the user's session: it sees the same keyring `sq` does.
-- A user who runs `sq config keyring get --reveal`,
-  `sq config export --expand`, or any display command with
-  `--reveal --expand` and pipes the output somewhere unsafe (terminal
-  buffer, shell recording, CI log, screen share).
-- Memory inspection: while a source is connected, the resolved conn string
-  exists in `sq`'s process memory.
+<span id="op"></span>
 
-If you need more than this, such as per-application secrets, hardware-backed keys or short-lived
-credentials, use an external secret manager:
+## 1Password
 
-- In CI or a container runtime, use the `env` or `file` scheme.
-- On a laptop with 1Password, use the `op` scheme.
+`${op://VAULT/ITEM/FIELD}` loads the value of a field in 1Password. It's 1Password's own
+[secret reference](https://www.1password.dev/cli/secret-reference-syntax), so a section
+name works too: `${op://VAULT/ITEM/SECTION/FIELD}`.
 
-The `keyring` scheme is for a laptop without an external secret manager.
+```yaml
+location: postgres://alice:${op://Private/sales/password}@db.acme.com/sales
+```
 
-## Related
+`sq` gets the value from 1Password's command-line tool, `op`. **You need to install `op`
+yourself:** it doesn't come with `sq`, and it's separate from the 1Password app. Follow 1Password's
+[instructions](https://www.1password.dev/cli/get-started) to install it and sign in.
+Then check that you have version 2 or later:
 
-- [`sq config keyring`](/docs/cmd/config-keyring): keyring command group.
-- [`sq add`](/docs/cmd/add): the `--store inline|keyring` flag.
-- [`sq config export`](/docs/cmd/config-export) (and other display
-  commands): the `--expand` flag.
-- [`secrets.store`](/docs/config#secretsstore): default storage backend config.
-- [`secrets.reveal`](/docs/config#secretsreveal): persistent disclosure control config.
+```shell
+$ op --version
+2.43.0
+```
+
+If nobody is there to sign in, such as in CI, use a 1Password
+[service account](https://www.1password.dev/service-accounts) instead, and set the
+envar `OP_SERVICE_ACCOUNT_TOKEN` to its token.
+
+After that, `sq` runs `op` for you when it connects. It asks for each field only once in each
+command, so you don't get several prompts for the same one.
+
+If the field contains the whole location, you can paste the reference that you copy from 1Password:
+
+```shell
+$ sq add 'op://Private/sales/dsn' --handle @sales_db
+@sales_db  postgres  ${op://Private/sales/dsn}
+```
+
+If the field contains only the password, this is an error, because `sq` can't tell which database
+it's for. Put the placeholder in a location instead, as in the first example.
+
+`sq` only reads from 1Password. To save a password there, use 1Password or `op`.
+
+## Placeholders
+
+A placeholder can be any part of a location, or all of it. A location can have several
+placeholders, of different types:
+
+```yaml
+location: postgres://alice:${keyring:sales_pw}@${env:DB_CLUSTER}.db.acme.com/sales
+```
+
+Put the whole secret in the placeholder. Any part of it that you type next to the placeholder is
+saved in `sq.yml` as plain text, unless [`secrets.store`](/docs/config#secretsstore) is `keyring`.
+
+`sq` doesn't look for placeholders inside a placeholder's value. If the value has `${…}` in it,
+that's ordinary text.
+
+If a location has any placeholder, you can't use `sq add` with `-p` or `--store`. So, if you use a
+placeholder for the server, use one for the password too. If you type the password in the location
+instead, `sq` saves it in `sq.yml`, unless [`secrets.store`](/docs/config#secretsstore) is
+`keyring`.
+
+<span id="verifying-a-source"></span>
+<span id="verifying-placeholders-resolve"></span>
+
+### If a secret can't be found
+
+`sq` needs the secret to connect to the source. If the secret is missing, any command that connects
+fails, and prints an error that says which placeholder is the problem. For example, if the envar
+`SALES_PW` isn't set:
+
+```shell
+$ sq ping @sales_db
+@sales_db        0s  fail  resolve secrets for @sales_db: resolve ${env:SALES_PW}: secret not found
+```
+
+`sq add` fails in the same way. To add a source before its secret exists, use both `--driver` and
+`--skip-verify`:
+
+```shell
+$ sq add 'postgres://alice:${env:SALES_PW}@db.acme.com/sales' --handle @sales_db --driver postgres --skip-verify
+@sales_db  postgres  alice@db.acme.com/sales
+```
+
+### URL encoding
+
+In a URL, characters such as `@`, `:` and `/` have a special meaning. Whether you need to encode
+them depends on where the placeholder is:
+
+- **The user or password** (`postgres://alice:${env:SALES_PW}@…`): save the real password. `sq`
+  encodes it. If you encode it too, the password is wrong.
+- **Anywhere else, or the whole location:** `sq` uses the value as it is. If it's part of a URL,
+  encode it yourself. For example, a password of `a@b` is `a%40b`. In a string of fields, such as
+  `host=db password=${env:SALES_PW}`, a value that has a space, a quote or a `;` in it can need
+  quotes around it, and a `\` before some characters.
+
+<span id="encode-the-password"></span>
+
+There are some exceptions, where `sq` uses the user and password as they are too. So encode them if
+the URL has any of these:
+
+- Several servers, where one has a port and the last doesn't, as in `db1:5432,db2`.
+- A Unix socket for the server, as in `postgres://alice:${env:SALES_PW}@%2Fvar%2Frun%2Fpostgresql/sales`.
+- A user with a special character that isn't encoded, such as the `^` in `al^ice`.
+
+If you type the password at `sq add`'s `-p` prompt, `sq` always encodes it for you.
+
+### Literal dollar signs
+
+In a location, `$$` means one `$`. That matters only if the location itself contains `$$`, or a
+`${` that isn't a placeholder. Write `$$$$` for `$$`, and `$${` for `${`. Any other `$`, as in
+`p$ssw0rd`, is fine as it is. In a URL's password, `{` isn't allowed, so write `$%7B` for `${`.
+
+```yaml
+# The password is pa$$word
+location: postgres://alice:pa$$$$word@db.acme.com/sales
+```
+
+If you type the password at the `-p` prompt, or it comes from a placeholder, use the real password.
+`sq` takes care of the `$`.
+
+`sq` had no placeholders before v0.54.0. If your config is older than that, `sq` changes `$` to
+`$$` where it's needed, when it [upgrades](/docs/config#upgrades) the file.
+
+<span id="redaction"></span>
+
+## How `sq` hides passwords
+
+When `sq` shows a location, it shows the password as `xxxxx`. A placeholder isn't a secret, so `sq`
+shows it. If the password is in `sq.yml`, use
+`--reveal` to see it:
+
+```shell
+$ sq ls -v
+HANDLE     ACTIVE  DRIVER    LOCATION                                  OPTIONS
+@sales_db  active  postgres  postgres://alice:xxxxx@db.acme.com/sales
+
+$ sq ls -v --reveal
+HANDLE     ACTIVE  DRIVER    LOCATION                                    OPTIONS
+@sales_db  active  postgres  postgres://alice:hunter2@db.acme.com/sales
+```
+
+To always show passwords, set [`secrets.reveal`](/docs/config#secretsreveal) to `true`.
+
+<span id="substitution"></span>
+<span id="reveal-vs-expand"></span>
+
+### Expanding placeholders
+
+Suppose that the password is in the keyring, so `sq.yml` contains only a placeholder for it:
+
+```yaml
+location: postgres://alice:${keyring:sales_pw}@db.acme.com/sales
+```
+
+`sq ls -v` shows the placeholder, and not the password. So does `--reveal`, because it shows what's
+in `sq.yml`. To see the password, add `--expand`, which replaces each placeholder with its real
+value:
+
+<div class="wide-table">
+
+| Command                      | Location that you see                                    |
+| ---------------------------- | -------------------------------------------------------- |
+| `sq ls -v`                   | `postgres://alice:${keyring:sales_pw}@db.acme.com/sales` |
+| `sq ls -v --reveal`          | `postgres://alice:${keyring:sales_pw}@db.acme.com/sales` |
+| `sq ls -v --expand`          | `postgres://alice:xxxxx@db.acme.com/sales`               |
+| `sq ls -v --expand --reveal` | `postgres://alice:hunter2@db.acme.com/sales`             |
+
+</div>
+
+`--expand` on its own still hides the password. It's more useful for a placeholder that isn't a
+secret, such as `${env:DB_CLUSTER}`, or that has the whole location in it.
+
+Both flags work with any command that shows a location, such as [`sq src`](/docs/cmd/src),
+[`sq ls`](/docs/cmd/ls) and [`sq inspect`](/docs/cmd/inspect). For [`sq ping`](/docs/cmd/ping), use
+them with `--json`, because its text output doesn't have the location.
+
+If a secret is missing, `sq ls --expand` shows that location as it does without `--expand`, so you
+can still list your other sources. A command that connects, such as `sq inspect` or `sq ping`,
+still [fails](#if-a-secret-cant-be-found).
+
+To see one keyring entry, use [`sq config keyring get`](/docs/cmd/config-keyring-get) with
+`--reveal`.
+
+### What else is hidden
+
+It's not only the password. `sq` also hides:
+
+- Parameters that are secret, such as Postgres's `sslpassword` or DuckDB's `s3_secret_access_key`.
+- The user in the HTTP URL of a file, because it can be an access token.
+- The whole location, if `sq` can't tell which part is the password.
+
+`sq` hides the value of every parameter, unless it knows that it's safe to show. In the HTTP URL of a
+file, it hides all of them. So you can see `xxxxx` for something that isn't secret, such
+as `options` here:
+
+```shell
+$ sq ls -v
+HANDLE     ACTIVE  DRIVER    LOCATION                                                                OPTIONS
+@sales_db  active  postgres  postgres://alice:xxxxx@db.acme.com/sales?sslmode=require&options=xxxxx
+```
+
+`sq` can't recognize every secret. For example, if the path of a URL contains a token, `sq` shows
+it. If you use a placeholder for the token, `sq ls -v` shows only the placeholder, but `--expand`
+shows the token, even without `--reveal`. So check `sq`'s output before you share it.
+
+### Errors and logs
+
+`sq` also hides passwords and secret parameters in errors and logs, including errors from the
+database or from a tool such as `pg_dump`. `--reveal` doesn't change that.
+
+An ordinary word can be hidden too, if it's the same as a hidden value. For example, if a Postgres
+location has `role=reader`, but that role doesn't exist, the error is `role "xxxxx" does not
+exist`.
+
+`sq` can't recognize every form of a secret, so check a log before you share it.
+
+<span id="on-sq-config-export"></span>
+
+## Export your config
+
+[`sq config export`](/docs/cmd/config-export) makes a copy of your config, so that you can back
+it up:
+
+```shell
+$ sq config export --output sq-backup.yml
+```
+
+It doesn't hide passwords: a password that's in `sq.yml` is in the export too. On macOS and Linux,
+only your user can read the exported file, even if the file already existed.
+
+A placeholder stays as it is:
+
+```yaml
+location: postgres://alice:${keyring:sales_pw}@db.acme.com/sales
+```
+
+The export doesn't have what's in your keyring, so on another computer, you'd need to create those
+keyring entries again.
+
+To put the real values in the export instead, use `--expand`:
+
+```shell
+$ sq config export --expand --output sq-backup.yml
+```
+
+The location then has the password in it:
+
+```yaml
+location: postgres://alice:hunter2@db.acme.com/sales
+```
+
+The export contains your sources' passwords as plain text, so delete it when you've finished with
+it.
+
+If a secret is missing, `sq config export --expand` fails, so you don't get an export without some
+of your passwords. If a value has a `$`, the export can have [`$$`](#literal-dollar-signs) instead,
+so that it works as an `sq.yml` file.
+
+<span id="threat-model"></span>
+
+## What the keyring protects
+
+The keyring protects your passwords if somebody gets a copy of `sq.yml`: from a git repo, a backup
+or a stolen file.
+
+It doesn't protect them from:
+
+- **Programs that you run, including malware.** Once your keyring is unlocked, they can usually
+  read it, as `sq` does.
+- **Output that you share.** With `--reveal`, or `sq config export --expand`, passwords can end up
+  in a CI log or a screen recording.
+- **A program that can read `sq`'s memory.** `sq` has the password in memory while it's connected.
+
+If you need more than that, such as passwords that expire, use a secret manager. `sq` can read its
+secrets through an [envar](#env) or a [file](#file), or directly from [1Password](#op).

@@ -31,8 +31,8 @@ Use "sq config ls -v" to list available options.`,
   # Set base max DB connections
   $ sq config set conn.max-open 10
 
-  # Set max DB connections for source @sakila
-  $ sq config set --src @sakila conn.max-open 50
+  # Set max DB connections for source @sakila/pg
+  $ sq config set --src @sakila/pg conn.max-open 50
 
   # Delete an option (resets to default value)
   $ sq config set -D conn.max-open

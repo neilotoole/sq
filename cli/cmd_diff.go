@@ -116,7 +116,7 @@ Use flags to specify the modes you want to compare. The available modes are:
   --overview   source metadata, without schema (source diff only)
   --dbprops    database/server properties (source diff only)
   --schema     schema structure, for database or individual table
-  --counts     show row counts when using --schema
+  --counts     row count of each table
   --data       row data values
   --all        all of the above
 
@@ -140,7 +140,11 @@ The default format can be changed via:
 The --format flag only applies with data diffs (--data). Metadata diffs are
 always output in YAML.
 
-Note that --overview and --dbprops only apply to source diffs, not table diffs.
+Flags --overview and --dbprops are not valid for table diffs.
+
+Some row counts are unknown, such as those of Cassandra tables. With --schema,
+unknown counts are left out. If you use --counts without --schema, they are an
+error. The other differences are still printed, unless something else fails.
 
 Flag --unified (-U) controls the number of lines to show surrounding a diff.
 The default (3) can be changed via:
@@ -174,6 +178,9 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
 
   # Diff sources, but only compare schema.
   $ sq diff @prod/sakila @staging/sakila --schema
+
+  # Compare only the row count of each table.
+  $ sq diff @prod/sakila @staging/sakila --counts
 
   # Compare schema table structure, and row counts.
   $ sq diff @prod/sakila @staging/sakila -SN
@@ -227,12 +234,12 @@ func execDiff(cmd *cobra.Command, args []string) error {
 
 	handle1, table1, err := source.ParseTableHandle(args[0])
 	if err != nil {
-		return errz.Wrapf(err, "invalid input (1st arg): %s", args[0])
+		return errz.Wrapf(err, "invalid input (1st arg): %s", source.RedactArg(args[0]))
 	}
 
 	handle2, table2, err := source.ParseTableHandle(args[1])
 	if err != nil {
-		return errz.Wrapf(err, "invalid input (2nd arg): %s", args[1])
+		return errz.Wrapf(err, "invalid input (2nd arg): %s", source.RedactArg(args[1]))
 	}
 
 	o, err := getOptionsFromCmd(cmd)
@@ -283,12 +290,16 @@ func execDiff(cmd *cobra.Command, args []string) error {
 	var foundDiffs bool
 	switch {
 	case table1 == "" && table2 == "":
-		diffCfg.Modes = getDiffSourceModes(cmd)
+		if diffCfg.Modes, err = getDiffSourceModes(cmd); err != nil {
+			return err
+		}
 		foundDiffs, err = diff.ExecSourceDiff(ctx, diffCfg, src1, src2)
 	case table1 == "" || table2 == "":
 		return errz.Errorf("invalid args: both must be either @HANDLE or @HANDLE.TABLE")
 	default:
-		diffCfg.Modes = getDiffTableModes(cmd)
+		if diffCfg.Modes, err = getDiffTableModes(cmd); err != nil {
+			return err
+		}
 		foundDiffs, err = diff.ExecTableDiff(ctx, diffCfg, src1, table1, src2, table2)
 	}
 
@@ -318,7 +329,16 @@ func getDiffPrinting(pr *output.Printing, o options.Options) *output.Printing {
 	return pr
 }
 
-func getDiffSourceModes(cmd *cobra.Command) *diff.Modes {
+// errNoDiffModes is returned if diff mode flags are given, but none is true, as
+// with "--counts=false". Without it, the diff would compare nothing, and pass
+// as finding no differences.
+func errNoDiffModes() error {
+	return errz.New("nothing to compare: no comparison flag is enabled")
+}
+
+// getDiffSourceModes returns the modes for a source diff, per cmd's flags. It
+// returns an error if the flags select nothing to compare.
+func getDiffSourceModes(cmd *cobra.Command) (*diff.Modes, error) {
 	if !isAnyDiffModeFlagChanged(cmd) {
 		// Default
 		return &diff.Modes{
@@ -327,50 +347,67 @@ func getDiffSourceModes(cmd *cobra.Command) *diff.Modes {
 			Schema:       true,
 			RowCount:     true,
 			Data:         false,
-		}
+		}, nil
 	}
 
-	if cmdFlagChanged(cmd, flag.DiffAll) {
+	if cmdFlagIsSetTrue(cmd, flag.DiffAll) {
 		return &diff.Modes{
 			Overview:     true,
 			DBProperties: true,
 			Schema:       true,
 			RowCount:     true,
 			Data:         true,
-		}
+		}, nil
 	}
 
-	return &diff.Modes{
+	modes := &diff.Modes{
 		Overview:     cmdFlagIsSetTrue(cmd, flag.DiffOverview),
 		DBProperties: cmdFlagIsSetTrue(cmd, flag.DiffDBProps),
 		Schema:       cmdFlagIsSetTrue(cmd, flag.DiffSchema),
 		RowCount:     cmdFlagIsSetTrue(cmd, flag.DiffRowCount),
 		Data:         cmdFlagIsSetTrue(cmd, flag.DiffData),
 	}
+	if *modes == (diff.Modes{}) {
+		return nil, errNoDiffModes()
+	}
+	return modes, nil
 }
 
-func getDiffTableModes(cmd *cobra.Command) *diff.Modes {
+// getDiffTableModes returns the modes for a table diff, per cmd's flags. It
+// returns an error if the flags include one that applies only to sources, or
+// select nothing to compare.
+func getDiffTableModes(cmd *cobra.Command) (*diff.Modes, error) {
+	for _, name := range []string{flag.DiffOverview, flag.DiffDBProps} {
+		if cmdFlagIsSetTrue(cmd, name) {
+			return nil, errz.Errorf("flag --%s is not valid when comparing tables", name)
+		}
+	}
+
 	if !isAnyDiffModeFlagChanged(cmd) {
 		// Default
 		return &diff.Modes{
 			Schema:   true,
 			RowCount: true,
-		}
+		}, nil
 	}
 
-	if cmdFlagChanged(cmd, flag.DiffAll) {
+	if cmdFlagIsSetTrue(cmd, flag.DiffAll) {
 		return &diff.Modes{
 			Schema:   true,
 			RowCount: true,
 			Data:     true,
-		}
+		}, nil
 	}
 
-	return &diff.Modes{
+	modes := &diff.Modes{
 		Schema:   cmdFlagIsSetTrue(cmd, flag.DiffSchema),
 		RowCount: cmdFlagIsSetTrue(cmd, flag.DiffRowCount),
 		Data:     cmdFlagIsSetTrue(cmd, flag.DiffData),
 	}
+	if *modes == (diff.Modes{}) {
+		return nil, errNoDiffModes()
+	}
+	return modes, nil
 }
 
 func isAnyDiffModeFlagChanged(cmd *cobra.Command) bool {

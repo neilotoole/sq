@@ -44,11 +44,38 @@ type loginChain struct {
 	// stalled is closed when stall's first request arrives.
 	stalled chan struct{}
 
+	// lis is the listener of the server whose handshakes stall. See newLoginChainTLS.
+	lis *stallListener
+
 	mu sync.Mutex
 }
 
 // newLoginChain starts the servers. Requests for step stall get no response.
 func newLoginChain(t *testing.T, stall string) *loginChain {
+	t.Helper()
+	return startLoginChain(t, stall, func(_ *loginChain, _ string, srv *httptest.Server) {
+		srv.Start()
+		t.Cleanup(srv.Close)
+	})
+}
+
+// newLoginChainTLS starts the servers with TLS. For the server of step stall, the TLS
+// handshakes of the first n connections get no response. See trustTestServers.
+func newLoginChainTLS(t *testing.T, stall string, n int) *loginChain {
+	t.Helper()
+	return startLoginChain(t, "", func(lc *loginChain, step string, srv *httptest.Server) {
+		if step == stall {
+			lc.lis = startStallTLS(t, srv, n)
+			return
+		}
+		startStallTLS(t, srv, 0)
+	})
+}
+
+// startLoginChain starts the servers by calling start for each. Requests for step stall get
+// no response.
+func startLoginChain(t *testing.T, stall string, start func(lc *loginChain, step string, srv *httptest.Server),
+) *loginChain {
 	t.Helper()
 	lc := &loginChain{stall: stall, stalled: make(chan struct{}), urls: map[string]string{}, hits: map[string]int{}}
 	bodies := map[string]string{
@@ -59,7 +86,7 @@ func newLoginChain(t *testing.T, stall string) *loginChain {
 		opentrace.StepBigQuery: `{"location": "US"}`,
 	}
 	for _, step := range loginSteps {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// The server detects that the client went away only once the body is read.
 			_, _ = io.Copy(io.Discard, r.Body)
 			if lc.hit(step) {
@@ -69,7 +96,7 @@ func newLoginChain(t *testing.T, stall string) *loginChain {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(bodies[step]))
 		}))
-		t.Cleanup(srv.Close)
+		start(lc, step, srv)
 		lc.urls[step] = srv.URL
 	}
 

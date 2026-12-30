@@ -16,6 +16,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
 // firstStmt returns the first statement of script.
@@ -562,17 +563,27 @@ func TestScript_LostResponse(t *testing.T) {
 	require.NoError(t, err)
 
 	const visibleAfter = 2 * shortWait // More than testWaits.interrupted.
+	// The handlers run on different connections, so they share sentAt under a lock.
+	var mu sync.Mutex
 	var sentAt time.Time
 	f.handle(routeInsert, func(r *fakeReq) fakeResp {
-		if sentAt.IsZero() {
+		mu.Lock()
+		first := sentAt.IsZero()
+		if first {
 			sentAt = time.Now()
+		}
+		mu.Unlock()
+		if first {
 			insert(r)
 			return fakeResp{drop: true}
 		}
 		return respErr(http.StatusConflict, "duplicate", "Already Exists: Job")
 	})
 	f.handle(routeGet, func(r *fakeReq) fakeResp {
-		if time.Since(sentAt) < visibleAfter {
+		mu.Lock()
+		elapsed := time.Since(sentAt)
+		mu.Unlock()
+		if elapsed < visibleAfter {
 			return respErr(http.StatusNotFound, "notFound", "Not found: Job "+r.ID)
 		}
 		return get(r)
@@ -582,4 +593,28 @@ func TestScript_LostResponse(t *testing.T) {
 	n, err := res.RowsAffected()
 	require.NoError(t, err)
 	require.Equal(t, int64(3), n)
+}
+
+// TestScriptSupport_NoStart verifies that ScriptSupport works without its Start, as it has
+// to for a statement by itself, and that such a statement has no session, but is waited for
+// with a long poll.
+func TestScriptSupport_NoStart(t *testing.T) {
+	f, s, conn, end := newScriptFake(t, testConfig())
+	end(t.Context()) // Without a session from here on.
+	s.conn = nil
+	require.Equal(t, dialect.RowsAffectedUnsupported, s.affected(), "it isn't known")
+
+	f.handle(routeGet, func(r *fakeReq) fakeResp {
+		if r.N == 1 {
+			return respOK(queryJob(r.ID, "RUNNING", 0, nil))
+		}
+		return respOK(queryJob(r.ID, "DONE", 3, nil))
+	})
+	res, err := conn.ExecContext(t.Context(), "INSERT INTO t VALUES (1)")
+	require.NoError(t, err)
+	n, err := res.RowsAffected()
+	require.NoError(t, err)
+	require.Equal(t, int64(3), n)
+	require.Equal(t, []string{"INSERT INTO t VALUES (1)"}, f.statements())
+	require.NotEmpty(t, f.requests(routeResults), "the long poll")
 }

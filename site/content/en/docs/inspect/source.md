@@ -57,7 +57,7 @@ db_semver: v18.7.0
 # The database user sq connects as.
 user: sakila
 # Size on disk, in bytes.
-size: 16864959
+size: 16758463
 # Number of tables, not counting views.
 table_count: 16
 # Number of views.
@@ -106,9 +106,9 @@ location: postgres://sakila:p_ssW0rd@localhost:5432/sakila
 
 Full output: [`source-sakila_pg-overview-reveal.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview-reveal.yaml)
 
-A location that holds a [placeholder](/docs/secrets#placeholders), such as `${keyring:...}`, shows
-the placeholder. Use `--expand` to show its value instead. See
-[Reveal vs expand](/docs/secrets#reveal-vs-expand).
+If the location has a [placeholder](/docs/secrets#placeholders) in it, such as `${keyring:...}`, you
+see the placeholder. Use `--expand` to see its value, and add `--reveal` if that's a password.
+See [Expanding placeholders](/docs/secrets#expanding-placeholders).
 
 ### `name` {#source-name}
 
@@ -241,13 +241,13 @@ describe rqlite itself.
 ```shell {output=yaml}
 $ sq inspect @sakila/rq --overview --yaml
 # ...
-db_product: rqlite v10.9.0
-db_version: v10.9.0
-db_semver: v10.9.0
+db_product: rqlite v10.11.1
+db_version: v10.11.1
+db_semver: v10.11.1
 db_dialect:
   name: SQLite
-  version: 3.54.1
-  semver: v3.54.1
+  version: 3.55.0
+  semver: v3.55.0
 ```
 
 Full output: [`source-sakila_rq-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_rq-overview.yaml)
@@ -344,7 +344,7 @@ db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpi
 db_version: "18.7"
 db_semver: v18.7.0
 user: sakila
-size: 16864959
+size: 16758463
 ```
 
 Full output: [`source-sakila_pg-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview.yaml)

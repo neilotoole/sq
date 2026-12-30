@@ -2,6 +2,7 @@
 package mysql
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/loccorpus"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -137,13 +139,13 @@ func TestDSNFromLocation_ErrorOmitsSecrets(t *testing.T) {
 		wantReason string
 	}{
 		{"mysql://alice:s3cret@db:x/sakila", "invalid port"},
-		{"mysql://alice:s3cret@db:3306/sakila\n", "invalid control character"},
+		{"mysql://alice:s3cret@db:3306/sakila\n", "control character isn't allowed"},
 		{"mysql://alice:s3cret/pa55@db/sakila", "invalid port"},
 		{"mysql://alice:s3cret", "invalid port"},
-		{"mysql://alice:%zzs3cret@db/sakila", "invalid URL escape"},
-		{"mysql://alice:s3cret@db/sakila?parseTime=maybe", "invalid bool value: maybe"},
-		{"mysql://alice:1234/x@s3cret/z@db", "invalid source location"},
-		{"mysqlx://alice:s3cret", "invalid source location"},
+		{"mysql://alice:%zzs3cret@db/sakila", "invalid percent-encoding"},
+		{"mysql://alice:s3cret@db/sakila?parseTime=maybe", "invalid param {parseTime}"},
+		{"mysql://alice:1234/x@s3cret/z@db", "invalid mysql location"},
+		{"mysqlx://alice:s3cret", "invalid mysql location"},
 	}
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
@@ -248,4 +250,20 @@ func TestSupportsRenameColumn(t *testing.T) {
 			require.Equal(t, tc.want, supportsRenameColumn(tc.srv))
 		})
 	}
+}
+
+// TestDSNFromLocation_Errors checks the error for a location that the library can't parse, or that it would read
+// with another host or port than it seems to have. It doesn't connect.
+func TestDSNFromLocation_Errors(t *testing.T) {
+	const prefix = "source @h: invalid mysql location"
+	testCases := []loccorpus.ErrorCase{
+		{Location: "mysql://a:hunter2/x@h/d", Want: prefix + ": invalid port at byte 11"},
+		{Location: "mysql://a", Want: prefix},
+	}
+	check := func(t *testing.T, _ context.Context, src *source.Source) error {
+		t.Helper()
+		_, err := dsnFromLocation(src, true)
+		return err
+	}
+	loccorpus.CheckErrors(t, drivertype.MySQL, testCases, check)
 }

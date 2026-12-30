@@ -25,6 +25,7 @@ func firstStmt(t *testing.T, script string) sqlsplit.Stmt {
 
 func TestClassifyStmt(t *testing.T) {
 	query, changes := driver.StmtClass{Query: true}, driver.StmtClass{ChangesRows: true}
+	alone := driver.StmtClass{QueryAlone: true}
 	for text, want := range map[string]driver.StmtClass{
 		"SELECT 1;":                    query,
 		"(SELECT 1);":                  query,
@@ -42,12 +43,12 @@ func TestClassifyStmt(t *testing.T) {
 		"SET -v":                       query,
 		"SET ansi_mode;":               query,
 		"SET a.b.c":                    query,
-		"SET ansi_mode = true":         {},
-		"set var a = 1":                {},
-		"SET (a, b) = (SELECT 1, 2)":   {},
-		"SET TIME ZONE 'UTC'":          {},
-		"SET time zone LOCAL;":         {},
-		"SET CATALOG a":                {},
+		"SET ansi_mode = true":         alone,
+		"set var a = 1":                alone,
+		"SET (a, b) = (SELECT 1, 2)":   alone,
+		"SET TIME ZONE 'UTC'":          alone,
+		"SET time zone LOCAL;":         alone,
+		"SET CATALOG a":                alone,
 		"INSERT INTO t VALUES (1)":     changes,
 		"WITH a AS (SELECT 1) INSERT INTO t SELECT 1":              changes,
 		"UPDATE t SET a = 1":                                       changes,
@@ -63,7 +64,7 @@ func TestClassifyStmt(t *testing.T) {
 		"BEGIN (SELECT 1); END":                                    query,
 		"EXECUTE IMMEDIATE 'INSERT INTO t VALUES (1)'":             changes,
 		"EXECUTE IMMEDIATE 'DELETE FROM' ' t WHERE a = ?' USING 1": changes,
-		"EXECUTE IMMEDIATE 'SET a = 1'":                            {},
+		"EXECUTE IMMEDIATE 'SET a = 1'":                            alone,
 		"EXECUTE IMMEDIATE 'BEGIN TRANSACTION'":                    {},
 		"EXECUTE IMMEDIATE 'INSERT INTO t ' || a":                  query,
 		"EXECUTE IMMEDIATE a":                                      query,
@@ -77,6 +78,7 @@ func TestClassifyStmt(t *testing.T) {
 	for _, verb := range []string{"PUT", "GET", "REMOVE"} {
 		_, err := classifyStmt(firstStmt(t, strings.ToLower(verb)+" '/Volumes/a/b/c/d'"))
 		require.EqualError(t, err, verb+" is not supported")
+		require.True(t, sqlsplit.IsClientDataError(err))
 	}
 }
 
