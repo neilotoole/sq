@@ -495,9 +495,10 @@ For a URL, two checks follow:
 
 - Each port is empty, a number from 1 to 65535, or one placeholder. If there's a `port` param, only
   that is checked.
-- At least one host has no `@`, or is the path of a socket. pgx accepts a URL in which every host
-  has an `@`, but can't connect to it. If there's a `host` param, that's checked instead, but only
-  if it has an `@` that isn't encoded.
+- If there's a `host` param, at least one host in it has no `@`, or is the path of a socket. pgx
+  accepts a param in which every host has an `@`, but can't connect to it. This is checked only if the
+  param has an `@` that isn't encoded. The hosts before the path aren't checked: see
+  [Rejected locations](#rejected-locations).
 
 ### The URL grammar
 
