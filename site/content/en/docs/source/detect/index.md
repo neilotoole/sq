@@ -4,9 +4,11 @@ description: Detect driver type, headers, and column kinds
 lead: ""
 draft: false
 images: []
-weight: 1130
+weight: 1111
 toc: true
-url: /docs/detect
+url: /docs/source/detect
+# Sources links to this page. It isn't in the sidebar, or in the previous and next links.
+docs_navigation: false
 ---
 
 In an ideal world, all data is strongly typed, and there's no ambiguity.

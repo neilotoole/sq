@@ -447,7 +447,7 @@ $ sq inspect @sakila/pg.film -j | jq -r '.columns[] | "\(.name) \(.underlying_ty
 jq: `.columns[].kind` · string
 {.field-meta}
 
-The `sq` [kind](/docs/detect#kinds) of the column's data, such as `int`, `text` or `datetime`.
+The `sq` [kind](/docs/source/detect#kinds) of the column's data, such as `int`, `text` or `datetime`.
 Unlike the type fields above, kinds are the same for every database. A column whose type `sq`
 doesn't map to a kind is `unknown`. Always present.
 

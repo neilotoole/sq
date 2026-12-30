@@ -4,7 +4,7 @@ description: Compare tables or whole databases, by structure or by rows.
 lead: ""
 draft: false
 images:
-weight: 1250
+weight: 1230
 toc: true
 url: /docs/diff
 ---

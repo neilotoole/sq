@@ -32,7 +32,7 @@ $ sq add ./sakila.duckdb --handle @sakila/duck
 @sakila/duck  duckdb  sakila.duckdb
 ```
 
-`sq` can [detect](/docs/detect#driver-type) that a file is a DuckDB datafile
+`sq` can [detect](/docs/source/detect#driver-type) that a file is a DuckDB datafile
 via the `.duckdb` or `.ddb` extension, or by the `DUCK` magic header at byte
 offset 8. If auto-detection doesn't trigger, specify the driver explicitly:
 

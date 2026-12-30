@@ -192,7 +192,7 @@ name   score
 alice  90
 ```
 
-As with any CSV or TSV data, `sq` can get the [header row](/docs/detect#header-row) wrong. If every
+As with any CSV or TSV data, `sq` can get the [header row](/docs/source/detect#header-row) wrong. If every
 column is text, it can take the first row of data for a header. If your data has no header, add
 `--ingest.header=false`, and `sq` names the columns `A`, `B`, and so on:
 
