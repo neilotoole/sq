@@ -14,59 +14,55 @@ upgrade.
 
 ### Added
 
-- [#2543], [#2549]: **[Columns as conditions](https://sq.io/docs/query#boolean-values)**. You can now
-  filter on a boolean column with `where(.active)`.
+- [#2543], [#2549]: **[Columns as conditions](https://sq.io/docs/query#boolean-values)**. Filter on a
+  boolean column with `where(.active)`.
 - [#2481]: **[`sq sql --xlsx`](https://sq.io/docs/cmd/sql#results)**. If you run several queries at
-  once, the Excel file now has a worksheet for the results of each one. Previously, this was an
-  error.
+  once, the results of each one now get their own worksheet.
 - [#2532]: **Signed macOS binaries**. macOS no longer blocks `sq` if you
   [download it](https://sq.io/docs/install/other#binaries) with a browser.
-- [#2200]: **[Release notices](https://sq.io/docs/cmd/version#notices)**. In a terminal, `sq` now
-  tells you when a new release is out, at most once a day. To turn this off, use
+- [#2200]: **[Release notices](https://sq.io/docs/cmd/version#notices)**. In a terminal, `sq` tells
+  you about a new release, at most once a day. To turn this off, use
   `sq config set update.check false`. (🫡: [@drluckyspin](https://github.com/drluckyspin))
 
 ### Changed
 
-- ☢️ [#2552]: **Boolean columns in files**. In a CSV or Excel file, or JSON with values such as
-  `"yes"`, filters such as `where(.active == true)` silently gave wrong results. They now work, but
-  comparing with text, as in `.active == "true"`, no longer does.
+- ☢️ [#2552]: **Boolean columns in files**. In CSV, Excel and some JSON files, filters such as
+  `where(.active == true)` silently gave wrong results. They now work, but `.active == "true"` no
+  longer matches.
 - ☢️ [#2557]: **[Joins](https://sq.io/docs/query/joins#join-conditions)** on a column with its table
-  name, such as `join(.address, .address.address_id)`, silently matched nearly every pair of rows.
-  The column is now compared in the two tables. To join on a boolean column being true, use
-  `.b.active == true`, not `.b.active`.
+  name, such as `join(.address, .address.address_id)`, matched nearly every pair of rows. They now
+  compare the column in the two tables. To join on a boolean being true, use `.b.active == true`.
+- ☢️ [#2510], [#2514]: **[Source locations](https://sq.io/docs/source)**. The
+  [keyring](https://sq.io/docs/secrets#keyring) now stores only the password, not the whole
+  location. Existing sources still work. Output shows a placeholder such as `${env:PW}`, not
+  `xxxxx`. [`sq add`](https://sq.io/docs/cmd/add) refuses an invalid location, even with
+  `--skip-verify`.
+- ☢️ [#2527], [#2537], [#2548]: **[`sq diff`](https://sq.io/docs/diff)** is faster on large tables,
+  and includes Postgres materialized views and foreign tables, and MariaDB system-versioned tables.
+  [`--counts`](https://sq.io/docs/diff#compare-row-counts) now works by itself, and then fails if a
+  count is unknown. Flags that compare nothing fail too.
+- ☢️ [#2533], [#2537]: **[`sq inspect`](https://sq.io/docs/inspect) output**. ClickHouse row counts,
+  and some Postgres and MariaDB table types, have changed. See the
+  [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-61-0).
 - ☢️ [#2384]: **[ClickHouse outer joins](https://sq.io/docs/drivers/clickhouse#outer-joins)**.
   Columns of unmatched rows are now null, not a default such as `0`. To undo this, or if the
   ClickHouse user has `readonly = 1`, add `join_use_nulls=0` to the source's location.
-- ☢️ [#2527], [#2537]: **[`sq diff`](https://sq.io/docs/diff)**.
-  [`--counts`](https://sq.io/docs/diff#compare-row-counts) now works by itself, and is then an error
-  if a row count is unknown. Flags that compare nothing are an error too. Diffs now include Postgres
-  materialized views and foreign tables, and MariaDB system-versioned tables.
-- ☢️ [#2533], [#2537]: **[`sq inspect`](https://sq.io/docs/inspect) output**. Changes ClickHouse row
-  counts, and some Postgres and MariaDB table types. See the
-  [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-61-0).
-- ☢️ [#2510], [#2514]: **[Source locations](https://sq.io/docs/source)**. The
-  [keyring](https://sq.io/docs/secrets#keyring) now stores only the password, not the whole location.
-  Existing sources still work. Output shows a placeholder such as `${env:PW}`, not `xxxxx`.
-  [`sq add`](https://sq.io/docs/cmd/add) refuses an invalid location, even with `--skip-verify`.
-- [#2548]: **Faster `sq diff`** on large tables and slow views. It now counts rows only if it
-  compares the counts.
 
 ### Fixed
 
-- 🔒 [#2514]: **Passwords in errors**. If you type a location in place of a name, as in
-  `sq ping rqlite://alice:hunter2@db`, the error no longer shows the password.
-- [#2542]: **[`having`](https://sq.io/docs/query#having)** with an aggregate's alias gave wrong
-  results if a column had the same name. On some databases, any alias was an error.
-- [#1679], [#2380], [#2543]: **SQL Server queries** can now select or compare the result of a
-  comparison or [`contains()`](https://sq.io/docs/query/functions#contains), and use a value as a
-  condition. (🫡: [@khoipn21](https://github.com/khoipn21))
-- [#2453]: **[Piped CSV and TSV](https://sq.io/docs/source/detect#driver-type)**. `sq` now detects
-  two-column data that has at least three rows. (🫡: [@ump45nose](https://github.com/ump45nose))
+- 🔒 [#2514]: **Passwords in errors**. An error no longer shows the password if you type a location
+  in place of a name, as in `sq ping rqlite://alice:hunter2@db`.
 - [#2375]: **Ctrl-C during a write** to [Postgres](https://sq.io/docs/drivers/postgres) or
   [BigQuery](https://sq.io/docs/drivers/bigquery#interrupted-writes). `sq` could say `canceled` when
-  the write was saved. It now waits to find out, and says if it can't tell.
+  the write was saved. It now checks first.
+- [#2542]: **[`having`](https://sq.io/docs/query#having)** with an aggregate's alias could give wrong
+  results or an error.
+- [#2453]: **[Piped CSV and TSV](https://sq.io/docs/source/detect#driver-type)** with two columns is
+  now detected, if it has at least three rows. (🫡: [@ump45nose](https://github.com/ump45nose))
 - **Databases**:
-  - [#2519]: Fixed most remaining hangs and crashes after an internal error during a write.
+  - [#1679], [#2380]: [SQL Server](https://sq.io/docs/drivers/sqlserver): selecting or comparing the
+    result of a comparison or [`contains()`](https://sq.io/docs/query/functions#contains) was an
+    error. (🫡: [@khoipn21](https://github.com/khoipn21))
   - [#2537]: [Postgres](https://sq.io/docs/drivers/postgres#materialized-views): `sq inspect` failed
     on some materialized views.
   - [#2541]: [MariaDB](https://sq.io/docs/drivers/mysql#mariadb): `sq sql` lost the results of a
@@ -2606,7 +2602,6 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2481]: https://github.com/neilotoole/sq/issues/2481
 [#2510]: https://github.com/neilotoole/sq/pull/2510
 [#2514]: https://github.com/neilotoole/sq/pull/2514
-[#2519]: https://github.com/neilotoole/sq/issues/2519
 [#2525]: https://github.com/neilotoole/sq/pull/2525
 [#2526]: https://github.com/neilotoole/sq/issues/2526
 [#2527]: https://github.com/neilotoole/sq/pull/2527
