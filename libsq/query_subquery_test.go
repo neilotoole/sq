@@ -4748,16 +4748,14 @@ func TestQuery_subquery(t *testing.T) {
 			// doesn't replace that one, whose having would lose its column:
 			// it reads the range's SELECT as a subquery. Postgres and SQL
 			// Server don't allow an alias in HAVING.
-			name:                   "aggregate-having-order-by-range-projection-of-key",
-			in:                     `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | having(.n > 40) | order_by(.customer_id) | .[0:3] | .customer_id`,
-			minDBVersion:           groupAliasMinVersion,
-			wantErrBelowMinVersion: aliasError("HAVING", "N"),
+			name: "aggregate-having-order-by-range-projection-of-key",
+			in:   `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | having(.n > 40) | order_by(.customer_id) | .[0:3] | .customer_id`,
 			override: driverMap{
-				drivertype.Oracle: `SELECT "CUSTOMER_ID" FROM (SELECT "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING "N" > 40 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID"`,
+				drivertype.Oracle: `SELECT "CUSTOMER_ID" FROM (SELECT "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING (count(*)) > 40 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID"`,
 			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.MySQL,
-				drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.ClickHouse, drivertype.Oracle, drivertype.Pg, drivertype.MSSQL,
 			},
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{

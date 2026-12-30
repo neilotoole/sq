@@ -1001,16 +1001,18 @@ func TestCmdInspect_stdin(t *testing.T) {
 }
 
 // TestCmdInspect_stdin_ingestDriver verifies that --ingest.driver sets the
-// driver inspect uses for piped data. A CSV with only two columns isn't
-// detected, and the flag makes it readable. Comma-separated values in a
-// single TSV column are detected as CSV, and the flag overrides that.
-// Automatic detection samples more rows when CSV and TSV tie.
+// driver inspect uses for piped data. A CSV with only one column isn't
+// detected, and the flag makes it readable. A two-column CSV with three rows
+// is detected. Comma-separated values in a single TSV column are detected as
+// CSV, and the flag overrides that. Automatic detection samples more rows
+// when CSV and TSV tie.
 func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 	t.Parallel()
 
 	const (
-		twoColCSV = "name,score\nalice,90\nbob,85\n"
-		commaTSV  = "street,city,state\n1 Main St,Springfield,IL\n2 Oak Ave,Portland,OR\n"
+		twoColCSV    = "name,score\nalice,90\nbob,85\n"
+		singleColCSV = "name\nalice\nbob\n"
+		commaTSV     = "street,city,state\n1 Main St,Springfield,IL\n2 Oak Ave,Portland,OR\n"
 	)
 
 	testCases := []struct {
@@ -1023,14 +1025,21 @@ func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 	}{
 		{
 			name:    "undetected",
-			data:    twoColCSV,
+			data:    singleColCSV,
 			args:    []string{"inspect", "--json"},
 			wantErr: "unable to detect type of stdin",
 		},
 		{
 			name:     "undetected-flag",
-			data:     twoColCSV,
+			data:     singleColCSV,
 			args:     []string{"inspect", "--json", "--ingest.driver", "csv"},
+			wantType: drivertype.CSV,
+			wantCols: 1,
+		},
+		{
+			name:     "two-column",
+			data:     twoColCSV,
+			args:     []string{"inspect", "--json"},
 			wantType: drivertype.CSV,
 			wantCols: 2,
 		},
@@ -1172,9 +1181,9 @@ func TestCmdInspect_stdin_ingestFlags(t *testing.T) {
 func TestCmdInspect_stdin_withArg(t *testing.T) {
 	t.Parallel()
 
-	// sq doesn't detect a CSV with two columns, so --ingest.driver is
-	// needed, and shows that it reaches the piped data.
-	const twoColCSV = "name,score\nalice,90\nbob,85\n"
+	// sq doesn't detect a CSV with two columns and only two rows, so
+	// --ingest.driver is needed, and shows that it reaches the piped data.
+	const twoRowCSV = "name,score\nalice,90\n"
 
 	testCases := []struct {
 		name    string
@@ -1208,7 +1217,7 @@ func TestCmdInspect_stdin_withArg(t *testing.T) {
 			t.Parallel()
 
 			fpath := filepath.Join(tu.TempDir(t), "stdin.txt")
-			require.NoError(t, os.WriteFile(fpath, []byte(twoColCSV), 0o600))
+			require.NoError(t, os.WriteFile(fpath, []byte(twoRowCSV), 0o600))
 			f, err := os.Open(fpath) // Files.AddStdin takes ownership; Files.Close closes f
 			require.NoError(t, err)
 
