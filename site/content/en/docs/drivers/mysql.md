@@ -190,3 +190,6 @@ MariaDB does:
 - `column_type` includes an integer column's display width, such as `int(11)`.
 - A `JSON` column is reported as `longtext`, which is how MariaDB stores it, with a
   `json_valid` check constraint.
+
+A [system-versioned table](https://mariadb.com/docs/server/reference/sql-structure/temporal-tables/system-versioned-tables)
+is a table like any other. Its row count includes only the current rows, not the history.

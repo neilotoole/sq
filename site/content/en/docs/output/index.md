@@ -289,8 +289,8 @@ $ echo '[{"name":"alice","score":90}]' | sq .data --insert @sakila/sl3.score
 ```
 
 If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
-with `--ingest.driver`. For example, `sq` doesn't detect piped CSV or TSV data that has only one or
-two columns:
+with `--ingest.driver`. For example, `sq` doesn't detect piped CSV or TSV data that has only one
+column, or only two columns with fewer than three rows:
 
 ```shell
 $ printf 'name,score\nbob,85\n' |
