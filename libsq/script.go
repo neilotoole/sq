@@ -332,12 +332,48 @@ func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
 		return true
 	case "ALTER":
 		return class.Query // For example, it's about a partition in MySQL.
-	case "BEGIN":
-		// Without a semicolon in it, it begins a transaction.
-		return strings.Contains(strings.TrimSuffix(stmt.Text, ";"), ";")
+	case "BEGIN", "CASE", "FOR", "IF", "LOOP", "REPEAT", "WHILE":
+		// It's a block. Without a semicolon in it, BEGIN begins a transaction.
+		return hasInnerSemicolon(stmt.Text)
+	case "SET":
+		// MariaDB's "SET STATEMENT ... FOR" can have a block after it.
+		words := strings.Fields(stmt.Text)
+		return len(words) > 1 && strings.EqualFold(words[1], "STATEMENT") && hasInnerSemicolon(stmt.Text)
 	default:
 		return false
 	}
+}
+
+// hasInnerSemicolon returns true if stmt has a semicolon other than at its end.
+func hasInnerSemicolon(stmt string) bool {
+	return strings.Contains(strings.TrimSuffix(stmt, ";"), ";")
+}
+
+// QueryResults runs query, which is SQL that couldn't be split into statements, and
+// writes all its results, each to a writer from newRecordWriter. See
+// ScriptOpts.NewRecordWriter. It returns the number of results, which is valid even if
+// there's an error. The caller is responsible for closing grip.
+//
+// Compare to QuerySQL, which writes only the first result, and to ExecStmt, which is for
+// one statement.
+func QueryResults(ctx context.Context, grip driver.Grip, query string,
+	newRecordWriter func(n int) (RecordWriter, error),
+) (n int, err error) {
+	var res ScriptResult
+	results := &scriptResults{
+		res:       &res,
+		newWriter: func() (RecordWriter, error) { return newRecordWriter(res.Results + 1) },
+	}
+	recw, err := results.next()
+	if err != nil {
+		return 0, err
+	}
+	err = querySQL(ctx, grip, nil, recw, nil, sqlQuery{text: query, more: results})
+	waitErr := results.wait()
+	if err != nil {
+		return res.Results, PreferWriterErr(err, waitErr)
+	}
+	return res.Results, waitErr
 }
 
 // checkStmt is for stmt, which has completed on db without a script. If its result is
