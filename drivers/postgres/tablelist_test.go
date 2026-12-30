@@ -7,8 +7,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -73,6 +75,8 @@ func newTableKindsSchema(t *testing.T, th *testh.Helper) (src *source.Source, ex
 	// line.
 	var dataDir string
 	require.NoError(t, conn.QueryRowContext(th.Context, "SELECT current_setting('data_directory')").Scan(&dataDir))
+	// A database can have an extension only once, so the tests share it, and none
+	// of them can drop it.
 	func() {
 		createFileFDWMu.Lock()
 		defer createFileFDWMu.Unlock()
@@ -133,8 +137,8 @@ func TestDriver_ListTableNames_Kinds(t *testing.T) {
 }
 
 // TestPostgres_SourceMetadata_Kinds verifies the type and row count of a
-// relation of each kind. The row count of a materialized view that was never
-// filled is unknown, as is that of a view that reads one: neither is an error.
+// relation of each kind. The row count of a materialized view that isn't filled
+// is unknown, as is that of a view that reads one: neither is an error.
 func TestPostgres_SourceMetadata_Kinds(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
@@ -185,12 +189,21 @@ func TestPostgres_SourceMetadata_Kinds(t *testing.T) {
 		requireTable(want[i], tblMeta)
 	}
 
-	// Once the materialized view is filled, its row count is known.
-	exec("REFRESH MATERIALIZED VIEW matvw_unfilled")
-	for _, name := range []string{"matvw_unfilled", "vw_unfilled"} {
-		tblMeta, err := grip.TableMetadata(th.Context, name)
-		require.NoError(t, err)
-		require.Equal(t, int64(3), tblMeta.RowCount, name)
+	// Once the materialized view is filled, its row count is known, until it's
+	// emptied again.
+	for _, tc := range []struct {
+		stmt string
+		want int64
+	}{
+		{stmt: "REFRESH MATERIALIZED VIEW matvw_unfilled", want: 3},
+		{stmt: "REFRESH MATERIALIZED VIEW matvw_unfilled WITH NO DATA", want: -1},
+	} {
+		exec(tc.stmt)
+		for _, name := range []string{"matvw_unfilled", "vw_unfilled"} {
+			tblMeta, err := grip.TableMetadata(th.Context, name)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, tblMeta.RowCount, "%s: %s", tc.stmt, name)
+		}
 	}
 }
 
@@ -237,7 +250,13 @@ func TestPostgres_UnreadableMatview(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, srcMeta.TableNames())
 
-	// Inspecting it by name is still an error.
-	_, err = grip.TableMetadata(th.Context, "matvw_unfilled")
-	require.ErrorContains(t, err, "permission denied")
+	// By name, it isn't found, as for a table that the user has no access to.
+	// If it were another error, a diff with a source whose user can read the
+	// materialized view would fail, instead of treating it as missing.
+	exec("CREATE TABLE tbl_unreadable (id INT)")
+	exec("CREATE MATERIALIZED VIEW matvw_unreadable AS SELECT * FROM tbl")
+	for _, name := range []string{"tbl_unreadable", "matvw_unreadable"} {
+		_, err = grip.TableMetadata(th.Context, name)
+		require.True(t, errz.Has[*driver.NotExistError](err), "%s: %v", name, err)
+	}
 }

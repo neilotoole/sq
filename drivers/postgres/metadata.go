@@ -573,9 +573,10 @@ AND t.table_name = $1`
 }
 
 // getRowCount returns the number of rows in the table or view tblName, or -1
-// (unknown) if it's a materialized view that was never filled, or a view that
-// reads one: Postgres returns an error for any query of those. The caller must
-// have confirmed that tblName exists in schma.
+// (unknown) if the database isn't in a state in which it can read them (see
+// errCodeNotInPrerequisiteState). Failing instead would fail the scan of the
+// whole source because of one relation. The caller must have confirmed that
+// tblName exists in schma.
 func getRowCount(ctx context.Context, db sqlz.DB, schma, tblName string) (int64, error) {
 	var count int64
 	query := `SELECT COUNT(*) FROM ` + stringz.DoubleQuote(schma) + `.` + stringz.DoubleQuote(tblName)
@@ -603,18 +604,22 @@ func getRowCount(ctx context.Context, db sqlz.DB, schma, tblName string) (int64,
 // after Step A confirms name is a real matview.
 func getMatviewMetadata(ctx context.Context, db txDB, name string) (*metadata.Table, error) {
 	// Step A: confirm name is a matview in the current schema, resolving its
-	// OID, and get the catalog & schema for the FQ name.
+	// OID, and get the catalog & schema for the FQ name. A matview that the user
+	// can't read isn't found, as in matviewNamesSQL. It must not be another
+	// error: "sq diff" gets a table's metadata from both sources if either one
+	// lists it, and treats only a not-found error as a missing table.
 	const confirmQuery = `SELECT current_database(), current_schema(), c.oid
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'`
+WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'
+  AND has_any_column_privilege(c.oid, 'SELECT')`
 	var (
 		catalog, schema string
 		oid             int64
 	)
 	err := db.QueryRowContext(ctx, confirmQuery, name).Scan(&catalog, &schema, &oid)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Not a matview (nor any other relation found in info-schema). The
+		// Not a readable matview (nor any other relation found in info-schema). The
 		// canonical not-found error is typed driver.NotExistError so that the
 		// source-wide scan in getSourceMetadata can tolerate a relation
 		// dropped mid-scan, the same as a 42P01 wrapped by errw (#945).

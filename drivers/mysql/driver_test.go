@@ -195,9 +195,13 @@ func TestDriver_MariaDB_SystemVersioned(t *testing.T) {
 		require.NotNil(t, got.FK)
 		require.Len(t, got.FK.Outgoing, 1)
 		require.Equal(t, parent, got.FK.Outgoing[0].RefTable)
+
+		idxCols := map[string][]string{}
 		for _, idx := range got.Indexes {
-			require.Len(t, idx.Columns, 1, idx.Name)
+			idxCols[idx.Name] = idx.Columns
 		}
+		require.Equal(t, []string{"id"}, idxCols["PRIMARY"])
+		require.Equal(t, []string{"code"}, idxCols["uq_code"])
 	}
 	require.Equal(t, tblMeta.Indexes, srcMeta.Table(tbl).Indexes)
 

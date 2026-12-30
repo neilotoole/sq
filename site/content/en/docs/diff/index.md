@@ -136,7 +136,7 @@ difference, even if it's empty, as long as its row count is known.
 
 `sq` doesn't know every row count. Examples are Cassandra tables, views in BigQuery and Databricks,
 most views and [some tables](/docs/drivers/clickhouse#row-counts) in ClickHouse, and Postgres
-materialized views that [have never been filled](/docs/drivers/postgres#materialized-views). With
+materialized views that [aren't filled](/docs/drivers/postgres#materialized-views). With
 `--counts` by itself, an unknown count is an error, even if the table is in only one source.
 `sq diff` still prints the other differences, unless something else fails. Then it lists the tables
 whose counts are unknown, and its [exit status](#exit-status) is `2`.

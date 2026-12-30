@@ -171,8 +171,11 @@ const (
 	// open relation with OID ..." when a relation is dropped between OID
 	// resolution and access, i.e. by concurrent DDL.
 	errCodeInternalError = "XX000"
-	// errCodeNotInPrerequisiteState is raised by a query of a materialized view
-	// that has never been filled, or that was refreshed WITH NO DATA.
+	// errCodeNotInPrerequisiteState is raised by a query that can't run in the
+	// database's or session's current state. Examples are a query of a
+	// materialized view that isn't filled, because it was created or refreshed
+	// WITH NO DATA, or of a view that reads one, or that calls currval() for a
+	// sequence that the session hasn't used.
 	errCodeNotInPrerequisiteState = "55000"
 )
 

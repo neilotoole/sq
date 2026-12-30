@@ -3,6 +3,7 @@ package diff_test
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -199,7 +200,7 @@ func TestDiff_Counts_Unknown(t *testing.T) {
 
 // TestDiff_Counts_Postgres_Matview verifies that a diff of the row counts of two
 // Postgres sources includes materialized views, and that the row count of one
-// that was never filled is unknown.
+// that isn't filled is unknown.
 func TestDiff_Counts_Postgres_Matview(t *testing.T) {
 	th := testh.New(t)
 	base := th.Source(sakila.Pg)
@@ -229,6 +230,51 @@ func TestDiff_Counts_Postgres_Matview(t *testing.T) {
 @@ -1 +1 @@
 -row_count: 3
 +row_count: 2
+`, tr.Out.String())
+}
+
+// TestDiff_Postgres_Matview_Unreadable verifies that a materialized view that
+// only one side's user can read is treated as missing from the other side, as a
+// table is, and that the diff goes on to the other tables.
+func TestDiff_Postgres_Matview_Unreadable(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	src.Handle = "@full"
+	src.Schema = stringz.UniqTableName("diff_unreadable")
+	role := stringz.UniqTableName("diff_unreadable_role")
+	const password = "p_ssW0rd"
+
+	exec := func(format string, a ...any) { th.ExecSQL(th.Source(sakila.Pg), fmt.Sprintf(format, a...)) }
+	exec("CREATE ROLE %s LOGIN PASSWORD '%s'", role, password)
+	t.Cleanup(func() { exec("DROP ROLE %s", role) })
+	exec("CREATE SCHEMA %s", src.Schema)
+	t.Cleanup(func() { exec("DROP SCHEMA %s CASCADE", src.Schema) })
+	exec("CREATE MATERIALIZED VIEW %s.mv AS SELECT 1 AS id", src.Schema)
+	exec("CREATE TABLE %s.tbl (id INT)", src.Schema)
+	exec("CREATE TABLE %s.zz_tbl (id INT)", src.Schema)
+	exec("GRANT USAGE ON SCHEMA %s TO %s", src.Schema, role)
+	exec("GRANT SELECT ON %s.zz_tbl TO %s", src.Schema, role)
+
+	limited := src.Clone()
+	limited.Handle = "@limited"
+	u, err := url.Parse(src.Location.Reveal())
+	require.NoError(t, err)
+	u.User = url.UserPassword(role, password)
+	limited.Location = src.Location.WithText(u.String())
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*limited, *src)
+	err = tr.Exec("diff", "--counts", "@limited", "@full")
+	require.Equal(t, 1, errz.ExitCode(err), "%v", err)
+	require.Equal(t, `sq diff --counts @limited.mv @full.mv
+--- @limited.mv
++++ @full.mv
+@@ -0,0 +1 @@
++row_count: 1
+sq diff --counts @limited.tbl @full.tbl
+--- @limited.tbl
++++ @full.tbl
+@@ -0,0 +1 @@
++row_count: 0
 `, tr.Out.String())
 }
 
