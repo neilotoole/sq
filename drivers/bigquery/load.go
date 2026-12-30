@@ -164,8 +164,8 @@ func (ld *loader) run(ctx context.Context, recCh <-chan []any) (rows int64, err 
 	}
 
 	var (
-		waits   = ld.connector.waits
-		backoff = gax.Backoff{Initial: waits.pause, Max: waits.maxPause, Multiplier: 2}
+		w       = ld.connector.waits
+		backoff = gax.Backoff{Initial: w.pause, Max: w.maxPause, Multiplier: 2}
 		refused time.Time // When BigQuery first refused the job.
 	)
 	for {
@@ -176,7 +176,7 @@ func (ld *loader) run(ctx context.Context, recCh <-chan []any) (rows int64, err 
 		if refused.IsZero() {
 			refused = time.Now()
 		}
-		if time.Since(refused) >= waits.rateLimit {
+		if time.Since(refused) >= w.rateLimit {
 			return in.rows, err
 		}
 		lg.FromContext(ctx).Info("BigQuery refused the load job for now, so the rows are sent again",
