@@ -101,10 +101,7 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 	}
 
 	go func() {
-		defer lg.WarnIfCloseError(log, "Close clickhouse native conn", conn)
-		defer close(errCh)
-
-		r := batchRun{
+		r := &batchRun{
 			newBatch:    newBatch,
 			recCh:       recCh,
 			written:     written,
@@ -114,9 +111,11 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 			numCols:     len(destColNames),
 			batchSize:   batchSize,
 		}
-		if err := runBatches(ctx, r); err != nil {
-			errCh <- err
-		}
+		driver.RunBatchInsert(log, errCh, func() error { return runBatches(ctx, r) }, r.abort)
+
+		// The writer may have finished by now, so this can only be logged.
+		const closeMsg = "Close clickhouse native conn"
+		lg.WarnIfError(log, closeMsg, errz.Guard(log, closeMsg, conn.Close))
 	}()
 
 	return driver.NewBatchInsert(recCh, errCh, written, mungeFn).WithUnconfirmed(unconfirmed), nil
@@ -136,6 +135,9 @@ type batchRun struct {
 	// unconfirmed is the row count of a batch whose outcome is unknown.
 	unconfirmed *atomic.Int64
 
+	// pending is the current batch, if it has been neither sent nor aborted.
+	pending chdriver.Batch
+
 	// msg is the progress bar message, and target names the destination
 	// in the log.
 	msg, target string
@@ -145,22 +147,42 @@ type batchRun struct {
 	numCols, batchSize int
 }
 
+// abort aborts r.pending, if any, which releases its connection. It's the cleanup
+// for runBatches, however that ends.
+func (r *batchRun) abort() error {
+	if r.pending == nil {
+		return nil
+	}
+	batch := r.pending
+	r.pending = nil
+	return errz.Wrap(batch.Abort(), "abort clickhouse batch")
+}
+
 // runBatches appends the records received on r.recCh to native batches from
 // r.newBatch, sending each batch when it holds r.batchSize rows, and the
 // final short batch when r.recCh is closed. It adds the rows of each sent
 // batch to r.written. If a batch's Send fails, its rows may already have
 // gone out, so runBatches stores the batch's row count in r.unconfirmed,
 // unless the error is a clickhouse.Exception: the server rejected the
-// batch, so none of its rows were written. It returns the first error, or
-// ctx's error when ctx is done.
-func runBatches(ctx context.Context, r batchRun) error {
-	newBatch, recCh, numCols, batchSize := r.newBatch, r.recCh, r.numCols, r.batchSize
+// batch, so none of its rows were written. It does the same if Send panics.
+// If anything else panics, so does runBatches, but none of the current
+// batch's rows were written. It returns the first error, or ctx's error when
+// ctx is done. The caller must call r.abort afterward, even after a panic.
+func runBatches(ctx context.Context, r *batchRun) error {
+	recCh, numCols, batchSize := r.recCh, r.numCols, r.batchSize
 	written, unconfirmed := r.written, r.unconfirmed
 	log := lg.FromContext(ctx)
 	pbar := progress.FromContext(ctx).NewUnitCounter(r.msg, "rec")
 	defer pbar.Stop()
 
-	batch, err := newBatch()
+	var batch chdriver.Batch
+	newBatch := func() (err error) {
+		if batch, err = r.newBatch(); err == nil {
+			r.pending = batch
+		}
+		return err
+	}
+	err := newBatch()
 	if err != nil {
 		return err
 	}
@@ -169,7 +191,8 @@ func runBatches(ctx context.Context, r batchRun) error {
 
 	// send sends batch, and records the outcome.
 	send := func(final bool) error {
-		if sendErr := batch.Send(); sendErr != nil {
+		r.pending = nil // Send releases the connection, even if it fails.
+		if sendErr := errz.Guard(log, "clickhouse batch send", batch.Send); sendErr != nil {
 			if _, rejected := errors.AsType[*chv2.Exception](sendErr); !rejected {
 				unconfirmed.Store(int64(rowCount))
 			}
@@ -187,7 +210,6 @@ func runBatches(ctx context.Context, r batchRun) error {
 	for {
 		select {
 		case <-ctx.Done():
-			lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
 			return ctx.Err()
 
 		case rec, ok := <-recCh:
@@ -205,13 +227,11 @@ func runBatches(ctx context.Context, r batchRun) error {
 			}
 
 			if len(rec) != numCols {
-				lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
 				return errz.Errorf("clickhouse batch insert: record should have %d values but found %d",
 					numCols, len(rec))
 			}
 
 			if err = batch.Append(rec...); err != nil {
-				lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
 				return errz.Wrapf(err, "clickhouse batch append")
 			}
 			rowCount++
@@ -221,7 +241,7 @@ func runBatches(ctx context.Context, r batchRun) error {
 					return err
 				}
 
-				if batch, err = newBatch(); err != nil {
+				if err = newBatch(); err != nil {
 					return err
 				}
 			}
@@ -435,18 +455,6 @@ func getInsertableColumnNames(ctx context.Context, db sqlz.DB, tbl string) ([]st
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
-
-	var names []string
-	for rows.Next() {
-		var name string
-		if err = rows.Scan(&name); err != nil {
-			return nil, errw(err)
-		}
-		names = append(names, name)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
-	return names, nil
+	names, err := sqlz.RowsScanColumn[string](ctx, rows)
+	return names, errw(err)
 }

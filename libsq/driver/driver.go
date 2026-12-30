@@ -170,9 +170,14 @@ type SQLDriver interface {
 	// the standard multi-row INSERT approach. Drivers requiring custom
 	// insertion logic (e.g. ClickHouse's native Batch API, or DuckDB's
 	// Appender) implement their own method using the lower-level
-	// NewBatchInsert constructor. The src
-	// arg provides access to the source DSN, which some drivers need
-	// to open native connections. Batch size is computed internally
+	// NewBatchInsert constructor. If the inserter's goroutine panics, it
+	// must report that on ErrCh before it closes ErrCh, because the caller
+	// takes a closed ErrCh to mean that every record was inserted, and
+	// commits. It should send any error only once its counts are final: see
+	// RunBatchInsert.
+	//
+	// The src arg provides access to the source DSN, which some drivers
+	// need to open native connections. Batch size is computed internally
 	// by each driver.
 	NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn, db sqlz.DB,
 		src *source.Source, destTbl string, destColNames []string,

@@ -567,7 +567,7 @@ WHERE name = @p1 AND schema_id = ` + synonymSchema + `
 ) AS matches`
 
 	var count int64
-	if err := db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+	if err := sqlz.ScanRow(ctx, db, query, args, &count); err != nil {
 		return false, errw(err)
 	}
 
