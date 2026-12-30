@@ -363,22 +363,21 @@ including when preparing a numbered revision. Older revisions stay on sq.io. The
 - Use `bun run gen:syntax-css` to regenerate the syntax highlight theme. The themes (light and dark)
   are specified in [generate-syntax-css.sh](./generate-syntax-css.sh).
 
-### Install page theme (POC)
+### Install page theme
 
-The install doc (`content/en/docs/install.md`) uses a dedicated branch in
-[`layouts/docs/single.html`](layouts/docs/single.html): no left docs sidebar,
-monospace breadcrumb, hero header, numbered section headings, inline code
-“chips,” and the former “On this page” TOC as a **right rail** (mobile
-collapse). The `body` gets class `install-doc-poc` from
-[`layouts/_default/baseof.html`](layouts/_default/baseof.html).
+The [install page](content/en/docs/install/_index.md) has its own look: no left sidebar, a hero
+header, numbered sections, and the table of contents in a right-hand rail. A breadcrumb replaces the
+main menu. It's a trial of a new theme for the docs.
 
-- TOC rail partial: [`layouts/partials/docs/toc-rail.html`](layouts/partials/docs/toc-rail.html).
-- Scroll/active rail script: [`assets/js/docs-toc-rail.js`](assets/js/docs-toc-rail.js) (loaded only for that page from [`layouts/partials/footer/script-footer.html`](layouts/partials/footer/script-footer.html)).
-- Styles: [`assets/scss/layouts/_install-doc.scss`](assets/scss/layouts/_install-doc.scss) (imported from [`assets/scss/critical.scss`](assets/scss/critical.scss)).
+A page opts in with `layout: install-doc` in its front matter. The hero shows the page's `lead`, which
+can contain Markdown.
 
-**Scaling out:** Reuse the same rail partial and SCSS tokens on other docs
-pages by widening the `ContentBaseName` / section condition and restoring a
-left nav variant if needed.
+- Layout: [`layouts/docs/install-doc.html`](layouts/docs/install-doc.html). `baseof.html`,
+  `header.html` and `script-footer.html` also check for it.
+- Styles: [`assets/scss/layouts/_install-doc.scss`](assets/scss/layouts/_install-doc.scss), under the
+  body class `install-doc-poc`.
+- Table of contents: [`layouts/partials/docs/toc-rail.html`](layouts/partials/docs/toc-rail.html), and
+  [`assets/js/docs-toc-rail.js`](assets/js/docs-toc-rail.js), which highlights the current section.
 
 ### Asciinema
 

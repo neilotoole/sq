@@ -30,6 +30,22 @@
     url("fonts/vendor/nunito-sans/nunito-sans-v19-latin-italic.woff2") format("woff2");
 }
 
+/* jetbrains-mono-variable - latin
+ *
+ * Used only by the install page theme (layouts/_install-doc.scss). From Google's CDN
+ * (fonts.gstatic.com, v24). License: site/static/fonts/vendor/jetbrains-mono/OFL.txt (SIL OFL 1.1).
+ */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src:
+    local("JetBrains Mono"),
+    url("fonts/vendor/jetbrains-mono/jetbrains-mono-v24-latin.woff2") format("woff2-variations"),
+    url("fonts/vendor/jetbrains-mono/jetbrains-mono-v24-latin.woff2") format("woff2");
+}
+
 /* jost-regular - latin */
 @font-face {
   font-family: Jost;

@@ -1,7 +1,7 @@
 ---
 title: "Install"
 description: "Install sq on macOS, Linux, Windows or Docker"
-lead: ""
+lead: "Choose your platform. If it isn't listed, see [other ways to install](#other-ways-to-install)."
 draft: false
 images: []
 weight: 1020
@@ -9,10 +9,8 @@ toc: true
 url: /docs/install
 sidebar_skip: true
 docs_navigation: true
-card_list: false
+layout: install-doc
 ---
-
-Choose your platform. If it isn't listed, see [other ways to install](#other-ways-to-install).
 
 ## macOS
 

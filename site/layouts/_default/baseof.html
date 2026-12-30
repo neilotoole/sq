@@ -12,11 +12,7 @@
     {{ .Scratch.Set "class" .Type -}}
     {{ .Scratch.Add "class" " list" -}}
   {{ end -}}
-  {{- $installDocPoc := false -}}
-  {{- if and (eq .Kind "page") (eq .Section "docs") (eq .File.ContentBaseName "install") -}}
-    {{- $installDocPoc = true -}}
-  {{- end -}}
-  <body class="{{ .Scratch.Get "class" }}{{ if $installDocPoc }} install-doc-poc{{ end }}"{{ if eq .Site.Params.options.scrollSpy true }} data-bs-spy="scroll" data-bs-target="#toc" data-bs-root-margin="0px 0px -90%" data-bs-smooth-scroll="true" tabindex="0"{{ end }}>
+  <body class="{{ .Scratch.Get "class" }}{{ if eq .Layout "install-doc" }} install-doc-poc{{ end }}"{{ if eq .Site.Params.options.scrollSpy true }} data-bs-spy="scroll" data-bs-target="#toc" data-bs-root-margin="0px 0px -90%" data-bs-smooth-scroll="true" tabindex="0"{{ end }}>
     {{ partial "header/header.html" . }}
     <div class="wrap container-{{ if .Site.Params.options.fullWidth }}fluid{{ else }}xxl{{ end }}" role="document">
       <div class="content">

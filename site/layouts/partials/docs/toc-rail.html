@@ -1,7 +1,14 @@
-{{- $page := .Context -}}
-{{- if and (ne $page.Params.toc false) (ne $page.TableOfContents "<nav id=\"TableOfContents\"></nav>") -}}
-{{- $raw := $page.TableOfContents -}}
-{{- if eq .Layout "mobile" -}}
+{{- /*
+  The table of contents for the install page theme. Call with (dict "page" . "variant" "desktop")
+  for the right-hand rail, or (dict "page" . "variant" "mobile") for the collapsible box above the
+  content on narrower screens. docs-toc-rail.js highlights the current section in both.
+*/ -}}
+{{- $page := .page -}}
+{{- $start := $page.Params.tocStartLevel | default 2 -}}
+{{- $end := $page.Params.tocEndLevel | default 3 -}}
+{{- $raw := $page.Fragments.ToHTML $start $end false -}}
+{{- if and (ne $page.Params.toc false) (ne $raw "<nav id=\"TableOfContents\"></nav>") -}}
+{{- if eq .variant "mobile" -}}
 <div class="install-toc-mobile mb-3">
   <button class="btn btn-outline-secondary btn-sm install-toc-toggle collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#installOnThisPage" aria-controls="installOnThisPage" aria-expanded="false" aria-label="{{ i18n "on-this-page" }}">
     <span>{{ i18n "on-this-page" }}</span>
@@ -16,7 +23,7 @@
     </div>
   </div>
 </div>
-{{- else if eq .Layout "desktop" -}}
+{{- else if eq .variant "desktop" -}}
 <div class="install-rail-sticky">
   <h3 class="install-toc-heading">{{ i18n "on-this-page" }}</h3>
   {{ $raw | replaceRE `<nav id="TableOfContents">` `<nav id="install-toc" class="install-toc-nav">` | safeHTML }}

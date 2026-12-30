@@ -2,10 +2,7 @@
   {{ partial "header/alert.html" . }}
 {{ end -}}
 
-{{- $installDocPoc := false -}}
-{{- if and (eq .Kind "page") (eq .Section "docs") (eq .File.ContentBaseName "install") -}}
-  {{- $installDocPoc = true -}}
-{{- end -}}
+{{- $installDocPoc := eq .Layout "install-doc" -}}
 
 {{ if eq .Site.Params.options.navbarSticky true -}}
 <div class="sticky-top">

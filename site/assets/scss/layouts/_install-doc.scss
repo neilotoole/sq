@@ -1,6 +1,8 @@
-// Install docs page POC: course-style layout, Space Grotesk, column-wide hero eyebrow, shell chrome.
+// The install page theme: a warm shell, hero header, numbered sections and TOC rail. It applies to
+// pages with layout: install-doc. JetBrains Mono comes from common/_fonts.scss.
 
-@import "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400%3B500%3B600&family=Space+Grotesk:wght@400%3B500%3B600%3B700&display=swap";
+$install-code-padding-y: 0.5rem;
+$install-code-padding-x: 0.75rem;
 
 body.install-doc-poc {
   --install-page-gutter: clamp(2.25rem, 20vw, 20rem);
@@ -192,7 +194,6 @@ body.install-doc-poc {
   }
 
   .install-doc-poc__main {
-    font-family: "Space Grotesk", $font-family-sans-serif;
     font-size: 0.9375rem;
     color: var(--install-ink);
     padding-top: 0.5rem;
@@ -243,7 +244,9 @@ body.install-doc-poc {
     min-height: 0.35rem;
     padding: 1.5rem 1.35rem 0.5rem;
     box-sizing: border-box;
-    background: linear-gradient(180deg, var(--install-hero-inner-bg), transparent 48%), var(--install-shell-elevated);
+    background:
+      linear-gradient(180deg, var(--install-hero-inner-bg), transparent 48%),
+      var(--install-shell-elevated);
   }
 
   .install-doc-poc__eyebrow-bar {
@@ -268,12 +271,14 @@ body.install-doc-poc {
     padding: 1.1rem 1.35rem 1.25rem;
     border: 0;
     border-radius: 0;
-    background: linear-gradient(180deg, var(--install-hero-inner-bg), transparent 52%), var(--install-shell-elevated);
+    background:
+      linear-gradient(180deg, var(--install-hero-inner-bg), transparent 52%),
+      var(--install-shell-elevated);
   }
 
   .install-doc-poc__title {
     font-weight: 700;
-    font-size: clamp(1.4rem, 2.65vw, 0.85rem);
+    font-size: 1.4rem;
     letter-spacing: -0.02em;
     line-height: 1.15;
     margin: 0 0 0.45rem;
@@ -324,7 +329,6 @@ body.install-doc-poc {
     h2 {
       counter-increment: inst-sec;
       display: flex;
-      flex-wrap: wrap;
       align-items: baseline;
       gap: 0.65rem 0.85rem;
       margin-top: 2.5rem;
@@ -361,7 +365,8 @@ body.install-doc-poc {
 
     p code,
     li code,
-    td code {
+    td code,
+    .alert code {
       font-family: "JetBrains Mono", $font-family-monospace;
       font-size: 0.86em;
       font-weight: 500;
@@ -370,51 +375,55 @@ body.install-doc-poc {
       border: 1px solid rgba(217, 141, 101, 0.28);
       border-radius: var(--install-radius);
       padding: 0.12em 0.45em;
+      box-decoration-break: clone;
     }
 
-    // Tighten vs global .highlight { margin: 40px 0 10px } and .highlight > .chroma { padding: 10px }.
-    .highlight,
-    .highlight-wrapper .highlight {
+    // Code blocks are more compact than on the rest of the site.
+    .highlight {
       margin: 0.75rem 0 0.65rem;
-      border-radius: var(--install-radius);
       border: 1px solid var(--install-rule);
+      border-radius: var(--install-radius);
     }
 
-    .highlight > .chroma,
-    .highlight > pre.chroma {
+    pre.chroma {
+      margin: 0;
       border-radius: var(--install-radius);
       padding: 0;
     }
 
-    // Line-number gutter: match global .chroma .lntd but without the 7px buffer.
-    .chroma .lntd:first-child {
-      padding: 0 0 0 0.6rem;
-    }
-
-    .chroma .lntd:last-child {
-      padding: 0 0.6rem 0 0;
-    }
-
-    pre {
-      margin: 0;
-    }
-
-    .highlight pre code,
-    pre.chroma code {
-      display: block;
-      padding: 0.5rem 0.65rem;
+    pre.chroma > code {
+      padding: $install-code-padding-y $install-code-padding-x;
       border-radius: var(--install-radius);
+
+      // As in _custom.scss, the fade is as wide as the padding.
+      mask-image: linear-gradient(
+        to right,
+        transparent,
+        #000 $install-code-padding-x,
+        #000 calc(100% - #{$install-code-padding-x}),
+        transparent
+      );
     }
 
-    // _code.scss sets .hljs { padding: 1.5rem !important } on some blocks.
-    .highlight pre code.hljs {
-      padding: 0.5rem 0.65rem !important;
-    }
+    // The smaller padding has no room for the copy button above the first line, so center it on
+    // that line, and fade out a long line under it. On a touch screen it's taller, to be easier to
+    // tap. See _buttons.scss.
+    pre.chroma .btn-copy {
+      --install-copy-height: 1.5rem;
 
-    // Copy / lang label chips (from _copy-button.scss).
-    .copy-code-button,
-    .chroma [data-lang]::before {
-      border-radius: var(--install-radius);
+      top: calc(
+        #{$install-code-padding-y} + #{$font-size-sm * $line-height-base * 0.5} -
+          var(--install-copy-height) / 2
+      );
+      right: 0;
+      height: var(--install-copy-height);
+      padding: 0 0.65rem 0 2rem;
+      background: linear-gradient(to right, rgba(#2e3440, 0), #2e3440 1.5rem) center / 100% 1.25rem
+        no-repeat;
+
+      @media screen and (hover: none), screen and (pointer: coarse) {
+        --install-copy-height: 2.75rem;
+      }
     }
 
     table {
@@ -432,6 +441,7 @@ body.install-doc-poc {
     }
 
     .alert {
+      margin: 1.5rem 0;
       border-radius: var(--install-radius);
       border-left-width: 4px;
       border-left-color: var(--install-copper);
@@ -460,6 +470,25 @@ body.install-doc-poc {
     display: inline-flex;
     vertical-align: middle;
     margin-left: 0.35rem;
+  }
+
+  // Phones have no room for the gutter, and col-12 isn't full width in a 16-column grid.
+  @include media-breakpoint-down(md) {
+    --install-page-gutter: 0;
+
+    .install-doc-poc__main {
+      width: 100%;
+    }
+
+    .install-doc-poc__hero {
+      margin-top: 1.5rem;
+    }
+
+    // Scroll a wide table inside its own box, so that the page doesn't scroll sideways.
+    .install-doc-poc__body table {
+      display: block;
+      overflow-x: auto;
+    }
   }
 
   // Desktop: rail sits in the viewport vertical middle while scrolling; extra
