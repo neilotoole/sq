@@ -182,11 +182,6 @@ func TestExecScript_Error(t *testing.T) {
 			"s.sql:2: statement 2 failed (1 completed): ", "disallowed pragma", 0, 0,
 		},
 		{
-			// SQLite can read 1_000, but rqlite's parser can't.
-			"returning_lost", "INSERT INTO tbl VALUES (1_000) RETURNING a;",
-			"s.sql:2: statement 2 failed (1 completed): ", "changes were kept, but the server didn't return the rows", 1, 0,
-		},
-		{
 			"not_utf8", "INSERT INTO tbl VALUES ('\xe9');",
 			"s.sql:2: statement 2 failed (1 completed): ", "not valid UTF-8", 0, 0,
 		},
@@ -209,6 +204,24 @@ func TestExecScript_Error(t *testing.T) {
 			require.Equal(t, tc.wantResults, got.Results)
 		})
 	}
+}
+
+// TestExecScript_ReturningLost verifies that it's an error if the server makes a
+// statement's changes but doesn't return the rows of its RETURNING clause. SQLite
+// can read 1_000, but the parser that rqlite uses before v10.11.2 can't. Later
+// versions return the rows.
+func TestExecScript_ReturningLost(t *testing.T) {
+	t.Parallel()
+	st := newScriptTest(t)
+	_, err := st.exec(st.th.Context, "CREATE TABLE tbl(a);\nINSERT INTO tbl VALUES (1_000) RETURNING a;")
+	require.Equal(t, 1, st.rowCount(t))
+	if err == nil {
+		require.Len(t, st.sinks, 1)
+		require.Equal(t, "[[1000]]", fmt.Sprint(st.sinks[0].Recs))
+		return
+	}
+	require.ErrorContains(t, err, "s.sql:2: statement 2 failed (1 completed): ")
+	require.ErrorContains(t, err, "changes were kept, but the server didn't return the rows")
 }
 
 // TestExecScript_Cancel verifies that sq stops waiting for a statement promptly
@@ -331,7 +344,7 @@ func TestExecStmt(t *testing.T) {
 		{"DELETE FROM tbl WHERE a = 1 RETURNING a", 1, []int{1}},
 		{"SELECT a FROM tbl", 0, []int{1}},
 		{"PRAGMA table_info(tbl)", 0, []int{1}},
-		{"PRAGMA cache_size = -2000", 0, nil},
+		{"PRAGMA defer_foreign_keys = OFF", 0, nil},
 	} {
 		got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.tbl))
 		require.NoError(t, err, tc.stmt)

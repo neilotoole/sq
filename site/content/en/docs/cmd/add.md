@@ -44,6 +44,21 @@ $ sq add postgres://alice:hunter2@db.acme.com/sales --handle @sales_db
 `sq` connects to the database before it adds the source. To add a source that you can't connect to
 right now, use `--skip-verify`.
 
+If `sq` can't read the location, it doesn't add the source, even with `--skip-verify`. The error says
+what's wrong. A common cause is a special character in the password that isn't
+[encoded](/docs/secrets#url-encoding), such as this `/`:
+
+```shell
+$ sq add 'mysql://carol:hunt/er2@db.acme.com/hr' --skip-verify
+sq: invalid mysql location: invalid port at byte 15
+```
+
+The error doesn't show the location, because that has the password in it. Byte 15 is where the
+port starts: `sq` takes `hunt` for a port, because it's between a `:` and a `/`.
+
+If the location has a [placeholder](/docs/secrets#placeholders), `sq` can check it only when it gets
+the value. With both `--driver` and `--skip-verify`, that's when you first use the source.
+
 To add an Oracle data source (experimental):
 
 ```shell
@@ -60,8 +75,8 @@ such as `postgres`, `sq` also uses `@source` for any location that isn't a URL o
 single placeholder. An example is a connection string, such as `host=db user=alice dbname=sales`.
 
 When a URL is ambiguous, `sq add` and `sq ls` mask the entire location as `xxxxx` in redacted
-output, including JSON and YAML. If `sq` knows the scheme, they keep it, as in `postgres://xxxxx`. This also applies to existing sources and sources with an explicit handle. The
-stored URL stays the same.
+output, including JSON and YAML. If `sq` knows the scheme, they keep it, as in `postgres://xxxxx`. This also applies to existing sources and sources with an
+explicit handle. The stored URL stays the same.
 
 You can usually omit `--driver` and let `sq` determine the driver type. But if the location is a
 connection string that isn't a URL, you need it:

@@ -263,9 +263,9 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 	err = withConnector(ctx, db, func(c *connector) error {
 		if c.cfg.Dataset == "" {
 			// Connecting doesn't fail if the project doesn't exist.
-			return checkProject(ctx, c.client, c.cfg.Project)
+			return c.checkProject(ctx, c.cfg.Project)
 		}
-		_, mdErr := c.dataset().Metadata(ctx)
+		_, mdErr := quick(ctx, c.waits, c.dataset().Metadata)
 		return errw(mdErr)
 	})
 	return errz.Wrapf(err, "ping %s", src.Handle)
@@ -374,7 +374,7 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 	}
 	exists := false
 	err := withConnector(ctx, db, func(c *connector) error {
-		err := checkProject(ctx, c.client, catalog)
+		err := c.checkProject(ctx, catalog)
 		switch {
 		case httpCode(err) == http.StatusNotFound:
 			return nil
@@ -397,7 +397,7 @@ func (d *driveri) SchemaExists(ctx context.Context, db sqlz.DB, schma string) (b
 	}
 	exists := false
 	err := withConnector(ctx, db, func(c *connector) error {
-		_, err := c.client.DatasetInProject(c.cfg.Project, schma).Metadata(ctx)
+		_, err := quick(ctx, c.waits, c.client.DatasetInProject(c.cfg.Project, schma).Metadata)
 		if httpCode(err) == http.StatusNotFound {
 			return nil
 		}
@@ -501,7 +501,7 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 		if err := requireDataset(c); err != nil {
 			return err
 		}
-		_, err := c.dataset().Table(tbl).Metadata(ctx, bigquery.WithMetadataView(bigquery.BasicMetadataView))
+		_, err := c.tableMD(ctx, c.dataset().Table(tbl), bigquery.WithMetadataView(bigquery.BasicMetadataView))
 		if httpCode(err) == http.StatusNotFound {
 			return nil
 		}

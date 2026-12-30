@@ -404,6 +404,41 @@ func TestGrips_ResolveSourceSecrets_NilSource(t *testing.T) {
 	require.Nil(t, got)
 }
 
+// TestResolveSourceSecrets_InvalidLocation checks each path to the error for a location that sq can't
+// read. The error says where the problem is only if the user can see the text.
+func TestResolveSourceSecrets_InvalidLocation(t *testing.T) {
+	reg := secret.NewRegistry()
+	reg.Register("env", mapResolver{"PG": "postgres://alice:hunter2/d", "DBX": "databricks://token:hunter2@h:99999/p"})
+
+	for _, tc := range []struct {
+		name string
+		loc  location.Loc
+		want string
+	}{
+		{
+			"as_typed", location.Parse(drivertype.Pg, "postgres://alice:hunter2/d"),
+			"source @h: invalid postgres location: invalid port at byte 18",
+		},
+		{
+			"already_resolved", location.ParseLiteral(drivertype.Pg, "postgres://alice:hunter2/d"),
+			"source @h: invalid postgres location: invalid port",
+		},
+		{
+			"placeholder", location.Parse(drivertype.Pg, "${env:PG}"),
+			"source @h: invalid postgres location: invalid port",
+		},
+		{
+			"databricks_placeholder", location.Parse(drivertype.Databricks, "${env:DBX}"),
+			"source @h: invalid databricks location: invalid port",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := driver.ResolveSourceSecrets(t.Context(), reg, &source.Source{Handle: "@h", Location: tc.loc})
+			require.EqualError(t, err, tc.want)
+		})
+	}
+}
+
 // mapResolver resolves each path to its value in the map.
 type mapResolver map[string]string
 

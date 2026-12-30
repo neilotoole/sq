@@ -958,7 +958,7 @@ func TestSource_Location_Short_Forms(t *testing.T) {
 		src.Location = src.Location.WithType(drivertype.MSSQL)
 		require.Equal(t, "password=xxxxx;Database=reports", src.Location.Short())
 		src.Location = src.Location.WithType(drivertype.None)
-		require.Equal(t, "password=xxxxx", src.Location.Short())
+		require.Equal(t, "xxxxx", src.Location.Short())
 	})
 
 	t.Run("document filename", func(t *testing.T) {
@@ -1100,21 +1100,10 @@ func TestSource_Location_Display_Placeholders(t *testing.T) {
 	}
 }
 
-// TestSource_Location_Display_BareDollarBraceFallsThrough verifies that a
-// bare "${" substring without a well-formed placeholder does NOT short-
-// circuit through the placeholder-aware path: its secrets are still masked.
-func TestSource_Location_Display_BareDollarBraceFallsThrough(t *testing.T) {
-	// Unclosed ${: ExtractRefs returns an error; Display must still mask the
-	// secrets (not return the location verbatim). We construct a URL that
-	// parses (so we get an observable masking), with the malformed ${ in the
-	// query string:
-	loc := "vertica://alice:hunter2@db/sakila?note=open${brace"
-	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.None, loc)}
-	require.Equal(t, "vertica://alice:xxxxx@db/sakila?note=open${brace", src.Location.Display(),
-		"the malformed ${ should be passed through unchanged by Display")
-
-	// For a driver that has a grammar, a location with a malformed placeholder
-	// doesn't parse, so it's masked in full.
+// TestSource_Location_Display_UnclosedPlaceholder tests that a location with a "${" that has no "}"
+// is masked in full, because it doesn't parse.
+func TestSource_Location_Display_UnclosedPlaceholder(t *testing.T) {
+	src := &source.Source{Handle: "@h"}
 	for _, typ := range []drivertype.Type{drivertype.Pg, drivertype.MySQL} {
 		scheme := string(typ) + "://"
 		src.Location = location.Parse(typ, scheme+"alice:hunter2@db/sakila?note=open${brace")

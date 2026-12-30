@@ -17,6 +17,8 @@ const (
 	problemPort   = "invalid port"
 )
 
+const pgSpace = " \t\n\r\v\f"
+
 // IsPostgresURL returns true if pgx reads text as a URL, not as a keyword string. It
 // doesn't look for "://", because "host=h dbname=postgres://x" is a keyword string.
 func IsPostgresURL(text string) bool {
@@ -149,23 +151,23 @@ func (p *parsed) lastParam(key string) (part, bool) {
 	return part{}, false
 }
 
-// checkPostgresHosts returns an error if every host that pgx uses has an "@". pgx
-// accepts that, but it means that the password has an "@" which isn't encoded, so
-// the rest of the password is in the host. Arg list is the decoded hosts of the
-// authority, and start is the offset of the first.
+// checkPostgresHosts sets p.hide if a host has an "@". pgx accepts that, but it means
+// that the password has an "@" which isn't encoded, so the rest of the password is in
+// the host. Arg list is the decoded hosts of the authority, and start is the offset of
+// the first.
 //
-// It's not an error in the path of a socket, which can have an "@". But if that
-// isn't encoded, it can also be the one that ends the password: the password of
-// "alice:p@%2Fab@localhost" can be "p@/ab". So p.hide is set.
+// It isn't an error if every host of the authority has one, though pgx can't connect to
+// any of them. If sq changes the location, such as to set its catalog, it encodes the "@",
+// and then pgx can connect. Otherwise, the driver rejects it. But it's an error in a "host"
+// param, which sq doesn't change.
+//
+// The path of a socket can have an "@". But if that isn't encoded, it can also be the one
+// that ends the password: the password of "alice:p@%2Fab@localhost" can be "p@/ab".
 func (p *parsed) checkPostgresHosts(start int, list string) *syntaxError {
-	some, all := hostsWithAt(list)
+	some, _ := hostsWithAt(list)
 	p.hide = some || strings.Contains(p.shape[start:p.authority.end], "@")
 	param, ok := p.lastParam("host")
 	if !ok {
-		if all {
-			// The "@" to encode can be the one before the host, so say where that starts.
-			return &syntaxError{"'@' in host: write it as %40 in a password", start}
-		}
 		return nil
 	}
 
@@ -177,9 +179,9 @@ func (p *parsed) checkPostgresHosts(start int, list string) *syntaxError {
 		return nil
 	}
 	list, _ = decodePostgres(p.shape, param.span)
-	some, all = hostsWithAt(list)
+	some, all := hostsWithAt(list)
 	if all {
-		return &syntaxError{"'@' in host", param.start + i}
+		return &syntaxError{"host has an '@' in it", param.start + i}
 	}
 	p.hide = p.hide || some
 	return nil

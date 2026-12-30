@@ -689,6 +689,75 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 	require.NotNil(t, found2, "chk_price_pos should appear in source-wide metadata")
 }
 
+// TestClickHouse_RowCount verifies that a table's row count is -1, unknown, if
+// system.tables has no count for it, and that a table that's really empty has a
+// count of zero. Both the per-table and source-wide metadata paths are checked.
+func TestClickHouse_RowCount(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+
+	// The unique part must come last in each name: see
+	// stringz.HasUniqTableNameSuffix.
+	base := stringz.UniqTableName("row_count_base")
+	target := stringz.UniqTableName("row_count_target")
+	empty := stringz.UniqTableName("row_count_empty")
+	tinyLog := stringz.UniqTableName("row_count_tinylog")
+	view := stringz.UniqTableName("row_count_view")
+	mvTo := stringz.UniqTableName("row_count_mv_to")
+
+	const mergeTree = " (v Int32) ENGINE = MergeTree ORDER BY v"
+	// Each table is created after the tables that it reads.
+	tables := []struct {
+		name string // subtest name
+		tbl  string
+		kind string // TABLE or VIEW, for DROP
+		ddl  string
+		want int64
+	}{
+		{name: "base", tbl: base, kind: "TABLE", ddl: "CREATE TABLE " + base + mergeTree, want: 2},
+		{name: "target", tbl: target, kind: "TABLE", ddl: "CREATE TABLE " + target + mergeTree, want: 2},
+		{name: "empty", tbl: empty, kind: "TABLE", ddl: "CREATE TABLE " + empty + mergeTree, want: 0},
+		{
+			// ClickHouse doesn't track the row count of a TinyLog table.
+			name: "tinylog", tbl: tinyLog, kind: "TABLE", want: -1,
+			ddl: "CREATE TABLE " + tinyLog + " (v Int32) ENGINE = TinyLog",
+		},
+		{name: "view", tbl: view, kind: "VIEW", ddl: "CREATE VIEW " + view + " AS SELECT v FROM " + base, want: -1},
+		{
+			// This view's rows are in the target table. A materialized view that
+			// stores its own rows isn't tested here. It makes ClickHouse create a
+			// table named ".inner_id.<uuid>", which sorts before the Sakila tables,
+			// and could fail tests that run at the same time in other packages.
+			name: "mv_to", tbl: mvTo, kind: "VIEW", want: -1,
+			ddl: "CREATE MATERIALIZED VIEW " + mvTo + " TO " + target + " AS SELECT v FROM " + base,
+		},
+	}
+
+	for _, tc := range tables {
+		th.ExecSQL(src, tc.ddl)
+		t.Cleanup(func() { th.ExecSQL(src, "DROP "+tc.kind+" IF EXISTS "+tc.tbl) })
+	}
+	th.ExecSQL(src, "INSERT INTO "+base+" VALUES (1), (2)")
+	th.ExecSQL(src, "INSERT INTO "+tinyLog+" VALUES (1), (2)")
+
+	srcMeta, err := th.Open(src).SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+
+	for _, tc := range tables {
+		t.Run(tc.name, func(t *testing.T) {
+			tblMeta, err := th.Open(src).TableMetadata(th.Context, tc.tbl)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, tblMeta.RowCount)
+
+			got := srcMeta.Table(tc.tbl)
+			require.NotNil(t, got)
+			require.Equal(t, tc.want, got.RowCount)
+		})
+	}
+}
+
 // TestClickHouse_Layout verifies that a table's sort order and partitioning
 // are reported in its layout, by the per-table and source-wide metadata
 // paths.

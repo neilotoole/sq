@@ -64,7 +64,7 @@ Give `sq diff` two tables or two sources, and not one of each.
 | Flag         | Short | What it compares                                          | Tables | Sources |
 | ------------ | ----- | --------------------------------------------------------- | ------ | ------- |
 | `--schema`   | `-S`  | Structure, such as columns and types                      | Yes    | Yes     |
-| `--counts`   | `-N`  | Number of rows in each table. Use it with `--schema`      | Yes    | Yes     |
+| `--counts`   | `-N`  | [Number of rows](#compare-row-counts) in each table       | Yes    | Yes     |
 | `--data`     | `-d`  | [The rows themselves](#--data)                            | Yes    | Yes     |
 | `--overview` | `-O`  | Source details, such as its location and database version | No     | Yes     |
 | `--dbprops`  | `-B`  | Database and server settings                              | No     | Yes     |
@@ -81,11 +81,7 @@ You can combine the flags, except for `--all`. For example, `-SN` compares struc
 - **`--all`** includes the rows, but still stops after 3 differences in each table. To see all of
   them, use `--all --stop 0`.
 
-{{< alert icon="👉" >}}
-If no flag applies, `sq diff` compares nothing, and exits with `0` even if there are differences.
-This happens if you use `--overview` or `--dbprops` with two tables, or `--counts` without
-`--schema`.
-{{< /alert >}}
+`--overview` and `--dbprops` work only with two sources. With two tables, they're an error.
 
 ## Compare two tables {#default-behavior}
 
@@ -120,6 +116,38 @@ Staging has one more row, and its `postal_code` column is named `zip_code`.
 
 If either row count is unknown, as it always is on [Cassandra](/docs/drivers/cassandra#inspect), the
 diff leaves out both. Use `--data` to compare the rows.
+
+### Compare row counts
+
+To compare only the number of rows, use `--counts` by itself:
+
+```shell {output=diff}
+$ sq diff @sakila/prod.address @sakila/staging.address --counts
+sq diff --counts @sakila/prod.address @sakila/staging.address
+--- @sakila/prod.address
++++ @sakila/staging.address
+@@ -1 +1 @@
+-row_count: 603
++row_count: 604
+```
+
+With two sources, it compares each table and view, with
+[some exceptions](#compare-two-databases). A table that's in only one source shows as a difference,
+even if it's empty, as long as its row count is known.
+
+`sq` doesn't know every row count. Examples are Cassandra tables, views in BigQuery and Databricks,
+and most views and [some tables](/docs/drivers/clickhouse#row-counts) in ClickHouse. With `--counts`
+by itself, an unknown count is an error, even if the table is in only one source. `sq diff` still
+prints the other differences, unless something else fails. Then it lists the tables whose counts are
+unknown, and its [exit status](#exit-status) is `2`.
+
+Some row counts can be wrong, so `--counts` can miss a difference, or show one that isn't there. Use
+`--data` to be sure. For example:
+
+- **BigQuery:** a table's count leaves out rows that were streamed in very recently.
+- **ClickHouse:** a table's count can include deleted rows.
+- **Oracle:** a table's count comes from its statistics, if it has any, and they can be out of date.
+- **SQL Server:** a table's count comes from the database's own records, which aren't always exact.
 
 ## Compare two databases
 
@@ -162,6 +190,10 @@ sq diff @sakila/prod.staff_list @sakila/staging.staff_list
 The renamed column also shows up in two views that use it. [`-U1`](#--unified-lines) shows only one
 line around each change.
 
+Some tables are left out when you compare two sources: Postgres materialized views and foreign tables,
+and MariaDB system-versioned tables. To compare one of these, use its name, as in
+`@sakila/prod.my_view`.
+
 To compare the settings of the two servers, use `--dbprops`:
 
 ```shell {output=diff}
@@ -185,7 +217,8 @@ $ sq diff @sakila/prod @sakila/copy --schema --data
 ```
 
 You need both. By itself, `--data` doesn't show that an empty table is missing, or that a column has
-another name. Even together, they don't check [indexes and some constraints](#choose-what-to-compare).
+another name. Even together, they don't check [indexes and some constraints](#choose-what-to-compare),
+or [a few kinds of table](#compare-two-databases).
 
 If the databases match, `sq diff` prints nothing, and its [exit status](#exit-status) is `0`. But
 some differences don't mean that the copy is wrong:
@@ -200,7 +233,7 @@ some differences don't mean that the copy is wrong:
 ## Compare rows {#--data}
 
 Use `--data` (`-d`) to compare the rows, as in the first example on this page. With two sources, it
-compares every table and view, which can be slow.
+compares [each table and view](#compare-two-databases), which can be slow.
 
 Columns are compared in order, whatever their names. To find a column that was renamed or moved, use
 `--schema`.

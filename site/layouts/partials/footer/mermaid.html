@@ -1,0 +1,19 @@
+{{- /*
+  mermaid.html: load Mermaid, on a page that has a ```mermaid block.
+
+  render-codeblock-mermaid.html sets the "mermaid" value, so call this partial
+  after .Content has been rendered.
+
+  This uses Mermaid's split build: a main module, which imports the code for each
+  type of diagram as needed, from chunks/. netlify.toml caches /js/* for good, so
+  the main module needs a fingerprint. The chunks have a hash in their names.
+*/ -}}
+{{- if .Page.Store.Get "mermaid" -}}
+  {{- $dist := "js/vendor/mermaid/dist" -}}
+  {{- range resources.Match (printf "%s/chunks/mermaid.esm.min/*.mjs" $dist) -}}
+    {{- .Publish -}}
+  {{- end -}}
+  {{- $lib := resources.Get (printf "%s/mermaid.esm.min.mjs" $dist) | fingerprint -}}
+  {{- $js := resources.Get "js/mermaid.js" | js.Build | minify | fingerprint "sha512" -}}
+  <script src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}" crossorigin="anonymous" data-lib="{{ $lib.RelPermalink }}" defer></script>
+{{- end -}}

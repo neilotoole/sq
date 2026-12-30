@@ -680,7 +680,7 @@ func (c *Collection) Get(handle string) (*Source, error) {
 func (c *Collection) get(handle string) (*Source, error) {
 	handle = strings.TrimSpace(handle)
 	if handle == "" {
-		return nil, errz.Errorf(msgUnknownSrc, handle)
+		return nil, errz.Errorf(msgUnknownSrc, RedactArg(handle))
 	}
 
 	if !strings.HasPrefix(handle, "@") {
@@ -699,7 +699,7 @@ func (c *Collection) get(handle string) (*Source, error) {
 
 	i, src := c.indexOf(handle)
 	if i == -1 {
-		return nil, errz.Errorf(msgUnknownSrc, handle)
+		return nil, errz.Errorf(msgUnknownSrc, RedactArg(handle))
 	}
 
 	return src, nil
@@ -743,7 +743,7 @@ func (c *Collection) setActive(handle string, force bool) (*Source, error) {
 		}
 	}
 
-	return nil, errz.Errorf(msgUnknownSrc, handle)
+	return nil, errz.Errorf(msgUnknownSrc, RedactArg(handle))
 }
 
 // Remove removes from the set the src having handle.
@@ -788,14 +788,14 @@ func (c *Collection) RemoveGroup(group string) ([]*Source, error) {
 // to their defaults.
 func (c *Collection) remove(handle string) error {
 	if len(c.data.Sources) == 0 {
-		return errz.Errorf(msgUnknownSrc, handle)
+		return errz.Errorf(msgUnknownSrc, RedactArg(handle))
 	}
 
 	activeG := c.activeGroup()
 
 	i, _ := c.indexOf(handle)
 	if i == -1 {
-		return errz.Errorf(msgUnknownSrc, handle)
+		return errz.Errorf(msgUnknownSrc, RedactArg(handle))
 	}
 
 	if c.data.ActiveSrc == handle {

@@ -83,7 +83,12 @@ type fakeSQLDriver struct {
 
 	// mungeErr, if non-nil, is returned by the munge func for record
 	// number mungeFailAt (1-based).
-	mungeErr    error
+	mungeErr error
+
+	// mungePanic, if non-nil, is called by the munge func for record number
+	// mungeFailAt, in place of returning mungeErr.
+	mungePanic func()
+
 	stall       chan struct{} // If non-nil, Exec blocks until it is closed or ctx is done.
 	execEntered chan struct{} // Receives a value each time Exec stalls.
 	munged      *atomic.Int64
@@ -168,10 +173,13 @@ func (d *fakeSQLDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destT
 	}
 
 	munge := func(record.Record) error {
-		if n := d.munged.Inc(); d.mungeErr != nil && n == d.mungeFailAt {
-			return d.mungeErr
+		if d.munged.Inc() != d.mungeFailAt {
+			return nil
 		}
-		return nil
+		if d.mungePanic != nil {
+			d.mungePanic()
+		}
+		return d.mungeErr
 	}
 
 	exec := func(ctx context.Context, args ...any) (int64, error) {

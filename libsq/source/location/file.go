@@ -10,21 +10,35 @@ import (
 )
 
 // This file reads the path of a file: a SQLite or DuckDB database, which can have params, or a
-// document, such as a CSV file.
+// document, such as a CSV file. It also reads any text whose driver isn't known and that isn't a URL.
 
 // isFileDB returns true if typ's locations are the paths of database files.
 func isFileDB(typ drivertype.Type) bool {
 	return typ == drivertype.SQLite || typ == drivertype.DuckDB
 }
 
-// isDocument returns true if typ's locations are the paths, or HTTP URLs, of documents.
+// isDocument returns true if typ's locations are the paths, or HTTP URLs, of documents. That's so
+// for a driver that the user defines, or that sq doesn't know.
 func isDocument(typ drivertype.Type) bool {
+	return typ != drivertype.None && !IsServer(typ) && !isFileDB(typ)
+}
+
+// isUnknown returns true if typ is drivertype.None, or isn't one of sq's own drivers. It can be one
+// that the user defines, or a wrong name in sq.yml, such as "mssql" or "sqlite". So the location can
+// be in any form, and more of it is masked.
+func isUnknown(typ drivertype.Type) bool {
 	switch typ { //nolint:exhaustive
 	case drivertype.CSV, drivertype.TSV, drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX:
-		return true
-	default:
 		return false
+	default:
+		return !IsServer(typ) && !isFileDB(typ)
 	}
+}
+
+// IsKnownDriver returns false if typ is a wrong name, or a driver that the user defines. It returns
+// true for drivertype.None.
+func IsKnownDriver(typ drivertype.Type) bool {
+	return typ == drivertype.None || !isUnknown(typ)
 }
 
 var (
@@ -40,20 +54,37 @@ var (
 	// a database, so "https://h" can be a directory named "https:" with "h" in it.
 	hostStart = regexp.MustCompile(`://|(?:^|[/\\])[A-Za-z][A-Za-z0-9+.-]+:/{1,2}`)
 
+	// mysqlHost matches a Windows path, or a login, that has what's before the host in the connection
+	// string of MySQL's library, such as "@tcp(" or "@tcp4(".
+	mysqlHost = regexp.MustCompile(`(?s)^[A-Za-z]:[/\\].*@[^()/]*\(`)
+
+	// jdbcURL matches the start of a JDBC URL. It can follow a directory, because "sq add" makes a path
+	// absolute.
+	jdbcURL = regexp.MustCompile(`(?i)(?:^|[/\\])jdbc:`)
+
+	// urlLogin matches a login after "://", whose password is up to the last "@" before a delimiter,
+	// as net/url reads it.
+	urlLogin = regexp.MustCompile(`://[^:/?#]*:([^/?#]+)@`)
+
+	// pathLogin matches any other login, such as "alice:hunter2@h". The user can be empty. There's no
+	// ":" in the password, so that the "file:" of a URI, or the ":" after another user, isn't taken for
+	// the one before it.
+	pathLogin = regexp.MustCompile(`(?:^|[:/@])[^:/?@]*:([^:/?#]+)@`)
+
 	// passwordField and loginField match a field of a server's connection string. The string can
 	// follow a directory, because "sq add" makes a path absolute.
 	passwordField = regexp.MustCompile(fieldStart + `(?:password|pwd)\s*=`)
 	loginField    = regexp.MustCompile(fieldStart + `(?:user|user\s+id|uid|username|host|server)\s*=`)
 )
 
-const fieldStart = `(?i)(?:^|[\s/\\;&?,]|odbc:)`
+const fieldStart = `(?i)(?:^|[\s/\\;&?,#]|odbc:)`
 
 // parseFile sets the parts of p, whose shape is the path of a file.
 //
-// The path of a database ends at its first "?", and can have a "#". The path of a document is all
-// of the text. But if that starts with a placeholder, which can supply the start of a URL, a "?"
-// starts params too. A placeholder can also supply a "?", and then what follows it can start
-// with "&".
+// The path of a database ends at its first "?", and can have a "#". So does the path of a file whose
+// driver isn't known, because it can be a database. The path of a document is all of the text. But if
+// that starts with a placeholder, which can supply the start of a URL, a "?" starts params too. A
+// placeholder can also supply a "?", and then what follows it can start with "&".
 func (p *parsed) parseFile() *syntaxError {
 	s := p.shape
 	start := 0
@@ -74,7 +105,7 @@ func (p *parsed) parseFile() *syntaxError {
 	switch {
 	case refsEnd > 0 && strings.HasPrefix(s[refsEnd:], "&"):
 		end = refsEnd
-	case refsEnd > 0, isFileDB(p.typ):
+	case refsEnd > 0, isFileDB(p.typ), isUnknown(p.typ):
 		end = indexFrom(s, start, "?")
 	}
 	p.parts = append(p.parts, part{kind: partPath, span: span{start, end}})
@@ -106,7 +137,24 @@ func (p parsed) hasPathLogin() bool {
 	file := p.parts[0]
 	name, params := p.shape[file.start:file.end], p.shape[file.end:]
 
-	if passwordField.MatchString(name) && loginField.MatchString(name) {
+	switch {
+	case p.typ == drivertype.None:
+		// "sq add" hasn't detected the driver. It can be the connection string of any driver, such as
+		// "server=h;token=x", or for Oracle, "alice/hunter2@h", unless it starts as a path does.
+		delim := strings.IndexAny(name, ":/")
+		isLogin := strings.Contains(name, "=") || delim >= 0 && containsAtSign(name[delim:]+params)
+		// In "a:/pw@tcp(h:3306)/d", the "a:" is a user, not a drive.
+		isPath := pathStart.MatchString(strings.TrimLeft(name, "\x00")) && !mysqlHost.MatchString(name+params)
+		if isLogin && !isPath || passwordField.MatchString(name) {
+			return true
+		}
+	case isUnknown(p.typ):
+		// The name of the driver is probably wrong, so don't try to tell a connection string from a path
+		// such as "/data/year=2026/a.csv".
+		if strings.Contains(name, "=") || containsAtSign(name+params) || jdbcURL.MatchString(name) {
+			return true
+		}
+	case jdbcURL.MatchString(name), passwordField.MatchString(name) && loginField.MatchString(name):
 		return true
 	}
 	for rest := name; ; {
@@ -141,7 +189,7 @@ func (p parsed) pathPasswords(file part) []part {
 	name := p.shape[file.start:file.end]
 	start := file.start + len(windowsDrive.FindString(name)) // Its ":" isn't before a password.
 	var passwords []part
-	for _, sp := range redactRawUserinfoSpans(p.shape[start:file.end]) {
+	for _, sp := range loginPasswordSpans(p.shape[start:file.end]) {
 		pt := part{kind: partPath, span: span{start + sp[0], start + sp[1]}}
 		if !isPlaceholders(p.shape[pt.start:pt.end]) {
 			passwords = append(passwords, pt)
@@ -150,10 +198,21 @@ func (p parsed) pathPasswords(file part) []part {
 	return passwords
 }
 
+// loginPasswordSpans returns where the password is in each login in text.
+func loginPasswordSpans(text string) [][2]int {
+	var spans [][2]int
+	for _, re := range []*regexp.Regexp{urlLogin, pathLogin} {
+		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+			spans = append(spans, [2]int{m[2], m[3]})
+		}
+	}
+	return spans
+}
+
 // shortHTTP returns the last part of the decoded path of text, a file's URL that p was parsed from,
 // or the host if there's no path.
 func (p parsed) shortHTTP(text string) string {
-	base := func(s string, _ []string) string { return path.Base("/" + decodeEscapes(s)) }
+	base := func(s string) string { return path.Base("/" + decodeEscapes(s)) }
 	var short string
 	for _, pt := range p.parts {
 		if pt.kind != partHost && pt.kind != partPath {
@@ -161,7 +220,7 @@ func (p parsed) shortHTTP(text string) string {
 		}
 		name := text[pt.start:pt.end]
 		if len(p.refs) == 0 {
-			name = base(name, nil)
+			name = base(name)
 		} else {
 			name = withPlaceholdersPreserved(name, base) // A placeholder can have a "/" in it.
 		}
@@ -183,7 +242,7 @@ func (p parsed) shortFile(text string) string {
 	for _, pt := range p.pathPasswords(file) {
 		spans = append(spans, [2]int{pt.start - file.start, pt.end - file.start})
 	}
-	base := func(name string, _ []string) string {
+	base := func(name string) string {
 		if isFileDB(p.typ) {
 			return path.Base(name)
 		}
@@ -191,7 +250,7 @@ func (p parsed) shortFile(text string) string {
 	}
 	name := maskSpans(text[file.start:file.end], spans)
 	if len(p.refs) == 0 {
-		return base(name, nil)
+		return base(name)
 	}
 	return withPlaceholdersPreserved(name, base) // A placeholder can have a "/" in it.
 }

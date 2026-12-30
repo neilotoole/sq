@@ -57,3 +57,44 @@ builds:
 
 archives:
   - formats: [binary]
+
+# Sign the binaries with sq's Apple Developer ID certificate and have Apple
+# notarize them, so that Gatekeeper allows a binary downloaded with a browser.
+# Both happen during "goreleaser build", before the binaries-darwin job uploads
+# them. See "macOS signing and notarization" in docs/CI.md.
+#
+# Without MACOS_SIGN_P12, as in a local build, this is skipped. If only a
+# MACOS_NOTARY_* value is empty, the binaries are signed but not notarized.
+# GoReleaser succeeds in both cases, so in CI scripts/check-darwin-signature.sh
+# catches a missing secret. GoReleaser does fail if Apple rejects a binary, or
+# takes longer than the timeout.
+notarize:
+  macos:
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      ids:
+        - sq
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
+        # Notarization requires the hardened runtime, which sq can't run under
+        # without these exceptions. Don't add comments to the file itself:
+        # it's embedded in the signature as is, and macOS may fail to parse it.
+        #
+        # - allow-unsigned-executable-memory: go-graphviz, which renders ERD
+        #   images, uses wazero, which generates machine code when sq starts.
+        #   Without it, macOS kills sq on arm64. allow-jit isn't enough.
+        # - disable-library-validation: DuckDB extensions aren't signed by us,
+        #   and without it they fail to load.
+        entitlements: packages/macos/sq.entitlements
+      notarize:
+        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
+        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
+        key: "{{ .Env.MACOS_NOTARY_KEY }}"
+        wait: true
+        # Per binary. Apple says 98% of submissions finish within 15 minutes.
+        # GoReleaser's API token lasts two minutes longer than this, and Apple
+        # allows a token at most 20 minutes, so don't raise it. This only covers
+        # waiting for the result, but the token starts before the upload. After
+        # a slow upload, the token can expire first, which shows up as an
+        # authentication error instead of a timeout.
+        timeout: 18m

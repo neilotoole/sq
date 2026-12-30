@@ -503,10 +503,8 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 (SELECT name FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type IN ('table','view') LIMIT 1),
 (SELECT type FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type IN ('table','view') LIMIT 1),
 (SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE
- AND type = 'table' AND substr("sql",0,21) == 'CREATE VIRTUAL TABLE') AS is_virtual,
-(SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)`
+ AND type = 'table' AND substr("sql",0,21) == 'CREATE VIRTUAL TABLE') AS is_virtual`
 
-	var schemaName string
 	var catalogName, dbTableType sql.NullString
 	// is_virtual is read as NullFloat64 because rqlite returns
 	// integer SQL literals as JSON numbers, which can't scan into
@@ -515,7 +513,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	var isVirtualTbl sql.NullFloat64
 	query := fmt.Sprintf(tpl, stringz.DoubleQuote(tblMeta.Name))
 	err := db.QueryRowContext(ctx, query, tblMeta.Name, tblMeta.Name, tblMeta.Name).Scan(
-		&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schemaName,
+		&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl,
 	)
 	if err != nil {
 		return nil, errw(err)
@@ -536,7 +534,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	default:
 	}
 
-	tblMeta.FQName = schemaName + "." + tblMeta.Name
+	tblMeta.FQName = defaultSchema + "." + tblMeta.Name
 
 	// pragma_table_xinfo is used (rather than table_info) because it also
 	// reports generated columns, which table_info omits; its hidden field
@@ -1078,7 +1076,7 @@ func countTblsIndividually(ctx context.Context, db sqlz.DB, names []string, coun
 }
 
 // getSourceMetadata builds the Source-level metadata for grip.
-// Schema/version come from a small composite query; tables come from
+// The schema is always [defaultSchema]; tables come from
 // getAllTableMetadata (or are skipped when noSchema is true).
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool,
 ) (*metadata.Source, error) {
@@ -1088,11 +1086,12 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		DBDriver: dbDrvr,
 		Location: src.Location,
 		Catalog:  defaultCatalog,
+		Schema:   defaultSchema,
 	}
 
-	const q = `SELECT sqlite_version(), (SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)`
+	const q = `SELECT sqlite_version()`
 	var sqliteVersion string
-	if err := db.QueryRowContext(ctx, q).Scan(&sqliteVersion, &md.Schema); err != nil {
+	if err := db.QueryRowContext(ctx, q).Scan(&sqliteVersion); err != nil {
 		return nil, errw(err)
 	}
 	serverVersion, err := fetchServerVersion(ctx, src)

@@ -53,10 +53,8 @@ func (p parsed) canRegister(pt part) bool {
 // Display shows it, or if it's too ordinary to be a secret.
 func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	d := l.data()
-	p, ok := d.parse()
-	if ok {
-		d.typ = p.typ // It can be known from the scheme.
-	}
+	p := d.parse()
+	d.typ = p.typ // It can be known from the scheme.
 	shown := newShownText(l)
 	ambiguous := l.Ambiguous()
 
@@ -72,8 +70,7 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	}
 
 	var names []string
-	switch {
-	case ok && ambiguous:
+	if ambiguous {
 		names = []string{string(p.typ)}
 		if p.typ != drivertype.Pg {
 			values = append(values, p.secretValues(d.text, shown)...)
@@ -83,17 +80,9 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 		} else {
 			values = append(values, p.ambiguousSecrets(d.text)...)
 		}
-	case ok:
+	} else {
 		names = p.names()
 		values = append(values, p.secretValues(d.text, shown)...)
-	case ambiguous:
-		// Not d.names, because ParseFields can take part of the password for the host or name.
-		names = []string{string(d.typ)}
-		values = append(values, d.maskedSecrets(shown)...)
-		values = append(values, d.ambiguousSecrets()...)
-	default:
-		names = d.names()
-		values = append(values, d.maskedSecrets(shown)...)
 	}
 	if p.typ == drivertype.ClickHouse || p.typ == drivertype.Rqlite { // They can use HTTP.
 		// Without the hosts, because net/url rejects a list of hosts that have ports.
@@ -138,12 +127,6 @@ func newShownText(l Loc) shownText {
 func (t shownText) has(v string) bool {
 	v = strings.TrimSpace(v) // As the scrubber does.
 	return secret.HasWord(t[0], v) || secret.HasWord(t[1], v)
-}
-
-// hasLogin returns true if password is in the text as the password of a login.
-func (t shownText) hasLogin(password string) bool {
-	login := ":" + password + "@"
-	return strings.Contains(t[0], login) || strings.Contains(t[1], login)
 }
 
 // names returns the values in p that aren't masked, even if a secret is the same: the
@@ -348,39 +331,21 @@ func pieces(typ drivertype.Type, text string) []string {
 // dropParamNames returns text without the name of each param that sq knows, which can have a
 // space in it.
 func dropParamNames(typ drivertype.Type, text string) string {
-	names := paramNameRegex
-	isKnown := func(name string) bool { return slices.Contains(paramNames, strings.ToLower(name)) }
-	if paramClasses[typ] != nil {
-		names = classifiedNameRegex
-		isKnown = func(name string) bool { return ClassifyParam(typ, strings.TrimSpace(name)) != ParamUnlisted }
-	}
-	return names.ReplaceAllStringFunc(text, func(match string) string {
+	return paramNameRegex.ReplaceAllStringFunc(text, func(match string) string {
 		delim, name := "", match[:len(match)-1]
 		if strings.IndexByte("?&;", match[0]) >= 0 {
 			delim, name = name[:1], name[1:]
 		}
-		if isKnown(decodeEscapes(strings.ReplaceAll(name, "+", " "))) {
+		name = strings.TrimSpace(decodeEscapes(strings.ReplaceAll(name, "+", " ")))
+		if ClassifyParam(typ, name) != ParamUnlisted {
 			return delim
 		}
 		return match
 	})
 }
 
-// classifiedNameRegex matches the name of a param or field, with the characters around it, for a
-// driver that has a grammar. For the others, paramNameRegex matches the name of a URL's param.
-var (
-	classifiedNameRegex = regexp.MustCompile(`(?:^|[?&;])[^?&;=]*=`)
-	paramNameRegex      = regexp.MustCompile(`[?&][^?&=]*=`)
-)
-
-// paramNames has the names of params, in lower case, for the drivers that have no grammar: what
-// each driver's ConnParams returns, and the common names of the params for a login. An error can
-// quote these. Any other name could be part of a password, as in "alice:pa?ss=word@h". When a
-// driver gets a grammar, take its names out.
-var paramNames = []string{
-	// Login.
-	"database", "fedauth", "password", "pwd", "server", "uid", "user", "user id", "userid", "username",
-}
+// paramNameRegex matches the name of a param or field, with the characters around it.
+var paramNameRegex = regexp.MustCompile(`(?:^|[?&;])[^?&;=]*=`)
 
 // isOrdinary returns true if value is only punctuation, a boolean, or a number of up to three
 // digits, or if it's empty. Such a value is unlikely to be a secret, and masking it would make
@@ -446,52 +411,6 @@ func loginPasswords(typ drivertype.Type, text string, isURL bool) []string {
 // then any other hosts, each with a port, as in "5432,db2:5433".
 var portRegex = regexp.MustCompile(`^\d+(?:,(?:\[[^\[\],]*\]|[^:,\[\]]+):\d+)*$`)
 
-// names is like parsed.names, for a driver that has no grammar.
-func (d locData) names() []string {
-	names := []string{string(d.typ)}
-	if fields, err := ParseFields(d.text); err == nil {
-		names = append(names, fields.User, fields.Hostname, fields.Name)
-	}
-	return names
-}
-
-// maskedSecrets returns the passwords and secret params that Display masks in a URL or a file
-// path, for a driver that has no grammar. Each is as it's typed, and as net/url decodes it.
-// A login is also as HTTP sends it. Display also masks the username of an HTTP URL, and the
-// password in a keyword string, but those aren't here yet.
-func (d locData) maskedSecrets(shown shownText) []string {
-	var values []string
-	logins := redactRawUserinfoSpans(d.text)
-	for _, sp := range logins {
-		password := d.text[sp[0]:sp[1]]
-		// The pattern for a file path also matches the "1" in "mysql://alice:hunter2:1@h".
-		inside := slices.ContainsFunc(logins, func(other [2]int) bool {
-			return other != sp && other[0] <= sp[0] && sp[1] <= other[1]
-		})
-		if !inside && !shown.hasLogin(password) {
-			values = append(values, password, decodeEscapes(password))
-		}
-	}
-	for _, sp := range secretQueryAndFragmentSpans(d.text, nil, hasURLScheme(d.text)) {
-		value := d.text[sp[0]:sp[1]]
-		if d.text[sp[0]-1] != '=' { // A param with no "=", such as "?1" or "?tls".
-			name := decodeEscapes(strings.ReplaceAll(value, "+", " "))
-			if isOrdinary(name) || slices.Contains(paramNames, strings.ToLower(name)) {
-				continue
-			}
-		}
-		// To net/url, a "#" ends the value, but another library can take it for part of it.
-		beforeHash, _, _ := strings.Cut(value, "#")
-		for _, typed := range []string{value, beforeHash} {
-			decoded := decodeEscapes(strings.ReplaceAll(typed, "+", " "))
-			values = append(values, typed, decoded)
-			values = append(values, urlPasswords(d.typ, typed)...)
-			values = append(values, urlPasswords(d.typ, decoded)...)
-		}
-	}
-	return append(values, d.httpLogins()...)
-}
-
 // httpLogins returns the logins in a URL as an HTTP client sends them, because a server or
 // proxy can quote the header.
 func (d locData) httpLogins() []string {
@@ -556,16 +475,4 @@ func (d locData) duckDBProxyLogins() []string {
 // basicAuth returns a login as it is in the header of an HTTP request.
 func basicAuth(user, password string) string {
 	return base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
-}
-
-// ambiguousSecrets returns every piece of a URL that could be part of the password, for a
-// driver that has no grammar.
-func (d locData) ambiguousSecrets() []string {
-	_, rest, _ := strings.Cut(d.text, "://")
-	var values []string
-	for _, text := range []string{rest, decodeEscapes(rest)} {
-		_, text, _ = strings.Cut(text, ":")
-		values = append(values, ambiguousPieces(d.typ, text)...)
-	}
-	return values
 }

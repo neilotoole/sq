@@ -491,7 +491,7 @@ func checkSymbols(t *testing.T, typ drivertype.Type, format string) {
 // isParamName returns true if piece is between a delimiter of params, or of the
 // fields of a keyword string, and "=".
 func isParamName(typ drivertype.Type, text, piece string) bool {
-	switch p, _ := (locData{typ: typ, text: text}).parse(); {
+	switch p := (locData{typ: typ, text: text}).parse(); {
 	case p.isSQLServerKeywords():
 		return strings.Contains(text, ";"+piece+"=")
 	case Scheme(text) != "" || strings.HasPrefix(text, "//"):

@@ -47,7 +47,7 @@
 "location: clickhouse://alice:hunter2@db.example:9000/sakila?http_proxy=http%3A%2F%2Fbob%3As3cret%40proxy%3A3128"
 
 ### add ch_pw_1
-"error: invalid source location for @ch_pw_1: invalid port at byte 16"
+"error: invalid clickhouse location: invalid port at byte 16"
 
 ### add ch_pw_10
 "location: clickhouse://u:a:b@h:1/d"
@@ -62,25 +62,25 @@
 "location: clickhouse://u:a&b@h:1/d"
 
 ### add ch_pw_2
-"error: invalid source location for @ch_pw_2: invalid port at byte 16"
+"error: invalid clickhouse location: invalid port at byte 16"
 
 ### add ch_pw_3
-"error: invalid source location for @ch_pw_3: character must be percent-encoded at byte 17"
+"error: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### add ch_pw_4
-"error: invalid source location for @ch_pw_4: character must be percent-encoded at byte 17"
+"error: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### add ch_pw_5
 "location: clickhouse://u:a@b@h:1/d"
 
 ### add ch_pw_6
-"error: invalid source location for @ch_pw_6: invalid port at byte 16"
+"error: invalid clickhouse location: invalid port at byte 16"
 
 ### add ch_pw_7
-"error: invalid source location for @ch_pw_7: invalid percent-encoding at byte 17"
+"error: invalid clickhouse location: invalid percent-encoding at byte 17"
 
 ### add ch_pw_8
-"error: invalid source location for @ch_pw_8: character must be percent-encoded at byte 17"
+"error: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### add ch_pw_9
 "location: clickhouse://u:12/b@h:1/d"
@@ -353,7 +353,7 @@
 "location: odbc:server=db.example;user id=alice;password={hun;t}}er2};database=sakila"
 
 ### add ms_pw_1
-"location: sqlserver://u:a#b@h:1/d"
+"error: invalid sqlserver location: invalid port at byte 15"
 
 ### add ms_pw_10
 "location: sqlserver://u:a:b@h:1/d"
@@ -368,25 +368,25 @@
 "location: sqlserver://u:a&b@h:1/d"
 
 ### add ms_pw_2
-"location: sqlserver://u:a?b@h:1/d"
+"error: invalid sqlserver location: invalid port at byte 15"
 
 ### add ms_pw_3
-"location: sqlserver://u:a[b@h:1/d"
+"error: invalid sqlserver location: character must be percent-encoded at byte 16"
 
 ### add ms_pw_4
-"location: sqlserver://u:a\\b@h:1/d"
+"error: invalid sqlserver location: character must be percent-encoded at byte 16"
 
 ### add ms_pw_5
 "location: sqlserver://u:a@b@h:1/d"
 
 ### add ms_pw_6
-"location: sqlserver://u:a/b@h:1/d"
+"error: invalid sqlserver location: invalid port at byte 15"
 
 ### add ms_pw_7
-"location: sqlserver://u:a%b@h:1/d"
+"error: invalid sqlserver location: invalid percent-encoding at byte 16"
 
 ### add ms_pw_8
-"location: sqlserver://u:a b@h:1/d"
+"error: invalid sqlserver location: character must be percent-encoded at byte 16"
 
 ### add ms_pw_9
 "location: sqlserver://u:12/b@h:1/d"
@@ -416,7 +416,7 @@
 "location: mysql://alice:hunter2@db.example/sakila?tls=true&app_token=s3cret#t0ken"
 
 ### add my_pw_1
-"location: mysql://u:a#b@h:1/d"
+"error: invalid mysql location: invalid port at byte 11"
 
 ### add my_pw_10
 "location: mysql://u:a:b@h:1/d"
@@ -431,25 +431,25 @@
 "location: mysql://u:a&b@h:1/d"
 
 ### add my_pw_2
-"location: mysql://u:a?b@h:1/d"
+"error: invalid mysql location: invalid port at byte 11"
 
 ### add my_pw_3
-"location: mysql://u:a[b@h:1/d"
+"error: invalid mysql location: character must be percent-encoded at byte 12"
 
 ### add my_pw_4
-"location: mysql://u:a\\b@h:1/d"
+"error: invalid mysql location: character must be percent-encoded at byte 12"
 
 ### add my_pw_5
 "location: mysql://u:a@b@h:1/d"
 
 ### add my_pw_6
-"location: mysql://u:a/b@h:1/d"
+"error: invalid mysql location: invalid port at byte 11"
 
 ### add my_pw_7
-"location: mysql://u:a%b@h:1/d"
+"error: invalid mysql location: invalid percent-encoding at byte 12"
 
 ### add my_pw_8
-"location: mysql://u:a b@h:1/d"
+"error: invalid mysql location: character must be percent-encoded at byte 12"
 
 ### add my_pw_9
 "location: mysql://u:12/b@h:1/d"
@@ -482,7 +482,7 @@
 "location: tcp://alice:hunter2@db.example:1521/ORCLPDB1"
 
 ### add or_pw_1
-"location: oracle://u:a#b@h:1/d"
+"error: invalid oracle location: invalid port at byte 12"
 
 ### add or_pw_10
 "location: oracle://u:a:b@h:1/d"
@@ -497,25 +497,25 @@
 "location: oracle://u:a&b@h:1/d"
 
 ### add or_pw_2
-"location: oracle://u:a?b@h:1/d"
+"error: invalid oracle location: invalid port at byte 12"
 
 ### add or_pw_3
-"location: oracle://u:a[b@h:1/d"
+"error: invalid oracle location: character must be percent-encoded at byte 13"
 
 ### add or_pw_4
-"location: oracle://u:a\\b@h:1/d"
+"error: invalid oracle location: character must be percent-encoded at byte 13"
 
 ### add or_pw_5
 "location: oracle://u:a@b@h:1/d"
 
 ### add or_pw_6
-"location: oracle://u:a/b@h:1/d"
+"error: invalid oracle location: invalid port at byte 12"
 
 ### add or_pw_7
-"location: oracle://u:a%b@h:1/d"
+"error: invalid oracle location: invalid percent-encoding at byte 13"
 
 ### add or_pw_8
-"location: oracle://u:a b@h:1/d"
+"error: invalid oracle location: character must be percent-encoded at byte 13"
 
 ### add or_pw_9
 "location: oracle://u:12/b@h:1/d"
@@ -575,13 +575,13 @@
 "location: postgres://u:a@b@h:1/d"
 
 ### add pg_pw_6
-"location: postgres://u:a/b@h:1/d"
+"error: invalid postgres location: invalid port at byte 14"
 
 ### add pg_pw_7
-"location: postgres://u:a%b@h:1/d"
+"error: invalid postgres location: invalid percent-encoding at byte 15"
 
 ### add pg_pw_8
-"location: postgres://u:a b@h:1/d"
+"error: invalid postgres location: space must be written as %20 at byte 15"
 
 ### add pg_pw_9
 "location: postgres://u:12/b@h:1/d"
@@ -656,7 +656,7 @@
 "location: ${env:BASE}xxxxx"
 
 ### add pg_spec_9
-"location: postgres://alice:hunter2/sakila"
+"error: invalid postgres location: invalid port at byte 18"
 
 ### add pg_tmpl_at_1
 "location: postgres://alice:hunter2${env:LOC_AT}/sakila"

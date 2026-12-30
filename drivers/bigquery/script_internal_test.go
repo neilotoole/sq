@@ -563,17 +563,27 @@ func TestScript_LostResponse(t *testing.T) {
 	require.NoError(t, err)
 
 	const visibleAfter = 2 * shortWait // More than testWaits.interrupted.
+	// The handlers run on different connections, so they share sentAt under a lock.
+	var mu sync.Mutex
 	var sentAt time.Time
 	f.handle(routeInsert, func(r *fakeReq) fakeResp {
-		if sentAt.IsZero() {
+		mu.Lock()
+		first := sentAt.IsZero()
+		if first {
 			sentAt = time.Now()
+		}
+		mu.Unlock()
+		if first {
 			insert(r)
 			return fakeResp{drop: true}
 		}
 		return respErr(http.StatusConflict, "duplicate", "Already Exists: Job")
 	})
 	f.handle(routeGet, func(r *fakeReq) fakeResp {
-		if time.Since(sentAt) < visibleAfter {
+		mu.Lock()
+		elapsed := time.Since(sentAt)
+		mu.Unlock()
+		if elapsed < visibleAfter {
 			return respErr(http.StatusNotFound, "notFound", "Not found: Job "+r.ID)
 		}
 		return get(r)

@@ -157,7 +157,7 @@ func TestCreateTable_Error(t *testing.T) {
 		require.NoError(t, err)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		err = createTable(ctx, c.dataset().Table("t"), nil)
+		err = c.createTable(ctx, c.dataset().Table("t"), nil)
 		require.ErrorIs(t, err, context.Canceled)
 		require.Equal(t, driver.ExecErrLocal, classifyExecErr(err, true))
 		require.Empty(t, f.requests(routeTableNew))

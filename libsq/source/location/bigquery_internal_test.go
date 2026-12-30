@@ -128,8 +128,7 @@ func TestParseBigQuery_Err(t *testing.T) {
 		{"bigquery://${env:P}:p/${env:D}", ""},
 		{"bigquery://${file:/a?b}/${file:/c/d}?credentials_file=${file:/e}", ""},
 	} {
-		p, ok := locData{typ: drivertype.BigQuery, text: tc.loc}.parse()
-		require.True(t, ok)
+		p := locData{typ: drivertype.BigQuery, text: tc.loc}.parse()
 		got := ""
 		if p.err != nil {
 			got = p.err.reason()
@@ -144,8 +143,7 @@ func TestParseBigQuery_Err(t *testing.T) {
 
 func TestParseBigQuery_Parts(t *testing.T) {
 	const text = "bigquery://${env:P}/d?billing_project=b&x&credentials_file=a%20b;c"
-	p, ok := locData{typ: drivertype.BigQuery, text: text}.parse()
-	require.True(t, ok)
+	p := locData{typ: drivertype.BigQuery, text: text}.parse()
 	require.Nil(t, p.err)
 	require.Equal(t, "${env:P}", text[p.authority.start:p.authority.end])
 

@@ -115,11 +115,9 @@ past drivers shipped without some of them. Work through the list.
      `short` (which `Loc.Short` uses), and in `parseSourceLoc` in
      [`cli/complete_location_suggestions.go`](../cli/complete_location_suggestions.go). `bigquery`
      has them too: dburl knows the scheme, but can't parse a project such as `example.com:my-proj`.
-   - `redactRaw` handles file DB paths separately and uses `net/url` for network URLs,
-     including SQL schemes in `dbSchemes` and registered dburl aliases. Check that
-     `Loc.Display` handles the new driver's location syntax.
-   - Add any new secret-bearing query parameter to `IsSecretQueryParam`, which drives masking,
-     redaction and completion's secret stripping.
+   - `sq` rejects a location that the driver's grammar can't read, before it calls the driver. A
+     driver with no grammar gets that of a document, which rejects a URL that isn't HTTP. So with no
+     grammar, `mydb://h/d` gives `invalid location: unsupported scheme`.
    - A parse error must not show any part of the location that could hold a password, and neither
      must the error it wraps ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's
      paths leaking them). `net/url` errors quote the whole URL, and their cause can quote part of a
@@ -631,9 +629,10 @@ can mask only the text that it knows is secret, so a driver has to do these itse
 - **Parse the location before connecting,** with the library's own parser. Then you can tell a
   parsing error from the errors that come later.
 - **Never show the library's parsing error.** It can quote any piece of the location, such as the
-  part of a password after an unescaped `@`. If the driver has a
-  [grammar](./LOCATIONS.md#adding-a-grammar), return `driver.LocationError` instead, as below.
-  Otherwise, return a fixed message. Don't wrap the library's error.
+  part of a password after an unescaped `@`. Return
+  `driver.LocationError` instead, as below. Don't wrap the library's error. `sq` checks the location
+  against the driver's [grammar](./LOCATIONS.md#rejected-locations) first, but the library can
+  reject more than that, such as the value of a param.
 - **Add the password that the library reads to `Provider.Scrubber`.** It can come from outside the
   location, such as from an envar or a password file. Leave it out if it's the same as the user, a
   host, the database or the driver's name, because an error has to be able to name those. Set the
@@ -663,7 +662,7 @@ func locationError(src *source.Source, err error) error {
 - The strings at the end are errors of the library that have fixed text, with nothing from the
   location in them.
 
-The error starts with `invalid source location for @h`. What follows is the first of these that
+The error starts with, for example, `source @h: invalid mysql location`. What follows is the first of these that
 applies:
 
 | If                                                                                  | Reason                                  |

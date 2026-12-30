@@ -512,7 +512,8 @@ func TestSuggestHandle_Grammar(t *testing.T) {
 		{drivertype.None, "//alice:hunter2@${env:H}", "@source"},
 		{drivertype.None, "${env:DIR}/actor.csv", "@actor"},
 		{drivertype.None, "${env:DIR}\\me@corp.com/actor.csv", "@actor"},
-		{drivertype.None, "a=b.csv", "@a_b"},
+		{drivertype.None, "/a=b.csv", "@a_b"},
+		{drivertype.None, "a=b.csv", "@source"},
 		{drivertype.Cassandra, "cassandra://h/ks", "@ks"},
 		{drivertype.Cassandra, "alice:hunter2@h/ks", "@source"},
 		{drivertype.Rqlite, "rqlite://h:4001/ks#hunter2", "@ks"},
@@ -848,4 +849,20 @@ func FuzzSuggestHandle(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestRedactArg(t *testing.T) {
+	for _, tc := range []struct{ arg, want string }{
+		{"@prod/sales", "@prod/sales"},
+		{"@prod=eu", "@prod=eu"},
+		{"@prod.actor", "@prod.actor"},
+		{"rqlite://alice:hunter2@db", "rqlite://alice:xxxxx@db"},
+		{"@postgres://alice:hunter2@db/sakila", "postgres://alice:xxxxx@db/sakila"},
+		{"foo://alice:hunter2@db", "xxxxx"},
+		{"/data/hunter2@home.csv", "xxxxx"},
+		{"@h.PWD=hunter2", "xxxxx"},
+		{"password=hunter2", "xxxxx"},
+	} {
+		require.Equal(t, tc.want, source.RedactArg(tc.arg), tc.arg)
+	}
 }

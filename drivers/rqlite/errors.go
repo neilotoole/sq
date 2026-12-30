@@ -78,6 +78,14 @@ func errwStatement(err error) error {
 	return errw(err)
 }
 
+// isNotAuthorized reports whether err is SQLite's error for a statement that the
+// server's authorizer refuses, such as a PRAGMA that rqlite doesn't allow.
+func isNotAuthorized(err error) bool {
+	const sqliteAuth = 23 // SQLITE_AUTH
+	stmtErr, ok := errors.AsType[*gorqlite.StatementError](err)
+	return ok && stmtErr.SQLite != nil && stmtErr.SQLite.Code == sqliteAuth
+}
+
 // noSuchTable reports whether err, a statement error, is SQLite's error for
 // a missing table, as in "no such table: actor", and returns the name of the
 // table. See sqlparser.NoSuchTableName.

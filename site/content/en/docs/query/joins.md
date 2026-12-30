@@ -108,10 +108,6 @@ APOLLO TEEN
 ARGONAUTS TOWN
 ```
 
-On ClickHouse, this finds nothing unless you
-[change a setting](/docs/drivers/clickhouse#outer-joins), because the columns of a row without a
-match aren't null.
-
 Each type has a short name and a longer synonym. `NATURAL JOIN` isn't supported[^1].
 
 | Join type | Synonym            | SQL                | Notes                                                                   |

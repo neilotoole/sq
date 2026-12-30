@@ -203,6 +203,12 @@ func TestDisplayFile_Masked(t *testing.T) {
 		{drivertype.CSV, "AuthMech=3;UID=token;PWD=50%${env:PAT}", "xxxxx"},
 		{drivertype.CSV, "DRIVER={pg};UID=alice;PWD=hunter2", "xxxxx"},
 		{drivertype.CSV, "PWD=hunter2,uid=x", "xxxxx"},
+		{drivertype.CSV, "jdbc:databricks://h:443/default;httpPath=/x;PWD=hunter2", "xxxxx"},
+		{drivertype.CSV, "/data/jdbc:postgresql://h/d?token=hunter2", "xxxxx"},
+		{drivertype.CSV, "jdbc:postgresql://h/d?\npassword=hunter2", "xxxxx"},
+		{drivertype.CSV, "jdbc:oracle:thin:alice/hunter2@h:1521:orcl", "xxxxx"},
+		{drivertype.SQLite, "jdbc:databricks://h:443/default;PWD=hunter2", "xxxxx"},
+		{drivertype.DuckDB, "duckdb:///data/jdbc:mysql:/h/d?token=hunter2", "duckdb://xxxxx"},
 		{drivertype.DuckDB, "duckdb:///data/host=db password=hunter2", "duckdb://xxxxx"},
 		{drivertype.SQLite, "user=alice password=hunter2", "xxxxx"},
 		{drivertype.None, "duckdb://alice:hun/ter2@h/d", "duckdb://xxxxx"},
@@ -258,8 +264,7 @@ func TestParseFile_Parts(t *testing.T) {
 		{drivertype.CSV, "${env:A}/a?b=c#d", []string{"path=${env:A}/a", "b=c", "fragment=d"}},
 		{drivertype.CSV, "${env:A}${env:B}&b=c", []string{"path=${env:A}${env:B}", "b=c"}},
 	} {
-		p, ok := locData{typ: tc.typ, text: tc.text}.parse()
-		require.True(t, ok, tc.text)
+		p := locData{typ: tc.typ, text: tc.text}.parse()
 		require.Nil(t, p.err, tc.text)
 		require.Equal(t, tc.want, partStrings(p, tc.text), tc.text)
 		require.NoError(t, checkSpans(p), tc.text)

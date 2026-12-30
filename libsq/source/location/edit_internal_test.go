@@ -175,7 +175,7 @@ func TestLoc_Edit_Error(t *testing.T) {
 		{Parse(drivertype.Pg, "postgres://alice@h/${env:DB}"), placeholder},
 		{Parse(drivertype.Pg, "postgres://h/d?${env:PARAMS}"), placeholder},
 		{Parse(drivertype.Pg, "postgres://alice:hunter2${env:AT}/db"), placeholder},
-		{ParseLiteral(drivertype.Pg, "postgres://alice:hunter2/sakila"), invalid + "invalid port at byte 18"},
+		{ParseLiteral(drivertype.Pg, "postgres://alice:hunter2/sakila"), invalid + "invalid port"},
 		{Parse(drivertype.Pg, "postgres://h/${env:hunter2"), invalid + "malformed placeholder"},
 		{ParseLiteral(drivertype.Pg, "host=h dbname=old password=hunter2"), notURL},
 		{ParseLiteral(drivertype.Pg, "host=h dbname=postgres://hunter2"), notURL},

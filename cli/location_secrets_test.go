@@ -155,7 +155,7 @@ func TestLocationSecrets(t *testing.T) { //nolint:tparallel // MockInit changes 
 func TestLocationSecrets_Invalid(t *testing.T) { //nolint:tparallel // MockInit changes global state.
 	const (
 		password = secretsPassword
-		invalid  = `invalid source location for @src`
+		invalid  = `source @src: invalid \w+ location`
 		netErr   = `refused|i/o timeout|deadline exceeded|timeout exceeded`
 	)
 	gokeyring.MockInit()
@@ -219,6 +219,45 @@ func TestLocationSecrets_Invalid(t *testing.T) { //nolint:tparallel // MockInit 
 		{
 			drivertype.Oracle, "oracle://127.0.0.1:1?" + password + "@127.0.0.1:1/sakila",
 			"oracle://xxxxx", invalid,
+		},
+
+		// The other drivers.
+		{
+			drivertype.Pg, "postgres://alice@127.0.0.1:" + password + "/sakila",
+			"postgres://xxxxx", invalid + `: invalid port at byte 28`,
+		},
+		{
+			// The handle isn't masked, though it's the same as a word in the location.
+			drivertype.Pg, "postgres://alice@127.0.0.1:" + password + "/src",
+			"postgres://xxxxx", invalid + `: invalid port at byte 28`,
+		},
+		{
+			drivertype.Rqlite, "rqlite://alice@127.0.0.1:" + password,
+			"rqlite://xxxxx", invalid + `: invalid port at byte 26`,
+		},
+		{
+			drivertype.Cassandra, "cassandra://alice@127.0.0.1:" + password + "/sakila",
+			"cassandra://xxxxx", invalid + `: invalid port at byte 29`,
+		},
+		{
+			drivertype.Databricks, "databricks://token:" + password + "@127.0.0.1/sql",
+			"databricks://xxxxx", invalid + `: host has no port at byte`,
+		},
+		{
+			drivertype.BigQuery, "bigquery://alice:" + password + "/sakila",
+			"bigquery://xxxxx", invalid + `: invalid project at byte 12`,
+		},
+		{
+			drivertype.SQLite, "postgres://alice:" + password + "@127.0.0.1:1/sakila",
+			"postgres://xxxxx", invalid + `: doesn't start with 'sqlite3://'`,
+		},
+		{
+			drivertype.DuckDB, "postgres://alice:" + password + "@127.0.0.1:1/sakila",
+			"postgres://xxxxx", invalid + `: doesn't start with 'duckdb://'`,
+		},
+		{
+			drivertype.CSV, "sftp://alice:" + password + "@127.0.0.1:1/x.csv",
+			"xxxxx", invalid + `: unsupported scheme`,
 		},
 
 		// SQL Server's keyword strings.

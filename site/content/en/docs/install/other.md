@@ -19,9 +19,9 @@ On macOS, Windows and the most common Linux distributions, use the commands on t
 Each [release](https://github.com/neilotoole/sq/releases/latest) has binaries for macOS, Linux and
 Windows. Download the one for your system, and put `sq` in a directory on your `PATH`.
 
-On macOS, a binary that you download with a browser may be blocked, with a warning that Apple can't
-check it. That's because the `sq` binaries aren't signed with an Apple developer certificate. To
-allow it, run this in the directory that contains `sq`:
+Starting with v0.61.0, the macOS binaries are signed with an Apple Developer ID and notarized by
+Apple. If you download an older one with a browser, macOS may block it, with a warning that Apple
+can't check it. To allow it, run this in the directory that contains `sq`:
 
 ```shell
 $ xattr -d com.apple.quarantine sq

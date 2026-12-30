@@ -92,4 +92,14 @@ erDiagram
 Many tools, such as GitHub and Notion, can render Mermaid diagrams natively. Here's the `actor`
 diagram:
 
-{{< figure src="/images/sq_inspect_erd_actor.png" width="291" height="447" alt="A diagram of the actor table and its columns, with a line to film_actor" >}}
+```mermaid
+erDiagram
+    accDescr: A diagram of the actor table and its columns, with a line to film_actor
+    actor {
+        int actor_id PK
+        text first_name
+        text last_name
+        datetime last_update
+    }
+    actor ||--o{ film_actor : "film_actor_actor_id_fkey"
+```

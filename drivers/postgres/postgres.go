@@ -1086,8 +1086,7 @@ func rewriteURL(loc location.Loc, catalog string,
 // To change a URL's database, or to append a param, this parses the URL with dburl,
 // which doesn't read it as pgx does. So some URLs connect with an override that don't
 // without one, such as "postgres://u:a@b@h/d" and
-// "postgres://localhost?user=alice&password=p@ss". This can go once sq rejects both of
-// those, and changes keyword strings in another way.
+// "postgres://localhost?user=alice&password=p@ss".
 func rewriteUnparsed(text, catalog string,
 	edit func(key, value string) (string, bool), add []string,
 ) (string, error) {
