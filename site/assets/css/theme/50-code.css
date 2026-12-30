@@ -208,16 +208,19 @@ pre.chroma .btn-copy:is(:focus-visible, .copied) {
 }
 
 .sq-cast .ap-player.ap-player.ap-player {
-  /* The player draws on a canvas, which can only use plain hex values. */
+  /*
+   * The colors that a recording can use, matched to the code blocks: 3 is a quoted string, and 6 is the
+   * prompt. The player draws on a canvas, which can only use plain hex values.
+   */
   --term-color-foreground: #eef6f4;
   --term-color-background: var(--sq-terminal);
   --term-color-0: #3b4a52;
   --term-color-1: #e39aa1;
   --term-color-2: #b2cf98;
-  --term-color-3: #ebcb8b;
+  --term-color-3: #b2cf98;
   --term-color-4: #8fb4dc;
   --term-color-5: #cfa5c6;
-  --term-color-6: #88c0d0;
+  --term-color-6: var(--sq-terminal-accent);
   --term-color-7: #eceff4;
   --term-color-8: #7f9894;
   min-width: 100%;

@@ -73,6 +73,7 @@
   --sq-surface-hover: light-dark(rgb(255 255 255 / 0.96), rgb(255 255 255 / 0.12));
   --sq-raised: light-dark(#ffffff, #0a2421);
   --sq-terminal: #061a18;
+  --sq-terminal-accent: #0debb8;
   --sq-subtle: light-dark(rgb(0 90 80 / 0.045), rgb(255 255 255 / 0.06));
   --sq-ink: light-dark(#05221e, #f2fbf9);
   --sq-muted: light-dark(#476964, #a3bab7);
@@ -102,6 +103,7 @@
   --sq-surface-hover: light-dark(rgb(255 255 255 / 0.96), rgb(255 255 255 / 0.09));
   --sq-raised: light-dark(#ffffff, #1d0d11);
   --sq-terminal: #170a0d;
+  --sq-terminal-accent: #ff5c5c;
   --sq-subtle: light-dark(rgb(153 27 27 / 0.045), rgb(255 255 255 / 0.06));
   --sq-ink: light-dark(#2a0b10, #fff4f4);
   --sq-muted: light-dark(#7d5358, #c4abae);
@@ -131,6 +133,7 @@
   --sq-surface-hover: light-dark(rgb(255 255 255 / 0.97), rgb(255 255 255 / 0.1));
   --sq-raised: light-dark(#ffffff, #0c1733);
   --sq-terminal: #081128;
+  --sq-terminal-accent: #7cacff;
   --sq-subtle: light-dark(rgb(30 58 138 / 0.045), rgb(255 255 255 / 0.06));
   --sq-ink: light-dark(#0a1a3f, #f1f5ff);
   --sq-muted: light-dark(#48597c, #a7b6d3);
@@ -160,6 +163,7 @@
   --sq-surface-hover: light-dark(rgb(255 255 255 / 0.98), rgb(255 255 255 / 0.085));
   --sq-raised: light-dark(#ffffff, #18181b);
   --sq-terminal: #111113;
+  --sq-terminal-accent: #ffffff;
   --sq-subtle: light-dark(rgb(0 0 0 / 0.04), rgb(255 255 255 / 0.06));
   --sq-ink: light-dark(#0a0a0b, #fafafa);
   --sq-muted: light-dark(#55555e, #a1a1aa);
