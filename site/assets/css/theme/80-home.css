@@ -157,21 +157,76 @@
   display: none;
 }
 
+/* How to say sq and SLQ: two words in large type, each with the word it sounds like. */
 .sq-aside {
-  margin-top: clamp(40px, 4vw, 56px);
-  padding-top: 40px;
-  border-top: 1px solid var(--sq-edge);
+  margin-top: clamp(48px, 5vw, 72px);
+  padding-block: clamp(32px, 3.4vw, 44px) clamp(36px, 3.8vw, 52px);
+  border-block: 1px solid var(--sq-edge);
+  text-align: center;
 }
 
-.sq-aside > * + * {
-  margin-top: 10px;
-}
-
-.sq-aside p {
-  max-width: 44rem;
+.sq-aside h3 {
   color: var(--sq-muted);
-  font-size: var(--sq-text-lead);
-  line-height: 1.55;
+  font-size: var(--sq-text-body);
+  font-weight: 500;
+}
+
+.sq-say {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-top: clamp(20px, 2.2vw, 28px);
+}
+
+.sq-say p {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px clamp(12px, 1.6vw, 22px);
+}
+
+.sq-say p + p {
+  border-left: 1px solid var(--sq-edge);
+}
+
+.sq-say :is(b, em) {
+  font-size: clamp(2.5rem, 5vw, 4.25rem);
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+
+.sq-say b {
+  color: var(--sq-ink);
+  font-family: var(--sq-font-mono);
+  font-weight: 640;
+}
+
+.sq-say em {
+  color: var(--sq-accent);
+  font-weight: 500;
+}
+
+.sq-say :is(span, small) {
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+}
+
+/* What the word is goes under it, but before "is pronounced like" for a screen reader. */
+.sq-say small {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  text-align: left;
+}
+
+@media (max-width: 900px) {
+  .sq-say {
+    grid-template-columns: 1fr;
+    row-gap: 28px;
+  }
+
+  .sq-say p + p {
+    border-left: 0;
+  }
 }
 
 .sq-features {
