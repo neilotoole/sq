@@ -144,7 +144,8 @@ SELECT CASE WHEN x < 5000 THEN x ELSE abs(-9223372036854775807-1) END AS y FROM 
 		require.Equal(t, first, got[:2])
 		require.Equal(t, "data3", got[2].name)
 		// The last rows may not have reached the writer when the statement failed.
-		require.Equal(t, []string{"y"}, got[2].rows[0])
+		require.Greater(t, len(got[2].rows), 1)
+		require.Equal(t, [][]string{{"y"}, {"1"}}, got[2].rows[:2])
 		require.LessOrEqual(t, len(got[2].rows), numRows)
 	})
 

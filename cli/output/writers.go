@@ -261,8 +261,8 @@ type Writers struct {
 	ScriptRecord func(n int) (RecordWriter, error)
 
 	// ScriptDone must be called after the last result from ScriptRecord, even if
-	// the script failed. If the output format has all results in one file, such as
-	// XLSX, ScriptDone writes it.
+	// the script failed, unless the output is discarded. If the output format has
+	// all results in one file, such as XLSX, ScriptDone writes it.
 	ScriptDone func() error
 
 	Metadata MetadataWriter

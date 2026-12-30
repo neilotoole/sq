@@ -168,9 +168,9 @@ rolls back. On most databases, it leaves out the rows that a procedure changes.
 If you pipe the output to a command that exits early, such as `head`, the script stops when it next
 has output to write. Statements without output still run until then.
 
-With `--xlsx`, `sq` writes the file once the script ends, so the results are held in memory until
-then. If a statement fails, the file on `stdout` has the results up to that point. With `--output`,
-no file is written.
+With `--xlsx`, `sq` writes the file once the script ends. Until then, the results are held in memory,
+and every statement runs even if the output can't be written. If a statement fails, the file on
+`stdout` has the results up to that point. With `--output`, no file is written.
 
 ### Errors and transactions
 

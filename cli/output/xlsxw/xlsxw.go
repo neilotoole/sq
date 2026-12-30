@@ -60,8 +60,9 @@ func (b *Workbook) NewRecordWriter() output.RecordWriter {
 	return &recordWriter{book: b, header: b.pr.ShowHeader}
 }
 
-// Write writes the file. It writes nothing if there are no worksheets, or if it
-// has already been called.
+// Write writes the file, unless there are no worksheets. It must be called after
+// the last result is closed, and the Workbook can't be used for more results.
+// Calling it again does nothing.
 func (b *Workbook) Write() error {
 	if b.xfile == nil {
 		return nil

@@ -124,14 +124,19 @@ func scriptRecordWriterFunc(ctx context.Context, ru *run.Run) func(n int) (libsq
 	}
 }
 
-// scriptDone calls output.Writers.ScriptDone. Arg err is the error of the script, or
-// of the statement, whose results were written. If it's not nil, scriptDone returns it.
+// scriptDone calls output.Writers.ScriptDone, unless the output is discarded. Arg err is
+// the error of the script, or of the statement, whose results were written. If it's not
+// nil, scriptDone returns it.
 func scriptDone(ctx context.Context, ru *run.Run, err error) error {
-	doneErr := ru.Writers.ScriptDone()
 	if err == nil {
-		return doneErr
+		return ru.Writers.ScriptDone()
 	}
-	if doneErr != nil {
+	if ru.OutputFile != nil && ru.OutputFile.Path() != "" {
+		// The command fails, so nothing replaces the file. It can take a while to write a
+		// large workbook, and after Ctrl-C there's little time until sq is stopped.
+		return err
+	}
+	if doneErr := ru.Writers.ScriptDone(); doneErr != nil {
 		lg.FromContext(ctx).Warn("Failed to write the results until the error", lga.Err, doneErr)
 	}
 	return err
