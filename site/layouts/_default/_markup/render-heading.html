@@ -1,1 +1,1 @@
-<h{{ .Level }} id="{{ .Anchor | safeURL }}">{{ .Text | safeHTML }} <a href="#{{ .Anchor | safeURL }}" class="anchor" aria-hidden="true" tabindex="-1">#</a></h{{ .Level }}>
+<h{{ .Level }} id="{{ .Anchor | safeURL }}">{{ .Text | safeHTML }}{{ if not .Page.IsHome }} <a href="#{{ .Anchor | safeURL }}" class="anchor" aria-hidden="true" tabindex="-1">#</a>{{ end }}</h{{ .Level }}>
