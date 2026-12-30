@@ -35,31 +35,37 @@ const ICONS = {
     "M5.45 5.154A4.25 4.25 0 0 0 9.25 7.5h1.378a2.251 2.251 0 1 1 0 1.5H9.25A5.734 5.734 0 0 1 5 7.123v3.505a2.25 2.25 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.95-.218ZM4.25 13.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm8.5-4.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM5 3.25a.75.75 0 1 0 0 .005V3.25Z",
 };
 
-async function fetchCards() {
+async function fetchCards(url) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    return res.ok ? await res.json() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Each source, once it's needed. A page loads a source at most once.
+const loaded = new Map();
+function loadCards(url) {
+  if (!loaded.has(url)) {
+    loaded.set(url, fetchCards(url));
+  }
+  return loaded.get(url);
+}
+
+// Find what a link's card says. The hourly data covers the links on master, so it
+// can lack a link that's still on the released site. The saved copy may have it.
+async function findCard(link) {
+  const key = refKey(link.href);
   for (const url of SOURCES) {
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-      const data = res.ok ? await res.json() : null;
-      if (data?.cards) {
-        return data;
-      }
-    } catch (_) {
-      // Try the next source.
+    const data = await loadCards(url);
+    if (data?.cards && Object.hasOwn(data.cards, key)) {
+      const card = data.cards[key];
+      const info = describe(card, data.checkedAt);
+      return info && { ...info, title: card.title };
     }
   }
   return null;
-}
-
-// Load the data once, on the first hover. After a failure, the next hover tries again.
-let loading = null;
-function loadCards() {
-  loading ??= fetchCards().then((data) => {
-    if (!data) {
-      loading = null;
-    }
-    return data;
-  });
-  return loading;
 }
 
 function element(tag, className, ...children) {
@@ -80,14 +86,8 @@ function icon(name) {
   return svg;
 }
 
-// Build the contents of a link's card, or return null if there's no data for it.
-function render(link, data) {
-  const key = refKey(link.href);
-  const card = Object.hasOwn(data.cards, key) ? data.cards[key] : null;
-  const info = card && describe(card, data.checkedAt);
-  if (!info) {
-    return null;
-  }
+// Build the contents of a link's card.
+function render(link, info) {
   const { owner, repo, number } = parseRef(link.href);
 
   const meta = element("div", "gh-card-meta", element("span", "", info.author), " · ", info.date);
@@ -112,7 +112,7 @@ function render(link, data) {
     element(
       "div",
       "gh-card-title",
-      ...titleParts(card.title).map(({ text, code }) => (code ? element("code", "", text) : text)),
+      ...titleParts(info.title).map(({ text, code }) => (code ? element("code", "", text) : text)),
     ),
     meta,
   );
@@ -130,43 +130,54 @@ let timer;
 
 function close() {
   clearTimeout(timer);
+  // dispose() alone leaves aria-describedby on the link.
+  popover?.hide();
   popover?.dispose();
   popover = null;
   active = null;
 }
 
+// Whether the reader is still on the link or its card.
+function inUse() {
+  return active?.matches(":hover, :focus-visible") || popover?.tip?.matches(":hover");
+}
+
 function closeSoon() {
+  if (inUse()) {
+    return;
+  }
   clearTimeout(timer);
-  timer = setTimeout(close, HIDE_DELAY_MS);
+  timer = setTimeout(() => {
+    if (!inUse()) {
+      close();
+    }
+  }, HIDE_DELAY_MS);
 }
 
 function openSoon(link) {
-  clearTimeout(timer);
   if (active === link && popover) {
     return;
   }
   close();
   active = link;
   // Start loading during the delay, so that the card is usually ready after it.
-  const cards = loadCards();
-  timer = setTimeout(async () => {
-    const data = await cards;
-    // The pointer may have left while the data loaded.
-    if (active === link && data) {
-      open(link, data);
+  const found = findCard(link);
+  const attempt = setTimeout(async () => {
+    const info = await found;
+    // While the data loaded, the reader may have left, or left and come back,
+    // which starts another attempt.
+    if (timer === attempt && active === link && info) {
+      open(link, info);
     }
   }, SHOW_DELAY_MS);
+  timer = attempt;
 }
 
-function open(link, data) {
-  const content = render(link, data);
-  if (!content) {
-    return;
-  }
+function open(link, info) {
   popover = new window.bootstrap.Popover(link, {
     animation: false,
     container: "body",
-    content,
+    content: render(link, info),
     html: true,
     offset: [0, 6],
     placement: "top",
@@ -183,16 +194,8 @@ function open(link, data) {
     template: '<div class="gh-card" role="tooltip"><div class="popover-body"></div></div>',
     trigger: "manual",
   });
-  link.addEventListener(
-    "inserted.bs.popover",
-    () => {
-      const tip = content.closest(".gh-card");
-      tip.addEventListener("pointerenter", () => clearTimeout(timer));
-      tip.addEventListener("pointerleave", closeSoon);
-    },
-    { once: true },
-  );
   popover.show();
+  popover.tip.addEventListener("pointerleave", closeSoon);
 }
 
 for (const link of document.querySelectorAll('a[href*="github.com/" i]')) {

@@ -1,6 +1,9 @@
 const { describe: group, expect, test } = require("bun:test");
 const { describe, parseRef, refKey, titleParts } = require("../assets/js/gh-cards-lib.js");
 
+// describe() shows dates in the reader's time zone.
+process.env.TZ = "UTC";
+
 group("refKey", () => {
   test.each([
     ["https://github.com/neilotoole/sq/pull/2514", "neilotoole/sq#2514"],
@@ -17,6 +20,7 @@ group("refKey", () => {
     "https://github.com/neilotoole/sq",
     "https://github.com/neilotoole/sq/issues",
     "https://github.com/neilotoole/sq/issues/12abc",
+    "https://github.com/neilotoole/sq/issues/3000000000",
     "https://github.com/neilotoole/sq/discussions/845",
     "https://example.com/github.com/neilotoole/sq/issues/1",
     "/docs/",

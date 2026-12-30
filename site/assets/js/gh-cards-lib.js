@@ -1,8 +1,10 @@
 // The parts of the GitHub link cards that don't need a browser. gh-cards.js
 // shows the cards, and scripts/gen-gh-cards.js collects their data.
 
+// At most nine digits, because GitHub rejects a whole query that has a number too
+// big for a 32-bit integer.
 const REF =
-  /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)\/(?:issues|pull)\/(\d+)(?=[/?#]|$)/i;
+  /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)\/(?:issues|pull)\/(\d{1,9})(?=[/?#]|$)/i;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

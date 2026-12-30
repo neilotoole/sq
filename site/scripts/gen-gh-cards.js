@@ -94,14 +94,18 @@ function toCard(item) {
 }
 
 /**
- * Turn GitHub's response into cards. An item that no longer exists has no card.
+ * Turn GitHub's response into cards. An item that no longer exists, or that's in
+ * a repo that refuses access, has no card.
  * @param {ReturnType<typeof collectRefs>} refs - As passed to buildQuery.
  * @param {any} response
  * @returns {Record<string, object>} Cards by key; see refKey.
  * @throws {Error} If GitHub reports any other error, or returns no cards.
  */
 function toCards(refs, response) {
-  const errors = (response.errors ?? []).filter(({ type }) => type !== "NOT_FOUND");
+  const errors = (response.errors ?? []).filter(
+    // An error with a path is about one item.
+    ({ type, path }) => !(path && (type === "NOT_FOUND" || type === "FORBIDDEN")),
+  );
   if (errors.length > 0 || !response.data) {
     const messages = errors.map(({ message }) => message);
     throw new Error(`GitHub query failed: ${messages.join("; ") || response.message}`);
@@ -112,7 +116,7 @@ function toCards(refs, response) {
     if (item) {
       cards[keyOf(ref)] = toCard(item);
     } else {
-      console.warn(`gen-gh-cards: ${keyOf(ref)} not found; it won't have a card`);
+      console.warn(`gen-gh-cards: ${keyOf(ref)} isn't available; it won't have a card`);
     }
   });
   if (Object.keys(cards).length === 0) {

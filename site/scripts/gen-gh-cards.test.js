@@ -105,6 +105,14 @@ test("toCards drops an item that no longer exists", () => {
   expect(Object.keys(toCards(refs, response))).toEqual(["neilotoole/sq#2"]);
 });
 
+test("toCards drops an item in a repo that refuses access", () => {
+  const errors = [{ type: "FORBIDDEN", path: ["r0"], message: "IP allow list" }];
+  const response = { data: { r0: null, r1: pr({}), r2: issue({}) }, errors };
+  expect(Object.keys(toCards(refs, response))).toEqual(["neilotoole/sq#2", "neilotoole/sq#10"]);
+  delete errors[0].path;
+  expect(() => toCards(refs, response)).toThrow("IP allow list");
+});
+
 test("toCards fails on any other error, or if every item is missing", () => {
   const errors = [{ type: "RATE_LIMITED", message: "slow down" }];
   expect(() => toCards(refs, { data: { r1: pr({}) }, errors })).toThrow("slow down");
