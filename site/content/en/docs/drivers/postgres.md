@@ -115,9 +115,13 @@ $ sq sql --src @sakila/pg 'INSERT INTO account SELECT * FROM big_table'
 `sq` always says that the write may have been saved if you stop one of these:
 
 - `CALL` or `DO`, because the code that it runs can commit some of its changes.
-- A statement with `CONCURRENTLY`, such as `CREATE INDEX CONCURRENTLY`, which can leave an invalid
-  index.
+- `VACUUM`, `ANALYZE`, `CLUSTER` or `REINDEX`, which can commit after each table.
+- `DROP DATABASE`, `ALTER DATABASE`, or a statement with `CONCURRENTLY`, such as `CREATE INDEX
+  CONCURRENTLY`. These can be left partly done. For example, the index can exist, but be invalid.
 - A statement such as `INSERT ... RETURNING`, after it has started to return rows.
+
+`sq` treats a `SELECT` as a read, even if it calls a function that writes. So if you stop one, `sq`
+prints `canceled`, even if the server didn't answer.
 
 ## UUID
 

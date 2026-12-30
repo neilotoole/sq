@@ -95,17 +95,19 @@ func TestCancel(t *testing.T) {
 			require.NoError(t, conn.QueryRowContext(st.th.Context, "SELECT pg_backend_pid()").Scan(&pid))
 			isRunning := func() bool {
 				var n int
-				err := db.QueryRowContext(st.th.Context,
-					"SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND state = 'active'", pid).Scan(&n)
-				return err == nil && n > 0
+				require.NoError(t, db.QueryRowContext(st.th.Context,
+					"SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND state = 'active'", pid).Scan(&n))
+				return n > 0
 			}
 
 			ctx, cancel := context.WithCancel(st.th.Context)
 			defer cancel()
 			errCh := make(chan error, 1)
 			go func() { errCh <- tc.write(ctx, st, conn) }()
-			require.Eventually(t, func() bool { return isRunning() && st.rowCount(t) == tc.wantRows },
-				30*time.Second, 20*time.Millisecond)
+			for deadline := time.Now().Add(30 * time.Second); !isRunning() || st.rowCount(t) != tc.wantRows; {
+				require.True(t, time.Now().Before(deadline), "statement didn't start")
+				time.Sleep(20 * time.Millisecond)
+			}
 
 			cancel()
 			select {
@@ -117,6 +119,10 @@ func TestCancel(t *testing.T) {
 			require.Equal(t, tc.wantUnknown, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
 			require.False(t, isRunning())
 			require.Equal(t, tc.wantRows, st.rowCount(t))
+			// Some of the statements create it.
+			hasU, err := st.grip.SQLDriver().TableExists(st.th.Context, conn, "u")
+			require.NoError(t, err)
+			require.False(t, hasU)
 
 			// The connection is still usable.
 			var one int

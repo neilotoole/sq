@@ -61,6 +61,13 @@ func TestCancel_Outcome(t *testing.T) {
 		{name: "exec_not_supported", sql: insert, on: hasNoKey, wantErr: true, wantUnknown: true},
 		{name: "exec_call_stopped", sql: "CALL a()", on: stops, wantErr: true, wantUnknown: true},
 		{name: "exec_do_stopped", sql: "DO $$ BEGIN END $$", on: stops, wantErr: true, wantUnknown: true},
+		{name: "exec_vacuum_stopped", sql: "VACUUM", on: stops, wantErr: true, wantUnknown: true},
+		{name: "exec_session_ended", sql: insert, on: shutsDown, wantErr: true, wantUnknown: true},
+		{
+			name: "exec_several_stopped", sql: "BEGIN; INSERT INTO a SELECT 1; COMMIT; SELECT 1", on: stops,
+			wantErr: true, wantUnknown: true,
+		},
+		{name: "select_session_ended", sql: "SELECT 1", query: true, on: shutsDown, wantErr: true},
 		{name: "tx_no_answer", sql: insert, begin: true, on: ignores, wantErr: true},
 		{name: "tx_call_stopped", sql: "CALL a()", begin: true, on: stops, wantErr: true},
 		{name: "tx_commit_no_answer", sql: "COMMIT", begin: true, on: ignores, wantErr: true, wantUnknown: true},
@@ -124,14 +131,80 @@ func TestCancel_Outcome(t *testing.T) {
 }
 
 // TestCancel_NotSent verifies that a statement that isn't sent, because its context was
-// canceled before, isn't reported as one that may have been saved.
+// canceled before, isn't reported as one that may have been saved. It calls the driver's
+// connection, because database/sql checks the context too.
 func TestCancel_NotSent(t *testing.T) {
-	_, _, g := openCancel(t, ignores, longLimit)
+	const insert = "INSERT INTO a SELECT 1"
+	testCases := map[string]func(ctx context.Context, c *conn) error{
+		"exec": func(ctx context.Context, c *conn) error {
+			_, err := c.ExecContext(ctx, insert, nil)
+			return err
+		},
+		"query": func(ctx context.Context, c *conn) error {
+			_, err := c.QueryContext(ctx, insert+" RETURNING a", nil)
+			return err
+		},
+		"copy": func(ctx context.Context, c *conn) error {
+			_, err := c.Conn().PgConn().CopyFrom(ctx, strings.NewReader("1\n"), "COPY a FROM STDIN")
+			return canceledErr(ctx, "COPY a FROM STDIN", false, err)
+		},
+	}
+	for name, write := range testCases {
+		t.Run(name, func(t *testing.T) {
+			srvr, _, g := openCancel(t, ignores, longLimit)
+			sqlConn, err := g.db.Conn(t.Context())
+			require.NoError(t, err)
+			defer func() { _ = sqlConn.Close() }()
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			err = withConn(sqlConn, func(c *conn) error { return write(ctx, c) })
+			require.Error(t, err)
+			require.False(t, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+			require.Empty(t, srvr.running)
+		})
+	}
+}
+
+// TestCancel_Begin verifies the error of a BEGIN that's canceled.
+func TestCancel_Begin(t *testing.T) {
+	srvr, _, g := openCancel(t, stops, longLimit)
+	srvr.slowBegin = true
 	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err := libsq.ExecSQL(ctx, g, nil, "INSERT INTO a SELECT 1")
+	defer cancel()
+	go func() {
+		<-srvr.running
+		cancel()
+	}()
+	_, err := g.db.BeginTx(ctx, nil)
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, errz.Has[*driver.CanceledWriteError](err))
+}
+
+// TestCancel_Released verifies that nothing is left of a cancellation once the statement
+// has ended: neither the connection's deadline, nor the request for more time.
+func TestCancel_Released(t *testing.T) {
+	t.Parallel()
+	const limit = time.Second
+	srvr, grace, g := openCancel(t, stops, limit)
+	sqlConn, err := g.db.Conn(t.Context())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, sqlConn.Close()) }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-srvr.running
+		cancel()
+	}()
+	_, err = sqlConn.ExecContext(ctx, "INSERT INTO a SELECT 1")
+	require.ErrorIs(t, err, context.Canceled)
+
+	// This takes longer than limit.
+	start := time.Now()
+	require.Error(t, grace.Wait(nil))
+	require.Less(t, time.Since(start), shutdown.HoldLimit/2)
+	_, err = sqlConn.ExecContext(t.Context(), "SET a = 1")
+	require.NoError(t, err)
 }
 
 // TestCancel_DriverWrites verifies the errors of the driver's own methods that write.
@@ -308,6 +381,11 @@ func TestStmtEffect(t *testing.T) {
 		{sql: "call a()", mayWrite: true, partway: true},
 		{sql: "DO $$ BEGIN COMMIT; END $$", mayWrite: true, partway: true},
 		{sql: "CREATE INDEX CONCURRENTLY a ON b (c)", mayWrite: true, partway: true},
+		{sql: "VACUUM a", mayWrite: true, partway: true},
+		{sql: "reindex table a", mayWrite: true, partway: true},
+		{sql: "DROP DATABASE a", mayWrite: true, partway: true},
+		{sql: "DROP TABLE a", mayWrite: true},
+		{sql: "ALTER TABLE a ADD b text", mayWrite: true},
 		{sql: "commit", mayWrite: true, canEndTx: true},
 		{sql: "END", mayWrite: true, canEndTx: true},
 		{sql: "PREPARE TRANSACTION 'a'", mayWrite: true, canEndTx: true},
@@ -332,6 +410,7 @@ const (
 	completes onCancel = "completes"
 	ignores   onCancel = "ignores"
 	hangsUp   onCancel = "hangs_up"
+	shutsDown onCancel = "shuts_down"
 	hasNoKey  onCancel = "has_no_key" // The client can't make a request.
 )
 
@@ -345,6 +424,9 @@ type cancelServer struct {
 	canceled chan struct{}
 
 	on onCancel
+
+	// slowBegin is true if a BEGIN runs until it's canceled too.
+	slowBegin bool
 
 	// sendRow is true if the server sends a row before the statement is canceled.
 	sendRow bool
@@ -427,7 +509,7 @@ func (s *cancelServer) serve(t *testing.T, conn net.Conn) {
 		switch {
 		case !ok:
 			return // It's a Terminate.
-		case query.String == "BEGIN":
+		case query.String == "BEGIN" && !s.slowBegin:
 			txStatus = 'T'
 			be.Send(&pgproto3.CommandComplete{CommandTag: []byte("BEGIN")})
 			continue
@@ -479,6 +561,12 @@ func (s *cancelServer) run(t *testing.T, be *pgproto3.Backend, query string) boo
 		})
 	case completes:
 		be.Send(&pgproto3.CommandComplete{CommandTag: []byte("INSERT 0 3")})
+	case shutsDown:
+		be.Send(&pgproto3.ErrorResponse{
+			Severity: "FATAL", Code: "57P01", Message: "terminating connection due to administrator command",
+		})
+		_ = be.Flush()
+		return false
 	case hangsUp:
 		return false
 	case ignores, hasNoKey:

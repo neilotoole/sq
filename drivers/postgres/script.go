@@ -83,7 +83,7 @@ func copyIn(ctx context.Context, sqlConn *sql.Conn, stmt string, data io.Reader)
 		inTx := c.inTx()
 		tag, copyErr := c.Conn().PgConn().CopyFrom(ctx, data, stmt)
 		affected = tag.RowsAffected()
-		return errw(c.canceledErr(ctx, stmt, inTx, copyErr))
+		return errw(canceledErr(ctx, stmt, inTx, copyErr))
 	})
 	return affected, err
 }

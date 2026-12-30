@@ -121,7 +121,8 @@ type connector struct {
 func (c connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 	dc, err := c.Connector.Connect(ctx)
 	if err != nil {
-		return nil, err
+		// Opening a connection can run statements: see driveri.doOpen.
+		return nil, canceledErr(ctx, "", false, err)
 	}
 	pgxConn, ok := dc.(*stdlibConn)
 	if !ok {
@@ -132,7 +133,7 @@ func (c connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 }
 
 // conn is a pgx connection whose errors say what became of a statement that was
-// canceled. See [conn.canceledErr]. It embeds [stdlib.Conn] for the optional interfaces
+// canceled. See canceledErr. It embeds [stdlib.Conn] for the optional interfaces
 // that it implements.
 type conn struct {
 	*stdlibConn
@@ -144,7 +145,7 @@ type stdlibConn = stdlib.Conn
 
 // Ping implements [sqldriver.Pinger].
 func (c *conn) Ping(ctx context.Context) error {
-	return c.canceledErr(ctx, "", false, c.stdlibConn.Ping(ctx))
+	return canceledErr(ctx, "", false, c.stdlibConn.Ping(ctx))
 }
 
 // ExecContext implements [sqldriver.ExecerContext].
@@ -153,7 +154,7 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []sqldriver.N
 ) {
 	inTx := c.inTx()
 	res, err := c.stdlibConn.ExecContext(ctx, query, args)
-	return res, c.canceledErr(ctx, query, inTx, err)
+	return res, canceledErr(ctx, query, inTx, err)
 }
 
 // QueryContext implements [sqldriver.QueryerContext].
@@ -162,14 +163,14 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 ) {
 	inTx := c.inTx()
 	r, err := c.stdlibConn.QueryContext(ctx, query, args)
-	return c.newRows(ctx, query, inTx, r, err)
+	return newRows(ctx, query, inTx, r, err)
 }
 
 // PrepareContext implements [sqldriver.ConnPrepareContext].
 func (c *conn) PrepareContext(ctx context.Context, query string) (sqldriver.Stmt, error) {
 	prepared, err := c.stdlibConn.PrepareContext(ctx, query)
 	if err != nil {
-		return nil, c.canceledErr(ctx, "", false, err)
+		return nil, canceledErr(ctx, "", false, err)
 	}
 	stdlibStmt, ok := prepared.(*stdlib.Stmt)
 	if !ok {
@@ -179,6 +180,12 @@ func (c *conn) PrepareContext(ctx context.Context, query string) (sqldriver.Stmt
 	return &stmt{Stmt: stdlibStmt, conn: c, query: query}, nil
 }
 
+// BeginTx implements [sqldriver.ConnBeginTx].
+func (c *conn) BeginTx(ctx context.Context, opts sqldriver.TxOptions) (sqldriver.Tx, error) {
+	tx, err := c.stdlibConn.BeginTx(ctx, opts)
+	return tx, canceledErr(ctx, "", false, err)
+}
+
 // inTx returns true if a transaction is open.
 func (c *conn) inTx() bool {
 	const idle = 'I'
@@ -186,18 +193,18 @@ func (c *conn) inTx() bool {
 }
 
 // newRows returns the result of a query: r and err are those of pgx.
-func (c *conn) newRows(ctx context.Context, query string, inTx bool, r sqldriver.Rows, err error) (
+func newRows(ctx context.Context, query string, inTx bool, r sqldriver.Rows, err error) (
 	sqldriver.Rows, error,
 ) {
 	if err != nil {
-		return nil, c.canceledErr(ctx, query, inTx, err)
+		return nil, canceledErr(ctx, query, inTx, err)
 	}
 	stdlibRows, ok := r.(*stdlib.Rows)
 	if !ok {
 		_ = r.Close()
 		return nil, errz.Errorf("unexpected Postgres rows type %T", r)
 	}
-	return &rows{Rows: stdlibRows, ctx: ctx, conn: c}, nil
+	return &rows{Rows: stdlibRows, ctx: ctx}, nil
 }
 
 // canceledErr returns the error to report for query, which ended with err. That's err,
@@ -205,29 +212,32 @@ func (c *conn) newRows(ctx context.Context, query string, inTx bool, r sqldriver
 // changed something all the same, and otherwise it wraps [context.Canceled]. The query
 // is empty if it only reads. Arg inTx is true if a transaction was open when query
 // started.
-func (c *conn) canceledErr(ctx context.Context, query string, inTx bool, err error) error {
-	if err == nil || !errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, sqldriver.ErrBadConn) {
-		// With ErrBadConn, pgx knows that the server didn't get the query.
+func canceledErr(ctx context.Context, query string, inTx bool, err error) error {
+	if err == nil || !errors.Is(ctx.Err(), context.Canceled) ||
+		errors.Is(err, sqldriver.ErrBadConn) || pgconn.SafeToRetry(err) {
+		// The last two mean that the server didn't get the query.
 		return err
 	}
 
+	// An error that ends the session isn't an answer: it can come after the query was
+	// committed.
 	pgErr, answered := errors.AsType[*pgconn.PgError](err)
-	if answered && pgErr.Code != errCodeQueryCanceled {
-		return err
-	}
-	if answered {
+	answered = answered && pgErr.Severity != "FATAL" && pgErr.Severity != "PANIC"
+	if answered && pgErr.Code == errCodeQueryCanceled {
 		err = errz.Wrap(ctx.Err(), pgErr.Message)
 	}
 
 	var saved bool
 	switch toks, tokErr := sqlsplit.Tokens(query, sqlsplit.Postgres()); {
+	case tokErr != nil || hasSeveral(toks):
+		saved = true
 	case inTx:
 		// Without an answer, the connection is closed, and that ends the transaction.
 		saved = !answered && endsTx(toks)
 	case answered:
 		saved = commitsPartway(toks)
 	default:
-		saved = tokErr != nil || mayWrite(toks)
+		saved = mayWrite(toks)
 	}
 	if !saved {
 		return err
@@ -250,14 +260,14 @@ type stmt struct {
 func (s *stmt) ExecContext(ctx context.Context, args []sqldriver.NamedValue) (sqldriver.Result, error) {
 	inTx := s.conn.inTx()
 	res, err := s.Stmt.ExecContext(ctx, args)
-	return res, s.conn.canceledErr(ctx, s.query, inTx, err)
+	return res, canceledErr(ctx, s.query, inTx, err)
 }
 
 // QueryContext implements [sqldriver.StmtQueryContext].
 func (s *stmt) QueryContext(ctx context.Context, args []sqldriver.NamedValue) (sqldriver.Rows, error) {
 	inTx := s.conn.inTx()
 	r, err := s.Stmt.QueryContext(ctx, args)
-	return s.conn.newRows(ctx, s.query, inTx, r, err)
+	return newRows(ctx, s.query, inTx, r, err)
 }
 
 var _ sqldriver.RowsColumnScanner = (*rows)(nil)
@@ -265,8 +275,7 @@ var _ sqldriver.RowsColumnScanner = (*rows)(nil)
 // rows is the result of a query of a conn.
 type rows struct {
 	*stdlib.Rows
-	ctx  context.Context
-	conn *conn
+	ctx context.Context
 }
 
 // NextRow implements [sqldriver.RowsColumnScanner]. Because pgx implements that,
@@ -277,12 +286,12 @@ func (r *rows) NextRow() error {
 		return nil
 	}
 	// If the query can write, see driveri.QueryMayWrite.
-	return r.conn.canceledErr(r.ctx, "", false, err)
+	return canceledErr(r.ctx, "", false, err)
 }
 
 // Close implements [sqldriver.Rows].
 func (r *rows) Close() error {
-	return r.conn.canceledErr(r.ctx, "", false, r.Rows.Close())
+	return canceledErr(r.ctx, "", false, r.Rows.Close())
 }
 
 // QueryMayWrite implements driver.QueryWriteDetector.
@@ -292,7 +301,7 @@ func (d *driveri) QueryMayWrite(query string, started bool) bool {
 		return false
 	}
 	toks, err := sqlsplit.Tokens(query, sqlsplit.Postgres())
-	return err != nil || mayWrite(toks)
+	return err != nil || hasSeveral(toks) || mayWrite(toks)
 }
 
 // readVerbs are the first tokens of the statements that only read, unless they have one
@@ -325,19 +334,31 @@ func mayWrite(toks []string) bool {
 	return false
 }
 
-// commitsPartway returns true if the statement with toks can commit some of its changes
-// before it's done, when no transaction is open. A procedure and a DO block can have a
-// COMMIT. The likes of CREATE INDEX CONCURRENTLY can leave an invalid index.
+// commitsPartway returns true if the statement with toks can keep some of its changes
+// although it fails, when no transaction is open. A procedure and a DO block can have a
+// COMMIT. The likes of VACUUM and REINDEX commit after each table, and CREATE INDEX
+// CONCURRENTLY and DROP DATABASE can leave an invalid index or database.
 func commitsPartway(toks []string) bool {
 	if len(toks) == 0 {
 		return false
 	}
 	switch strings.ToUpper(toks[0]) {
-	case "CALL", "DO":
+	case "CALL", "DO", "VACUUM", "ANALYZE", "ANALYSE", "CLUSTER", "REINDEX", "REPACK":
 		return true
+	case "DROP", "ALTER":
+		if len(toks) > 1 && strings.EqualFold(toks[1], "DATABASE") {
+			return true
+		}
 	default:
-		return slices.ContainsFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "CONCURRENTLY") })
 	}
+	return slices.ContainsFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "CONCURRENTLY") })
+}
+
+// hasSeveral returns true if toks are those of more than one statement. With the simple
+// protocol, the server can get them as one query, and an earlier one can have a COMMIT.
+func hasSeveral(toks []string) bool {
+	i := slices.Index(toks, ";")
+	return i >= 0 && i < len(toks)-1
 }
 
 // endsTx returns true if the statement with toks can end a transaction and keep its
