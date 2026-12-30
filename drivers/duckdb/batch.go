@@ -112,6 +112,9 @@ func rawConn(log *slog.Logger, conn *sql.Conn, desc string, fn func(driverConn a
 	})
 }
 
+// createAppender creates an Appender. A test replaces it.
+var createAppender = duckdbdriver.NewAppenderWithColumns
+
 // newAppender returns an Appender for cols of tbl. DuckDB finds tbl, which may
 // have a catalog and schema, as it does for the same name in SQL. A column that
 // isn't in cols gets its default.
@@ -123,7 +126,7 @@ func newAppender(log *slog.Logger, conn *sql.Conn, tbl tablefq.T, cols []string)
 			return errz.Errorf("unexpected DuckDB connection type: %T", driverConn)
 		}
 		var err error
-		appender, err = duckdbdriver.NewAppenderWithColumns(c, tbl.Catalog, tbl.Schema, tbl.Table, cols)
+		appender, err = createAppender(c, tbl.Catalog, tbl.Schema, tbl.Table, cols)
 		return err
 	})
 	return appender, errw(err)

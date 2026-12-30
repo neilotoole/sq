@@ -1,7 +1,6 @@
 package duckdb
 
 import (
-	"context"
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"testing"
@@ -17,10 +16,9 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
-// quietLog is the log for the tests of a nil dereference. Its message starts with
-// "runtime error:", and if that's in the output of a test, even one that passes,
-// tparse, which CI uses, reports a panic.
-var quietLog = lg.Discard()
+// The panics in these tests are calls to panic, and not a nil dereference: on
+// Windows, recovering from that can crash the test binary, because of a Go bug
+// (https://github.com/golang/go/issues/81238).
 
 // within fails the test if fn doesn't return within 10s.
 func within(t *testing.T, fn func()) {
@@ -47,10 +45,9 @@ func TestAppendInserter_Panic(t *testing.T) {
 		wantErr string
 	}{
 		{
-			// The inserter has no Appender, so the panic is in appendChunk, inside
-			// conn.Raw. There's another in close.
-			name: "append_chunk", convert: convertSame[int64],
-			wantErr: "duckdb: append rows: panic: ",
+			// This panics inside conn.Raw.
+			name: "append_chunk", convert: func(any) (sqldriver.Value, bool) { return panicValue{}, true },
+			wantErr: "duckdb: append rows: panic: bug",
 		},
 		{
 			name: "convert_chunk", convert: func(any) (sqldriver.Value, bool) { panic("bug") },
@@ -59,7 +56,7 @@ func TestAppendInserter_Panic(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := lg.NewContext(t.Context(), quietLog)
+			ctx := lg.NewContext(t.Context(), lg.Discard())
 			db, err := sql.Open("duckdb", "")
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = db.Close() })
@@ -70,8 +67,11 @@ func TestAppendInserter_Panic(t *testing.T) {
 			tx, err := conn.BeginTx(ctx, nil)
 			require.NoError(t, err)
 
+			appender, err := newAppender(lg.Discard(), conn, tablefq.New("t"), []string{"n"})
+			require.NoError(t, err)
 			bi := &appendInserter{
-				conn: conn, db: tx, tbl: "t", cols: []string{"n"},
+				appender: appender,
+				conn:     conn, db: tx, tbl: "t", cols: []string{"n"},
 				converters: []appendConverter{tc.convert},
 				written:    atomic.NewInt64(0),
 			}
@@ -93,50 +93,39 @@ func TestAppendInserter_Panic(t *testing.T) {
 	}
 }
 
-// nilConnector returns a nil DuckDB connection, which panics if it's used.
-type nilConnector struct{}
+// panicValue is a value that panics when the Appender reads it.
+type panicValue struct{}
 
-func (nilConnector) Connect(context.Context) (sqldriver.Conn, error) {
-	return (*duckdbdriver.Conn)(nil), nil
-}
-
-func (nilConnector) Driver() sqldriver.Driver { return nil }
-
-// TestNewAppender_Panic verifies that a panic while creating an Appender is an
-// error.
-func TestNewAppender_Panic(t *testing.T) {
-	db := sql.OpenDB(nilConnector{}) // Closing it would panic too.
-	conn, err := db.Conn(t.Context())
-	require.NoError(t, err)
-
-	within(t, func() { _, err = newAppender(quietLog, conn, tablefq.New("t"), []string{"n"}) })
-	require.ErrorContains(t, err, "duckdb: create appender: panic: ")
-	require.True(t, errz.Has[*errz.PanicError](err))
-	require.NoError(t, conn.Close())
-	require.Zero(t, db.Stats().InUse)
-}
+func (panicValue) Value() (sqldriver.Value, error) { panic("bug") }
 
 // TestNewBatchInsert_AppenderPanics verifies that NewBatchInsert returns an error
 // if creating the Appender panics. For any other error, it uses INSERT instead, but
 // the connection may be in a bad state after a panic.
 func TestNewBatchInsert_AppenderPanics(t *testing.T) {
-	ctx := lg.NewContext(t.Context(), quietLog)
+	createAppender = func(sqldriver.Conn, string, string, string, []string) (*duckdbdriver.Appender, error) {
+		panic("bug")
+	}
+	t.Cleanup(func() { createAppender = duckdbdriver.NewAppenderWithColumns })
+
+	ctx := lg.NewContext(t.Context(), lg.Discard())
 	db, err := sql.Open("duckdb", "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	good, err := db.Conn(ctx)
+	conn, err := db.Conn(ctx)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = good.Close() })
-	_, err = good.ExecContext(ctx, "CREATE TABLE t (n INTEGER)")
+	_, err = conn.ExecContext(ctx, "CREATE TABLE t (n INTEGER)")
 	require.NoError(t, err)
-	bad, err := sql.OpenDB(nilConnector{}).Conn(ctx) // Closing the DB would panic too.
+	tx, err := conn.BeginTx(ctx, nil)
 	require.NoError(t, err)
 
-	// NewBatchInsert reads the table's columns with good, and INSERT would use it
-	// too. Only the Appender uses bad.
-	bi, err := (&driveri{log: quietLog}).NewBatchInsert(ctx, "test", bad, good, nil, "t", []string{"n"})
+	var bi *driver.BatchInsert
+	within(t, func() {
+		bi, err = (&driveri{log: lg.Discard()}).NewBatchInsert(ctx, "test", conn, tx, nil, "t", []string{"n"})
+	})
 	require.Nil(t, bi)
-	require.ErrorContains(t, err, "duckdb: create appender: panic: ")
+	require.ErrorContains(t, err, "duckdb: create appender: panic: bug")
 	require.True(t, errz.Has[*errz.PanicError](err))
-	require.NoError(t, bad.Close())
+	within(t, func() { err = errz.Combine(tx.Rollback(), conn.Close()) })
+	require.NoError(t, err)
+	require.Zero(t, db.Stats().InUse)
 }

@@ -141,18 +141,22 @@ func TestLoad_FeederPanicsAfterJobStarts(t *testing.T) {
 	require.EqualValues(t, 1, rows)
 }
 
-// TestLoad_SubmitPanics verifies that if the client panics before it reads the
-// rows, the goroutine that uploads them stops, even if there are more to come.
+// TestLoad_SubmitPanics verifies that if the client panics before it has read all
+// the rows, the goroutine that uploads them stops, even if there are more to come.
 func TestLoad_SubmitPanics(t *testing.T) {
-	f := newLoadFake(t, col("id", "INTEGER")) // Checks that no goroutine is left.
-	_, c := openFake(t, f, billedConfig())
-	ld := newTestLoader(t.Context(), t, c, "id")
-	ld.tbl = nil
+	t.Cleanup(http.DefaultTransport.(*http.Transport).CloseIdleConnections)
+	f := newLoadFake(t, col("s", "STRING")) // Checks that no goroutine is left.
+	f.handle(routeUpload, func(*fakeReq) fakeResp { return fakeResp{} })
+	c := newConnector(billedConfig(), option.WithEndpoint(f.srv.URL),
+		option.WithHTTPClient(&http.Client{Transport: panicTransport{route: routeUpload}}))
+	c.waits = f.waits
+	ld := newTestLoader(t.Context(), t, c, "s")
 
+	// The row is more than the client reads before its first request.
 	recCh := make(chan []any, 1)
-	recCh <- intRow(1)
+	recCh <- []any{strings.Repeat("x", googleapi.DefaultUploadChunkSize)}
 	_, err := ld.run(t.Context(), recCh)
-	require.ErrorContains(t, err, "submit load job: panic: ")
+	require.ErrorContains(t, err, "submit load job: panic: bug")
 	require.Equal(t, driver.ExecErrLocal, classifyExecErr(err, true))
 }
 
