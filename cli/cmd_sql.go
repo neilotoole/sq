@@ -274,6 +274,8 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	case err != nil:
 		return err
 	case res.Results > 0:
+		// It can have changed something too.
+		ru.DataWritten = arg.block || res.Affected > 0
 		return nil
 	default:
 		ru.DataWritten = true
@@ -291,6 +293,9 @@ type sqlArg struct {
 
 	// several is true if there's more than one statement.
 	several bool
+
+	// block is true if stmt has other statements in its body, such as a block in MariaDB.
+	block bool
 
 	// unsplit is true if it's not known what statements there are. There can be several
 	// even so, if it's only the later ones that aren't known.
@@ -318,6 +323,7 @@ func splitSQLArg(drvr driver.SQLDriver, input string) (arg sqlArg, err error) {
 			// Run it as one statement, with semicolons in its body. Don't trim it: in MySQL,
 			// a nonbreaking space can be part of a name.
 			arg.stmt.Lead, arg.stmt.Text = "", input
+			arg.block = true
 			return arg, nil
 		}
 		if stmt, err = splitter.Next(); err == nil {

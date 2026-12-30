@@ -114,6 +114,7 @@ func TestCmdSQL_Arg_Block(t *testing.T) {
 	}{
 		{"begin", "BEGIN NOT ATOMIC SELECT 1 AS a; SELECT 2 AS b; END", "a\n1\nb\n2\n"},
 		{"begin_semicolon", "/* c; */ BEGIN NOT ATOMIC SELECT 1 AS a; SELECT 2 AS b; END;", "a\n1\nb\n2\n"},
+		{"variable_end", "BEGIN NOT ATOMIC SET @end = 1; SELECT @end AS a; SELECT 2 AS b; END", "a\n1\nb\n2\n"},
 		{"if", "IF 1 = 1 THEN SELECT 1 AS a; SELECT 2 AS b; END IF", "a\n1\nb\n2\n"},
 		{"for", "FOR i IN 1..2 DO SELECT i AS a; END FOR", "a\n1\na\n2\n"},
 		{
@@ -146,6 +147,10 @@ func TestCmdSQL_Arg_Block(t *testing.T) {
 		{"set", "SET @a = ';'", "0 rows affected\n"},
 		{
 			"set_statement_into", "SET STATEMENT max_statement_time=60 FOR SELECT 1 INTO @a",
+			"rows affected: unsupported\n",
+		},
+		{
+			"set_statement_parens", "SET STATEMENT max_statement_time=60 FOR (SELECT 1) INTO @a",
 			"rows affected: unsupported\n",
 		},
 		{"set_statement_set", "SET STATEMENT max_statement_time=60 FOR SET @a = ';'", "0 rows affected\n"},

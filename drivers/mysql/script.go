@@ -51,6 +51,9 @@ func isPartial(stmt sqlsplit.Stmt) bool {
 
 	depth := 0 // Of what an END closes.
 	for i, tok := range toks {
+		if i > 0 && (toks[i-1] == "@" || toks[i-1] == ".") {
+			continue // It's a name, as in "@end" or "t.end".
+		}
 		switch tok {
 		case "BEGIN", "CASE", "LOOP", "WHILE":
 			depth++
@@ -163,8 +166,9 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 			return class, err
 		}
 		class.Uncounted = true
-	case "SELECT", "WITH", "CALL", "EXECUTE":
-		// It's also for those that a SET STATEMENT runs, which libsq.ExecStmt can't see.
+	case "", "SELECT", "WITH", "CALL", "EXECUTE":
+		// The verb of "(SELECT 1) INTO @a" is empty. This is also for a statement that a
+		// SET STATEMENT runs, which libsq.ExecStmt can't see.
 		class.Uncounted = true
 	case "BEGIN", "CASE", "FOR", "IF", "LOOP", "REPEAT", "WHILE":
 		// It's a block in MariaDB, except for a BEGIN that begins a transaction.

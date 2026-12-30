@@ -60,6 +60,7 @@ func TestClassifyStmt(t *testing.T) {
 		"SET STATEMENT x=1 FOR CALL p()":                                    {Query: true, Uncounted: true},
 		"SET STATEMENT x=1 FOR SELECT 1 INTO @a":                            {Query: true, Uncounted: true},
 		"SET STATEMENT x=1 FOR ALTER TABLE t DROP PARTITION p":              {Query: true, Uncounted: true},
+		"SET STATEMENT x=1 FOR (SELECT 1) INTO @a":                          {Query: true, Uncounted: true},
 		"SELECT 1 INTO @a":                                                  {Query: true, Uncounted: true},
 		"SET STATEMENT x=1 FOR SET @a = ';'":                                {Query: true},
 		"SET STATEMENT x=1 FOR CREATE TABLE t AS SELECT ';' AS a":           {},

@@ -298,8 +298,9 @@ func TestCmdDBDump_OutputFile(t *testing.T) {
 func TestOutputFile_CanceledAfterWrite(t *testing.T) {
 	t.Parallel()
 	for query, want := range map[string]string{
-		"CREATE TABLE a (b INT)": "canceled: the write may have been saved",
-		"SELECT 1":               "canceled",
+		"CREATE TABLE a (b INT)":               "canceled: the write may have been saved",
+		"INSERT INTO t VALUES (1) RETURNING a": "canceled: the write may have been saved",
+		"SELECT 1":                             "canceled",
 		// The comment isn't closed, so sq can't split it into statements.
 		"SELECT 1; CREATE TABLE a (b INT) /* c": "canceled: the write may have been saved",
 	} {
@@ -309,16 +310,35 @@ func TestOutputFile_CanceledAfterWrite(t *testing.T) {
 				Handle:   "@new",
 				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "new.db")),
 			}
-			fpath := writeOldOutput(t)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			tr := testrun.New(ctx, t, nil).Add(*src)
-			tr.Run.Cleanup.Add(cancel) // It runs just before the file is put in place.
-
-			err := tr.Exec("sql", "--output", fpath, query)
-			require.ErrorIs(t, err, context.Canceled)
-			require.EqualError(t, cli.HumanizeError(err), want)
-			requireOnlyFile(t, fpath, oldOutput)
+			require.NoError(t, testrun.New(t.Context(), t, nil).Add(*src).Exec("sql", "CREATE TABLE t (a INT)"))
+			requireCanceledOutput(t, src, query, want)
 		})
 	}
+}
+
+// TestOutputFile_CanceledAfterBlock is like TestOutputFile_CanceledAfterWrite, for a
+// block, which can both change something and return results.
+func TestOutputFile_CanceledAfterBlock(t *testing.T) {
+	t.Parallel()
+	src := testh.New(t).Source(sakila.Maria)
+	requireCanceledOutput(t, src,
+		"BEGIN NOT ATOMIC CREATE TEMPORARY TABLE tmp(a INT); INSERT INTO tmp VALUES (1); SELECT a FROM tmp; END",
+		"canceled: the write may have been saved")
+	requireCanceledOutput(t, src, "SELECT 1", "canceled")
+}
+
+// requireCanceledOutput requires that "sq sql query" fails with the wanted error if the
+// user interrupts it just before its --output file is put in place.
+func requireCanceledOutput(t *testing.T, src *source.Source, query, want string) {
+	t.Helper()
+	fpath := writeOldOutput(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tr := testrun.New(ctx, t, nil).Add(*src)
+	tr.Run.Cleanup.Add(cancel) // It runs just before the file is put in place.
+
+	err := tr.Exec("sql", "--output", fpath, query)
+	require.ErrorIs(t, err, context.Canceled)
+	require.EqualError(t, cli.HumanizeError(err), want)
+	requireOnlyFile(t, fpath, oldOutput)
 }
