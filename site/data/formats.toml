@@ -1,29 +1,33 @@
 # What sq works with, for the formats shortcode on the home page: a logo for each, and an example to show for
 # it. /docs uses the logos too.
 #
-# logo is a file in assets/images/logos/. It has one color, currentColor. Each example is a real command with
-# the output that sq printed. For MySQL, SQL Server, BigQuery, Databricks and Cassandra, it's from the docs, and
-# Oracle's SQL is from libsq/query_func_test.go.
+# logo is a file in assets/images/logos/. It has one color, currentColor.
+#
+# Every example runs the same query on the Sakila sample database, so that only the address or the output
+# format changes. Keep it that way when you add one. The output is what sq printed, except that the BigQuery
+# and Databricks queries weren't run: they need an account. Their Sakila data is the same as the others'.
 
 [[items]]
 name = "Postgres"
 logo = "postgres"
 url = "/docs/drivers/postgres"
 link = "Postgres docs"
-title = "Query like you use jq"
-text = "Join, group, sort and slice in one pipeline. `sq` turns it into a single SQL query, and Postgres does the work."
+title = "Query Postgres"
+text = "Add your database once, then query it by name. `sq` writes the SQL, and Postgres does the work."
 lang = "text"
 code = '''
-$ sq '@sakila/pg.payment
-  | join(.customer, .customer_id)
-  | group_by(.first_name, .last_name)
-  | .first_name, .last_name, sum(.amount):total
-  | order_by(.total-)
+$ sq add 'postgres://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/pg
+@sakila/pg  postgres  sakila@localhost/sakila
+
+$ sq '@sakila/pg.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
   | .[0:3]'
-first_name  last_name  total
-KARL        SEAL       221.55
-ELEANOR     HUNT       216.54
-CLARA       SHAW       195.58
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -31,23 +35,22 @@ name = "SQLite"
 logo = "sqlite"
 url = "/docs/drivers/sqlite"
 link = "SQLite docs"
-title = "Point it at a file"
-text = "Add a database file, and query it by name. `sq` remembers where it is, and leaves the file as it was."
+title = "Query SQLite"
+text = "The address is just the path to the file. The query and its answer are the same as on a server."
 lang = "text"
 code = '''
-$ sq add ./sakila.db --handle @films
-@films  sqlite3  sakila.db
+$ sq add ./sakila.db --handle @sakila/sl3
+@sakila/sl3  sqlite3  sakila.db
 
-$ sq '@films.film
-  | where(.rating == "G" && .length > 180)
+$ sq '@sakila/sl3.film
+  | where(.rating == "R")
+  | order_by(.length)
   | .title, .length
-  | .[0:5]'
-title            length
-BAKED CLEOPATRA  182
-CATCH AMISTAD    183
-CONTROL ANTHEM   185
-DARN FORRESTER   185
-INTRIGUE WORST   181
+  | .[0:3]'
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -55,24 +58,22 @@ name = "MySQL"
 logo = "mysql"
 url = "/docs/drivers/mysql"
 link = "MySQL docs"
-title = "See what's inside"
-text = "Get a table's columns, types, keys and indexes with one command, for a person or a script. It works on every database."
-lang = "yaml"
+title = "Query MySQL"
+text = "MySQL has its own quoting and functions, but you don't need to know them. `sq` writes its SQL for you."
+lang = "text"
 code = '''
-$ sq inspect @sakila/my.actor --yaml
-# ...
-columns:
-  - name: actor_id
-    position: 1
-    primary_key: true
-    base_type: smallint
-    column_type: smallint unsigned
-    type_params:
-      unsigned: true
-    kind: int
-    nullable: false
-    auto_increment: true
-  # ...
+$ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/my
+@sakila/my  mysql  sakila@localhost/sakila
+
+$ sq '@sakila/my.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]'
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -80,18 +81,22 @@ name = "MariaDB"
 logo = "mariadb"
 url = "/docs/drivers/mysql"
 link = "MariaDB docs"
-title = "Give each database a name"
-text = "Add a database once, then use its name in every command. Put related ones in a group, such as `@sakila`."
+title = "Query MariaDB"
+text = "MariaDB uses the same driver as MySQL, so its address starts with `mysql://` too."
 lang = "text"
 code = '''
-$ sq add 'mysql://sakila:p_ssW0rd@localhost:3307/sakila' --handle @sakila/maria
-@sakila/maria  mysql  sakila@localhost:3307/sakila
+$ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/maria
+@sakila/maria  mysql  sakila@localhost/sakila
 
-$ sq ls
-@film          csv       film.csv
-@sakila/maria  mysql     sakila@localhost:3307/sakila
-@sakila/pg*    postgres  sakila@localhost/sakila
-@sakila/sl3    sqlite3   sakila.db
+$ sq '@sakila/maria.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]'
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -99,23 +104,22 @@ name = "SQL Server"
 logo = "sqlserver"
 url = "/docs/drivers/sqlserver"
 link = "SQL Server docs"
-title = "Run the scripts you have"
-text = "`sq` runs native SQL too. It understands `GO` in a SQL Server script, just like `sqlcmd`."
+title = "Query SQL Server"
+text = "Put the database after `?database=`. The rest is the same, and `sq` writes the T-SQL."
 lang = "text"
 code = '''
-$ tail -n 4 people.sql
-GO
-INSERT INTO person VALUES (1, 'Alice'), (2, 'Bob');
-EXEC report;
-GO
+$ sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila' --handle @sakila/ms
+@sakila/ms  sqlserver  sakila@localhost/sakila
 
-$ sq sql --src @sakila/ms --script people.sql
-id  name
-1   Alice
-2   Bob
-n
-2
-3 statements executed, 2 rows affected
+$ sq '@sakila/ms.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]'
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -123,15 +127,22 @@ name = "Oracle"
 logo = "oracle"
 url = "/docs/drivers/oracle"
 link = "Oracle docs"
-title = "One query, any dialect"
-text = "Each database has its own SQL, and `sq` writes it for you. Add `--render-sql` to see it. Here are Postgres and Oracle."
-lang = "sql"
+title = "Query Oracle"
+text = "You don't need to install Oracle's client. Oracle keeps names in capitals, so the headings are too."
+lang = "text"
 code = '''
-$ sq --render-sql '@sakila/pg.payment | avg(.amount)'
-SELECT CAST(avg("amount") AS DOUBLE PRECISION) AS "avg(.amount)" FROM "payment"
+$ sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila/ora
+@sakila/ora  oracle  sakila@localhost:1521/SAKILA
 
-$ sq --render-sql '@sakila/ora.payment | avg(.amount)'
-SELECT CAST(avg("AMOUNT") AS BINARY_DOUBLE) AS "AVG(.AMOUNT)" FROM "PAYMENT"
+$ sq '@sakila/ora.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]'
+TITLE               LENGTH
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -139,17 +150,22 @@ name = "ClickHouse"
 logo = "clickhouse"
 url = "/docs/drivers/clickhouse"
 link = "ClickHouse docs"
-title = "Summarize a lot of rows"
-text = "Count, sum and average by group. ClickHouse does the work, and `sq` prints the answer."
+title = "Query ClickHouse"
+text = "Use the same short query on an analytics database. ClickHouse does the filtering and sorting."
 lang = "text"
 code = '''
-$ sq '@sakila/ch.payment
-  | group_by(.staff_id)
-  | .staff_id, count:payments, sum(.amount):total
-  | order_by(.staff_id)'
-staff_id  payments  total
-1         8057      33489.47
-2         7992      33927.04
+$ sq add 'clickhouse://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/ch
+@sakila/ch  clickhouse  sakila@localhost:9000/sakila
+
+$ sq '@sakila/ch.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]'
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -157,19 +173,22 @@ name = "DuckDB"
 logo = "duckdb"
 url = "/docs/drivers/duckdb"
 link = "DuckDB docs"
-title = "Query a Parquet file"
-text = "DuckDB is built into `sq`, so you can use its SQL to read Parquet files without installing anything else."
+title = "Query DuckDB"
+text = "DuckDB is built into `sq`, so there's nothing else to install. Give it the path to the file."
 lang = "text"
 code = '''
-$ sq sql --src @duck "
-  SELECT rating, count(*) AS films, round(avg(length)) AS minutes
-  FROM 'films.parquet' GROUP BY rating ORDER BY minutes DESC"
-rating  films  minutes
-PG-13   223    120
-R       195    119
-NC-17   210    113
-PG      194    112
-G       178    111
+$ sq add ./sakila.duckdb --handle @sakila/duck
+@sakila/duck  duckdb  sakila.duckdb
+
+$ sq '@sakila/duck.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]'
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -177,22 +196,22 @@ name = "BigQuery"
 logo = "bigquery"
 url = "/docs/drivers/bigquery"
 link = "BigQuery docs"
-title = "Explore a public dataset"
-text = "Add one of Google's public datasets, and find the most common names in a hundred years of US births."
+title = "Query BigQuery"
+text = "The address is a project and a dataset. `sq` uses your Google login, so there's no password in it."
 lang = "text"
 code = '''
-$ sq add 'bigquery://bigquery-public-data/usa_names?billing_project=my-project'
-@usa_names  bigquery  bigquery-public-data/usa_names
+$ sq add 'bigquery://my-project/sakila' --handle @sakila/bq
+@sakila/bq  bigquery  my-project/sakila
 
-$ sq '@usa_names.usa_1910_2013
-  | group_by(.name)
-  | .name, sum(.number):total
-  | order_by(.total-)
+$ sq '@sakila/bq.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
   | .[0:3]'
-name    total
-James   4942431
-John    4834422
-Robert  4718787
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -200,18 +219,23 @@ name = "Databricks"
 logo = "databricks"
 url = "/docs/drivers/databricks"
 link = "Databricks docs"
-title = "Copy, empty or drop a table"
-text = "Do common table jobs with one short command each, on Databricks and most other databases."
+title = "Query Databricks"
+text = "The address has your workspace, access token and SQL warehouse. After that, it's one more database."
 lang = "text"
 code = '''
-$ sq tbl copy @sakila/dbx.actor @sakila/dbx.actor_copy2
-Copied table: @sakila/dbx.actor --> @sakila/dbx.actor_copy2 (200 rows copied)
+$ sq add 'databricks://token:xxxxx@my-workspace.cloud.databricks.com/sql/1.0/warehouses/abc123?catalog=main&schema=sakila' \
+  --handle @sakila/dbx
+@sakila/dbx  databricks  my-workspace/main.sakila
 
-$ sq tbl truncate @sakila/dbx.actor_copy2
-Truncated @sakila/dbx.actor_copy2
-
-$ sq tbl drop @sakila/dbx.actor_copy2
-Dropped table @sakila/dbx.actor_copy2
+$ sq '@sakila/dbx.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]'
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -219,18 +243,22 @@ name = "Cassandra"
 logo = "cassandra"
 url = "/docs/drivers/cassandra"
 link = "Cassandra docs"
-title = "Query without CQL"
-text = "Use the same query language on Cassandra. `sq` refuses a query that would scan a whole table, unless you allow it."
+title = "Query Cassandra"
+text = "Cassandra has to read the whole table to answer this. `sq` does that only if you allow it."
 lang = "text"
 code = '''
-$ sq '@sakila/cass.payment | where(.customer_id == 1) | count'
-count
-32
+$ sq add 'cassandra://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/cass
+@sakila/cass  cassandra  sakila@localhost/sakila
 
-$ sq '@sakila/cass.actor | where(.actor_id == 1 || .actor_id == 2)'
-actor_id  first_name  last_name  last_update
-1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
-2         NICK        WAHLBERG   2006-02-15T04:34:33Z
+$ sq '@sakila/cass.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]' --driver.cassandra.allow-full-scan
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -238,20 +266,23 @@ name = "rqlite"
 logo = "rqlite"
 url = "/docs/drivers/rqlite"
 link = "rqlite docs"
-title = "Find the difference"
-text = "Compare a table in two databases, even of different kinds. Here, one row in `rqlite` isn't the same as in SQLite."
-lang = "diff"
+title = "Query rqlite"
+text = "`rqlite` runs SQLite on a cluster. This is a single node, so the address turns off cluster discovery."
+lang = "text"
 code = '''
-$ sq diff @sakila/sl3.category @sakila/rq.category --data -U 2
---- @sakila/sl3.category
-+++ @sakila/rq.category
-@@ -1,5 +1,5 @@
- 1  Action     2006-02-15T04:46:27Z
- 2  Animation  2006-02-15T04:46:27Z
--3  Children   2006-02-15T04:46:27Z
-+3  Kids       2026-12-30T05:01:38Z
- 4  Classics   2006-02-15T04:46:27Z
- 5  Comedy     2006-02-15T04:46:27Z
+$ sq add 'rqlite://sakila:p_ssW0rd@localhost:4001?disableClusterDiscovery=true' \
+  --handle @sakila/rq
+@sakila/rq  rqlite  sakila@localhost:4001
+
+$ sq '@sakila/rq.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]'
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -259,23 +290,22 @@ name = "Excel"
 logo = "excel"
 url = "/docs/drivers/xlsx"
 link = "Excel docs"
-title = "Join a spreadsheet to a database"
-text = "The names are in an Excel workbook and the payments are in Postgres. Join them as if they were in one place."
+title = "Query Excel"
+text = "Each sheet in the workbook is a table. This one has a sheet called `film`."
 lang = "text"
 code = '''
-$ sq add ./sakila.xlsx --handle @excel
-@excel  xlsx  sakila.xlsx
+$ sq add ./sakila.xlsx --handle @sakila/xlsx
+@sakila/xlsx  xlsx  sakila.xlsx
 
-$ sq '@excel.staff
-  | join(@sakila/pg.payment, .staff_id)
-  | group_by(.first_name)
-  | .first_name, sum(.amount):total
-  | order_by(.first_name)'
-first_name  total
-Jon         33927.04
-Mike        33489.47
-
-$ sq @sakila/pg.actor --xlsx -o actors.xlsx
+$ sq '@sakila/xlsx.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]'
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
 '''
 
 [[items]]
@@ -283,21 +313,16 @@ name = "CSV"
 logo = "csv"
 url = "/docs/drivers/csv"
 link = "CSV docs"
-title = "Pipe a file in"
-text = "No setup needed: send `sq` a CSV or TSV file and query it. Add `--csv` or `--tsv` to get one back."
+title = "Read and write CSV"
+text = "Send `sq` a file, and get CSV back. The table in a CSV file is called `data`."
 lang = "text"
 code = '''
-$ sq '.data | where(.first_name == "NICK")' < actor.csv
-actor_id  first_name  last_name  last_update
-2         NICK        WAHLBERG   2006-02-15T04:34:33Z
-44        NICK        STALLONE   2006-02-15T04:34:33Z
-166       NICK        DEGENERES  2006-02-15T04:34:33Z
-
-$ sq '.data | .first_name, .last_name | .[0:3]' --csv < actor.csv
-first_name,last_name
-PENELOPE,GUINESS
-NICK,WAHLBERG
-ED,CHASE
+$ sq '.data | where(.rating == "R")
+  | order_by(.length) | .title, .length | .[0:3]' --csv < film.csv
+title,length
+GROSSE WONDERFUL,49
+CROSSING DIVORCE,50
+MAGNIFICENT CHITTY,53
 '''
 
 [[items]]
@@ -305,19 +330,24 @@ name = "JSON"
 logo = "json"
 url = "/docs/drivers/json"
 link = "JSON docs"
-title = "Get JSON from anything"
-text = "Turn any query's results into JSON for a script or `jq`. Use `--jsonl` for one object on each line."
+title = "Read and write JSON"
+text = "Send `sq` a file, and get JSON back. Use `--jsonl` for one object on each line."
 lang = "json"
 code = '''
-$ sq '@sakila/pg.actor | .first_name, .last_name | .[0:2]' --json
+$ sq '.data | where(.rating == "R")
+  | order_by(.length) | .title, .length | .[0:3]' --json < film.json
 [
   {
-    "first_name": "PENELOPE",
-    "last_name": "GUINESS"
+    "title": "GROSSE WONDERFUL",
+    "length": 49
   },
   {
-    "first_name": "NICK",
-    "last_name": "WAHLBERG"
+    "title": "CROSSING DIVORCE",
+    "length": 50
+  },
+  {
+    "title": "MAGNIFICENT CHITTY",
+    "length": 53
   }
 ]
 '''
@@ -327,16 +357,17 @@ name = "Markdown"
 logo = "markdown"
 url = "/docs/output#markdown"
 link = "Markdown output"
-title = "Paste it in a README"
-text = "Get a Markdown table that's ready for a pull request, an issue or your docs."
+title = "Write Markdown"
+text = "Get a table that's ready for a pull request, an issue or your docs. It works with every source."
 lang = "markdown"
 code = '''
-$ sq '@sakila/pg.actor | .first_name, .last_name | .[0:3]' --markdown
-| first_name | last_name |
+$ sq '@sakila/pg.film | where(.rating == "R")
+  | order_by(.length) | .title, .length | .[0:3]' --markdown
+| title | length |
 | --- | --- |
-| PENELOPE | GUINESS |
-| NICK | WAHLBERG |
-| ED | CHASE |
+| GROSSE WONDERFUL | 49 |
+| CROSSING DIVORCE | 50 |
+| MAGNIFICENT CHITTY | 53 |
 '''
 
 [[items]]
@@ -344,24 +375,26 @@ name = "HTML"
 logo = "html"
 url = "/docs/output#html"
 link = "HTML output"
-title = "Make a web page"
-text = "Write the results as a complete HTML page, with a table that you can style."
+title = "Write HTML"
+text = "Get a complete web page with a table that you can style. Here are the rows of the table."
 lang = "html"
 code = '''
-$ sq '@sakila/pg.actor | .first_name, .last_name | .[0:2]' --html | tail -n 13
+$ sq '@sakila/pg.film | where(.rating == "R")
+  | order_by(.length) | .title, .length | .[0:3]' --html | grep -A 13 '<tbody>'
+  <tbody>
     <tr>
-      <td>PENELOPE</td>
-      <td>GUINESS</td>
+      <td>GROSSE WONDERFUL</td>
+      <td>49</td>
     </tr>
     <tr>
-      <td>NICK</td>
-      <td>WAHLBERG</td>
+      <td>CROSSING DIVORCE</td>
+      <td>50</td>
+    </tr>
+    <tr>
+      <td>MAGNIFICENT CHITTY</td>
+      <td>53</td>
     </tr>
   </tbody>
-</table>
-
-</body>
-</html>
 '''
 
 [[items]]
@@ -369,20 +402,25 @@ name = "XML"
 logo = "xml"
 url = "/docs/output#xml"
 link = "XML output"
-title = "Feed an older system"
-text = "Some programs still want XML. Give them a record for each row, with no code to write."
+title = "Write XML"
+text = "Get a record for each row, for a program that needs XML. It works with every source."
 lang = "xml"
 code = '''
-$ sq '@sakila/pg.actor | .first_name, .last_name | .[0:2]' --xml
+$ sq '@sakila/pg.film | where(.rating == "R")
+  | order_by(.length) | .title, .length | .[0:3]' --xml
 <?xml version="1.0"?>
 <records>
   <record>
-    <first_name>PENELOPE</first_name>
-    <last_name>GUINESS</last_name>
+    <title>GROSSE WONDERFUL</title>
+    <length>49</length>
   </record>
   <record>
-    <first_name>NICK</first_name>
-    <last_name>WAHLBERG</last_name>
+    <title>CROSSING DIVORCE</title>
+    <length>50</length>
+  </record>
+  <record>
+    <title>MAGNIFICENT CHITTY</title>
+    <length>53</length>
   </record>
 </records>
 '''
@@ -392,15 +430,16 @@ name = "YAML"
 logo = "yaml"
 url = "/docs/output#yaml"
 link = "YAML output"
-title = "Keep it readable"
-text = "YAML is easy to read, and easy to keep in Git next to your config."
+title = "Write YAML"
+text = "Get a list that's easy to read, and easy to keep in Git next to your config."
 lang = "yaml"
 code = '''
-$ sq '@sakila/pg.actor | .first_name, .last_name | .[0:3]' --yaml
-- first_name: PENELOPE
-  last_name: GUINESS
-- first_name: NICK
-  last_name: WAHLBERG
-- first_name: ED
-  last_name: CHASE
+$ sq '@sakila/pg.film | where(.rating == "R")
+  | order_by(.length) | .title, .length | .[0:3]' --yaml
+- title: GROSSE WONDERFUL
+  length: 49
+- title: CROSSING DIVORCE
+  length: 50
+- title: MAGNIFICENT CHITTY
+  length: 53
 '''

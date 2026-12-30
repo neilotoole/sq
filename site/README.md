@@ -407,8 +407,9 @@ use it.
 
 The `formats` shortcode shows a row of logos, and an example for the logo that you point at or choose. To
 add one, add an entry to `items` in [`data/formats.toml`](data/formats.toml), and put its logo in
-[`assets/images/logos/`](assets/images/logos) as an SVG that uses `currentColor`. Use a real command and
-its output. The terminal fits about 15 lines, and scrolls if there are more. The database logos are from [Simple Icons](https://simpleicons.org), except the `rqlite` logo, which is from
+[`assets/images/logos/`](assets/images/logos) as an SVG that uses `currentColor`. Use the same
+query as the other examples, and its real output. The terminal fits about 17 lines, and scrolls if there
+are more. The database logos are from [Simple Icons](https://simpleicons.org), except the `rqlite` logo, which is from
 [rqlite.io](https://rqlite.io). They're trademarks of their owners.
 
 ### Asciinema

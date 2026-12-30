@@ -144,8 +144,13 @@
 
 /* The terminal stays the same size for every example, so nothing moves when it changes. */
 .sq-example pre.chroma > code {
-  height: 22rem;
+  height: 26rem;
   overflow-y: auto;
+}
+
+/* Don't break an option such as --jsonl after its dashes. */
+.sq-example .sq-row-text code {
+  white-space: nowrap;
 }
 
 .sq-example[hidden] {

@@ -38,7 +38,8 @@ For help, `sq help` is your starting point. And then see the [docs](/docs).
 
 ## One query language for all your data
 
-Query a database, a spreadsheet or a JSON file the same way, or join one to another.
+Query a database, a spreadsheet or a JSON file the same way, or join one to another. Here's one query on
+each of them: the three shortest R-rated films in the Sakila sample database.
 
 {{< /formats >}}
 
