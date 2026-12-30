@@ -359,7 +359,9 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 		Log: log, Scrubber: ru.SecretRegistry.Scrubber(), Shutdown: ru.Shutdown,
 	})
 	dr.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
-	dr.AddProvider(drivertype.MySQL, &mysql.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
+	dr.AddProvider(drivertype.MySQL, &mysql.Provider{
+		Log: log, Scrubber: ru.SecretRegistry.Scrubber(), Shutdown: ru.Shutdown,
+	})
 	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
 	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
 	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})

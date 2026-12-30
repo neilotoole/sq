@@ -29,6 +29,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -48,6 +49,10 @@ type Provider struct {
 
 	// Scrubber gets the password that the library reads from a source's location. It can be nil.
 	Scrubber *secret.Scrubber
+
+	// Shutdown gets sq to wait, if it's interrupted, until the server has canceled the
+	// statement that's running. It can be nil.
+	Shutdown *shutdown.Grace
 }
 
 // DriverFor implements driver.Provider.
@@ -56,16 +61,23 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber, shutdown: p.Shutdown}, nil
 }
 
-var _ driver.SQLDriver = (*driveri)(nil)
+var (
+	_ driver.SQLDriver          = (*driveri)(nil)
+	_ driver.QueryWriteDetector = (*driveri)(nil)
+)
 
 // driveri is the MySQL implementation of driver.Driver.
 type driveri struct {
 	log           *slog.Logger
 	scrubber      *secret.Scrubber
 	retryInterval *time.Duration
+	shutdown      *shutdown.Grace
+
+	// cancelLimit is connector.limit. It's set only by tests.
+	cancelLimit time.Duration
 }
 
 // ConnParams implements driver.SQLDriver.
@@ -725,7 +737,13 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 		return nil, false, locationError(src, err) // It checks cfg again, as ParseDSN did.
 	}
 
-	db = sql.OpenDB(&connector{Connector: impl})
+	db = sql.OpenDB(&connector{
+		Connector: impl,
+		log:       d.log,
+		grace:     d.shutdown,
+		limit:     d.cancelLimit,
+		multi:     cfg.MultiStatements,
+	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, tinyInt1IsBool, nil
 }

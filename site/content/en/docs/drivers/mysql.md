@@ -82,8 +82,43 @@ faster still to put many rows in each `INSERT`, as `mysqldump` does.
 - Other commands of the `mysql` client, such as `source` and `\G`, are an error.
 - The `sql_mode` can't include `NO_BACKSLASH_ESCAPES`. It's not in the default. `sq` doesn't check
   this, and can then find the wrong end of a string with a backslash in it.
-- If you stop `sq` with `Ctrl-C`, the server still finishes the statement that's running, and its
-  changes can be kept. The rest of the script doesn't run.
+- If you stop `sq` with `Ctrl-C`, it asks the server to stop the statement that's running, and the rest
+  of the script doesn't run. The changes of the statements before it are kept, unless they're in a
+  transaction. See [Interrupted writes](#interrupted-writes).
+
+## Interrupted writes
+
+If you stop a write with `Ctrl-C`, `sq` sends a `KILL QUERY` to the server over a new connection, and
+waits for up to 8 seconds to find out whether the write was saved. Usually, the server answers at once.
+Press `Ctrl-C` again to exit without waiting.
+
+```shell
+$ sq sql --src @sakila/my 'INSERT INTO account SELECT * FROM big_table'
+^Csq: canceled
+```
+
+- **Saved:** the output is the same as if you hadn't stopped it. That can happen if the statement was
+  about to finish.
+- **Not saved:** `sq` prints `canceled`. For exceptions, see below.
+- **Not known:** `sq` prints `canceled: the write may have been saved`. For example, the server doesn't
+  answer, it has no connection left for the `KILL QUERY`, or a load balancer sends that connection to
+  another server.
+
+`sq` always says that the write may have been saved if you stop one of these:
+
+- `CALL`, `EXECUTE`, or a MariaDB block such as `BEGIN NOT ATOMIC`, because the code that it runs can
+  commit some of its changes.
+- `OPTIMIZE`, `REPAIR`, `GRANT`, `REVOKE`, `DROP DATABASE`, or a `DROP` or `RENAME` of several tables.
+  These can be left partly done.
+- An `INSERT ... RETURNING` in MariaDB, because the server starts its result before it inserts the rows.
+
+In these cases, `sq` prints only `canceled`, although some rows can be saved:
+
+- The table's engine has no transactions, such as MyISAM or Aria. The server keeps the rows that the
+  statement had already changed.
+- [`--insert`](/docs/output#insert) creates the table. In MySQL and MariaDB, a `CREATE TABLE` ends the
+  transaction, so the new table and the rows inserted until then are kept.
+- A `SELECT` calls a function that writes. `sq` treats it as a read, even if the server didn't answer.
 
 ## Inspect field provenance
 
