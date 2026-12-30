@@ -36,12 +36,8 @@ For help, `sq help` is your starting point. And then see the [docs](/docs).
 
 {{% block class="sq-aside" %}}
 
-### Let's get this out of the way
-
-<div class="sq-say">
-<p><b>sq</b> <small>the command</small> <span>is pronounced like</span> <em>seek</em></p>
-<p><b>SLQ</b> <small>its query language</small> <span>is pronounced like</span> <em>sleek</em></p>
-</div>
+Let's get this out of the way: `sq` is pronounced _seek_, and its query language, `SLQ`, is
+pronounced _sleek_.
 {{% /block %}}
 
 {{< formats >}}

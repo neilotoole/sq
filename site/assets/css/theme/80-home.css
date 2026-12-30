@@ -157,76 +157,34 @@
   display: none;
 }
 
-/* How to say sq and SLQ: two words in large type, each with the word it sounds like. */
+/* How to say sq and SLQ. It's one sentence in one style, and only the two answers have a color. */
 .sq-aside {
-  margin-top: clamp(48px, 5vw, 72px);
-  padding-block: clamp(32px, 3.4vw, 44px) clamp(36px, 3.8vw, 52px);
+  margin-top: clamp(56px, 6.5vw, 88px);
+  padding-block: clamp(40px, 5vw, 68px);
   border-block: 1px solid var(--sq-edge);
+}
+
+.sq-aside p {
+  max-width: 25em;
+  margin-inline: auto;
+  font-size: clamp(1.375rem, 2.4vw, 2rem);
+  font-weight: 450;
+  line-height: 1.36;
+  letter-spacing: -0.025em;
   text-align: center;
+  text-wrap: balance;
 }
 
-.sq-aside h3 {
-  color: var(--sq-muted);
-  font-size: var(--sq-text-body);
-  font-weight: 500;
+.sq-aside code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
 }
 
-.sq-say {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin-top: clamp(20px, 2.2vw, 28px);
-}
-
-.sq-say p {
-  display: grid;
-  grid-template-columns: repeat(3, auto);
-  align-items: baseline;
-  justify-content: center;
-  gap: 6px clamp(12px, 1.6vw, 22px);
-}
-
-.sq-say p + p {
-  border-left: 1px solid var(--sq-edge);
-}
-
-.sq-say :is(b, em) {
-  font-size: clamp(2.5rem, 5vw, 4.25rem);
-  line-height: 1.1;
-  letter-spacing: -0.04em;
-}
-
-.sq-say b {
-  color: var(--sq-ink);
-  font-family: var(--sq-font-mono);
-  font-weight: 640;
-}
-
-.sq-say em {
+.sq-aside em {
   color: var(--sq-accent);
-  font-weight: 500;
-}
-
-.sq-say :is(span, small) {
-  color: var(--sq-muted);
-  font-size: var(--sq-text-small);
-}
-
-/* What the word is goes under it, but before "is pronounced like" for a screen reader. */
-.sq-say small {
-  grid-row: 2;
-  grid-column: 1 / -1;
-  text-align: left;
-}
-
-@media (max-width: 900px) {
-  .sq-say {
-    grid-template-columns: 1fr;
-    row-gap: 28px;
-  }
-
-  .sq-say p + p {
-    border-left: 0;
-  }
+  font-style: normal;
 }
 
 .sq-features {
@@ -235,6 +193,7 @@
 
 .sq-section-head {
   padding-bottom: 44px;
+  text-align: center;
 }
 
 .sq-section-head h2 {
@@ -245,11 +204,12 @@
 }
 
 .sq-section-head p {
-  max-width: 44rem;
-  margin-top: 14px;
+  max-width: 52rem;
+  margin: 14px auto 0;
   color: var(--sq-muted);
   font-size: var(--sq-text-lead);
   line-height: 1.55;
+  text-wrap: balance;
 }
 
 /* With less room, the logos scroll sideways, to the edge of the page. */
