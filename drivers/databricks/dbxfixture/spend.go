@@ -52,9 +52,10 @@ type Spend struct {
 
 // MonthSpend returns the Databricks account's usage so far this calendar
 // month (UTC). It covers every workspace in the account, not only the
-// fixture's. The amount is at list price, before any credits or discounts, so
-// it isn't what the account is billed. Databricks records usage with a lag of
-// hours, so recent usage is missing.
+// fixture's. The amount is at list price, including any promotional price, but
+// before credits and negotiated discounts, so it isn't what the account is
+// billed. Databricks records usage with a lag of hours, so recent usage is
+// missing.
 func (f *Fixture) MonthSpend(ctx context.Context) (Spend, error) {
 	rows, err := f.be.exec(ctx, "", "", spendQuery, nil)
 	if err != nil {
