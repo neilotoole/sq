@@ -229,15 +229,25 @@ func newWorkbookMeta(kinds ...kind.Kind) record.Meta {
 func TestWorkbook(t *testing.T) {
 	ctx := t.Context()
 	pr := output.NewPrinting()
-	pr.ExcelDateFormat = "yyyy-mm-dd"
+	pr.ExcelDatetimeFormat = "yyyy-mm-dd hh:mm"
+	pr.ExcelDateFormat = "yyyy/mm/dd"
+	pr.ExcelTimeFormat = "hh:mm"
 	buf := &bytes.Buffer{}
 	book := xlsxw.NewWorkbook(buf, pr)
 
-	recMeta := newWorkbookMeta(kind.Date, kind.Decimal)
-	rec := record.Record{time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC), decimal.RequireFromString("1.250")}
-	for range 3 {
+	recMeta := newWorkbookMeta(kind.Datetime, kind.Date, kind.Time, kind.Decimal)
+	tm := time.Date(2026, 12, 29, 13, 45, 0, 0, time.UTC)
+	// Each decimal has the style for its number of places, which the last
+	// worksheet shares with the first.
+	sheets := []struct{ name, dec, decFmt string }{
+		{"data", "1.5", "0.0"},
+		{"data2", "1.125", "0.000"},
+		{"data3", "2.5", "0.0"},
+	}
+	for _, sheet := range sheets {
 		w := book.NewRecordWriter()
 		require.NoError(t, w.Open(ctx, recMeta))
+		rec := record.Record{tm, tm, tm, decimal.RequireFromString(sheet.dec)}
 		require.NoError(t, w.WriteRecords(ctx, []record.Record{rec}))
 		require.NoError(t, w.Close(ctx))
 	}
@@ -251,14 +261,33 @@ func TestWorkbook(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"data", "data2", "data3"}, xl.GetSheetList())
 	require.Zero(t, xl.GetActiveSheetIndex())
-	for _, sheet := range xl.GetSheetList() {
-		// The cells are formatted, so this also checks the styles.
-		rows, err := xl.GetRows(sheet)
+	cellStyle := func(sheet, cell string) *excelize.Style {
+		id, err := xl.GetCellStyle(sheet, cell)
 		require.NoError(t, err)
-		require.Equal(t, [][]string{{"date", "decimal"}, {"2026-12-29", "1.25"}}, rows, sheet)
-		width, err := xl.GetColWidth(sheet, "B")
+		style, err := xl.GetStyle(id)
 		require.NoError(t, err)
-		require.InDelta(t, 20, width, 0.01, sheet)
+		return style
+	}
+	for _, sheet := range sheets {
+		// GetRows formats the dates and times by their style.
+		rows, err := xl.GetRows(sheet.name)
+		require.NoError(t, err)
+		require.Equal(t, [][]string{
+			{"datetime", "date", "time", "decimal"},
+			{"2026-12-29 13:45", "2026/12/29", "13:45", sheet.dec},
+		}, rows, sheet.name)
+		// The other styles don't change the text.
+		for _, cell := range []string{"A1", "B1", "C1", "D1"} {
+			font := cellStyle(sheet.name, cell).Font
+			require.NotNil(t, font, "%s %s", sheet.name, cell)
+			require.True(t, font.Bold, "%s %s", sheet.name, cell)
+		}
+		decFmt := cellStyle(sheet.name, "D2").CustomNumFmt
+		require.NotNil(t, decFmt, sheet.name)
+		require.Equal(t, sheet.decFmt, *decFmt, sheet.name)
+		width, err := xl.GetColWidth(sheet.name, "D")
+		require.NoError(t, err)
+		require.InDelta(t, 20, width, 0.01, sheet.name)
 	}
 }
 

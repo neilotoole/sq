@@ -169,8 +169,11 @@ If you pipe the output to a command that exits early, such as `head`, the script
 has output to write. Statements without output still run until then.
 
 With `--xlsx`, `sq` writes the file once the script ends. Until then, the results are held in memory,
-and every statement runs even if the output can't be written. If a statement fails, the file on
-`stdout` has the results up to that point. With `--output`, no file is written.
+and every statement runs even if the output can't be written.
+
+If a statement fails, the XLSX file on `stdout` has the results up to that point, and its last
+worksheet can be incomplete. With `--output`, no file is written, unless the output goes straight to a pipe or
+a device such as `/dev/stdout`. That works like `stdout`.
 
 ### Errors and transactions
 
