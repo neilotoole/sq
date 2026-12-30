@@ -41,12 +41,12 @@ type Grace struct {
 	// changed gets a value when Wait has to look at the holds again.
 	changed chan struct{}
 
-	// holds are the current holds, oldest first.
-	holds []*hold
-
 	// shown has a value for each message that notify has been called with. Its
 	// channel is closed when notify returns.
 	shown map[string]chan struct{}
+
+	// holds are the current holds, oldest first.
+	holds []*hold
 
 	mu sync.Mutex
 }
