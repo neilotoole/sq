@@ -113,34 +113,39 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 	return sb.String(), nil
 }
 
-// predicateValueExpr looks through parentheses to find where the predicate
-// is used. WHERE, HAVING, JOIN ON and logical operators take predicates as-is.
-func predicateValueExpr(expr *ast.ExprNode) *ast.ExprNode {
+// predicateValueExpr reports whether node, a predicate, is used as a value. If
+// it is, it returns node, or the outermost of the expressions that hold only
+// node, such as parentheses. Otherwise it returns nil: WHERE, HAVING, JOIN ON
+// and logical operators take predicates as-is.
+func predicateValueExpr(node ast.Node) ast.Node {
 	for {
-		switch parent := expr.Parent().(type) {
+		switch parent := node.Parent().(type) {
 		case *ast.ExprElementNode, *ast.FuncNode:
-			return expr
+			return node
+		case *ast.SegmentNode, *ast.GroupByNode:
+			// A function can be a result column or a group_by term directly.
+			return node
 		case *ast.ExprNode:
 			if len(parent.Children()) == 1 {
-				expr = parent
+				node = parent
 				continue
 			}
 			if isLogicalOperator(binaryOperator(parent.Children())) || unaryNotOperator(parent.Children()) == "!" {
 				return nil
 			}
-			return expr
+			return node
 		default:
 			return nil
 		}
 	}
 }
 
-// predicateValueDepth returns 1 plus the number of predicates enclosing expr
+// predicateValueDepth returns 1 plus the number of predicates enclosing node
 // that are themselves used as values.
-func predicateValueDepth(expr *ast.ExprNode) int {
+func predicateValueDepth(node ast.Node) int {
 	depth := 1
-	for node := expr.Parent(); node != nil; node = node.Parent() {
-		if e, ok := node.(*ast.ExprNode); ok &&
+	for parent := node.Parent(); parent != nil; parent = parent.Parent() {
+		if e, ok := parent.(*ast.ExprNode); ok &&
 			hasPredicateOperator(e.Children()) && predicateValueExpr(e) != nil {
 			depth++
 		}
