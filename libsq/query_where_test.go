@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/samber/lo"
 
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -321,5 +322,60 @@ func TestQuery_where(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			execQueryTestCase(t, tc)
 		})
+	}
+}
+
+// TestQuery_loneColumn checks that a column can be the whole condition of a
+// where or having. Such a query was an error on every database. Oracle accepts
+// a number as a condition only from 23ai: see comparisonChainMinVersion.
+//
+//nolint:exhaustive
+func TestQuery_loneColumn(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []queryTestCase{
+		{
+			name:    "where",
+			in:      `@sakila | .customer | where(.active)`,
+			wantSQL: `SELECT * FROM "customer" WHERE "active"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `customer` WHERE `active`",
+				drivertype.ClickHouse: "SELECT * FROM `customer` WHERE `active`",
+				drivertype.MSSQL:      `SELECT * FROM "customer" WHERE "active" <> 0`,
+			},
+			onlyFor:      comparisonChainDrivers,
+			minDBVersion: comparisonChainMinVersion,
+			wantRecCount: 584,
+		},
+		{
+			name:    "where_table",
+			in:      `@sakila | .customer | where(.customer.active)`,
+			wantSQL: `SELECT * FROM "customer" WHERE "customer"."active"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `customer` WHERE `customer`.`active`",
+				drivertype.ClickHouse: "SELECT * FROM `customer` WHERE `customer`.`active`",
+				drivertype.MSSQL:      `SELECT * FROM "customer" WHERE "customer"."active" <> 0`,
+			},
+			onlyFor:      comparisonChainDrivers,
+			minDBVersion: comparisonChainMinVersion,
+			wantRecCount: 584,
+		},
+		{
+			name:         "where_join",
+			in:           `@sakila | .customer | join(.address, .address_id) | where(.customer.active) | .customer.customer_id`,
+			onlyFor:      comparisonChainDrivers,
+			minDBVersion: comparisonChainMinVersion,
+			wantRecCount: 584,
+		},
+		{
+			name: "having",
+			in:   `@sakila | .customer | .store_id, count | group_by(.store_id) | having(.store_id)`,
+			// The column is an integer, and Postgres accepts only a boolean.
+			onlyFor:      lo.Without(comparisonChainDrivers, drivertype.Pg),
+			minDBVersion: comparisonChainMinVersion,
+			wantRecCount: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) { execQueryTestCase(t, tc) })
 	}
 }

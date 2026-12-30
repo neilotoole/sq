@@ -309,6 +309,21 @@ name         is_alive
 Kaiser Soze  true
 ```
 
+Or use the column itself as the condition. Put `!` before it for the opposite.
+
+```shell
+$ sq '.people | where(.is_alive)'
+name         is_alive
+Kaiser Soze  true
+
+$ sq '.people | where(!.is_alive)'
+name        is_alive
+Kubla Khan  false
+```
+
+On most databases, this also works for a number column, where zero is false. Stricter databases, such
+as Postgres and BigQuery, accept only a boolean column.
+
 ### Arithmetic
 
 You can use arithmetic in a filter, or to compute a column:
