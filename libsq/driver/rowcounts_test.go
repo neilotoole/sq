@@ -1,6 +1,7 @@
 package driver_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -87,26 +88,31 @@ func requireSameExceptRowCount(t *testing.T, want, got *metadata.Table) {
 }
 
 // TestGrip_NoRowCounts_ViewNotRun verifies that reading metadata with
-// driver.NoRowCounts doesn't run the query of a view, by means of a view whose
-// query always fails when it's run. Counting its rows would fail too.
+// driver.NoRowCounts doesn't run the query of a view, by means of views whose
+// query always fails when it's run. Counting their rows would fail too.
 func TestGrip_NoRowCounts_ViewNotRun(t *testing.T) {
 	t.Parallel()
 
-	// The subquery returns two rows, where only one is allowed. SQLite uses the
-	// first row instead of failing, so its view has an overflow.
+	// The subquery returns two rows, where only one is allowed. While MySQL and
+	// MariaDB plan a query, before they run it, they can run such a subquery if
+	// it's compared with an indexed column, or if the view reads no table.
 	const (
-		subqueryFails = "v = (SELECT v FROM tbl)"
-		overflowFails = "v = abs(-9223372036854775807 - 1)"
+		subqueryFails = "SELECT v FROM tbl WHERE v = (SELECT v FROM tbl)"
+		noTableFails  = "SELECT (SELECT v FROM tbl) AS v"
 	)
 
 	testCases := []struct {
 		handle string
-		where  string
+		views  []string
 	}{
-		{handle: sakila.SL3, where: overflowFails},
-		{handle: sakila.Duck, where: subqueryFails},
-		{handle: sakila.Pg, where: subqueryFails},
-		{handle: sakila.My, where: subqueryFails},
+		// SQLite uses the first row of the subquery instead of failing, so its view
+		// has an overflow. That can't be in the view's column: to find the kind of a
+		// column without a declared type, the driver has to run the query.
+		{handle: sakila.SL3, views: []string{"SELECT v FROM tbl WHERE v = abs(-9223372036854775807 - 1)"}},
+		{handle: sakila.Duck, views: []string{subqueryFails}},
+		{handle: sakila.Pg, views: []string{subqueryFails}},
+		{handle: sakila.My, views: []string{subqueryFails, noTableFails}},
+		{handle: sakila.Maria, views: []string{subqueryFails, noTableFails}},
 	}
 
 	for _, tc := range testCases {
@@ -117,21 +123,29 @@ func TestGrip_NoRowCounts_ViewNotRun(t *testing.T) {
 			src := newScratchSource(t, th, tc.handle)
 
 			th.ExecSQL(src, "CREATE TABLE tbl (v INTEGER)")
+			th.ExecSQL(src, "CREATE INDEX tbl_v ON tbl (v)")
 			th.ExecSQL(src, "INSERT INTO tbl VALUES (1), (2)")
-			th.ExecSQL(src, "CREATE VIEW vw AS SELECT v FROM tbl WHERE "+tc.where)
+			wantNames := []string{"tbl"}
+			for i, query := range tc.views {
+				name := fmt.Sprintf("vw%d", i)
+				th.ExecSQL(src, "CREATE VIEW "+name+" AS "+query)
+				wantNames = append(wantNames, name)
+			}
 			grip := th.Open(src)
 
-			_, err := grip.TableMetadata(th.Context, "vw", driver.WithRowCounts)
-			require.Error(t, err, "the view's query should fail")
+			for _, name := range wantNames[1:] {
+				_, err := grip.TableMetadata(th.Context, name, driver.WithRowCounts)
+				require.Error(t, err, "the query of %s should fail", name)
 
-			tblMD, err := grip.TableMetadata(th.Context, "vw", driver.NoRowCounts)
-			require.NoError(t, err)
-			require.Equal(t, int64(-1), tblMD.RowCount)
-			require.Len(t, tblMD.Columns, 1)
+				tblMD, err := grip.TableMetadata(th.Context, name, driver.NoRowCounts)
+				require.NoError(t, err, name)
+				require.Equal(t, int64(-1), tblMD.RowCount)
+				require.Len(t, tblMD.Columns, 1)
+			}
 
 			srcMD, err := grip.SourceMetadata(th.Context, false, driver.NoRowCounts)
 			require.NoError(t, err)
-			require.Equal(t, []string{"tbl", "vw"}, srcMD.TableNames())
+			require.Equal(t, wantNames, srcMD.TableNames())
 		})
 	}
 }
@@ -142,7 +156,7 @@ func TestGrip_NoRowCounts_ViewNotRun(t *testing.T) {
 func TestGrip_NoRowCounts_BrokenView(t *testing.T) {
 	t.Parallel()
 
-	for _, handle := range []string{sakila.SL3, sakila.Duck, sakila.My} {
+	for _, handle := range []string{sakila.SL3, sakila.Duck, sakila.My, sakila.Maria} {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
 

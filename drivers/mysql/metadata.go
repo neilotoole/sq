@@ -179,6 +179,22 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 	}
 }
 
+// prepareCount has the server prepare a query that counts the rows of tblName,
+// but doesn't run it. That fails in the same way as the count if the table
+// doesn't exist, or if it's a view of a table that doesn't.
+//
+// Putting the count in a query that never needs it, such as in a CASE, or with
+// LIMIT 0, isn't enough. While the server plans a query, it can run a subquery
+// of a view, or the whole of a view that reads no table. That can be slow, or
+// fail.
+func prepareCount(ctx context.Context, db sqlz.DB, tblName string) error {
+	stmt, err := db.PrepareContext(ctx, "SELECT COUNT(*) FROM "+stringz.BacktickQuote(tblName))
+	if err != nil {
+		return errw(err)
+	}
+	return errw(stmt.Close())
+}
+
 // getTableMetadata gets the metadata for a single table. It is the
 // implementation of Grip.TableMetadata. srv is the server's version, or the
 // zero value if unknown. If tinyInt1Bool is true, a signed TINYINT(1) column
@@ -188,10 +204,10 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tinyIn
 ) (*metadata.Table, error) {
 	countExpr := "(SELECT COUNT(*) FROM " + stringz.BacktickQuote(tblName) + ")"
 	if counts == driver.NoRowCounts {
-		// The count is never run, but the server still looks up the table, so the
-		// query fails in the same way if the table doesn't exist, or if it's a
-		// view of a table that doesn't.
-		countExpr = "CASE WHEN FALSE THEN " + countExpr + " ELSE -1 END"
+		if err := prepareCount(ctx, db, tblName); err != nil {
+			return nil, err
+		}
+		countExpr = "-1"
 	}
 	query := `SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_COMMENT, (DATA_LENGTH + INDEX_LENGTH) AS table_size,
 ` + countExpr + ` AS row_count

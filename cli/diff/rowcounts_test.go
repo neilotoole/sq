@@ -58,7 +58,8 @@ func TestDiff_NoRowCounts(t *testing.T) {
 	}
 }
 
-// TestDiff_CountOnce verifies how many times a diff counts each table. Each
+// TestDiff_CountOnce verifies that a diff counts each table once if it compares
+// the counts, and otherwise not at all. Each
 // source has a view whose query takes a number from a sequence each time that
 // it's run.
 func TestDiff_CountOnce(t *testing.T) {
@@ -81,7 +82,7 @@ func TestDiff_CountOnce(t *testing.T) {
 
 	testCases := []struct {
 		args string
-		want int64 // The number of times that each source's view is run.
+		want int64 // The number of times that each source's view is run. The data diff runs it once.
 	}{
 		{args: "@once0 @once1", want: 1},
 		{args: "@once0.vw @once1.vw", want: 1},
@@ -90,6 +91,11 @@ func TestDiff_CountOnce(t *testing.T) {
 		{args: "--schema @once0 @once1", want: 0},
 		{args: "--schema @once0.vw @once1.vw", want: 0},
 		{args: "--overview @once0 @once1", want: 0},
+		{args: "--data @once0 @once1", want: 1},
+		{args: "--data @once0.vw @once1.vw", want: 1},
+		{args: "--schema --data @once0 @once1", want: 1},
+		{args: "--schema --data @once0.vw @once1.vw", want: 1},
+		{args: "--counts --data @once0 @once1", want: 2},
 	}
 
 	db := th.OpenDB(base)
