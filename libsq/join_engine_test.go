@@ -510,7 +510,13 @@ func TestJoinEngine_attachTypes(t *testing.T) {
 			stmts = append(stmts, fmt.Sprintf(`INSERT INTO "%s" VALUES (%d, %s)`, tc.name, i+1, val))
 		}
 	}
-	stmts = append(stmts, "CREATE TABLE too_big AS SELECT 1 AS id, 99999999999999999999999999999999999::HUGEINT AS v")
+	stmts = append(stmts,
+		"CREATE TABLE too_big AS SELECT 1 AS id, 99999999999999999999999999999999999::HUGEINT AS v",
+		"CREATE TABLE inf_date AS SELECT 1 AS id, 'infinity'::DATE AS v",
+		"CREATE TABLE inf_timestamp AS SELECT 1 AS id, 'infinity'::TIMESTAMP AS v",
+		"CREATE TABLE inf_timestamptz AS SELECT 1 AS id, 'infinity'::TIMESTAMPTZ AS v",
+		"CREATE TABLE late_timestamp AS SELECT 1 AS id, '294247-01-01 02:03:04'::TIMESTAMP AS v",
+	)
 	setupDuckDB(t, duckLoc, stmts...)
 	require.NoError(t, os.WriteFile(dir+"/other.db", nil, 0o600))
 
@@ -530,7 +536,10 @@ func TestJoinEngine_attachTypes(t *testing.T) {
 	exec("CREATE TABLE too_big AS SELECT 1 AS id")
 	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips(), AccessMode: driver.ModeReadOnly}
 
-	query := func(slq string, load libsq.JoinEngineFunc) (sink *testh.RecordSink, attached []string, err error) {
+	query := func(t *testing.T, slq string, load libsq.JoinEngineFunc) (
+		sink *testh.RecordSink, attached []string, err error,
+	) {
+		t.Helper()
 		// Each open DuckDB database has its own threads, so close the join DB now.
 		grips := driver.NewGrips(th.Registry(), th.Files(), nil, driver.ScratchEngines{Join: duckdb.ScratchEngine{}})
 		defer func() { require.NoError(t, grips.Close()) }()
@@ -606,10 +615,10 @@ func TestJoinEngine_attachTypes(t *testing.T) {
 
 			for i, q := range queries {
 				q = fmt.Sprintf("@d.%[1]s:x | join(@o.%[1]s:y%[2]s", tc.name, q)
-				want, attached, err := query(q, libsq.CopyJoinReads)
+				want, attached, err := query(t, q, libsq.CopyJoinReads)
 				require.NoError(t, err, q)
 				require.Empty(t, attached)
-				got, attached, err := query(q, libsq.LoadJoinReads)
+				got, attached, err := query(t, q, libsq.LoadJoinReads)
 				require.NoError(t, err, q)
 				require.Equal(t, tc.wantAttached, len(attached) == 1, "attached: %v", attached)
 				require.Equal(t, want.Recs, got.Recs, q)
@@ -624,8 +633,22 @@ func TestJoinEngine_attachTypes(t *testing.T) {
 
 	// A number that a copy can't hold is an error, and not another number.
 	for _, load := range []libsq.JoinEngineFunc{libsq.CopyJoinReads, libsq.LoadJoinReads} {
-		_, _, err = query("@d.too_big:x | join(@o.too_big:y, .x.id == .y.id) | .x.v", load)
+		_, _, err = query(t, "@d.too_big:x | join(@o.too_big:y, .x.id == .y.id) | .x.v", load)
 		require.Error(t, err)
+	}
+
+	// A copy can't hold these dates and times. An attached table has the values
+	// that a query on the source has.
+	for _, tbl := range []string{"inf_date", "inf_timestamp", "inf_timestamptz", "late_timestamp"} {
+		join := "@d." + tbl + ":x | join(@o.too_big:y, .x.id == .y.id) | .x.id, .x.v"
+		_, _, err = query(t, join, libsq.CopyJoinReads)
+		require.ErrorContains(t, err, "can't hold", tbl)
+		got, attached, err := query(t, join, libsq.LoadJoinReads)
+		require.NoError(t, err, tbl)
+		require.Equal(t, []string{"x"}, attached)
+		want, err := th.QuerySLQWithContext("@d."+tbl+" | .id, .v", qc)
+		require.NoError(t, err, tbl)
+		require.Equal(t, want.Recs, got.Recs, tbl)
 	}
 }
 

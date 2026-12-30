@@ -583,9 +583,14 @@ A query has the same result with an attached table as with a copy of it. So the 
 column to the type that the column has in a copy: an integer to `BIGINT`, an enum to `VARCHAR`, and a
 `TIMESTAMP WITH TIME ZONE` to a `TIMESTAMP` in UTC. If a column kept its type, DuckDB would convert the
 other side of a comparison to that type. For example, the text `1.501` would match a `DECIMAL(5,2)` of
-`1.50`. There are three differences. A value that a copy can't hold, such as a `HUGEINT` with more than 29
-digits, is an error only if the query uses its column. The `TIME` value `24:00:00` isn't an error.
-DuckDB's `rowid` isn't available for an attached table.
+`1.50`. The differences are in values that a copy can't hold, and that fail the query if the table is copied:
+
+- A `HUGEINT` with more than 29 digits is an error only if the query uses its column.
+- The date or timestamp `infinity`, a timestamp after the year 294246, and the `TIME` value `24:00:00`
+  aren't errors. `sq` shows and inserts them as it does for a query on the source, except that the
+  `infinity` of a `TIMESTAMP_S` or `TIMESTAMP_MS` is that of a `TIMESTAMP`.
+
+DuckDB's `rowid` also isn't available for an attached table.
 
 `sq` attaches what's at the file's path when the join starts. If another process replaces the file
 after `sq` opens the source, an attached table is from the new file, and a copied one is from the old.
