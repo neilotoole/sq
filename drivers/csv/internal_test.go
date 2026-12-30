@@ -109,6 +109,14 @@ func TestDetectCSVOrTSV_TwoColumns(t *testing.T) {
 			wantScore: scoreTwoCols,
 		},
 		{
+			// As above, but every row has a comma. Only tabs get
+			// scoreRaggedTabs, so it's still TSV.
+			name:      "tsv_several_commas_every_row",
+			input:     "alice\tred, green\nbob\tone, two, three\ncarl\tp, q, r\n",
+			wantType:  drivertype.TSV,
+			wantScore: scoreTwoCols,
+		},
+		{
 			// Tab gives the rows different numbers of fields.
 			name:      "csv_several_tabs",
 			input:     "k,v\na,x\ty\tz\nb,p\tq\tr\n",
