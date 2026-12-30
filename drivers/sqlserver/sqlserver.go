@@ -206,6 +206,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	// Custom functions for SQLServer-specific stuff.
 	r.Range = renderRange
 	r.PredicateValue = renderPredicateValue
+	r.ValueCondition = renderValueCondition
 	r.PreRender = append(r.PreRender, preRender)
 
 	r.FunctionNames[ast.FuncNameSchema] = "SCHEMA_NAME"

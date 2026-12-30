@@ -46,6 +46,12 @@ func renderPredicateValue(node ast.Node, sql string, nullTest bool, depth int) (
 	return "CAST(CASE WHEN " + sql + " THEN 1 WHEN NOT (" + sql + ") THEN 0 END AS bit)", nil
 }
 
+// renderValueCondition converts operand, a value, to a predicate. T-SQL doesn't
+// accept a value as a condition, not even a bit. A null stays unknown.
+func renderValueCondition(operand string) string {
+	return operand + " <> 0"
+}
+
 func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 	if rr == nil {
 		return "", nil
