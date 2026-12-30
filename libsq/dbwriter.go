@@ -65,11 +65,12 @@ type DBWriter struct {
 	biCancel context.CancelFunc
 
 	// lateCounts are the counts of bi if it didn't stop in time after a panic: see
-	// drainInserter.
+	// leaveInserter.
 	lateCounts *insertCounts
 
-	// overdue is non-nil if a step of cleanUp didn't return in time. It's closed
-	// once the last step that cleanUp was given returns.
+	// overdue is non-nil if a step that ends the write didn't return in time: see
+	// cleanUp and leaveInserter. It's closed once that step, and any later one given
+	// to cleanUp, has returned.
 	overdue <-chan struct{}
 
 	errs []error
@@ -745,10 +746,9 @@ func (w *DBWriter) reportFailure(ctx context.Context, causes ...error) {
 // returns nil if causes holds no error.
 //
 // The counts come from the batch inserter itself (see insertCounts), not from
-// its errors:
-// endFailure drops an inserter error that only reports the cancellation
-// that stopped it, while the batch the cancellation interrupted is still
-// unconfirmed.
+// its errors: endFailure drops an inserter error that only reports the
+// cancellation that stopped it, while the batch the cancellation interrupted is
+// still unconfirmed.
 func (w *DBWriter) partialWriteErr(causes ...error) error {
 	cause := errz.Combine(causes...)
 	if cause == nil {
@@ -852,8 +852,7 @@ func (w *DBWriter) releaseConn(ctx context.Context) {
 
 // insertCounts are the row counts of a batch inserter.
 type insertCounts struct {
-	// written, acked and unconfirmed are what the methods Written, Acknowledged
-	// and Unconfirmed of driver.BatchInsert return.
+	// written, acked and unconfirmed are what driver.BatchInsert.Counts returns.
 	written, acked, unconfirmed int64
 }
 
@@ -864,9 +863,9 @@ func (w *DBWriter) insertCounts() insertCounts {
 	case w.lateCounts != nil:
 		return *w.lateCounts
 	case w.bi != nil:
-		return insertCounts{
-			written: w.bi.Written(), acked: w.bi.Acknowledged(), unconfirmed: w.bi.Unconfirmed(),
-		}
+		var counts insertCounts
+		counts.written, counts.acked, counts.unconfirmed = w.bi.Counts()
+		return counts
 	default:
 		return insertCounts{}
 	}
@@ -950,42 +949,58 @@ func (w *DBWriter) stopInserter(ctx context.Context) error {
 }
 
 // drainInserter waits for the batch inserter to finish, once it's been told to
-// stop, and returns the errors that it sends. If it doesn't finish in time after a
-// panic, its own or the writer's, drainInserter also returns overdueErr, which says
-// so: see cleanUp.
+// stop, and returns the errors that it sends. After a panic, its own or the
+// writer's, drainInserter waits at most w.panicWait. If that isn't enough, it also
+// returns overdueErr, which says so, and the inserter carries on in the background,
+// as an overdue step of cleanUp does.
 func (w *DBWriter) drainInserter(ctx context.Context) (errs []error, overdueErr error) {
-	errCh := w.bi.ErrCh
-	for !w.panicked {
-		err, open := <-errCh
-		w.biDone = true
-		if !open {
-			return errs, nil
+	var timeout <-chan time.Time // Blocks while it's nil.
+	for {
+		if w.panicked && timeout == nil {
+			timeout = time.After(w.panicWait)
 		}
-		errs = append(errs, err)
-		w.checkPanic(err) // If so, the inserter may never close errCh.
-	}
 
-	var lateErrs []error
-	returned, overdueErr := w.cleanUp(ctx, "stop batch insert", func() error {
+		select {
+		case err, open := <-w.bi.ErrCh:
+			w.biDone = true
+			if !open {
+				return errs, nil
+			}
+			errs = append(errs, err)
+			w.checkPanic(err) // If so, the inserter may never close ErrCh.
+		case <-timeout:
+			return errs, w.leaveInserter(ctx)
+		}
+	}
+}
+
+// leaveInserter is called when the batch inserter hasn't stopped in time after a
+// panic. It makes the later steps of cleanUp wait for the inserter in the
+// background, fixes the counts that the write reports, and returns an error that
+// says what happened.
+func (w *DBWriter) leaveInserter(ctx context.Context) error {
+	const name = "stop batch insert"
+	log := lg.FromContext(ctx)
+	errCh, done := w.bi.ErrCh, make(chan struct{})
+	w.overdue = done
+	go func() {
+		defer close(done)
 		for err := range errCh {
-			lateErrs = append(lateErrs, err)
+			lg.WarnIfError(log, name, err)
 		}
-		return nil
-	})
-	if returned {
-		w.biDone = true
-		return append(errs, lateErrs...), overdueErr
-	}
+	}()
 
-	// The step is still running, and could set lateErrs. So is the inserter, but if
-	// it has sent an error, it's only cleaning up. Otherwise, it may still write any
-	// record that it was sent.
+	// If the inserter has sent an error, it's only cleaning up. Otherwise, it may
+	// still write any record that it was sent.
 	counts := w.insertCounts()
 	if !w.biDone {
 		counts.unconfirmed = max(w.sent-counts.acked, 0)
 	}
 	w.lateCounts = &counts
-	return errs, overdueErr
+
+	err := errz.Errorf("insert into %s: %s: did not return within %s", w.target(), name, w.panicWait)
+	log.Warn("Batch inserter did not stop in time", lga.Err, err)
+	return err
 }
 
 // checkPanic sets w.panicked if any of errs is from a panic.
@@ -1018,7 +1033,7 @@ func (w *DBWriter) rollbackTx(ctx context.Context, tx *sql.Tx) error {
 // After an earlier panic, endTx may return before the tx has ended: see cleanUp.
 func (w *DBWriter) endTx(ctx context.Context, name string, end func() error) error {
 	w.txEnding = true
-	_, err := w.cleanUp(ctx, name, func() error {
+	err := w.cleanUp(ctx, name, func() error {
 		err := errz.Err(end())
 		w.txEnded = true
 		return err
@@ -1030,7 +1045,7 @@ func (w *DBWriter) endTx(ctx context.Context, name string, end func() error) err
 // conn open if the tx didn't end, because closing it would wait forever. That
 // only follows a panic, and sq usually exits right after a failed write.
 func (w *DBWriter) closeTxConn(ctx context.Context, conn *sql.Conn) {
-	_, err := w.cleanUp(ctx, "close connection", func() error {
+	err := w.cleanUp(ctx, "close connection", func() error {
 		if !w.txEnded {
 			lg.FromContext(ctx).Warn("Leaving DB connection open: its tx didn't end",
 				lga.Target, w.target())
@@ -1044,7 +1059,7 @@ func (w *DBWriter) closeTxConn(ctx context.Context, conn *sql.Conn) {
 // closeConn returns conn to the pool, and logs any error. After a panic, conn may
 // still be open when it returns: see cleanUp.
 func (w *DBWriter) closeConn(ctx context.Context, conn *sql.Conn) {
-	_, err := w.cleanUp(ctx, "close connection", conn.Close)
+	err := w.cleanUp(ctx, "close connection", conn.Close)
 	lg.WarnIfError(lg.FromContext(ctx), lgm.CloseConn, err)
 }
 
@@ -1059,21 +1074,23 @@ func (w *DBWriter) guard(ctx context.Context, name string, step func() error) er
 	return errz.Guard(lg.FromContext(ctx), "insert into "+w.target()+": "+name, step)
 }
 
-// cleanUp is like guard, but for the steps that end the write: stopping the batch
-// inserter, ending the tx, and closing the connection. If the write failed with a
-// panic, cleanUp waits at most w.panicWait for step to return. If step takes
-// longer, cleanUp returns false and an error, and step carries on in the
+// cleanUp is like guard, but for the steps that end the write once the batch
+// inserter has stopped: ending the tx, and closing the connection. If the write
+// failed with a panic, cleanUp waits at most w.panicWait for step to return. If
+// step takes longer, cleanUp returns an error, and step carries on in the
 // background.
 //
-// Each step must wait for the one before it. So once a step is overdue, cleanUp
-// only queues any later step to run in the background after it, and returns false
-// and no error. Thus, if the overdue step does return, the connection is still
-// released. If it never does, neither do the steps queued after it.
+// Each step must wait for the one before it. So once a step is overdue, which can
+// also be the batch inserter (see leaveInserter), cleanUp only queues any later
+// step to run in the background after it, and returns nil. Thus, if the overdue
+// step does return, the connection is still released. If it never does, neither do
+// the steps queued after it.
 //
-// If cleanUp returns false, the caller must not use anything that step writes to.
-func (w *DBWriter) cleanUp(ctx context.Context, name string, step func() error) (returned bool, err error) {
+// The caller must not use anything that step writes to, because step may still be
+// running.
+func (w *DBWriter) cleanUp(ctx context.Context, name string, step func() error) error {
 	if !w.panicked {
-		return true, w.guard(ctx, name, step)
+		return w.guard(ctx, name, step)
 	}
 
 	done := make(chan struct{})
@@ -1090,14 +1107,14 @@ func (w *DBWriter) cleanUp(ctx context.Context, name string, step func() error) 
 			<-overdue
 			lg.WarnIfError(log, name, w.guard(ctx, name, run))
 		}()
-		return false, nil
+		return nil
 	}
 
-	returned, err = errz.GuardWithin(lg.FromContext(ctx), "insert into "+w.target()+": "+name, w.panicWait, run)
+	returned, err := errz.GuardWithin(lg.FromContext(ctx), "insert into "+w.target()+": "+name, w.panicWait, run)
 	if !returned {
 		w.overdue = done
 	}
-	return returned, err
+	return err
 }
 
 // flushBatch finishes the current batch and waits for its statements to

@@ -8,8 +8,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 )
 
-// PanicError is the error that Guard returns if its step panics. Use Has to
-// find one in an error tree:
+// PanicError is the error for a step that panicked, or that didn't finish because
+// it called runtime.Goexit: see Guard. Use Has to find one in an error tree:
 //
 //	if errz.Has[*errz.PanicError](err) {
 //		// The step panicked
@@ -25,6 +25,12 @@ type PanicError struct {
 // Error implements error.
 func (e *PanicError) Error() string {
 	return e.msg
+}
+
+// NewPanicError returns an error that contains a *PanicError with message msg. It's
+// for code that finds out in some other way than Guard that a step didn't finish.
+func NewPanicError(msg string) error {
+	return Err(&PanicError{msg: msg})
 }
 
 // Guard runs step, and returns its error. If step panics, Guard logs the panic,
@@ -54,11 +60,11 @@ func Guard(log *slog.Logger, desc string, step func() error) (err error) {
 		// query. The error's stack trace still includes the frames that
 		// panicked, because this deferred func runs on top of them.
 		if r == nil {
-			err = Err(&PanicError{msg: desc + ": did not finish"})
+			err = NewPanicError(desc + ": did not finish")
 			log.Error("Step did not finish", lga.Err, err)
 			return
 		}
-		err = Err(&PanicError{msg: fmt.Sprintf("%s: panic: %v", desc, r)})
+		err = NewPanicError(fmt.Sprintf("%s: panic: %v", desc, r))
 		log.Error("Recovered from panic", lga.Err, err)
 	}()
 

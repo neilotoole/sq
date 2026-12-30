@@ -56,8 +56,18 @@ func TestRunBatchInsert(t *testing.T) {
 			name: "both_panic", insert: panics("bug"), cleanup: panics("other"),
 			wantErr: "batch insert: panic: bug", wantPanic: true,
 		},
-		{name: "insert_exits", insert: exits, cleanup: ok, wantErr: "batch insert: did not finish"},
-		{name: "cleanup_exits", insert: ok, cleanup: exits, wantErr: "batch insert: did not finish"},
+		{
+			name: "insert_exits", insert: exits, cleanup: ok,
+			wantErr: "batch insert: did not finish", wantPanic: true,
+		},
+		{
+			name: "cleanup_exits", insert: ok, cleanup: exits,
+			wantErr: "batch insert: did not finish", wantPanic: true,
+		},
+		{
+			name: "insert_fails_cleanup_exits", insert: fails(insertErr), cleanup: exits,
+			wantErr: "insert failed; batch insert: did not finish", wantPanic: true,
+		},
 		{
 			name: "insert_panics_cleanup_exits", insert: panics("bug"), cleanup: exits,
 			wantErr: "batch insert: panic: bug", wantPanic: true,

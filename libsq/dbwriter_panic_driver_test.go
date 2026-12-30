@@ -6,6 +6,7 @@ import (
 	sqldriver "database/sql/driver"
 	"errors"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -290,37 +291,46 @@ func TestDBWriter_PanicInserter(t *testing.T) {
 }
 
 // TestDBWriter_PanicInserterCounts verifies the counts of a write without
-// transactions if a batch other than the first panics.
+// transactions if a batch other than the first panics, or calls runtime.Goexit.
 func TestDBWriter_PanicInserterCounts(t *testing.T) {
-	const numRecs = 250 // Batches of 100 rows.
-	grip, drvr, _ := newNoTxGrip(t, 200)
-	createNoTxTable(t, grip.db)
-	drvr.execScript = func(n int64, run func() (int64, error)) (int64, error) {
-		affected, err := run()
-		if n == 2 {
-			panic("bug after the batch was written")
-		}
-		return affected, err
-	}
+	for name, fail := range map[string]func(){
+		"panic":  func() { panic("bug after the batch was written") },
+		"goexit": runtime.Goexit,
+	} {
+		t.Run(name, func(t *testing.T) {
+			const numRecs = 250 // Batches of 100 rows.
+			grip, drvr, _ := newNoTxGrip(t, 200)
+			createNoTxTable(t, grip.db)
+			drvr.execScript = func(n int64, run func() (int64, error)) (int64, error) {
+				affected, err := run()
+				if n == 2 {
+					fail()
+				}
+				return affected, err
+			}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	w := libsq.NewDBWriter("test", grip, noTxTbl, numRecs)
-	recCh, err := openWithin(ctx, t, w, cancel)
-	require.NoError(t, err)
-	for i := range numRecs {
-		recCh <- noTxRecord(i)
-	}
-	close(recCh)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			w := libsq.NewDBWriter("test", grip, noTxTbl, numRecs)
+			recCh, err := openWithin(ctx, t, w, cancel)
+			require.NoError(t, err)
+			for i := range numRecs {
+				recCh <- noTxRecord(i)
+			}
+			close(recCh)
 
-	written, err := waitWithin(t, w, 10*time.Second)
-	partial, ok := errz.As[*libsq.PartialWriteError](err)
-	require.True(t, ok, "got: %v", err)
-	require.EqualValues(t, 100, partial.Written)
-	require.EqualValues(t, 100, partial.Unconfirmed)
-	require.EqualValues(t, 100, written)
-	require.EqualValues(t, 200, rowCount(t, grip.db))
-	require.Zero(t, grip.db.Stats().InUse)
+			written, err := waitWithin(t, w, 10*time.Second)
+			require.True(t, errz.Has[*errz.PanicError](err), "got: %v", err)
+			partial, ok := errz.As[*libsq.PartialWriteError](err)
+			require.True(t, ok, "got: %v", err)
+			require.EqualValues(t, 100, partial.Written)
+			require.EqualValues(t, 100, partial.Unconfirmed)
+			require.EqualValues(t, 100, written)
+			require.EqualValues(t, 200, rowCount(t, grip.db))
+			require.False(t, drvr.bi.InFlight())
+			require.Zero(t, grip.db.Stats().InUse)
+		})
+	}
 }
 
 // TestDBWriter_PanicAfterOtherFailure verifies that the write doesn't hang if the
@@ -758,17 +768,19 @@ func TestDBWriter_PanicBlocksCleanup(t *testing.T) {
 	t.Parallel()
 	mungeErr := errz.New("munge failed")
 	for _, txSupport := range []dialect.TxSupport{dialect.TxFull, dialect.TxNone} {
-		for _, when := range []string{"writing", "flushing", "stopping"} {
+		for _, when := range []string{"writing", "sending", "flushing", "stopping", "panicking"} {
 			t.Run(txSupport.String()+"/"+when, func(t *testing.T) {
 				t.Parallel()
 				grip, sdb, drvr := newScripted(t, txSupport)
-				release := make(chan struct{})
+				release, munging := make(chan struct{}), make(chan struct{})
 				drvr.insert = func(ctx context.Context, recCh <-chan []any) error {
 					<-recCh
 					switch when {
+					case "sending":
+						<-munging // The writer then tries to send the second record.
 					case "flushing":
 						<-recCh // Closed, once the writer has no more records.
-					case "stopping":
+					case "stopping", "panicking":
 						<-ctx.Done()
 					}
 					panic("bug")
@@ -779,8 +791,15 @@ func TestDBWriter_PanicBlocksCleanup(t *testing.T) {
 				}
 				munges := 0
 				drvr.munge = func(record.Record) error {
-					if munges++; munges == 2 {
+					if munges++; munges == 1 {
+						return nil
+					}
+					close(munging)
+					switch when {
+					case "stopping":
 						return mungeErr
+					case "panicking":
+						panic("munge bug")
 					}
 					return nil
 				}
@@ -795,7 +814,7 @@ func TestDBWriter_PanicBlocksCleanup(t *testing.T) {
 				switch when {
 				case "flushing":
 					close(recCh)
-				case "stopping":
+				case "sending", "stopping", "panicking":
 					recCh <- noTxRecord(1)
 				}
 
@@ -803,6 +822,7 @@ func TestDBWriter_PanicBlocksCleanup(t *testing.T) {
 				require.ErrorContains(t, err, "batch insert: panic: bug")
 				require.ErrorContains(t, err, "stop batch insert: did not return within")
 				require.Equal(t, when == "stopping", errors.Is(err, mungeErr))
+				require.Equal(t, when == "panicking", strings.Contains(err.Error(), "write records: panic: munge bug"))
 				require.Zero(t, sdb.rollbacks.Load(), "the tx must not end while the inserter uses it")
 				if partial, ok := errz.As[*libsq.PartialWriteError](err); ok {
 					require.Zero(t, partial.Unconfirmed)

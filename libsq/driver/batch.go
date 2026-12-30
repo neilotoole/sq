@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"log/slog"
+	"sync"
 
 	"go.uber.org/atomic"
 
@@ -32,14 +33,15 @@ type BatchInsert struct {
 	// closed by BatchInsert when processing is complete.
 	ErrCh <-chan error
 
+	// written counts the rows inserted: see Written.
 	written *atomic.Int64
 
 	// acked counts the rows of the batches whose Exec succeeded. For a
 	// BatchInsert from NewBatchInsert, it is written.
 	acked *atomic.Int64
 
-	// unconfirmed is the row count of a batch whose Exec failed with
-	// ExecErrUnconfirmed. For a BatchInsert from NewBatchInsert, it is the
+	// unconfirmed is the row count of a batch whose Exec panicked, or failed
+	// with ExecErrUnconfirmed. For a BatchInsert from NewBatchInsert, it is the
 	// counter set by WithUnconfirmed.
 	unconfirmed *atomic.Int64
 
@@ -51,11 +53,32 @@ type BatchInsert struct {
 	// cancel cancels the insertion goroutine's ctx. It is nil for a
 	// BatchInsert from NewBatchInsert.
 	cancel context.CancelFunc
+
+	// countsMu is held while a batch is added to both written and acked: see
+	// Counts.
+	countsMu sync.Mutex
+}
+
+// Counts returns what Written, Acknowledged and Unconfirmed do, all as of the
+// same time, even if a batch ends during the call. The values are final once
+// ErrCh has returned an error or is closed.
+func (bi *BatchInsert) Counts() (written, acked, unconfirmed int64) {
+	// If a batch is unconfirmed, it's the last one, so the other counts are
+	// already final. That's why this one is read first.
+	unconfirmed = bi.unconfirmed.Load()
+	if bi.acked == bi.written {
+		written = bi.written.Load()
+		return written, written, unconfirmed
+	}
+
+	bi.countsMu.Lock()
+	defer bi.countsMu.Unlock()
+	return bi.written.Load(), bi.acked.Load(), unconfirmed
 }
 
 // Written returns the number of records inserted (at the time of
-// invocation). For the final value, Written should be invoked after
-// ErrCh is closed.
+// invocation). The value is final once ErrCh has returned an error or is
+// closed.
 //
 // DefaultNewBatchInsert counts the affected rows that the driver reports,
 // unless the driver's dialect sets dialect.Dialect.CountSubmittedRows, as a
@@ -66,21 +89,30 @@ func (bi *BatchInsert) Written() int64 {
 }
 
 // Acknowledged returns the number of rows in the batches whose Exec
-// succeeded (at the time of invocation). For the final value, invoke it
-// after ErrCh is closed. For a BatchInsert from NewBatchInsert, such as
-// ClickHouse's, it is the same as Written.
+// succeeded (at the time of invocation). The value is final once ErrCh has
+// returned an error or is closed. For a BatchInsert from NewBatchInsert,
+// such as ClickHouse's, it is the same as Written.
 func (bi *BatchInsert) Acknowledged() int64 {
 	return bi.acked.Load()
 }
 
-// Unconfirmed returns the number of rows in the batch whose Exec failed in
-// a way that the driver classified as ExecErrUnconfirmed (see
+// Unconfirmed returns the number of rows in the batch whose Exec panicked,
+// or failed in a way that the driver classified as ExecErrUnconfirmed (see
 // ExecErrClassifier): its rows may or may not have been written. It is 0 if
 // no batch failed that way, and always 0 with full transactions. For a
 // BatchInsert from NewBatchInsert, it is the counter set by WithUnconfirmed,
-// or else 0. For the final value, invoke it after ErrCh is closed.
+// or else 0. The value is final once ErrCh has returned an error or is closed.
 func (bi *BatchInsert) Unconfirmed() int64 {
 	return bi.unconfirmed.Load()
+}
+
+// addBatch counts a batch of rows whose Exec succeeded, of which the driver
+// reported affected as inserted.
+func (bi *BatchInsert) addBatch(rows, affected int64) {
+	bi.countsMu.Lock()
+	defer bi.countsMu.Unlock()
+	bi.acked.Add(rows)
+	bi.written.Add(affected)
 }
 
 // WithUnconfirmed sets the counter that Unconfirmed reports to unconfirmed,
@@ -159,8 +191,8 @@ func NewBatchInsert(recCh chan<- []any, errCh <-chan error,
 //
 // If either func panics, that's an error too, which contains an
 // *errz.PanicError. If errCh were closed without the error, the writer would take
-// it that every record was inserted, and commit. For the same reason, it's an error
-// if either func calls runtime.Goexit.
+// it that every record was inserted, and commit. For the same reason, it's the same
+// kind of error if either func calls runtime.Goexit.
 //
 // After a panic in insert, the database driver may be in a bad state, in which
 // cleanup never returns. So RunBatchInsert sends that error before it calls
@@ -172,6 +204,7 @@ func NewBatchInsert(recCh chan<- []any, errCh <-chan error,
 // The insert func must do that itself, with errz.Guard. If its counts depend on
 // whether a statement was executing, it must guard that statement too.
 func RunBatchInsert(log *slog.Logger, errCh chan<- error, insert, cleanup func() error) {
+	var err error
 	var sent, finished bool
 	send := func(err error) {
 		if err != nil && !sent {
@@ -181,12 +214,12 @@ func RunBatchInsert(log *slog.Logger, errCh chan<- error, insert, cleanup func()
 	}
 	defer func() {
 		if !finished { // Something called runtime.Goexit.
-			send(errz.New("batch insert: did not finish"))
+			send(errz.Combine(err, errz.NewPanicError("batch insert: did not finish")))
 		}
 		close(errCh)
 	}()
 
-	err := errz.Guard(log, "batch insert", insert)
+	err = errz.Guard(log, "batch insert", insert)
 	if errz.Has[*errz.PanicError](err) {
 		send(err)
 	}
@@ -438,28 +471,33 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 		}
 
 		rows := int64(len(vals) / rowLen)
+		unconfirmed := noTx
+		defer func() { // Deferred in case Exec calls runtime.Goexit.
+			if unconfirmed {
+				bi.unconfirmed.Store(rows)
+			}
+		}()
+
 		var affected int64
-		bi.inFlight.Store(true)
 		execErr := errz.Guard(log, "batch insert", func() (err error) {
+			bi.inFlight.Store(true)
+			defer bi.inFlight.Store(false)
 			affected, err = stmt.Exec(ctx, vals...)
 			return err
 		})
-		bi.inFlight.Store(false)
 		if execErr != nil {
-			if noTx && (errz.Has[*errz.PanicError](execErr) || classify(execErr, true) == ExecErrUnconfirmed) {
-				bi.unconfirmed.Store(rows)
-			}
+			unconfirmed = noTx &&
+				(errz.Has[*errz.PanicError](execErr) || classify(execErr, true) == ExecErrUnconfirmed)
 			return execErr
 		}
 
-		bi.acked.Add(rows)
+		unconfirmed = false
 		if countSubmitted {
 			affected = rows
 		}
-		if affected >= 0 {
-			bi.written.Add(affected)
-			pbar.Incr(int(affected))
-		}
+		affected = max(affected, 0)
+		bi.addBatch(rows, affected)
+		pbar.Incr(int(affected))
 		debugz.DebugSleep(ctx)
 		return nil
 	}
@@ -556,7 +594,7 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 	}
 
 	go func() {
-		defer cancel() // In case cleanup panics or blocks.
+		defer cancel() // In case insert doesn't finish, or cleanup panics.
 		RunBatchInsert(log, errCh, insert, cleanup)
 	}()
 

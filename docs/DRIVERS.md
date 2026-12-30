@@ -555,21 +555,24 @@ A driver with its own batch inserter reports an unconfirmed batch through
 A driver with its own batch inserter must also report a panic. If the inserter's goroutine closes
 `ErrCh` without an error, the writer takes it that every record was inserted, and commits. So run
 the goroutine's work with `driver.RunBatchInsert`, which sends the panic on `ErrCh` as an
-`errz.PanicError` before it cleans up and closes the channel. It can't recover a panic in another goroutine that
-the inserter starts, nor count the rows of the batch that panicked. For those, call `errz.Guard`
-yourself: Cassandra guards the goroutine of each row, and ClickHouse guards the batch's `Send`, so
-that its rows count as unconfirmed. Recover inside the func passed to `sql.Conn.Raw`, not outside it:
-after a panic, `Raw` waits for the transaction to end, as DuckDB's `rawConn` explains.
+`errz.PanicError` before it closes the channel. It sends a panic while inserting before it cleans
+up, because the cleanup may never return, and a panic in the cleanup itself afterward. It can't
+recover a panic in another goroutine that the inserter starts, nor count the rows of the batch that
+panicked. For those, call `errz.Guard` yourself: Cassandra guards the goroutine of each row, and
+ClickHouse guards the batch's `Send`, so that its rows count as unconfirmed. Recover inside the func
+passed to `sql.Conn.Raw`, not outside it: after a panic, `Raw` waits for the transaction to end, as
+DuckDB's `rawConn` explains.
 
 Some database drivers, such as pgx, do their own scanning. If one panics in `Row.Scan` or
 `Rows.Scan`, `database/sql` never releases its lock on the rows, and closing them blocks forever.
-`Row.Scan` closes them itself. So in anything that a write calls, such as `TableExists`, read a single
-row with `sqlz.ScanRow`, and a single column with `sqlz.RowsScanColumn`.
+`Row.Scan` closes them itself. So in anything that a write calls, such as `TableExists`, read a
+single row with `sqlz.ScanRow`, and a single column with `sqlz.RowsScanColumn`.
 
-After a panic, `DBWriter` waits a limited time for each step that ends the write: the inserter stops,
-the transaction rolls back, and the connection closes. If a step takes longer, the write returns an
-error, and that step and the later ones carry on in the background. The connection stays open until
-they finish. If the inserter was still writing, any row that it might yet write counts as unconfirmed.
+After a panic, `DBWriter` waits a limited time for each step that ends the write: the inserter
+stops, the transaction rolls back, and the connection closes. If a step takes longer, the write
+returns an error, and that step and the later ones carry on in the background. The connection stays
+open until they finish. If the inserter was still writing, any row that it might yet write counts as
+unconfirmed.
 
 A server that caps the combined size of a statement's parameters, whatever their count, needs
 `driver.BatchByteLimiter`: `MaxBatchParamBytes` gives the budget and `ParamSize` each value's
