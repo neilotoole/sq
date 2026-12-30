@@ -512,7 +512,8 @@ func (d *driveri) QueryMayWrite(query string, started bool) bool {
 // readVerbs are the first tokens of the statements that only read, unless they have an
 // INTO, an UPDATE or a DELETE.
 var readVerbs = []string{
-	"SELECT", "WITH", "TABLE", "VALUES", "(", "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "HELP", "CHECKSUM", "CHECK",
+	"SELECT", "WITH", "TABLE", "VALUES", "(", "DO", "USE", "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "HELP",
+	"CHECKSUM", "CHECK",
 }
 
 // mayWrite returns true if the statement with toks isn't known to only read. It doesn't

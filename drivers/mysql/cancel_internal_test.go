@@ -329,6 +329,7 @@ func TestStmtEffect(t *testing.T) {
 		{sql: "VALUES ROW(1)"},
 		{sql: "SHOW TABLES"},
 		{sql: "DESC a"},
+		{sql: "DO SLEEP(1)"},
 		{sql: "SELECT a FROM t FOR UPDATE"},
 		{sql: "WITH t AS (SELECT 1) SELECT * FROM t"},
 		{sql: "EXPLAIN SELECT 1"},
@@ -378,9 +379,9 @@ const (
 	ignores   onCancel = "ignores"
 	hangsUp   onCancel = "hangs_up"
 	shutsDown onCancel = "shuts_down"
-	refuses   onCancel = "refuses"  // It has an error for the KILL.
+	refuses   onCancel = "refuses"   // It has an error for the KILL.
 	hasNoID   onCancel = "has_no_id" // It has an error for the query for the ID.
-	isOther   onCancel = "is_other" // The connection for the KILL is to another server.
+	isOther   onCancel = "is_other"  // The connection for the KILL is to another server.
 
 	// completesFirst is for a statement that completes while the client still connects to
 	// send the KILL.
