@@ -367,17 +367,17 @@ func (d *driveri) CurrentCatalog(ctx context.Context, db sqlz.DB) (string, error
 	return catalog, nil
 }
 
-// ListTableNames implements driver.SQLDriver.
+// ListTableNames implements driver.SQLDriver. MariaDB system-versioned tables
+// are listed as tables. Its sequences aren't listed.
 func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, tables, views bool) ([]string, error) {
-	var tblClause string
-	switch {
-	case tables && views:
-		tblClause = " AND (TABLE_TYPE = 'BASE TABLE' OR TABLE_TYPE = 'VIEW')"
-	case tables:
-		tblClause = " AND TABLE_TYPE = 'BASE TABLE'"
-	case views:
-		tblClause = " AND TABLE_TYPE = 'VIEW'"
-	default:
+	var types []string
+	if tables {
+		types = append(types, "'"+tableTypeBase+"'", "'"+tableTypeSystemVersioned+"'")
+	}
+	if views {
+		types = append(types, "'"+tableTypeView+"'")
+	}
+	if len(types) == 0 {
 		return []string{}, nil
 	}
 
@@ -389,7 +389,7 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 		q += "?"
 		args = append(args, schma)
 	}
-	q += tblClause + " ORDER BY TABLE_NAME"
+	q += " AND TABLE_TYPE IN (" + strings.Join(types, ", ") + ") ORDER BY TABLE_NAME"
 
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {

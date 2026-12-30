@@ -171,6 +171,12 @@ const (
 	// open relation with OID ..." when a relation is dropped between OID
 	// resolution and access, i.e. by concurrent DDL.
 	errCodeInternalError = "XX000"
+	// errCodeNotInPrerequisiteState is raised by a query that can't run in the
+	// database's or session's current state. Examples are a query of a
+	// materialized view that isn't filled, because it was created or refreshed
+	// WITH NO DATA, or of a view that reads one, or that calls currval() for a
+	// sequence that the session hasn't used.
+	errCodeNotInPrerequisiteState = "55000"
 )
 
 // isErrTooManyConnections returns true if err is a postgres error
@@ -187,6 +193,14 @@ func isErrTooManyConnections(err error) bool {
 // See: https://www.postgresql.org/docs/14/errcodes-appendix.html
 func isErrRelationNotExist(err error) bool {
 	return hasErrCode(err, errCodeRelationNotExist)
+}
+
+// isErrNotInPrerequisiteState returns true if err is a postgres error
+// with code 55000 (object_not_in_prerequisite_state).
+//
+// See: https://www.postgresql.org/docs/14/errcodes-appendix.html
+func isErrNotInPrerequisiteState(err error) bool {
+	return hasErrCode(err, errCodeNotInPrerequisiteState)
 }
 
 // isErrTableNotFound reports whether err indicates a relation that does not
