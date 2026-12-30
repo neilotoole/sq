@@ -151,7 +151,11 @@ func TestCancel_NotSent(t *testing.T) {
 	guard := &writeGuard{cancelLimit: time.Minute, inner: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		httptrace.ContextClientTrace(req.Context()).GetConn("")
 		cancel()
-		<-req.Context().Done()
+		select {
+		case <-req.Context().Done():
+		case <-time.After(20 * time.Second):
+			return nil, errz.New("the request wasn't canceled")
+		}
 		return nil, req.Context().Err()
 	})}
 	err := guard.write(ctx, func() error {
