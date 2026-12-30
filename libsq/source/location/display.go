@@ -144,7 +144,6 @@ func (p parsed) value(pt part) string {
 		text = decoded
 	case syntaxADO, syntaxODBC:
 		text = unescapeSQLServer(text, pt.quoted)
-	case syntaxNone:
 	}
 	return text
 }
@@ -527,7 +526,7 @@ func (p parsed) stripped(text string) string {
 
 	// If p has no placeholders, text is the same whether it's resolved or not.
 	d := locData{typ: p.typ, text: text, resolved: len(p.refs) == 0}
-	if again, _ := d.parse(); again.masked() {
+	if again := d.parse(); again.masked() {
 		return ""
 	}
 	return text

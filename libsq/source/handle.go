@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -76,7 +77,7 @@ func validTableName(table string) error {
 
 	matches := tablePattern.MatchString(table)
 	if !matches {
-		return errz.Errorf(msg, table)
+		return errz.Errorf(msg, RedactArg(table))
 	}
 	return nil
 }
@@ -108,6 +109,30 @@ func ValidGroup(group string) error {
 	return diagnoseInvalidRef(group, false /* wantAt */)
 }
 
+// RedactArg returns arg, which should be the name of a source, group or table, as an error can show
+// it. The user can have typed a location in its place, which can have a password.
+func RedactArg(arg string) string {
+	// Some commands add an "@" to the start of what the user typed.
+	typed := strings.TrimPrefix(arg, "@")
+	if !strings.ContainsAny(typed, ":@;&,?") && !strings.ContainsFunc(typed, unicode.IsSpace) {
+		// It's not a location, unless it's only a password. A name can be typed wrong, as in "prod=eu".
+		key, _, ok := strings.Cut(typed, "=")
+		key = key[strings.LastIndexByte(key, '.')+1:] // It can be a table, as in "@prod.password=x".
+		if !ok || !location.IsSecretQueryParam(key) {
+			return arg
+		}
+	}
+	typ := drivertype.Type("unknown") // For this, more is masked than for drivertype.None.
+	if location.IsSQL(typed) {
+		typ = drivertype.None // The scheme says which driver it is.
+	}
+	// String also leaves out the path of an HTTP URL, which can be a token.
+	if shown := location.Parse(typ, typed).String(); shown != typed {
+		return shown
+	}
+	return arg
+}
+
 // diagnoseInvalidRef returns a specific, human-readable error
 // describing why s is not a valid source handle (wantAt=true) or
 // group (wantAt=false). Callers should only invoke this when
@@ -127,6 +152,9 @@ func diagnoseInvalidRef(s string, wantAt bool) error {
 	}
 	if strings.TrimSpace(s) == "" {
 		return errz.Errorf("invalid %s %q: whitespace only", kind, s)
+	}
+	if shown := RedactArg(s); shown != s {
+		return errz.Errorf("invalid %s %q: must be a name, not a location", kind, shown)
 	}
 
 	body := s
@@ -487,6 +515,11 @@ func ParseTableHandle(input string) (handle, table string, err error) {
 	trimmed := strings.TrimSpace(input)
 	if trimmed == "" {
 		return "", "", errz.New("empty input")
+	}
+
+	if shown := RedactArg(trimmed); shown != trimmed {
+		// Check it before it's split, because an error about a part of it could have the password.
+		return "", "", errz.Errorf("invalid handle/table input: %s", shown)
 	}
 
 	if strings.Contains(trimmed, ".") {

@@ -140,3 +140,27 @@ func TestCmdDB_UnsupportedDriver_ErrMsg(t *testing.T) {
 		})
 	}
 }
+
+// TestCmdDB_PostgresPasswordWithAt verifies that the db commands work if the password has an "@"
+// that isn't encoded. They change the location, which encodes it. Without a change, the driver
+// rejects the location, because pgx takes the end of the password for the host.
+func TestCmdDB_PostgresPasswordWithAt(t *testing.T) {
+	const loc = "postgres://alice:p@ss@127.0.0.1:1/sakila"
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.Add(source.Source{Handle: "@pg", Location: location.Parse(drivertype.Pg, loc)})
+	require.NoError(t, tr.Exec("db", "dump", "catalog", "@pg", "--print"))
+	require.Contains(t, tr.Out.String(), "postgres://alice:p%40ss@127.0.0.1:1/sakila?connect_timeout=")
+
+	tr = testrun.New(testh.New(t).Context, t, tr).Hush()
+	require.Error(t, tr.Exec("ping", "@pg"))
+	require.Contains(t, tr.Out.String(), "host has an '@' in it")
+	require.NotContains(t, tr.Out.String()+tr.ErrOut.String(), "ss@")
+}
+
+// TestCmdDB_UnknownDriver verifies that a wrong driver name is the error, not a location that the
+// driver can't read.
+func TestCmdDB_UnknownDriver(t *testing.T) {
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.Add(source.Source{Handle: "@h", Location: location.Parse("mssql", "sqlserver://alice:hunter2@127.0.0.1:1/d")})
+	require.ErrorContains(t, tr.Exec("db", "dump", "catalog", "@h", "--print"), "no registered driver for {mssql}")
+}

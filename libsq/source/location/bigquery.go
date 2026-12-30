@@ -202,13 +202,6 @@ func (p parsed) valueOutsideRefs(pt part) string {
 	return masked.value(pt)
 }
 
-// isUnambiguousBigQuery reports whether loc is a BigQuery location that
-// can't be a mistyped "user:password@host".
-func isUnambiguousBigQuery(loc string, sentinels []string) bool {
-	p, err := readBigQuery(loc, sentinels)
-	return err == nil && !p.hide
-}
-
 // parseBigQuery parses a bigquery:// location into fields. The project is
 // the Hostname, and the dataset is the source's Name.
 func parseBigQuery(loc string, fields *Fields) (*Fields, error) {

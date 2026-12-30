@@ -271,7 +271,11 @@ func validateAddArgs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = checkAddPlaceholder(cmd, loc); err != nil {
+	check := checkAddLocation
+	if !location.IsKnownDriver(driverFlagType(cmd)) {
+		check = checkAddPlaceholder // The config, which can define the driver, isn't loaded.
+	}
+	if _, err = check(cmd, loc); err != nil {
 		return err
 	}
 	if !cmdFlagChanged(cmd, flag.AddStore) {
@@ -309,6 +313,37 @@ func typeForKeyringCheck(loc string) drivertype.Type {
 	default:
 		return drivertype.None
 	}
+}
+
+// checkAddLocation returns an error if sq can't read loc, or if loc has a
+// placeholder and a flag that can't be used with one. See checkAddPlaceholder,
+// whose result it returns. A location with a placeholder is checked when that's
+// resolved. The error doesn't quote loc.
+func checkAddLocation(cmd *cobra.Command, loc string) (hasPlaceholder bool, err error) {
+	if hasPlaceholder, err = checkAddPlaceholder(cmd, loc); err != nil || hasPlaceholder {
+		return hasPlaceholder, err
+	}
+	return false, location.Parse(driverFlagType(cmd), loc).Err()
+}
+
+// checkDriverType returns an error if there's no driver for typ.
+func checkDriverType(ru *run.Run, typ drivertype.Type) error {
+	if ru.DriverRegistry.ProviderFor(typ) == nil {
+		return errz.Errorf("unsupported driver type {%s}", source.RedactArg(typ.String()))
+	}
+	return nil
+}
+
+// checkResolvedLocation returns an error if sq can't read resolved, the value of a location that has
+// a placeholder. The error doesn't quote it.
+func checkResolvedLocation(typ drivertype.Type, resolved string) error {
+	if typ == drivertype.Databricks { // It can have other forms until it's munged.
+		var err error
+		if resolved, err = location.MungeForDriver(typ, resolved); err != nil {
+			return err
+		}
+	}
+	return location.ParseLiteral(typ, resolved).Err()
 }
 
 // checkAddPlaceholder returns true if loc has a placeholder. That points at an
@@ -353,6 +388,12 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		}
 	}()
 
+	if typ := driverFlagType(cmd); typ != drivertype.None {
+		if err = checkDriverType(ru, typ); err != nil {
+			return err // The location can't be checked without the driver.
+		}
+	}
+
 	loc := wrapBareSecretURI(strings.TrimSpace(args[0]))
 	// Check placeholder syntax on the location as typed. The Databricks
 	// classifier treats a location with a malformed placeholder as literal
@@ -369,6 +410,10 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		// A server's connection string, such as "host=db user=alice", isn't a path.
 		loc = location.Abs(loc)
 	}
+	hasPlaceholder, err := checkAddLocation(cmd, loc)
+	if err != nil {
+		return err
+	}
 	typedLoc := loc
 	handle, err := handleForAdd(cmd, ru.Config.Collection, loc)
 	if err != nil {
@@ -383,10 +428,6 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	hasPlaceholder, err := checkAddPlaceholder(cmd, loc)
-	if err != nil {
-		return err
-	}
 	if hasPlaceholder {
 		// Resolve relative ${file:...} paths against the current working
 		// directory. The file resolver itself only accepts absolute paths
@@ -407,8 +448,14 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if ru.DriverRegistry.ProviderFor(typ) == nil {
-		return errz.Errorf("unsupported driver type {%s}", typ)
+	if err = checkDriverType(ru, typ); err != nil {
+		return err
+	}
+	if !hasPlaceholder {
+		// Check it again, now that the driver is known, and before it's changed.
+		if err = location.Parse(typ, loc).Err(); err != nil {
+			return err
+		}
 	}
 
 	// Check the option flags as soon as the driver type is known, so that an
@@ -926,13 +973,13 @@ func resolveDriverType(
 		if err != nil {
 			return "", errz.Wrapf(err,
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
-				redactUntyped(loc), flag.AddDriver, flag.SkipVerify)
+				location.Parse(drivertype.None, loc).String(), flag.AddDriver, flag.SkipVerify)
 		}
 		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
 			// Show a generic error with the redacted template.
-			shown := redactUntyped(loc)
+			shown := location.Parse(drivertype.None, loc).String()
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
@@ -940,6 +987,12 @@ func resolveDriverType(
 					"or pass --%s",
 				shown, shown, flag.AddDriver,
 			)
+		}
+		if err = checkDriverType(ru, typ); err != nil {
+			return "", err
+		}
+		if err = checkResolvedLocation(typ, resolved); err != nil {
+			return "", err
 		}
 		return typ, nil
 	}
@@ -968,19 +1021,6 @@ func resolveDriverType(
 		return "", errz.Errorf("unable to determine driver type: use --%s flag", flag.AddDriver)
 	}
 	return typ, nil
-}
-
-// redactUntyped returns loc as an error can show it if sq doesn't know its driver. With no driver
-// type, the location package can miss part of a password, unless loc is a URL. So this masks all
-// of any other text that can have a login in it, which has a "=" or "@".
-func redactUntyped(loc string) string {
-	if location.Scheme(loc) == "" {
-		text, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "" })
-		if err != nil || strings.ContainsAny(text, "=@") {
-			return "xxxxx"
-		}
-	}
-	return location.Parse(drivertype.None, loc).String()
 }
 
 // driverTypeFromResolved infers a driver type from a placeholder's

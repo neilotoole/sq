@@ -67,14 +67,21 @@ func TestParseURL_Err(t *testing.T) {
 		{drivertype.ClickHouse, "clickhouse://h1,,h2:/d", ""},
 		{drivertype.MySQL, "mysql://h1,h2:1/d", ""},
 
-		// Only go-mssqldb can use an IPv6 address without brackets, and not one with a zone.
+		// Only go-mssqldb and go-sql-driver can use an IPv6 address without brackets, and not one with a
+		// zone.
 		{drivertype.MSSQL, "sqlserver://alice:pw@2001:db8::1234/x", ""},
 		{drivertype.MSSQL, "sqlserver://fe80::1:1433", ""},
 		{drivertype.MSSQL, "sqlserver://fe80::1%25en0", "invalid port at byte 18"},
 		{drivertype.MSSQL, "sqlserver://2001:db8::1234:70000", "invalid port at byte 18"},
 		{drivertype.MSSQL, "sqlserver://1.2.3.4:x", "invalid port at byte 21"},
 		{drivertype.MSSQL, "sqlserver://fe80::${env:H}", "invalid port at byte 18"},
-		{drivertype.MySQL, "mysql://2001:db8::1234/d", "invalid port at byte 14"},
+		{drivertype.MySQL, "mysql://2001:db8::1234/d", ""},
+		{drivertype.MySQL, "mysql://alice:pw@::1/d", ""},
+		{drivertype.MySQL, "mysql://alice:pw@::1:3306/d", ""},
+		{drivertype.MySQL, "mysql://2001:db8::/d", "invalid port at byte 14"},
+		{drivertype.MySQL, "mysql://2001:db8::a/d", "invalid port at byte 14"},
+		{drivertype.MySQL, "mysql://fe80::1%25en0/d", "invalid port at byte 14"},
+		{drivertype.MySQL, "mysql://alice:hunter2:3306/d", "invalid port at byte 15"},
 		{drivertype.ClickHouse, "clickhouse://2001:db8::1234/d", "invalid port at byte 19"},
 		{drivertype.Oracle, "oracle://2001:db8::1234/d", "invalid port at byte 15"},
 

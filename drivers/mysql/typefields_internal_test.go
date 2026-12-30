@@ -767,7 +767,7 @@ func TestDoOpen_invalidTinyInt1IsBool(t *testing.T) {
 		}
 		for _, src.Options = range []options.Options{nil, {OptTinyint1As.Key(): Tinyint1AsInt}} {
 			_, _, err := d.doOpen(context.Background(), src)
-			require.EqualError(t, err, "invalid source location for @my: invalid param {tinyInt1IsBool}", v)
+			require.EqualError(t, err, "source @my: invalid mysql location: invalid param {tinyInt1IsBool}", v)
 		}
 	}
 }

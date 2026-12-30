@@ -224,11 +224,17 @@ func SourceWithBaseOptions(src *source.Source, base options.Options) *source.Sou
 // already resolved passes through unchanged, so accidental
 // double-resolution cannot reinterpret literal bytes as a template.
 //
+// If sq can't read the resolved location, it's an error (see
+// location.Loc.Err), so that no driver has to pass it to its library, whose
+// error can quote a secret. This is the only place that checks a stored
+// location.
+//
 // The secrets in the resolved location are added to reg's scrubber,
-// whether or not the location changed, and also if it's invalid, so that
-// they can be masked in errors and logs. If a placeholder can't be
-// resolved, nothing is added: the other values haven't been used, and one
-// could be a user name.
+// whether or not the location changed, so that they can be masked in
+// errors and logs. If a placeholder can't be resolved, or sq can't read the
+// location, nothing is added. It hasn't been used, and the error doesn't
+// quote it. Adding it would mask ordinary words in that error, such as a
+// handle that's the same as the database's name.
 //
 // Exposed (rather than unexported) so callers and tests can drive the
 // resolution directly. Grips.doOpen calls it once at entry; drivers do
@@ -243,6 +249,9 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 		// Already-resolved locations hold literal bytes, not template
 		// bytes; running them through resolution again would corrupt
 		// any '$' they contain.
+		if err := checkLocation(src); err != nil {
+			return nil, err
+		}
 		src.Location.RegisterSecrets(reg.Scrubber(), nil)
 		return src, nil
 	}
@@ -255,6 +264,9 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 	var values []string // The value of each placeholder.
 	if len(refs) == 0 {
 		if resolved = secret.Unescape(src.Location.Reveal()); resolved == src.Location.Reveal() {
+			if err = checkLocation(src); err != nil {
+				return nil, err
+			}
 			src.Location.RegisterSecrets(reg.Scrubber(), nil)
 			return src, nil
 		}
@@ -280,7 +292,16 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 	// still-placeholder-shaped string must not be reinterpreted as a
 	// file path; it passes through for the driver to reject.
 	if resolved != src.Location.Reveal() {
-		munged, err := location.MungeForDriver(src.Type(), resolved)
+		if src.Type() != drivertype.Databricks { // That can have other forms until it's munged.
+			// Check it first, because MungeForDriver can take a URL for a path.
+			unmunged := src.Clone()
+			unmunged.Location = location.ParseLiteral(src.Type(), resolved)
+			if err = checkLocation(unmunged); err != nil {
+				return nil, err
+			}
+		}
+		var munged string
+		munged, err = location.MungeForDriver(src.Type(), resolved)
 		if err != nil {
 			location.ParseLiteral(src.Type(), resolved).RegisterSecrets(reg.Scrubber(), values)
 			// Don't echo the resolved location: it is secret material.
@@ -294,22 +315,30 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 
 	clone := src.Clone()
 	clone.Location = location.ParseLiteral(src.Type(), resolved)
+	if err = checkLocation(clone); err != nil {
+		return nil, err
+	}
 	clone.Location.RegisterSecrets(reg.Scrubber(), values)
 	return clone, nil
+}
+
+// checkLocation returns an error if sq can't read src's location, whose
+// placeholders are resolved. The error doesn't quote it.
+func checkLocation(src *source.Source) error {
+	return errz.Wrapf(src.Location.Err(), "source %s", src.Handle)
 }
 
 // doOpen opens src. It doesn't look for a cached Grip, or cache the new one: see
 // [Grips.Open].
 func (gs *Grips) doOpen(ctx context.Context, src *source.Source, mode AccessMode) (Grip, error) {
-	// The opened grip retains its source. Snapshot its settings so later
-	// changes to the caller's source do not affect the cached grip.
-	src, err := ResolveSourceSecrets(ctx, gs.secretReg, src.Clone())
+	drvr, err := gs.drvrs.DriverFor(src.Type())
 	if err != nil {
 		return nil, err
 	}
 
-	drvr, err := gs.drvrs.DriverFor(src.Type())
-	if err != nil {
+	// The opened grip retains its source. Snapshot its settings so later
+	// changes to the caller's source do not affect the cached grip.
+	if src, err = ResolveSourceSecrets(ctx, gs.secretReg, src.Clone()); err != nil {
 		return nil, err
 	}
 

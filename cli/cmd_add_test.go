@@ -869,7 +869,7 @@ func TestCmdAdd_RemoteURLErrorsOmitCredentials(t *testing.T) {
 		{
 			name:    "parse",
 			loc:     badURL,
-			wantMsg: "parse location: invalid HTTP URL",
+			wantMsg: "invalid HTTP location: invalid port",
 		},
 		{
 			name:    "invalid_placeholder",
@@ -889,7 +889,7 @@ func TestCmdAdd_RemoteURLErrorsOmitCredentials(t *testing.T) {
 		},
 		{
 			name:    "escaped_dollar",
-			loc:     badURL + "&arg=$$",
+			loc:     "http://127.0.0.1:1/data?sig=" + canary + "&arg=$$",
 			wantMsg: "escaped literal",
 			args:    []string{"--handle", "@remote"},
 		},
@@ -1232,7 +1232,7 @@ func TestCmdAdd_AmbiguousURLInvalidPort(t *testing.T) {
 			tr := testrun.New(context.Background(), t, nil)
 			loc := "https://example.test:" + port + "/report@home.csv"
 			err := tr.Exec("add", "--driver", "csv", "--skip-verify", loc)
-			require.ErrorContains(t, err, "parse location")
+			require.ErrorContains(t, err, "invalid HTTP location: invalid port")
 			require.NotContains(t, err.Error(), "report@home")
 			require.Empty(t, tr.Run.Config.Collection.Handles())
 		})
@@ -1272,7 +1272,7 @@ func TestCmdAdd_MalformedURLOmitsPassword(t *testing.T) {
 					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 				tr := testrun.New(ctx, t, nil).Hush()
 				err := tr.Exec(append([]string{"add", loc}, args...)...)
-				require.ErrorContains(t, err, "parse location")
+				require.ErrorContains(t, err, "location: invalid port at byte")
 				require.NotContains(t, err.Error(), canary)
 				require.NotContains(t, tr.Out.String(), canary)
 				require.NotContains(t, tr.ErrOut.String(), canary)
@@ -1335,8 +1335,6 @@ func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
 	for _, tc := range []struct{ driver, loc, want string }{
 		{"postgres", "${env:PG_DSN}", "@pg_dsn"},
 		{" postgres ", "host=db password=" + canary + " dbname=${env:DB}", "@source"},
-		// A Postgres URL is checked in the same way if --driver is wrong.
-		{"mysql", "postgres://h/d;password=" + canary, "@source"},
 	} {
 		t.Run(tu.Name(tc.driver, tc.loc), func(t *testing.T) {
 			tr := testrun.New(context.Background(), t, nil)
@@ -1363,11 +1361,10 @@ func TestCmdAdd_HandleOmitsPassword(t *testing.T) {
 
 		{"sqlserver", "server=db;user id=alice;password=hunter2", "@source"},
 		{"sqlserver", "odbc:server=db;password=hunter2", "@source"},
-		{"mysql", "alice:hunter2@tcp(h:3306)/sakila", "@source"},
 		{"sqlserver", "server=db;password=pa$$hunter2", "@source"},
 		{"postgres", "host=db.invalid user=alice password=hunter2", "@source"},
 
-		// With --skip-verify, sq add doesn't check the location.
+		// Its library reads this as a keyword string.
 		{"sqlserver", "postgres://alice:hunter2@h/d", "@source"},
 
 		{"postgres", "postgres://alice:hunter2@h/sakila", "@sakila"},
@@ -1591,15 +1588,15 @@ func TestCmdAdd_DetectionMasksPassword(t *testing.T) {
 		{"alice:hun=ter2@tcp(${env:H})/db?parseTime=true", "xxxxx"},
 		{"alice/hunter2@${env:H}", "xxxxx"},
 		{"alice/hun://ter2@${env:H}", "xxxxx"},
-		{"${env:H}://alice:hunter2@h/d", "xxxxx"},
+		{"${env:H}://alice:hunter2@h/d", "${env:H}xxxxx"},
 		{"mongodb://alice:hunter2@${env:H}/d", "xxxxx"}, // sq doesn't know the scheme.
-		{"${env:H}/report@2024.xyz", "xxxxx"},           // It could be a login.
-		{"${env:H}?user=alice&password=hun&ter2", "xxxxx"},
-		{`${env:H}?user=alice;password="hun;ter2"`, "xxxxx"},
+		{"${env:H}?user=alice&password=hun&ter2", "${env:H}?user=xxxxx&password=xxxxx&xxxxx"},
+		{`${env:H}?user=alice;password="hun;ter2"`, "${env:H}?xxxxx"},
 
 		// These have no password, or one that's masked as before.
 		{"${env:H}", "${env:H}"},
 		{"${env:H}/data.xyz", "${env:H}/data.xyz"},
+		{"${env:H}/report@2024.xyz", "${env:H}/report@2024.xyz"},
 		{"postgres://alice:hunter2@h:x/${env:H}", "postgres://xxxxx"},
 	} {
 		for envar, wantErr := range map[string]string{
@@ -2339,4 +2336,126 @@ func TestCmdAdd_StoreKeyring_RollBack(t *testing.T) {
 	ids, err := keyring.NewStore().List(context.Background())
 	require.NoError(t, err)
 	require.Empty(t, ids)
+}
+
+// TestCmdAdd_InvalidLocation verifies that sq add refuses a location that sq can't read, even with
+// --skip-verify, and that it says why without quoting it.
+func TestCmdAdd_InvalidLocation(t *testing.T) {
+	const envar = "SQ_TEST_ADD_INVALID_LOCATION"
+	testCases := []struct {
+		loc  string
+		typ  drivertype.Type // Detected by default.
+		want string
+	}{
+		{loc: "postgres://alice:hunter2@127.0.0.1:1x/d", want: "invalid postgres location: invalid port at byte 36"},
+		{loc: "mysql://alice:hunter2/x@127.0.0.1:1/d", want: "invalid mysql location: invalid port at byte 15"},
+		{
+			loc: "odbc:server=127.0.0.1;port=1;pwd={hunter2", typ: drivertype.MSSQL,
+			want: "invalid sqlserver location: brace isn't closed at byte 34",
+		},
+		{
+			loc: "sftp://alice:hunter2@127.0.0.1:1/x.csv", typ: drivertype.CSV,
+			want: "invalid csv location: unsupported scheme",
+		},
+		{
+			loc: "postgres://alice:hunter2@127.0.0.1:1/d", typ: drivertype.DuckDB,
+			want: "invalid duckdb location: doesn't start with 'duckdb://'",
+		},
+	}
+	for _, tc := range testCases {
+		for _, how := range []string{"typed", "skip-verify", "placeholder"} {
+			t.Run(tu.Name(tc.loc, how), func(t *testing.T) {
+				gokeyring.MockInit()
+				loc, want := tc.loc, tc.want
+				args := []string{"--handle", "@h"}
+				if tc.typ != "" {
+					args = append(args, "--driver", tc.typ.String())
+				}
+				switch how {
+				case "skip-verify":
+					args = append(args, "--skip-verify")
+				case "placeholder":
+					if tc.typ == "" {
+						return // The driver can't be detected.
+					}
+					t.Setenv(envar, loc)
+					loc = "${env:" + envar + "}"
+					want, _, _ = strings.Cut(want, " at byte") // The user can't see the text.
+					want = "source @h: " + want
+				}
+				tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+				err := tr.Exec(append([]string{"add", loc}, args...)...)
+				require.EqualError(t, err, want)
+				require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+				require.NotContains(t, tr.Out.String()+tr.ErrOut.String(), "hunter2")
+				require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+			})
+		}
+	}
+}
+
+// TestCmdAdd_InvalidLocation_DetectedDriver verifies that sq add checks the location once it has
+// detected the driver, even with --skip-verify, and that the error shows the handle and no secrets.
+func TestCmdAdd_InvalidLocation_DetectedDriver(t *testing.T) {
+	const envar = "SQ_TEST_ADD_INVALID_LOCATION"
+	db := proj.Abs(sakila.PathSL3)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, db)
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct{ loc, val, want string }{
+		{srv.URL + "/x.db", "", "invalid sqlite3 location: doesn't start with 'sqlite3://'"},
+		{"${env:" + envar + "}", srv.URL + "/x.db", "invalid sqlite3 location: doesn't start with 'sqlite3://'"},
+		{"${env:" + envar + "}", "oracle://alice:hunter2@h/svc", "invalid oracle location: "},
+	} {
+		for _, args := range [][]string{nil, {"--skip-verify"}} {
+			t.Run(tu.Name(tc.loc, tc.val, len(args)), func(t *testing.T) {
+				t.Setenv(envar, tc.val)
+				tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+				err := tr.Exec(append([]string{"add", tc.loc, "--handle", "@h"}, args...)...)
+				require.ErrorContains(t, err, tc.want)
+				require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+				require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+			})
+		}
+	}
+}
+
+// TestCmdAdd_UnsupportedDriver verifies that a wrong driver name is the error, not a location that
+// the driver can't read.
+func TestCmdAdd_UnsupportedDriver(t *testing.T) {
+	for _, typ := range []string{"mssql", "postgresql", "sqlite", "mariadb"} {
+		tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+		err := tr.Exec("add", "--driver", typ, "sqlserver://alice:hunter2@127.0.0.1:1/d")
+		require.EqualError(t, err, "unsupported driver type {"+typ+"}")
+	}
+}
+
+// TestInvalidLocation_StaysInConfig verifies that a source whose location sq can't read doesn't get
+// in the way of other commands, and that its location isn't changed.
+func TestInvalidLocation_StaysInConfig(t *testing.T) {
+	const loc = "postgres://alice:hunter2/x@127.0.0.1:1/d"
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.Add(source.Source{Handle: "@bad", Location: location.Parse(drivertype.Pg, loc)})
+	for _, args := range [][]string{
+		{"ls", "-v"},
+		{"src", "@bad"},
+		{"mv", "@bad", "@prod/bad"},
+		{"config", "set", "--src", "@prod/bad", "conn.max-open", "10"},
+	} {
+		tr = testrun.New(testh.New(t).Context, t, tr).Hush()
+		require.NoError(t, tr.Exec(args...), args)
+		require.NotContains(t, tr.Out.String(), "hunter2")
+	}
+	src, err := tr.Run.Config.Collection.Get("@prod/bad")
+	require.NoError(t, err)
+	require.Equal(t, loc, src.Location.Reveal())
+	data, err := os.ReadFile(filepath.Join(tr.Run.ConfigStore.Location(), "sq.yml"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "location: "+loc+"\n")
+
+	tr = testrun.New(testh.New(t).Context, t, tr).Hush()
+	require.NoError(t, tr.Exec("rm", "@prod/bad"))
+	require.False(t, tr.Run.Config.Collection.IsExistingSource("@prod/bad"))
 }

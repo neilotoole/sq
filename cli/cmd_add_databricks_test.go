@@ -274,10 +274,10 @@ func TestCmdAdd_DatabricksPrecedence(t *testing.T) {
 	t.Run("driver_other_skips_classifier", func(t *testing.T) {
 		const in = "https://token:" + dbxTestPAT + "@" + dbxTestHost + dbxTestWH
 		tr := testrun.New(ctx, t, nil)
-		require.NoError(t, tr.Exec("add", in, "--handle", "@pg", "--driver", "postgres", "--skip-verify"))
-		src, err := tr.Run.Config.Collection.Get("@pg")
+		require.NoError(t, tr.Exec("add", in, "--handle", "@csv", "--driver", "csv", "--skip-verify"))
+		src, err := tr.Run.Config.Collection.Get("@csv")
 		require.NoError(t, err)
-		require.Equal(t, drivertype.Pg, src.Type())
+		require.Equal(t, drivertype.CSV, src.Type())
 		require.Equal(t, in, src.Location.Reveal())
 	})
 

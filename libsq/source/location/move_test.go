@@ -232,9 +232,6 @@ func requireMoved(tb testing.TB, loc, got location.Loc, store *moveStore) {
 	want, resolved := resolve(loc.Reveal()), resolve(got.Reveal())
 
 	typ := loc.Type()
-	if typ == "mydriver" {
-		typ = drivertype.CSV // A driver that the user defines has no grammar.
-	}
 	// The texts can differ, because Expand and the user can encode different characters.
 	wantLoc, resolvedLoc := location.ParseLiteral(typ, want), location.ParseLiteral(typ, resolved)
 	require.Equal(tb, location.PartValues(wantLoc), location.PartValues(resolvedLoc))

@@ -7,6 +7,7 @@ or who change how `sq` reads one. For what users see, read [Secrets](https://sq.
 - [Which drivers have a grammar](#which-drivers-have-a-grammar)
 - [Using a `Loc`](#using-a-loc)
 - [Placeholders](#placeholders)
+- [Rejected locations](#rejected-locations)
 - [What's shown](#whats-shown)
 - [Errors and logs](#errors-and-logs)
 - [The grammars](#the-grammars)
@@ -18,26 +19,27 @@ or who change how `sq` reads one. For what users see, read [Secrets](https://sq.
 To mask the right parts, `sq` has to read a location in the same way as the library that connects to
 it. So it has a parser for each driver:
 
-| Driver     | Library                                                                                                              | Locations                                                                                 |
-| ---------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Postgres   | [pgx](https://github.com/jackc/pgx)                                                                                  | [URLs and keyword strings](#the-postgres-grammar)                                         |
-| SQL Server | [go-mssqldb](https://github.com/microsoft/go-mssqldb)                                                                | [URLs](#the-url-grammar), and [ADO and ODBC keyword strings](#sql-server-keyword-strings) |
-| MySQL      | [go-sql-driver](https://github.com/go-sql-driver/mysql), after [dburl](https://github.com/xo/dburl) converts the URL | [URLs](#the-url-grammar)                                                                  |
-| ClickHouse | [clickhouse-go](https://github.com/ClickHouse/clickhouse-go)                                                         | [URLs](#the-url-grammar)                                                                  |
-| Oracle     | [go-ora](https://github.com/sijms/go-ora)                                                                            | [URLs](#the-url-grammar)                                                                  |
+| Driver                  | Library                                                                                                              | Locations                                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Postgres                | [pgx](https://github.com/jackc/pgx)                                                                                  | [URLs and keyword strings](#the-postgres-grammar)                                         |
+| SQL Server              | [go-mssqldb](https://github.com/microsoft/go-mssqldb)                                                                | [URLs](#the-url-grammar), and [ADO and ODBC keyword strings](#sql-server-keyword-strings) |
+| MySQL                   | [go-sql-driver](https://github.com/go-sql-driver/mysql), after [dburl](https://github.com/xo/dburl) converts the URL | [URLs](#the-url-grammar)                                                                  |
+| ClickHouse              | [clickhouse-go](https://github.com/ClickHouse/clickhouse-go)                                                         | [URLs](#the-url-grammar)                                                                  |
+| Oracle                  | [go-ora](https://github.com/sijms/go-ora)                                                                            | [URLs](#the-url-grammar)                                                                  |
+| rqlite                  | `sq`'s own driver, with `net/url`                                                                                    | [URLs](#the-url-grammar)                                                                  |
+| Cassandra               | `sq`'s own driver, with `net/url`                                                                                    | [URLs](#the-url-grammar)                                                                  |
+| Databricks              | `sq`'s own driver, with `net/url`                                                                                    | [URLs](#the-url-grammar)                                                                  |
+| BigQuery                | `sq`'s own driver                                                                                                    | [Its own form](#bigquery)                                                                 |
+| SQLite, DuckDB          | The library of each, for a path that `sq` finds                                                                      | [Paths, with params](#files)                                                              |
+| CSV and other documents | Go's `net/http`                                                                                                      | [Paths, and HTTP URLs](#files)                                                            |
 
-| rqlite | `sq`'s own driver, with `net/url` | [URLs](#the-url-grammar) |
-| Cassandra | `sq`'s own driver, with `net/url` | [URLs](#the-url-grammar) |
-| Databricks | `sq`'s own driver, with `net/url` | [URLs](#the-url-grammar) |
-| BigQuery | `sq`'s own driver | [Its own form](#bigquery) |
-| SQLite, DuckDB | The library of each, for a path that `sq` finds | [Paths, with params](#files) |
-| CSV and other documents | Go's `net/http` | [Paths, and HTTP URLs](#files) |
+A driver that `sq` doesn't know has the grammar of a document. That's one that the user defines, or a
+wrong name in `sq.yml`, such as `mssql`. As the location can then be in any form, there's no attempt to
+tell a password from a path: it's masked in full if it has a `@` in it, or a `=` before the first `?`.
+So `/data/year=2026/a.xml` is too. A URL is masked as it is with [no driver](#no-driver).
 
-If the driver isn't known, the scheme decides: `mysql://` gets MySQL's grammar, and `https://` gets
-that of a file's URL. Any other text goes to older code, in
-[`location.go`](../libsq/source/location/location.go) and
-[`short_dsn.go`](../libsq/source/location/short_dsn.go). So does the location of a driver that the
-user defines. That code looks for the secrets, and can miss one.
+If there's no driver, as when `sq add` hasn't found it yet, the scheme decides: `mysql://` gets
+MySQL's grammar, and `https://` gets that of a file's URL. See [No driver](#no-driver) for other text.
 
 ## Using a `Loc`
 
@@ -62,7 +64,7 @@ ClickHouse URL that starts with `http://`, they're the same.
 There are also:
 
 - `Err`, which says why a location doesn't parse, without quoting it, such as `invalid mysql
-  location: invalid port at byte 15`. It's nil if no grammar reads the location.
+  location: invalid port at byte 15`. See [Rejected locations](#rejected-locations).
 - `Ambiguous`, which says when an error could quote part of the password. See
   [Ambiguous locations](#ambiguous-locations).
 - `MoveSecrets`, which replaces each secret with a placeholder. `sq config keyring migrate` and
@@ -92,12 +94,35 @@ a placeholder ends at the first `}`. The parser ignores what's inside them, so t
   `AT` is `@db`, then `postgres://alice:hunter2${env:AT}/sakila` is valid. Until it's resolved, it's
   masked in full.
 
+## Rejected locations
+
+`driver.ResolveSourceSecrets`, which each command calls before it connects, returns the error of
+`Err` with the source's handle, such as `source @pg: invalid postgres location: invalid port at byte
+28`. By then, the placeholders are filled in, so a template isn't rejected before that. If the
+location had a placeholder, the error has no offset, because it would be one in the secret text.
+
+- `sq add` checks a location with no placeholders first, before it asks for a password or writes to
+  the keyring. It does so with `--skip-verify` too. If `sq add` has to detect the driver, it checks
+  the location, or the value of its placeholders, again when it knows the driver.
+- The secrets of a rejected location aren't added to the [`Scrubber`](#errors-and-logs). Nothing has
+  used them, and the error doesn't quote them. All of the location is masked, so each word in it would
+  be too, and that could be the source's handle.
+- `sq` still loads a `sq.yml` that has such a location, so that the user can list, edit or remove the
+  source.
+- The parsers accept some text that a library rejects. The driver has to deal with that: see
+  [Secrets in errors](./DRIVERS.md#secrets-in-errors).
+- One example is an `@` that isn't encoded in the password of a Postgres URL, as in
+  `postgres://alice:p@ss@db/sakila`. pgx can't connect to the host `ss@db`. But if `sq` has to change
+  the location first, such as for `--src.schema sales.public` or `sq db dump`, it encodes the `@`,
+  and that works. So the location is masked in full, but it's the driver that rejects it, and only
+  when `sq` hasn't changed it.
+
 ## What's shown
 
-The rules are in [`display.go`](../libsq/source/location/display.go). They're for text
-that a grammar reads. This page explains them for the first five drivers in the table above. Then
-[The other drivers](#the-other-drivers) says what's different for the rest. All output is the original text with some parts replaced. Nothing is decoded
-and encoded again, so `a%20b` stays `a%20b`.
+The rules are in [`display.go`](../libsq/source/location/display.go). This page explains them
+for the first five drivers in the table above. Then [The other drivers](#the-other-drivers) says
+what's different for the rest. All output is the original text with some parts replaced. Nothing is
+decoded and encoded again, so `a%20b` stays `a%20b`.
 
 Most of the rules are for a password that's typed wrong. The library often accepts it, and reads
 part of it as something else. In `mysql://alice:2024/Winter@db/sakila`, the password is probably
@@ -165,7 +190,7 @@ it's shown as `xxxxx`.
 - If there's no login, a placeholder in the hosts counts as a `:`, since it can supply one.
 - The last row is for a `/` that's typed for the `:`, as in Oracle's `alice/hunter2@db`.
 - The rule doesn't apply if every host is an IPv6 address in brackets. Without them, as SQL Server
-  allows, it does: `dba::2024` can be a user and the start of a password. The last row doesn't apply
+  and MySQL allow, it does: `dba::2024` can be a user and the start of a password. The last row doesn't apply
   if there's no host, as in `mysql:///run/a@b.sock/d`, or if every host of a Postgres URL is the path
   of a socket.
 
@@ -221,7 +246,8 @@ rqlite, Cassandra and Databricks follow the rules for a URL. These are different
   `user:password@`. A name such as `/data/10:30@home.csv` has that shape too, so it's shown as
   `/data/10:xxxxx@home.csv`.
 - The path is masked in full if it has the URL of something else in it, with a login, or if it's a
-  server's connection string: `password=` or `pwd=`, and another field such as `user=`.
+  server's connection string: `password=` or `pwd=`, and another field such as `user=`. So is a JDBC
+  URL.
 - For HTTP, the name of a param can have any character, such as `$limit`.
 
 ### Short and stripped
@@ -310,10 +336,6 @@ Then:
   know what the placeholder holds. `postgres://alice@h/d${env:Q}hunter2` is shown as it is. If `Q`
   is `?password=`, that's the password. So [Secrets](https://sq.io/docs/secrets#placeholders) tells
   users to put all of a secret in the placeholder.
-- **A secret in a location that no grammar reads.** If the driver isn't known,
-  `server=db;password={hun;ter2}` is shown as `server=db;password=xxxxx;ter2}`. If `sq add` can't tell the
-  driver, its error has `xxxxx` in place of a location that has no scheme that `sq` knows, and has a
-  `=` or `@` outside its placeholders.
 
 ## Errors and logs
 
@@ -385,14 +407,6 @@ the value of a param is masked only if its name is one for a secret, it has a lo
 8 characters or more. Otherwise, `https://h/a.csv?format=csv` would mask the word `csv` in every
 error. If `sq` doesn't know what a file's param is for, a short secret in it can show.
 
-If no grammar reads the location, `sq` masks the passwords and secret params that `Display` masks in
-a URL or a file path. A param with no `=`, as in `?hunter2`, is also masked, except as in rule 2, or if it's in
-the list `paramNames`, as `tls` is. If the location isn't ambiguous, rules 3 and 4 apply.
-
-If such a location is ambiguous, `sq` also masks each word after the first `:` that follows the `://`.
-These are left out: the driver's name, a value as in rule 2 that isn't between two of `/`, `?`, `#`
-and `@`, and the text between a `?` or `&` and a `=`, if it's in `paramNames`.
-
 A server or proxy can quote the header of a request, which has the base64 form of `user:password`.
 So `sq` masks that form of each login in the location that's sent over HTTP. For ClickHouse, that
 includes a login in the `username` and `password` params, and the login in `http_proxy`. For DuckDB,
@@ -417,22 +431,16 @@ failed for user "alice"`.
   `server=db;password=hun;ter2=x`.
 - **The first word of an ambiguous URL,** for a driver as in rule 6. If somebody types only a
   password after the `://`, that's the password.
-- **The username in the HTTP URL of a file,** which can be an access token.
-- **Part of a secret in a parsing error,** for a driver other than the first five. The driver can split
-  the location differently from `sq`, and quote only a piece of a secret.
 - **The login of a proxy in an envar,** such as `HTTP_PROXY`. It isn't part of a location.
 - **A secret that isn't quoted as it is,** such as one that a server cuts short.
 - **The query in an SLQ syntax error.** The error gives positions in the query, and masking would
   make them wrong.
 
-The third and fourth are part of the work on the location model in
-[#2101](https://github.com/neilotoole/sq/issues/2101).
-
 ## The grammars
 
-If a location doesn't parse, `sq` masks all of it, but the library still decides if `sq` can
-connect. An error from a parser has a fixed reason and, usually, a position, such as `invalid port
-at byte 15`. It never quotes the location.
+If a location doesn't parse, `sq` masks all of it, and [rejects it](#rejected-locations). Otherwise,
+the library still decides if `sq` can connect. An error from a parser has a fixed reason and,
+usually, a position, such as `invalid port at byte 15`. It never quotes the location.
 
 In these grammars, `a - b` is an `a` that has no `b` in it, and `any` and `ref` mean the same in
 each:
@@ -488,9 +496,10 @@ For a URL, two checks follow:
 
 - Each port is empty, a number from 1 to 65535, or one placeholder. If there's a `port` param, only
   that is checked.
-- At least one host has no `@`, or is the path of a socket. pgx accepts a URL in which every host
-  has an `@`, but can't connect to it. If there's a `host` param, that's checked instead, but only
-  if it has an `@` that isn't encoded.
+- If there's a `host` param, at least one host in it has no `@`, or is the path of a socket. pgx
+  accepts a param in which every host has an `@`, but can't connect to it. This is checked only if the
+  param has an `@` that isn't encoded. The hosts before the path aren't checked: see
+  [Rejected locations](#rejected-locations).
 
 ### The URL grammar
 
@@ -502,7 +511,7 @@ location = ref {any} | url                  (* what follows the ref isn't parsed
 url      = [scheme ":"] "//" [user [":" password] "@"] host {"," host}
            ["/" path] ["?" [params]] ["#" fragment]
 host     = [name | "[" IPv6 address "]"] [":" port]
-         | IPv6 address                     (* only for SQL Server, and with no zone *)
+         | IPv6 address                     (* only for SQL Server and MySQL, and with no zone *)
 params   = [param] {"&" [param]}
 param    = ref {ref} | name "=" value | bare
 ```
@@ -526,7 +535,9 @@ param    = ref {ref} | name "=" value | bare
   `mysql://alice:hunter2:3306/d`. There's one exception: if the port is too long for an integer,
   go-ora uses 1521.
 - go-mssqldb can also connect to an IPv6 address without brackets. All of it is the host, and there's
-  no port. In `sqlserver://fe80::1:1433`, the `1433` is the end of the address.
+  no port. In `sqlserver://fe80::1:1433`, the `1433` is the end of the address. The same goes for
+  MySQL, but only if the address ends in a group of decimal digits, as in `mysql://2001:db8::1/d`.
+  `net/url` takes that group for a port, and if it's empty, `sq` adds the default port to the address.
 
 Three of `sq`'s own drivers use it too:
 
@@ -598,6 +609,25 @@ http     = ("http" | "https") "://" ...     (* as in the URL grammar, with one h
 - The path of a database ends at the first `?`, and can have a `#`. The scheme is `sqlite3` or
   `duckdb`.
 - For HTTP, `http` and `https` can be in upper case.
+- A document's path is rejected if it's a URL with any other scheme, such as `sftp://h/a.csv`.
+
+### No driver
+
+Text that has no driver, and no scheme that `sq` knows, is never used to connect. It's read only so
+that `sq add` and errors can show it:
+
+- If it's a URL, such as `foo://h/x`, it's shown. But if it has a login, or a `=` in its path, it's
+  masked in full.
+- Otherwise, it's read as a path, which ends at the first `?`. Params after that are masked as they
+  are for a file.
+- A path that could be a connection string is masked in full. That's so if it has a `=` in it, or a
+  `:` or `/` before an `@`, as in `alice/hunter2@db`. Text that starts as a path does, such as
+  `/data/a=b.csv` or `./me@work.csv`, is shown, unless it has `password=` or `pwd=` in it.
+
+`source.RedactArg` is for a location that the user types in place of a handle, as in
+`sq ping rqlite://alice:hunter2@db`. The error then has `rqlite://alice:xxxxx@db`. If `sq` doesn't
+know the scheme, it uses the rules for a driver that it doesn't know, which mask more. But a name with only a `=`, such as `prod=eu`, is shown, unless it's
+like `password=hunter2`.
 
 ## Checking the parsers against the libraries
 
@@ -608,7 +638,7 @@ database and, for some, params. `sq` can accept text that the library rejects.
 
 | Test                         | Library              | Differences that are allowed                                                                                                                                                                                                                                                                             |
 | ---------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FuzzParsePostgres`          | pgx                  | `sq` rejects a location if every host has an `@`                                                                                                                                                                                                                                                         |
+| `FuzzParsePostgres`          | pgx                  | `sq` rejects a location if every host in a `host` param has an `@`                                                                                                                                                                                                                                       |
 | `FuzzParseURL_SQLServer`     | go-mssqldb           | Only those for all URLs                                                                                                                                                                                                                                                                                  |
 | `FuzzParseURL_MySQL`         | dburl, go-sql-driver | dburl drops a password that has no user. It doesn't encode a `:` in the user, or an `@`, `/` or `?` in the path, so go-sql-driver splits the location somewhere else. If it finds a param in the path, `sq` must mask all of the location. The test skips `strict`, a param that makes the library panic |
 | `FuzzParseURL_ClickHouse`    | clickhouse-go        | `sq` rejects an IPv6 host with text before the `[`, which the library ignores                                                                                                                                                                                                                            |
@@ -617,7 +647,7 @@ database and, for some, params. `sq` can accept text that the library rejects.
 
 For all four `FuzzParseURL_` tests, `sq` can reject a port over 65535, a second `:` in a host that
 has no brackets, and a NUL in the fragment. For SQL Server, it can't reject that `:` if the host is
-an IPv6 address with no zone. In
+an IPv6 address with no zone. For MySQL, it can't if the address doesn't end in a `:` either. In
 [`url_test.go`](../libsq/source/location/url_test.go), a function checks for each difference, and
 its comment gives the reason.
 

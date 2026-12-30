@@ -31,5 +31,8 @@ func newDBCmd() *cobra.Command {
 // placeholder text.
 func resolveToolCmdSource(cmd *cobra.Command, src *source.Source) (*source.Source, error) {
 	ru := run.FromContext(cmd.Context())
+	if _, err := ru.DriverRegistry.DriverFor(src.Type()); err != nil {
+		return nil, err // The location can't be checked without it.
+	}
 	return driver.ResolveSourceSecrets(cmd.Context(), ru.SecretRegistry, src)
 }
