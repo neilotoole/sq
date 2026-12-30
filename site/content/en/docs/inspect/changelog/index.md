@@ -22,7 +22,15 @@ a change that can break a script.
 
 <div class="inspect-changelog">
 
-## Unreleased {#unreleased}
+## v0.61.0 {#v0-61-0}
+
+This release mostly changes ClickHouse row counts, and how Postgres foreign tables and MariaDB
+system-versioned tables are described. On ClickHouse, check any script that adds up row counts. On
+Postgres and MariaDB, check any script that reads `table_type` or `table_count`. Values changed, but
+the structure of the JSON is the same.
+
+Upgrading from `v0.60.1`
+· [Current JSON Schemas (rev5, unchanged)](https://sq.io/jsonschema/rev5/schemacatalog.json)
 
 ### Source output
 
