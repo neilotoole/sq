@@ -11,6 +11,10 @@ import (
 // spendQuery returns one row: the account's usage so far this calendar month
 // (UTC) in US dollars, at list price; the number of usage records that have no
 // matching price; and the SKU, cloud and unit of each distinct kind of those.
+//
+// Free Genie usage doesn't count as having no price. Databricks doesn't bill
+// it, and says that it isn't in list_prices. Paid Genie usage has another SKU.
+// See https://docs.databricks.com/aws/en/genie/monitor-cost.
 const spendQuery = `SELECT
   CAST(COALESCE(SUM(u.usage_quantity * p.pricing.effective_list.default), 0) AS DOUBLE),
   COUNT_IF(p.sku_name IS NULL),
@@ -25,7 +29,8 @@ LEFT JOIN system.billing.list_prices p
   AND p.currency_code = 'USD'
   AND u.usage_end_time >= p.price_start_time
   AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)
-WHERE u.usage_date >= DATE_TRUNC('MONTH', CURRENT_DATE())`
+WHERE u.usage_date >= DATE_TRUNC('MONTH', CURRENT_DATE())
+  AND (p.sku_name IS NOT NULL OR u.sku_name IS DISTINCT FROM 'GENIE_FREE_USAGE')`
 
 // Spend is an account's usage in a period, from [Fixture.MonthSpend].
 type Spend struct {
@@ -36,8 +41,8 @@ type Spend struct {
 	// USD is the usage that has a price, in US dollars at list price.
 	USD float64
 
-	// Unpriced is the number of usage records that have no price. If it isn't
-	// zero, USD doesn't include all of the usage.
+	// Unpriced is the number of usage records that have no price, except for
+	// usage that's known to be free. If it isn't zero, USD could be too low.
 	Unpriced int64
 }
 
