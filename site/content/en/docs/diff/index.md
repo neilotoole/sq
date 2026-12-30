@@ -134,6 +134,10 @@ sq diff --counts @sakila/prod.address @sakila/staging.address
 With two sources, it compares each table and view. A table that's in only one source shows as a
 difference, even if it's empty, as long as its row count is known.
 
+Counting the rows of a large table or a slow view can take a while. By default, `sq diff` compares
+the row counts as well as the structure. To compare only the structure, without counting any rows,
+use `--schema`.
+
 `sq` doesn't know every row count. Examples are Cassandra tables, views in BigQuery and Databricks,
 most views and [some tables](/docs/drivers/clickhouse#row-counts) in ClickHouse, and Postgres
 materialized views that [aren't filled](/docs/drivers/postgres#materialized-views). With

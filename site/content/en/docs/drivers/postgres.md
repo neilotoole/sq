@@ -117,8 +117,11 @@ error for the unknown count.
 
 `sq` treats a [foreign table](https://www.postgresql.org/docs/current/ddl-foreign-data.html) as a
 table. To count its rows, `sq inspect` has to read them from the other server or file, which can be
-slow. If the server isn't available, or the file is missing, `sq inspect` stops with an error. So does
-[`sq diff`](/docs/diff) if you compare the whole source, even with only `--schema`.
+slow. If the server isn't available, or the file is missing, `sq inspect` stops with an error.
+
+[`sq diff`](/docs/diff) also counts the rows by default. To compare only the structure of the tables,
+use `--schema`. That doesn't read the foreign table's data, so it works even if the server isn't
+available.
 
 ## Inspect field provenance
 

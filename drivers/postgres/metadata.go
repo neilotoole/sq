@@ -197,7 +197,8 @@ func loadWithRetry[T any](ctx context.Context, load func() (T, error)) (T, error
 	return result, err
 }
 
-func getSourceMetadata(ctx context.Context, src *source.Source, db txDB, noSchema bool) (*metadata.Source, error) {
+func getSourceMetadata(ctx context.Context, src *source.Source, db txDB, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 	ctx = options.NewContext(ctx, src.Options)
 
@@ -260,7 +261,7 @@ current_setting('server_version'), version(), "current_user"()`
 			}
 
 			tblMeta, mdErr := loadWithRetry(gCtx, func() (*metadata.Table, error) {
-				return getTableMetadata(gCtx, db, tblNames[i])
+				return getTableMetadata(gCtx, db, tblNames[i], counts)
 			})
 
 			if mdErr != nil {
@@ -480,7 +481,8 @@ ORDER BY table_name`
 	return tblNames, nil
 }
 
-func getTableMetadata(ctx context.Context, db txDB, tblName string) (*metadata.Table, error) {
+func getTableMetadata(ctx context.Context, db txDB, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
 	// Step A: resolve the relation from the catalogs on the bound name ($1).
@@ -512,7 +514,7 @@ AND t.table_name = $1`
 		// query above returns no rows. Fall back to the pg_catalog path,
 		// which also returns the canonical not-found error if tblName is
 		// not a matview either.
-		return getMatviewMetadata(ctx, db, tblName)
+		return getMatviewMetadata(ctx, db, tblName, counts)
 	}
 	if err != nil {
 		return nil, errw(err)
@@ -529,7 +531,7 @@ AND t.table_name = $1`
 	// the steps, the COUNT fails with 42P01, which errw maps to
 	// driver.NotExistError, and the source-wide scan tolerates it like any
 	// other mid-scan drop.
-	if pgTbl.rowCount, err = getRowCount(ctx, db, pgTbl.tableSchema, pgTbl.tableName); err != nil {
+	if pgTbl.rowCount, err = getRowCount(ctx, db, pgTbl.tableSchema, pgTbl.tableName, counts); err != nil {
 		return nil, err
 	}
 	progress.Incr(ctx, 1)
@@ -577,7 +579,16 @@ AND t.table_name = $1`
 // errCodeNotInPrerequisiteState). Failing instead would fail the scan of the
 // whole source because of one relation. The caller must have confirmed that
 // tblName exists in schma.
-func getRowCount(ctx context.Context, db sqlz.DB, schma, tblName string) (int64, error) {
+//
+// If counts is driver.NoRowCounts, it returns -1 without a query. So a table
+// that can't be counted, such as a foreign table whose server isn't available,
+// still has metadata.
+func getRowCount(ctx context.Context, db sqlz.DB, schma, tblName string, counts driver.RowCounts,
+) (int64, error) {
+	if counts == driver.NoRowCounts {
+		return -1, nil
+	}
+
 	var count int64
 	query := `SELECT COUNT(*) FROM ` + stringz.DoubleQuote(schma) + `.` + stringz.DoubleQuote(tblName)
 	err := db.QueryRowContext(ctx, query).Scan(&count)
@@ -602,7 +613,8 @@ func getRowCount(ctx context.Context, db sqlz.DB, schma, tblName string) (int64,
 // regardless of search_path, mirroring getTableMetadata's pg_class JOIN. Only
 // the row count's FROM identifier is interpolated (see getRowCount), and only
 // after Step A confirms name is a real matview.
-func getMatviewMetadata(ctx context.Context, db txDB, name string) (*metadata.Table, error) {
+func getMatviewMetadata(ctx context.Context, db txDB, name string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	// Step A: confirm name is a matview in the current schema, resolving its
 	// OID, and get the catalog & schema for the FQ name. A matview that the user
 	// can't read isn't found, as in matviewNamesSQL. It must not be another
@@ -653,7 +665,7 @@ WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'
 	// Step C: the row count. As in getTableMetadata, the name is qualified with
 	// the schema resolved in Step A, so that a same-named pg_temp relation
 	// can't shadow the matview.
-	rowCount, err := getRowCount(ctx, db, schema, name)
+	rowCount, err := getRowCount(ctx, db, schema, name, counts)
 	if err != nil {
 		return nil, err
 	}

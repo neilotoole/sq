@@ -9,6 +9,7 @@ import (
 	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -67,7 +68,7 @@ INSERT INTO all_triggers SELECT owner, view_name, text, 'INSTEAD OF', 'INSERT', 
 		t.Run(tc.want, func(t *testing.T) {
 			src := &source.Source{Handle: "@ora", Schema: tc.schema, Catalog: tc.catalog}
 			g := &grip{db: db, src: src, drvr: &driveri{}}
-			md, err := g.TableMetadata(t.Context(), "actor")
+			md, err := g.TableMetadata(t.Context(), "actor", driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, tc.rows, md.RowCount)
 			require.Equal(t, tc.want, md.ViewDefinition)
@@ -133,7 +134,7 @@ func TestMetadataHelpers_ErrorPaths(t *testing.T) {
 	_, err = queryOracleObjectNames(ctx, db, owner, queryTables)
 	require.Error(t, err)
 
-	_, err = liveRowCount(ctx, db, owner, tbl)
+	_, err = liveRowCount(ctx, db, owner, tbl, driver.WithRowCounts)
 	require.Error(t, err)
 
 	_, err = getColumnsMetadata(ctx, db, owner, tbl)
@@ -163,22 +164,22 @@ func TestMetadataHelpers_ErrorPaths(t *testing.T) {
 	_, err = getOracleIndexes(ctx, db, owner, tbl)
 	require.Error(t, err)
 
-	_, err = getViewMetadata(ctx, db, owner, tbl, true)
+	_, err = getViewMetadata(ctx, db, owner, tbl, true, driver.WithRowCounts)
 	require.Error(t, err)
 
-	_, err = getMaterializedViewMetadata(ctx, db, owner, tbl)
+	_, err = getMaterializedViewMetadata(ctx, db, owner, tbl, driver.WithRowCounts)
 	require.Error(t, err)
 
-	_, err = getTableMetadata(ctx, db, owner, tbl, true)
+	_, err = getTableMetadata(ctx, db, owner, tbl, true, driver.WithRowCounts)
 	require.Error(t, err)
 
-	_, err = getObjectMetadata(ctx, db, owner, tbl)
+	_, err = getObjectMetadata(ctx, db, owner, tbl, driver.WithRowCounts)
 	require.Error(t, err)
 
-	_, err = loadSchemaObjectsMetadata(ctx, slog.New(slog.DiscardHandler), "@h", db, owner)
+	_, err = loadSchemaObjectsMetadata(ctx, slog.New(slog.DiscardHandler), "@h", db, owner, driver.WithRowCounts)
 	require.Error(t, err)
 
 	src := &source.Source{Handle: "@h", Location: location.Parse(drivertype.Oracle, dsn)}
-	_, err = getSourceMetadata(ctx, src, db, false)
+	_, err = getSourceMetadata(ctx, src, db, false, driver.WithRowCounts)
 	require.Error(t, err)
 }

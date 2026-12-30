@@ -115,7 +115,7 @@ classDiagram
             +SQLDriver() SQLDriver
             +BackingSource() *Source, bool
             +QualifyTable(tblName) tablefq.T
-            +SourceMetadata(ctx, noSchema) *metadata.Source
+            +SourceMetadata(ctx, noSchema, counts) *metadata.Source
             +Close() error
         }
 

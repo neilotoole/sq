@@ -62,7 +62,8 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	db, err := g.DB(ctx)
 	if err != nil {
 		return nil, err
@@ -72,11 +73,12 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getTableMetadata(ctx, db, tblName)
+	return getTableMetadata(ctx, db, tblName, counts)
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	// https://stackoverflow.com/questions/9646353/how-to-find-sqlite-database-file-version
 
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+": read schema", "item")
@@ -84,7 +86,7 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	ctx = progress.NewBarContext(ctx, bar)
 
 	start := time.Now()
-	md, err := g.getSourceMetadata(ctx, noSchema)
+	md, err := g.getSourceMetadata(ctx, noSchema, counts)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +101,8 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
+func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	// https://stackoverflow.com/questions/9646353/how-to-find-sqlite-database-file-version
 
 	md := &metadata.Source{Handle: g.src.Handle, Driver: drivertype.SQLite, DBDriver: dbDrvr}
@@ -145,7 +148,7 @@ func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool) (*metadata.
 		return md, nil
 	}
 
-	md.Tables, err = getAllTableMetadata(ctx, g.db, md.Schema)
+	md.Tables, err = getAllTableMetadata(ctx, g.db, md.Schema, counts)
 	if err != nil {
 		return nil, err
 	}

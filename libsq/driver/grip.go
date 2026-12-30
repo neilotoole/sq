@@ -67,10 +67,13 @@ type Grip interface {
 	// SourceMetadata returns metadata about the Grip.
 	// If noSchema is true, schema details are not populated
 	// on the returned metadata.Source. Read settings through SQLDriver.DBProperties.
-	SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error)
+	// The counts arg says whether to get the row count of each table: see RowCounts.
+	// It has no effect if noSchema is true.
+	SourceMetadata(ctx context.Context, noSchema bool, counts RowCounts) (*metadata.Source, error)
 
-	// TableMetadata returns metadata for the specified table in the Grip.
-	TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error)
+	// TableMetadata returns metadata for the specified table in the Grip. The
+	// counts arg says whether to get the table's row count: see RowCounts.
+	TableMetadata(ctx context.Context, tblName string, counts RowCounts) (*metadata.Table, error)
 
 	// DBSemver returns the version sq generates SQL for as a canonical semver
 	// string (e.g. "v8.0.36"). See SQLDriver.DBSemver.
@@ -79,6 +82,23 @@ type Grip interface {
 	// Close is invoked to close and release any underlying resources.
 	Close() error
 }
+
+// RowCounts says whether [Grip.SourceMetadata] and [Grip.TableMetadata] get
+// row counts.
+type RowCounts bool
+
+const (
+	// WithRowCounts gets the row count of each table. Many databases have to
+	// read the whole table, or run the query of a view, to count its rows. A
+	// count that isn't known is -1: see [metadata.Table.RowCount].
+	WithRowCounts RowCounts = true
+
+	// NoRowCounts doesn't count any rows. Each table's RowCount is -1, unknown,
+	// even if the database has the count at hand. All other metadata is the same
+	// as with WithRowCounts. A table or view that can't be counted can still have
+	// metadata, but one that doesn't exist is still a [NotExistError].
+	NoRowCounts RowCounts = false
+)
 
 // DefaultQualifyTable implements [Grip.QualifyTable] for a source src whose
 // database has the dialect dia, and needs only the overrides in a name.

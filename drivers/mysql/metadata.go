@@ -184,9 +184,17 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 // zero value if unknown. If tinyInt1Bool is true, a signed TINYINT(1) column
 // is kind bool (see OptTinyint1As).
 func getTableMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tinyInt1Bool bool, tblName string,
+	counts driver.RowCounts,
 ) (*metadata.Table, error) {
+	countExpr := "(SELECT COUNT(*) FROM " + stringz.BacktickQuote(tblName) + ")"
+	if counts == driver.NoRowCounts {
+		// The count is never run, but the server still looks up the table, so the
+		// query fails in the same way if the table doesn't exist, or if it's a
+		// view of a table that doesn't.
+		countExpr = "CASE WHEN FALSE THEN " + countExpr + " ELSE -1 END"
+	}
 	query := `SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_COMMENT, (DATA_LENGTH + INDEX_LENGTH) AS table_size,
-(SELECT COUNT(*) FROM ` + stringz.BacktickQuote(tblName) + `) AS row_count
+` + countExpr + ` AS row_count
 FROM information_schema.TABLES
 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 
@@ -735,7 +743,7 @@ ORDER BY cols.ordinal_position ASC`
 // srv is the server's version, or the zero value if unknown. If tinyInt1Bool
 // is true, a signed TINYINT(1) column is kind bool (see OptTinyint1As).
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv serverVersion,
-	tinyInt1Bool, noSchema bool,
+	tinyInt1Bool, noSchema bool, counts driver.RowCounts,
 ) (*metadata.Source, error) {
 	ctx = sourceOptionsContext(ctx, src)
 
@@ -764,7 +772,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv 
 					md.Tables, exactCols, err = getAllTblMetas(gCtx, db, srv, tinyInt1Bool)
 					return exactCols, err
 				},
-				func() error { return setTableRowCounts(gCtx, db, md.Tables) },
+				func() error { return setTableRowCounts(gCtx, db, md.Tables, counts) },
 				func(tblName string) func(context.Context) (string, error) { return showCreateTable(db, tblName) })
 		})
 	}
@@ -1115,8 +1123,17 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 	return tblMetas, exactCols, nil
 }
 
-// setTableRowCounts sets the RowCount of each table in tblMetas.
-func setTableRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table) error {
+// setTableRowCounts sets the RowCount of each table in tblMetas. If counts is
+// driver.NoRowCounts, it sets them to -1 without a query.
+func setTableRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, counts driver.RowCounts,
+) error {
+	if counts == driver.NoRowCounts {
+		for _, tblMeta := range tblMetas {
+			tblMeta.RowCount = -1
+		}
+		return nil
+	}
+
 	tblNames := make([]string, 0, len(tblMetas))
 	for i := range tblMetas {
 		tblNames = append(tblNames, tblMetas[i].Name)
