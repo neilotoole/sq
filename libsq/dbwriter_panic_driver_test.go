@@ -16,8 +16,10 @@ import (
 
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -834,5 +836,89 @@ func TestDBWriter_PanicBlocksCleanup(t *testing.T) {
 				require.Zero(t, sdb.commits.Load())
 			})
 		}
+	}
+}
+
+// TestDBWriter_PanicReadyAtLimit verifies that if the inserter's panic is ready to
+// receive when the time limit expires, it's in the error, and the counts are the
+// inserter's own.
+func TestDBWriter_PanicReadyAtLimit(t *testing.T) {
+	for range 20 { // The writer could choose either at random.
+		grip, _, drvr := newScripted(t, dialect.TxNone)
+		munging, sent, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		drvr.insert = func(_ context.Context, recCh <-chan []any) error {
+			<-recCh
+			<-munging
+			panic("bug")
+		}
+		drvr.cleanup = func(sqlz.DB) error { // Called once the panic has been sent.
+			close(sent)
+			<-release
+			return nil
+		}
+		munges := 0
+		drvr.munge = func(record.Record) error {
+			if munges++; munges == 1 {
+				return nil
+			}
+			close(munging)
+			<-sent
+			panic("munge bug")
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		w := libsq.NewDBWriter("test", grip, noTxTbl, 2)
+		w.SetPanicWait(0) // It has expired from the start.
+		recCh, err := openWithin(ctx, t, w, cancel)
+		require.NoError(t, err)
+		recCh <- noTxRecord(0)
+		recCh <- noTxRecord(1)
+
+		_, err = waitWithin(t, w, 10*time.Second)
+		cancel()
+		close(release)
+		require.ErrorContains(t, err, "write records: panic: munge bug")
+		require.ErrorContains(t, err, "batch insert: panic: bug")
+		partial, ok := errz.As[*libsq.PartialWriteError](err)
+		require.True(t, ok)
+		require.Zero(t, partial.Unconfirmed)
+	}
+}
+
+// TestWriteIngestRecords_ReadErrorThenPanic verifies that if reading the input
+// fails, and the batch inserter panics when it's then stopped, the error has both.
+// It must not match the cancellation that stopped the inserter, because the CLI
+// prints only "canceled" for that.
+func TestWriteIngestRecords_ReadErrorThenPanic(t *testing.T) {
+	for _, txSupport := range []dialect.TxSupport{dialect.TxFull, dialect.TxNone} {
+		t.Run(txSupport.String(), func(t *testing.T) {
+			grip, sdb, drvr := newScripted(t, txSupport)
+			received := make(chan struct{})
+			drvr.insert = func(ctx context.Context, recCh <-chan []any) error {
+				<-recCh
+				close(received)
+				<-ctx.Done()
+				panic("bug")
+			}
+			drvr.cleanup = func(sqlz.DB) error { return nil }
+
+			readErr := errz.New("malformed input")
+			tbl := schema.NewTable("data", []string{"a"}, []kind.Kind{kind.Int})
+			w := libsq.NewIngestWriter(libsq.MsgIngestRecords, grip, tbl, libsq.IngestOptions{})
+			_, err := libsq.WriteIngestRecords(t.Context(), w, tbl, nil,
+				func(_ context.Context, send func(record.Record) error) error {
+					if err := send(record.Record{"1"}); err != nil {
+						return err
+					}
+					<-received
+					return readErr
+				})
+			require.ErrorIs(t, err, readErr)
+			require.EqualError(t, err, "malformed input; batch insert: panic: bug")
+			require.NotErrorIs(t, err, context.Canceled)
+			require.True(t, errz.Has[*errz.PanicError](err))
+			require.Zero(t, sdb.commits.Load())
+			require.Zero(t, grip.db.Stats().InUse)
+		})
 	}
 }

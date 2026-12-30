@@ -730,7 +730,6 @@ func (w *DBWriter) reportFailure(ctx context.Context, causes ...error) {
 			causes = append(causes, err)
 		}
 	}
-	w.checkPanic(causes...)
 
 	err := w.partialWriteErr(causes...)
 	if err != nil {
@@ -954,23 +953,35 @@ func (w *DBWriter) stopInserter(ctx context.Context) error {
 // returns overdueErr, which says so, and the inserter carries on in the background,
 // as an overdue step of cleanUp does.
 func (w *DBWriter) drainInserter(ctx context.Context) (errs []error, overdueErr error) {
-	var timeout <-chan time.Time // Blocks while it's nil.
+	var expired <-chan struct{} // Blocks while it's nil.
 	for {
-		if w.panicked && timeout == nil {
-			timeout = time.After(w.panicWait)
+		if w.panicked && expired == nil {
+			waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.panicWait)
+			defer cancel() //nolint:revive // It runs only once.
+			expired = waitCtx.Done()
 		}
 
+		var (
+			err  error
+			open bool
+		)
 		select {
-		case err, open := <-w.bi.ErrCh:
-			w.biDone = true
-			if !open {
-				return errs, nil
+		case err, open = <-w.bi.ErrCh:
+		case <-expired:
+			// If both were ready, select could have chosen either.
+			select {
+			case err, open = <-w.bi.ErrCh:
+			default:
+				return errs, w.leaveInserter(ctx)
 			}
-			errs = append(errs, err)
-			w.checkPanic(err) // If so, the inserter may never close ErrCh.
-		case <-timeout:
-			return errs, w.leaveInserter(ctx)
 		}
+
+		w.biDone = true
+		if !open {
+			return errs, nil
+		}
+		errs = append(errs, err)
+		w.checkPanic(err) // If so, the inserter may never close ErrCh.
 	}
 }
 

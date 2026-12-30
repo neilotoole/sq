@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -208,6 +209,15 @@ func WriteIngestRecords(ctx context.Context, w RecordWriter, tbl *schema.Table,
 			partial := *p
 			partial.Cause = readErr
 			return 0, errz.Err(&partial)
+		}
+		if errz.Has[*errz.PanicError](err) && !errors.Is(readErr, context.Canceled) {
+			// The writer panicked while it was stopping. Leave out the cancellation
+			// that stopped it, or the whole error would read as a canceled command.
+			if p, ok := errors.AsType[*PartialWriteError](err); ok {
+				err = p.Cause
+			}
+			writerErrs := slices.DeleteFunc(errz.Errors(err), isBareCtxErr)
+			return 0, errz.Combine(append([]error{readErr}, writerErrs...)...)
 		}
 		return 0, PreferWriterErr(readErr, err)
 	}

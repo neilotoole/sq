@@ -59,12 +59,11 @@ type BatchInsert struct {
 	countsMu sync.Mutex
 }
 
-// Counts returns what Written, Acknowledged and Unconfirmed do, all as of the
-// same time, even if a batch ends during the call. The values are final once
-// ErrCh has returned an error or is closed.
+// Counts returns what Written, Acknowledged and Unconfirmed do. If a batch ends
+// during the call, it's either in both written and acked, or in neither. But
+// unconfirmed may be from a moment earlier or later than those two. The values are
+// final once ErrCh has returned an error or is closed.
 func (bi *BatchInsert) Counts() (written, acked, unconfirmed int64) {
-	// If a batch is unconfirmed, it's the last one, so the other counts are
-	// already final. That's why this one is read first.
 	unconfirmed = bi.unconfirmed.Load()
 	if bi.acked == bi.written {
 		written = bi.written.Load()
@@ -205,21 +204,27 @@ func NewBatchInsert(recCh chan<- []any, errCh <-chan error,
 // whether a statement was executing, it must guard that statement too.
 func RunBatchInsert(log *slog.Logger, errCh chan<- error, insert, cleanup func() error) {
 	var err error
-	var sent, finished bool
+	var sent, inserted, finished bool
 	send := func(err error) {
 		if err != nil && !sent {
 			sent = true
 			errCh <- err
 		}
 	}
+	defer close(errCh) // On its own, in case cleanup calls runtime.Goexit below.
 	defer func() {
-		if !finished { // Something called runtime.Goexit.
-			send(errz.Combine(err, errz.NewPanicError("batch insert: did not finish")))
+		if finished {
+			return
 		}
-		close(errCh)
+		// Something called runtime.Goexit, which runs only the deferred funcs.
+		send(errz.Combine(err, errz.NewPanicError("batch insert: did not finish")))
+		if !inserted && cleanup != nil {
+			lg.WarnIfError(log, lgm.CloseDBStmt, errz.Guard(log, "batch insert: clean up", cleanup))
+		}
 	}()
 
 	err = errz.Guard(log, "batch insert", insert)
+	inserted = true
 	if errz.Has[*errz.PanicError](err) {
 		send(err)
 	}
@@ -594,7 +599,7 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 	}
 
 	go func() {
-		defer cancel() // In case insert doesn't finish, or cleanup panics.
+		defer cancel() // In case cleanup doesn't finish.
 		RunBatchInsert(log, errCh, insert, cleanup)
 	}()
 

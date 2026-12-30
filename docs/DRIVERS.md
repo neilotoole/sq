@@ -556,12 +556,12 @@ A driver with its own batch inserter must also report a panic. If the inserter's
 `ErrCh` without an error, the writer takes it that every record was inserted, and commits. So run
 the goroutine's work with `driver.RunBatchInsert`, which sends the panic on `ErrCh` as an
 `errz.PanicError` before it closes the channel. It sends a panic while inserting before it cleans
-up, because the cleanup may never return, and a panic in the cleanup itself afterward. It can't
-recover a panic in another goroutine that the inserter starts, nor count the rows of the batch that
-panicked. For those, call `errz.Guard` yourself: Cassandra guards the goroutine of each row, and
-ClickHouse guards the batch's `Send`, so that its rows count as unconfirmed. Recover inside the func
-passed to `sql.Conn.Raw`, not outside it: after a panic, `Raw` waits for the transaction to end, as
-DuckDB's `rawConn` explains.
+up, because the cleanup may never return. It sends a panic in the cleanup too, unless it has already
+sent one. It can't recover a panic in another goroutine that the inserter starts, nor count the rows
+of the batch that panicked. For those, call `errz.Guard` yourself: Cassandra guards the goroutine of
+each row, and ClickHouse guards the batch's `Send`, so that its rows count as unconfirmed. Recover
+inside the func passed to `sql.Conn.Raw`, not outside it: after a panic, `Raw` waits for the
+transaction to end, as DuckDB's `rawConn` explains.
 
 Some database drivers, such as pgx, do their own scanning. If one panics in `Row.Scan` or
 `Rows.Scan`, `database/sql` never releases its lock on the rows, and closing them blocks forever.

@@ -69,6 +69,12 @@ func TestRunBatchInsert(t *testing.T) {
 			wantErr: "insert failed; batch insert: did not finish", wantPanic: true,
 		},
 		{
+			name: "insert_exits_cleanup_panics", insert: exits, cleanup: panics("bug"),
+			wantErr: "batch insert: did not finish", wantPanic: true,
+		},
+		{name: "both_exit", insert: exits, cleanup: exits, wantErr: "batch insert: did not finish", wantPanic: true},
+		{name: "no_cleanup_insert_exits", insert: exits, wantErr: "batch insert: did not finish", wantPanic: true},
+		{
 			name: "insert_panics_cleanup_exits", insert: panics("bug"), cleanup: exits,
 			wantErr: "batch insert: panic: bug", wantPanic: true,
 		},
@@ -76,7 +82,13 @@ func TestRunBatchInsert(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			errCh := make(chan error, 1)
-			go driver.RunBatchInsert(lg.Discard(), errCh, tc.insert, tc.cleanup)
+			var cleanups, wantCleanups int
+			cleanup := tc.cleanup
+			if cleanup != nil {
+				wantCleanups = 1
+				cleanup = func() error { cleanups++; return tc.cleanup() }
+			}
+			go driver.RunBatchInsert(lg.Discard(), errCh, tc.insert, cleanup)
 
 			var errs []error
 			timeout := time.After(10 * time.Second)
@@ -90,6 +102,7 @@ func TestRunBatchInsert(t *testing.T) {
 					t.Fatal("errCh wasn't closed")
 				}
 			}
+			require.Equal(t, wantCleanups, cleanups, "calls to cleanup")
 			if tc.wantErr == "" {
 				require.Empty(t, errs)
 				return
