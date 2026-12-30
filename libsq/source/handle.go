@@ -122,9 +122,12 @@ func RedactArg(arg string) string {
 			return arg
 		}
 	}
-	// More is masked for an unknown driver than for none. String also leaves out the path of an HTTP URL,
-	// which can be a token.
-	if shown := location.Parse("unknown", typed).String(); shown != typed {
+	typ := drivertype.Type("unknown") // For this, more is masked than for drivertype.None.
+	if location.IsSQL(typed) {
+		typ = drivertype.None // The scheme says which driver it is.
+	}
+	// String also leaves out the path of an HTTP URL, which can be a token.
+	if shown := location.Parse(typ, typed).String(); shown != typed {
 		return shown
 	}
 	return arg

@@ -624,9 +624,9 @@ that `sq add` and errors can show it:
   `:` or `/` before an `@`, as in `alice/hunter2@db`. Text that starts as a path does, such as
   `/data/a=b.csv` or `./me@work.csv`, is shown, unless it has `password=` or `pwd=` in it.
 
-`source.RedactArg` uses the rules for a driver that `sq` doesn't know, which mask more, for a location
-that the user types in place of a handle, as in `sq ping rqlite://alice:hunter2@db`. The error then
-has `rqlite://alice:xxxxx@db`. But a name with only a `=`, such as `prod=eu`, is shown, unless it's
+`source.RedactArg` is for a location that the user types in place of a handle, as in
+`sq ping rqlite://alice:hunter2@db`. The error then has `rqlite://alice:xxxxx@db`. If `sq` doesn't
+know the scheme, it uses the rules for a driver that it doesn't know, which mask more. But a name with only a `=`, such as `prod=eu`, is shown, unless it's
 like `password=hunter2`.
 
 ## Checking the parsers against the libraries
