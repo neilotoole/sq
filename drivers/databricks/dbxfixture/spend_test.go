@@ -13,19 +13,36 @@ func TestMonthSpend(t *testing.T) {
 		name    string
 		state   string
 		rows    [][]*string
-		want    float64
+		want    Spend
 		wantErr string
 	}{
-		{name: "spend", state: stateSucceeded, rows: [][]*string{{strp("160.648027"), strp("0")}}, want: 160.648027},
-		{name: "none", state: stateSucceeded, rows: [][]*string{{strp("0.0"), strp("0")}}, want: 0},
-		{name: "exponent", state: stateSucceeded, rows: [][]*string{{strp("1.5E-5"), strp("0")}}, want: 0.000015},
+		{
+			name: "spend", state: stateSucceeded,
+			rows: [][]*string{{strp("160.648027"), strp("0"), strp("")}}, want: Spend{USD: 160.648027},
+		},
+		{name: "none", state: stateSucceeded, rows: [][]*string{{strp("0.0"), strp("0"), strp("")}}},
+		{
+			name: "exponent", state: stateSucceeded,
+			rows: [][]*string{{strp("1.5E-5"), strp("0"), strp("")}}, want: Spend{USD: 0.000015},
+		},
 		{
 			name: "unpriced", state: stateSucceeded,
-			rows: [][]*string{{strp("1.0"), strp("3")}}, wantErr: "3 usage records have no price",
+			rows: [][]*string{{strp("1.0"), strp("3"), strp("SKU_A AWS DBU, SKU_B AWS GB")}},
+			want: Spend{USD: 1, Unpriced: 3, UnpricedSKUs: "SKU_A AWS DBU, SKU_B AWS GB"},
 		},
 		{name: "no_rows", state: stateSucceeded, wantErr: "unexpected result shape"},
-		{name: "null", state: stateSucceeded, rows: [][]*string{{nil, strp("0")}}, wantErr: "unexpected result shape"},
-		{name: "not_a_number", state: stateSucceeded, rows: [][]*string{{strp("x"), strp("0")}}, wantErr: "parse amount"},
+		{
+			name: "null", state: stateSucceeded,
+			rows: [][]*string{{nil, strp("0"), strp("")}}, wantErr: "unexpected result shape",
+		},
+		{
+			name: "not_a_number", state: stateSucceeded,
+			rows: [][]*string{{strp("x"), strp("0"), strp("")}}, wantErr: "parse amount",
+		},
+		{
+			name: "count_not_a_number", state: stateSucceeded,
+			rows: [][]*string{{strp("1.0"), strp("x"), strp("")}}, wantErr: "parse unpriced count",
+		},
 		{name: "query_failed", state: stateFailed, wantErr: "query month spend"},
 	}
 
@@ -44,7 +61,7 @@ func TestMonthSpend(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.InDelta(t, tc.want, got, 1e-9)
+			require.Equal(t, tc.want, got)
 		})
 	}
 }

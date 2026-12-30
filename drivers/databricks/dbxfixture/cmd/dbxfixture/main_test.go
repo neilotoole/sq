@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,8 +132,65 @@ func TestSpendUsage(t *testing.T) {
 }
 
 func TestSpendStatus(t *testing.T) {
-	require.Equal(t, "under", spendStatus(0, 20))
-	require.Equal(t, "under", spendStatus(19.99, 20))
-	require.Equal(t, "over", spendStatus(20, 20))
-	require.Equal(t, "over", spendStatus(160.65, 20))
+	const unpriced = "2 usage records have no price: SKU_A AWS DBU"
+	testCases := []struct {
+		usd      float64
+		unpriced int64
+		want     string
+		wantErr  bool
+	}{
+		{usd: 0, want: "under"},
+		{usd: 19.99, want: "under"},
+		{usd: 20, want: "over"},
+		{usd: 160.65, want: "over"},
+		{usd: 0, unpriced: 2, wantErr: true},
+		{usd: 19.99, unpriced: 2, wantErr: true},
+		{usd: 20, unpriced: 2, want: "over"},
+		{usd: 160.65, unpriced: 2, want: "over"},
+	}
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("%v_unpriced_%d", tc.usd, tc.unpriced), func(t *testing.T) {
+			spend := dbxfixture.Spend{USD: tc.usd, Unpriced: tc.unpriced}
+			if tc.unpriced != 0 {
+				spend.UnpricedSKUs = "SKU_A AWS DBU"
+			}
+			var stderr bytes.Buffer
+			got, err := spendStatus(&stderr, spend, 20)
+			require.Equal(t, tc.want, got)
+			if tc.wantErr {
+				require.ErrorContains(t, err, unpriced)
+				require.Empty(t, stderr.String(), "run prints the error")
+				return
+			}
+			require.NoError(t, err)
+			if tc.unpriced == 0 {
+				require.Empty(t, stderr.String())
+				return
+			}
+			require.Equal(t, "dbxfixture: "+unpriced+"\n", stderr.String())
+		})
+	}
+}
+
+// TestError_Redacted tests that a failed request doesn't print the workspace's
+// host or warehouse ID, because CI logs are public.
+func TestError_Redacted(t *testing.T) {
+	// Nothing listens on port 1.
+	t.Setenv(dbxfixture.EnvVar, "databricks://token:"+testToken+"@127.0.0.1:1/sql/1.0/warehouses/abc123")
+	for _, args := range [][]string{
+		{"spend", "--max-usd", "20"},
+		{"sweep"},
+		{"drop", "sq_test_run_gh1_1"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			require.Equal(t, 1, run(context.Background(), args, &stdout, &stderr))
+			require.Empty(t, stdout.String())
+			got := stderr.String()
+			require.Contains(t, got, "[url]")
+			for _, secret := range []string{testToken, "127.0.0.1", "abc123"} {
+				require.NotContains(t, got, secret)
+			}
+		})
+	}
 }

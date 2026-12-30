@@ -2,6 +2,11 @@
 
 /version /version.json 200!
 
+# The data for the cards on links to GitHub issues and PRs. An hourly job
+# (.github/workflows/site-gh-cards.yml) updates this file, without a site deploy.
+# This is a rewrite, so Netlify fetches the file, and the browser never contacts GitHub.
+/gh-cards.json https://raw.githubusercontent.com/neilotoole/sq/site-gh-cards/gh-cards.json 200
+
 # Only the root leads to the guide. Schema files and catalogs return JSON.
 /jsonschema/ /docs/jsonschema/ 302
 

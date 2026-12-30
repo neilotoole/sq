@@ -39,6 +39,9 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			if notOp != "" {
 				operand = renderNot(rc, notOp, child, operand)
 			}
+			if i != 1 && isLogicalOperator(op) {
+				operand = valueCondition(r, child, operand)
+			}
 			writeExprFragment(&sb, operand)
 			continue
 		}
@@ -97,6 +100,10 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			val = "(" + val + ")"
 		}
 
+		if i != 1 && isLogicalOperator(op) {
+			val = valueCondition(r, child, val)
+		}
+
 		writeExprFragment(&sb, val)
 	}
 
@@ -110,7 +117,36 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			return r.PredicateValue(value, sb.String(), nullTest, predicateValueDepth(expr))
 		}
 	}
-	return sb.String(), nil
+
+	switch expr.Parent().(type) {
+	case *ast.WhereNode, *ast.HavingNode, *ast.JoinNode:
+		return valueCondition(r, expr, sb.String()), nil
+	default:
+		return sb.String(), nil
+	}
+}
+
+// valueCondition returns val, the rendered node, as a predicate, if node is a
+// value and the database needs a predicate for a condition. See
+// Renderer.ValueCondition.
+func valueCondition(r *Renderer, node ast.Node, val string) string {
+	if r.ValueCondition == nil || isPredicate(node) {
+		return val
+	}
+	switch leaf := unwrapExpr(node).(type) {
+	case *ast.FuncNode:
+		if leaf.IsProprietary() {
+			// It may be a predicate already, such as _not(.a == 1).
+			return val
+		}
+	case *ast.ExprNode:
+		// It has an operator, as in .a + 1. If the user parenthesized it, it
+		// already renders in parentheses.
+		if expr, ok := unwrapBare(node).(*ast.ExprNode); ok && !expr.HasParens() {
+			val = "(" + val + ")"
+		}
+	}
+	return r.ValueCondition(val)
 }
 
 // predicateValueExpr reports whether node, a predicate, is used as a value. If

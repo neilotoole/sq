@@ -87,6 +87,10 @@ weight = 80
 name = "date"
 weight = 10
 
+[build]
+# Don't write assets/jsconfig.json, an editor file, when a script imports another.
+noJSConfigInAssets = true
+
 [module]
 [module.hugoVersion]
 extended = true

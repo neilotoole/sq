@@ -164,7 +164,7 @@ func (reg commandRegistry) commandHelp(cmd *cobra.Command, opts *options.Registr
 	info := helpCommand{
 		Name: cmd.Name(), Path: strings.Fields(key), Summary: cmd.Short,
 		Description: extendedDescription(cmd.Short, cmd.Long), Usage: cmd.UseLine(),
-		Runnable:    cmd.Runnable() && cmd.Annotations["sq.group"] != "true",
+		Runnable:    cmd.Runnable() && !isCommandGroup(cmd),
 		Subcommands: []string{}, Aliases: cmd.Aliases, Deprecated: cmd.Deprecated, Examples: strings.TrimSpace(cmd.Example),
 		Arguments: reg.commandArguments(cmd),
 	}

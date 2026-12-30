@@ -5,7 +5,8 @@
  * Writes site/data/github.toml and site/static/version.json. Each value is
  * fetched independently; on any fetch failure — or when SQ_SITE_OFFLINE=1 —
  * the committed value is kept as the fallback. The script always exits 0, so a
- * GitHub hiccup never breaks a build. Also run nightly by
+ * GitHub hiccup never breaks a build. It also saves a copy of the GitHub link
+ * card data, static/gh-cards-saved.json. Also run nightly by
  * .github/workflows/site-data-nightly.yml.
  */
 
@@ -15,6 +16,8 @@ const { getLatestVersion, getStarCount } = require("./version-fetch.js");
 
 const DATA_FILE = path.join(__dirname, "..", "data", "github.toml");
 const VERSION_JSON = path.join(__dirname, "..", "static", "version.json");
+const REDIRECTS = path.join(__dirname, "..", "static", "_redirects");
+const GH_CARDS_JSON = path.join(__dirname, "..", "static", "gh-cards-saved.json");
 
 /**
  * Render the data file content.
@@ -109,6 +112,41 @@ function writeVersionJson(version) {
   return writeIfChanged(VERSION_JSON, renderVersionJson(version));
 }
 
+/**
+ * Find where static/_redirects gets /gh-cards.json from.
+ * @param {string} redirects - Contents of the file.
+ * @returns {string}
+ */
+function ghCardsUrl(redirects) {
+  const match = redirects.match(/^\/gh-cards\.json (https:\S+) 200$/m);
+  if (!match) {
+    throw new Error("no /gh-cards.json rule in static/_redirects");
+  }
+  return match[1];
+}
+
+/**
+ * Save the current GitHub link card data, for a page to use when it can't load
+ * /gh-cards.json. On failure, the build goes on without it.
+ */
+async function saveGhCards() {
+  try {
+    const url = ghCardsUrl(fs.readFileSync(REDIRECTS, "utf8"));
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) {
+      throw new Error(`${res.status} ${res.statusText}`);
+    }
+    const data = await res.json();
+    if (!data.cards) {
+      throw new Error("no cards in the response");
+    }
+    fs.writeFileSync(GH_CARDS_JSON, JSON.stringify(data));
+    console.log(`gen-site-data: saved ${Object.keys(data.cards).length} GitHub link cards`);
+  } catch (err) {
+    console.warn(`gen-site-data: can't save the GitHub link cards (${err.message})`);
+  }
+}
+
 async function main() {
   const existing = parseExisting(DATA_FILE);
   let version = existing.version;
@@ -117,6 +155,7 @@ async function main() {
   if (process.env.SQ_SITE_OFFLINE === "1") {
     console.log("gen-site-data: SQ_SITE_OFFLINE=1, keeping committed data/github.toml");
   } else {
+    await saveGhCards();
     version = await fetchOrKeep("version", getLatestVersion, existing.version);
     stars = await fetchOrKeep("stars", getStarCount, existing.stars);
 
@@ -145,13 +184,16 @@ async function main() {
 
 // Never let an unexpected error (e.g. a write failure) crash the build; the
 // committed data/github.toml stays as the fallback.
-main().catch((err) => {
-  console.warn(
-    `gen-site-data: unexpected error (${err.message}); keeping committed data/github.toml`,
-  );
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.warn(
+      `gen-site-data: unexpected error (${err.message}); keeping committed data/github.toml`,
+    );
+  });
+}
 
 module.exports = {
+  ghCardsUrl,
   renderGithubToml,
   renderVersionJson,
   parseExisting,

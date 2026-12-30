@@ -492,8 +492,8 @@ The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go),
   drivers ingest into (`OpenIngest`), and those that execute queries, such as cross-source joins
   (`NewScratch`).
 - **`ScratchEngine`** is a type of database that `sq` can use for its scratch databases. It
-  supplies the database's source, creates the tables that rows are copied to, writes a value as SQL,
-  and says whether a column can hold a value exactly. SQLite and DuckDB have one each,
+  supplies the database's source and driver, creates the tables that rows are copied to, writes a
+  value as SQL, and says whether a column can hold a value exactly. SQLite and DuckDB have one each,
   `sqlite3.ScratchEngine` and `duckdb.ScratchEngine`. `driver.ScratchEngines` says which one is used
   for ingesting documents, and which one for executing queries. Both are SQLite's by default. The
   [`join.engine`](#the-joinengine-option) option changes the second.
@@ -610,6 +610,19 @@ The errors come from `ScratchEngine.Holds`, which is checked for each value that
 engine's `ChecksCopies` is true. DuckDB's returns false for any value that it doesn't know the
 column to hold. For SQLite, `ChecksCopies` is false, and only the rows that a
 `driver.TableReadPlanner` reads are checked.
+
+DuckDB's defaults for a query also differ from SQLite's. `ScratchEngine.QueryDriver` returns the driver
+for a database that executes a query, and DuckDB's changes two of them:
+
+- **Nulls:** a null sorts first in ascending order, and last in descending order, as on SQLite.
+  DuckDB's own default is always last.
+- **Text functions:** `contains`, `startswith`, `endswith`, `like` and their case-insensitive forms
+  take a column of any type, and use its text. For a decimal, that's without the zeros at the end.
+
+These apply only to the join DB and the ephemeral DB, and not to a DuckDB source. Other differences
+remain. For example, `7 / 2` is `3` on SQLite and `3.5` on DuckDB. [#2353](https://github.com/neilotoole/sq/issues/2353)
+lists them. The shared query tests in `libsq/query_test.go` run each query that executes on a join DB
+on both engines, and fail if the rows differ and the test case doesn't say why (`joinEngineDiff`).
 
 ### Pipeline planning and name resolution
 
