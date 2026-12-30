@@ -39,7 +39,9 @@ func TestSplitSQLArg(t *testing.T) {
 		// With the SQL mode NO_BACKSLASH_ESCAPES, this is valid.
 		{"backslash", sqlsplit.MySQL(), `SELECT 'a\'`, sqlArg{unsplit: true}, ""},
 		{"partial", sqlsplit.MySQL(), "PARTIAL; END", sqlArg{}, "PARTIAL; END"},
-		{"partial_with_comment", sqlsplit.MySQL(), " /* a; */ PARTIAL; END;", sqlArg{}, "/* a; */ PARTIAL; END;"},
+		{"partial_with_comment", sqlsplit.MySQL(), " /* a; */ PARTIAL; END;", sqlArg{}, " /* a; */ PARTIAL; END;"},
+		// In MySQL, a nonbreaking space can be part of a name.
+		{"partial_nbsp", sqlsplit.MySQL(), "PARTIAL; END t\u00a0", sqlArg{}, "PARTIAL; END t\u00a0"},
 		{"partial_second", sqlsplit.MySQL(), "SELECT 1; PARTIAL; END", sqlArg{several: true, unsplit: true}, ""},
 		{"copy", sqlsplit.Postgres(), "COPY t FROM STDIN;\n1\n2\n\\.\n", sqlArg{}, "COPY t FROM STDIN;"},
 		{

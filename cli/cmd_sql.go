@@ -315,8 +315,9 @@ func splitSQLArg(drvr driver.SQLDriver, input string) (arg sqlArg, err error) {
 			if arg.several {
 				return sqlArg{several: true, unsplit: true}, nil
 			}
-			// It's one statement, with semicolons in its body.
-			arg.stmt.Lead, arg.stmt.Text = "", strings.TrimSpace(input)
+			// Run it as one statement, with semicolons in its body. Don't trim it: in MySQL,
+			// a nonbreaking space can be part of a name.
+			arg.stmt.Lead, arg.stmt.Text = "", input
 			return arg, nil
 		}
 		if stmt, err = splitter.Next(); err == nil {

@@ -162,7 +162,9 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 		if isPartition, err = alterIsPartition(stmt); err != nil || !isPartition {
 			return class, err
 		}
-	case "CALL", "EXECUTE":
+		class.Uncounted = true
+	case "SELECT", "WITH", "CALL", "EXECUTE":
+		// It's also for those that a SET STATEMENT runs, which libsq.ExecStmt can't see.
 		class.Uncounted = true
 	case "BEGIN", "CASE", "FOR", "IF", "LOOP", "REPEAT", "WHILE":
 		// It's a block in MariaDB, except for a BEGIN that begins a transaction.

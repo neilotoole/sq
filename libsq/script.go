@@ -367,7 +367,7 @@ func QueryResults(ctx context.Context, grip driver.Grip, query string,
 	if err != nil {
 		return res.Results, PreferWriterErr(err, waitErr)
 	}
-	return res.Results, canceledQueryErr(ctx, grip, query, waitErr)
+	return res.Results, waitErr
 }
 
 // checkStmt is for stmt, which has completed on db without a script. If its result is

@@ -144,6 +144,10 @@ func TestCmdSQL_Arg_Block(t *testing.T) {
 		},
 		// These aren't blocks, even though they have a semicolon.
 		{"set", "SET @a = ';'", "0 rows affected\n"},
+		{
+			"set_statement_into", "SET STATEMENT max_statement_time=60 FOR SELECT 1 INTO @a",
+			"rows affected: unsupported\n",
+		},
 		{"set_statement_set", "SET STATEMENT max_statement_time=60 FOR SET @a = ';'", "0 rows affected\n"},
 		{
 			"set_statement_create",

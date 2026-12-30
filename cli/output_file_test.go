@@ -300,6 +300,8 @@ func TestOutputFile_CanceledAfterWrite(t *testing.T) {
 	for query, want := range map[string]string{
 		"CREATE TABLE a (b INT)": "canceled: the write may have been saved",
 		"SELECT 1":               "canceled",
+		// The comment isn't closed, so sq can't split it into statements.
+		"SELECT 1; CREATE TABLE a (b INT) /* c": "canceled: the write may have been saved",
 	} {
 		t.Run(query, func(t *testing.T) {
 			t.Parallel()
