@@ -9,7 +9,6 @@ weight: 1010
 toc: true
 url: /docs
 docs_navigation: true
-card_list: false
 ---
 
 `sq` is the missing tool for wrangling data. It gives you one way to query, join, convert and

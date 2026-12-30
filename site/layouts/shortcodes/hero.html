@@ -1,40 +1,28 @@
 {{- /*
-  The top of the home page. The text before the "install" comment goes under the title. The rest goes
-  on the right: a panel, and a recording under it, after the "demo" comment.
+  The top of the home page. The text goes under the title, on the left, and a recording goes next to it,
+  after the "demo" comment.
 
     {{% hero %}}
-    What sq is.
-
-    <!-- install -->
-
-    ## Installation
+    What sq is, and how to install it.
 
     <!-- demo -->
 
     {{< asciicast src="/casts/home-quick.cast" >}}
     {{% /hero %}}
 */ -}}
-{{- $parts := split .Inner "<!-- install -->" -}}
-{{- $side := split (index $parts 1 | default "") "<!-- demo -->" -}}
-{{- if or (ne (len $parts) 2) (ne (len $side) 2) -}}
-  {{- errorf "hero shortcode: needs an <!-- install --> comment, then a <!-- demo --> comment: %s" .Position -}}
-{{- end -}}
+{{- $parts := split .Inner "<!-- demo -->" -}}
+{{- if ne (len $parts) 2 }}{{ errorf "hero shortcode: needs one <!-- demo --> comment: %s" .Position }}{{ end -}}
 <section class="sq-hero">
+<h1 class="sq-cover"><b>sq</b> .wrangle | .data</h1>
+<div class="sq-hero-body">
 <div class="sq-hero-text">
-<h1 class="sq-cover"><span><span class="sq-accent">sq</span> .wrangle</span> <span>&nbsp;&nbsp;&nbsp;| .data</span></h1>
 
 {{ partial "theme/shortcode-inner.html" (index $parts 0) }}
 
 </div>
-<div class="sq-hero-side">
-<div class="sq-hero-install sq-band">
-
-{{ partial "theme/shortcode-inner.html" (index $side 0) }}
-
-</div>
 <div class="sq-hero-demo">
 
-{{ partial "theme/shortcode-inner.html" (index $side 1) }}
+{{ partial "theme/shortcode-inner.html" (index $parts 1) }}
 
 </div>
 </div>

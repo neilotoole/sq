@@ -12,8 +12,9 @@ timeout = 1200000
 
 # Multilingual
 defaultContentLanguage = "en"
-disableLanguages = ["de", "nl"]
-# defaultContentLanguageInSubdir = true
+
+# Nothing has tags or categories, so don't build empty pages for them.
+disableKinds = ["taxonomy", "term"]
 
 [pagination]
 pagerSize = 7
@@ -61,11 +62,6 @@ changefreq = "weekly"
 filename = "sitemap.xml"
 priority = 0.5
 
-# [taxonomies]
-#  contributor = "contributors"
-#  category = "categories"
-#  tag = "tags"
-
 [permalinks]
 blog = "/blog/:title"
 #  docs = "/docs/:sections[1:]/:title"
@@ -102,12 +98,6 @@ includeFiles = ["cmd/**", "REVISION", "schemacatalog.json", "revisions.json"]
 [[module.mounts]]
 source = "layouts"
 target = "layouts"
-[[module.mounts]]
-source = "node_modules/flexsearch"
-target = "assets/js/vendor/flexsearch"
-[[module.mounts]]
-source = "node_modules/katex"
-target = "assets/js/vendor/katex"
 [[module.mounts]]
 source = "node_modules/mermaid"
 target = "assets/js/vendor/mermaid"

@@ -9,18 +9,18 @@
 
     <!-- demo -->
 
-    ![sq diff](/images/sq_diff_table_data.png)
+    {{< asciicast src="/casts/table-cmds.cast" >}}
     {{% /feature %}}
 */ -}}
 {{- $parts := split .Inner "<!-- demo -->" -}}
 {{- if ne (len $parts) 2 }}{{ errorf "feature shortcode: needs one <!-- demo --> comment: %s" .Position }}{{ end -}}
-<div class="sq-feature">
-<div class="sq-feature-text">
+<div class="sq-row">
+<div class="sq-row-text">
 
 {{ partial "theme/shortcode-inner.html" (index $parts 0) }}
 
 </div>
-<div class="sq-feature-demo">
+<div class="sq-row-demo">
 
 {{ partial "theme/shortcode-inner.html" (index $parts 1) }}
 

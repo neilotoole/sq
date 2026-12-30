@@ -1,9 +1,9 @@
 {{- /*
-  Returns the page's table of contents as a <ul>, or "" if it has none. An _index.md page needs
-  toc: true, as in the old theme. Any page can set tocStartLevel and tocEndLevel.
+  Returns the page's table of contents as a <ul>, or "" if it has none. A page can set tocStartLevel
+  and tocEndLevel.
 */ -}}
 {{- $toc := "" -}}
-{{- if and (ne .Params.toc false) (or .IsPage .Params.toc) -}}
+{{- if ne .Params.toc false -}}
   {{- $toc = .Fragments.ToHTML (.Params.tocStartLevel | default 2) (.Params.tocEndLevel | default 3) false -}}
   {{- $toc = $toc | replaceRE `(?s)^<nav id="TableOfContents">\s*(.*?)\s*</nav>$` "$1" -}}
 {{- end -}}

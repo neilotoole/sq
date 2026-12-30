@@ -1,34 +1,33 @@
-/* Docs pages: a wide column of text, with one navigation rail on the right. */
+/* Docs pages: a column of text, and a rail on the right with the page's sections. */
 
 .sq-docs {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--sq-rail-w);
-  gap: clamp(32px, 6vw, 96px);
+  grid-template-columns: minmax(0, var(--sq-text-w)) var(--sq-rail-w);
+  justify-content: space-between;
+  gap: 48px;
 }
 
 .sq-docs-main {
   min-width: 0;
-  padding-top: clamp(40px, 6vw, 72px);
+  padding-top: clamp(36px, 5vw, 56px);
 }
 
-.sq-docs-hero {
-  display: grid;
-  gap: 18px;
-  margin-bottom: clamp(36px, 5vw, 56px);
+.sq-docs-head {
+  margin-bottom: 40px;
 }
 
-.sq-docs-hero h1,
-.sq-plain h1 {
-  font-size: var(--sq-text-display);
-  font-weight: 800;
-  line-height: 1.02;
-  letter-spacing: -0.03em;
+.sq-docs-head h1 {
   overflow-wrap: break-word;
+}
+
+.sq-docs-head .sq-lead {
+  margin-top: 14px;
 }
 
 .breadcrumb {
   display: flex;
   flex-wrap: wrap;
+  margin-bottom: 14px;
   padding: 0;
   color: var(--sq-muted);
   font-size: var(--sq-text-small);
@@ -46,37 +45,84 @@
 
 .breadcrumb-item + .breadcrumb-item::before {
   content: "/";
-  padding-inline: 9px;
+  padding-inline: 8px;
   color: var(--sq-dim);
 }
 
+/* The pages of a section, such as the inspect guide. */
+.sq-section-tabs {
+  margin-top: 24px;
+  border-bottom: 1px solid var(--sq-edge);
+}
+
+.sq-section-tabs ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 22px;
+  padding: 0;
+  list-style: none;
+}
+
+.sq-section-tabs a {
+  display: block;
+  margin-bottom: -1px;
+  padding: 6px 0 9px;
+  border-bottom: 2px solid transparent;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.sq-section-tabs a:hover {
+  color: var(--sq-ink);
+}
+
+.sq-section-tabs a[aria-current="page"] {
+  border-color: var(--sq-accent);
+  color: var(--sq-ink);
+}
+
+/* On a phone, the tabs stay on one line and scroll. */
+@media (max-width: 600px) {
+  .sq-section-tabs ul {
+    flex-wrap: nowrap;
+    margin-right: calc(-1 * var(--sq-gutter));
+    padding-right: var(--sq-gutter);
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+  }
+
+  .sq-section-tabs a {
+    margin-bottom: 0;
+  }
+}
+
 /*
- * The rail lists the docs pages, and the current page opens to show its sections. docs-rail.js marks
- * the section in view and sets data-distance on every link, by how far it is from that one. Each row
- * has a fixed height, so nothing moves when the text changes size.
+ * The rail. docs-rail.js marks the section in view and sets data-distance on every link, by how far it is
+ * from that one. Each row has a fixed height, so nothing moves when the text changes size.
  */
 .sq-rail {
   position: sticky;
   top: var(--sq-topbar-h);
   display: flex;
   flex-direction: column;
+  justify-content: center;
   height: calc(100vh - var(--sq-topbar-h));
-  padding-block: 32px;
+  padding-block: 40px;
+}
+
+.sq-rail nav {
+  min-height: 0;
+  padding-bottom: 20px;
   overflow-y: auto;
   scrollbar-width: none;
+  mask-image: linear-gradient(to top, transparent, #000 28px);
 }
 
-.sq-rail::-webkit-scrollbar {
+.sq-rail nav::-webkit-scrollbar {
   display: none;
-}
-
-/* Auto margins center a short rail, and let a long one scroll from its top. */
-.sq-rail > :first-child {
-  margin-top: auto;
-}
-
-.sq-rail > :last-child {
-  margin-bottom: auto;
 }
 
 .sq-rail ul {
@@ -84,92 +130,103 @@
   list-style: none;
 }
 
-.sq-rail > ul + ul {
-  margin-top: 14px;
-}
-
-.sq-rail a {
+.sq-rail nav a {
   position: relative;
   display: block;
-  height: 26px;
-  padding-left: 14px;
+  height: 28px;
+  padding-left: 22px;
   overflow: hidden;
   color: var(--sq-dim);
-  font-family: var(--sq-font-mono);
-  font-size: 0.71875rem;
-  line-height: 26px;
-  letter-spacing: 0.08em;
+  font-size: 0.8125rem;
+  line-height: 28px;
   text-decoration: none;
   text-overflow: ellipsis;
-  text-transform: uppercase;
   white-space: nowrap;
-  transition: color var(--sq-dur) var(--sq-ease), font-size var(--sq-dur) var(--sq-ease);
+  transition:
+    color var(--sq-dur) var(--sq-ease),
+    font-size var(--sq-dur) var(--sq-ease),
+    padding-left var(--sq-dur) var(--sq-ease);
 }
 
-/* Sections aren't uppercase: they can hold commands and flags, where case matters. */
-.sq-rail ul ul a {
-  padding-left: 28px;
-  letter-spacing: 0;
-  text-transform: none;
+.sq-rail nav ul ul a {
+  padding-left: 36px;
 }
 
-.sq-rail ul ul ul a {
-  padding-left: 42px;
-}
-
-.sq-rail a::before {
+/* A short line for every section, which grows and lights up for the current one. */
+.sq-rail nav a::before {
   content: "";
   position: absolute;
   top: 50%;
   left: 0;
-  width: 2.5px;
-  height: 0;
+  width: 10px;
+  height: 1.5px;
   border-radius: 2px;
-  background: var(--sq-accent);
-  transform: translateY(-50%);
-  transition: height var(--sq-dur) var(--sq-ease);
+  background: var(--sq-edge);
+  transition: width var(--sq-dur) var(--sq-ease), background-color var(--sq-dur) var(--sq-ease);
 }
 
-.sq-rail a code {
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: inherit;
+.sq-rail nav ul ul a::before {
+  width: 6px;
 }
 
-.sq-rail a[data-distance="2"] {
+.sq-rail nav a[data-distance="2"] {
   color: var(--sq-muted);
-  font-size: 0.75rem;
 }
 
-.sq-rail a[data-distance="1"] {
+.sq-rail nav a[data-distance="1"] {
   color: var(--sq-muted);
-  font-size: 0.8125rem;
-}
-
-.sq-rail a[aria-current="page"] {
-  color: var(--sq-accent);
-  font-weight: 600;
-}
-
-.sq-rail a.is-current {
-  color: var(--sq-ink);
   font-size: 0.875rem;
+}
+
+.sq-rail nav a[data-distance="1"]::before {
+  width: 13px;
+}
+
+.sq-rail nav a[aria-current="location"] {
+  padding-left: 34px;
+  color: var(--sq-ink);
+  font-size: 0.9375rem;
   font-weight: 600;
 }
 
-.sq-rail a.is-current::before {
-  height: 16px;
+.sq-rail nav ul ul a[aria-current="location"] {
+  padding-left: 40px;
 }
 
-.sq-rail a:hover {
+.sq-rail nav a[aria-current="location"]::before {
+  width: 24px;
+  background: var(--sq-accent);
+}
+
+.sq-rail nav a:hover {
   color: var(--sq-ink);
+}
+
+.sq-rail code {
+  padding: 0;
+  background: none;
+}
+
+.sq-rail-all {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.sq-rail-all:hover {
+  color: var(--sq-accent);
 }
 
 /* "On this page", above the text when there's no room for the rail. */
 .sq-toc-inline {
   display: none;
-  margin-bottom: 40px;
+  margin-bottom: 36px;
 }
 
 .sq-toc-inline ul {
@@ -194,7 +251,8 @@
 
 @media (max-width: 1100px) {
   .sq-docs {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, var(--sq-text-w));
+    justify-content: center;
   }
 
   .sq-rail {
@@ -206,17 +264,54 @@
   }
 }
 
-/* The end of a page: when it changed, how to edit it, and the pages before and after it. */
-.page-footer-meta {
+/* The end of a page: the pages before and after it, when it changed, and how to edit it. */
+.sq-docs-foot {
+  margin-top: 88px;
+}
+
+.docs-navigation {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  padding-block: 24px;
+  border-block: 1px solid var(--sq-edge);
+}
+
+.docs-navigation a {
+  display: grid;
+  gap: 2px;
+  color: var(--sq-ink);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-decoration: none;
+}
+
+.docs-navigation a:hover {
+  color: var(--sq-accent);
+}
+
+.docs-navigation small {
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  font-weight: 400;
+}
+
+.docs-navigation [rel="next"] {
+  margin-left: auto;
+  text-align: right;
+}
+
+.sq-docs-meta {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px 24px;
-  margin-top: 72px;
+  margin-top: 20px;
   font-size: var(--sq-text-small);
 }
 
-.page-footer-meta a {
+.sq-docs-meta a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -224,60 +319,72 @@
   text-decoration: none;
 }
 
-.page-footer-meta a:hover {
+.sq-docs-meta a:hover {
   color: var(--sq-accent);
 }
 
-.docs-navigation {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 20px;
-  padding-top: 20px;
-  border-top: 1px solid var(--sq-edge);
+/* All the docs, at the bottom of /docs. */
+.sq-docs-index {
+  columns: 13rem;
+  column-gap: 32px;
 }
 
-.docs-navigation a,
-.card-list a {
-  padding: 12px 20px;
-  border: 1px solid var(--sq-edge);
-  border-radius: var(--sq-r-box);
-  background: var(--sq-surface);
-  color: var(--sq-ink);
-  font-weight: 500;
+.sq-prose .sq-docs-index > div {
+  margin-bottom: 32px;
+  break-inside: avoid;
+}
+
+.sq-prose .sq-docs-index h3 {
+  margin: 0 0 8px;
+  font-size: var(--sq-text-body);
+}
+
+.sq-prose .sq-docs-index ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sq-prose .sq-docs-index li + li {
+  margin-top: 3px;
+}
+
+.sq-docs-index a {
+  color: var(--sq-muted);
+  font-size: 0.9375rem;
   text-decoration: none;
-  transition:
-    border-color var(--sq-dur) var(--sq-ease),
-    box-shadow var(--sq-dur) var(--sq-ease),
-    transform var(--sq-dur) var(--sq-ease);
 }
 
-.docs-navigation a:hover,
-.card-list a:hover {
-  border-color: var(--sq-coreline);
-  box-shadow: var(--sq-shadow-lift);
-  transform: translateY(-2px);
+.sq-docs-index a:hover {
+  color: var(--sq-accent);
 }
 
-.docs-navigation .ms-auto {
-  margin-left: auto;
+/* The list of commands, on /docs/cmd. */
+.cmd-index-table td:first-child {
+  width: 17rem;
+  white-space: nowrap;
 }
 
-/* The pages of a section, on the section's own page. */
-.card-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
-  gap: 12px;
-}
+@media (max-width: 760px) {
+  /* The description goes under the command. */
+  .sq-prose .cmd-index-table :is(tbody, tr, td) {
+    display: block;
+    width: auto;
+  }
 
-.card-list a {
-  display: block;
+  .sq-prose .cmd-index-table td:first-child {
+    padding-bottom: 2px;
+    border-bottom: 0;
+  }
 }
 
 /* A page outside the docs with only a title and text. */
 .sq-plain {
   padding-top: clamp(48px, 7vw, 96px);
+}
+
+.sq-plain .sq-prose {
+  max-width: var(--sq-text-w);
 }
 
 .sq-plain h1 {

@@ -1,7 +1,4 @@
-/*
- * Components that any page can use. Surfaces are translucent, so that the glow field shows through.
- * Only menus and popups are solid. Only things that act on a click lift on hover.
- */
+/* Components that any page can use. */
 
 .sq-container {
   width: 100%;
@@ -10,89 +7,11 @@
   padding-inline: var(--sq-gutter);
 }
 
-.sq-headline {
-  font-size: var(--sq-text-headline);
-  font-weight: 700;
-  line-height: 1.08;
-  letter-spacing: -0.025em;
-}
-
 .sq-lead {
-  max-width: 60ch;
+  max-width: 44rem;
   font-size: var(--sq-text-lead);
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--sq-muted);
-}
-
-.sq-accent {
-  color: var(--sq-accent);
-}
-
-/* A frosted tile: the default surface for a group of things. */
-.sq-card {
-  min-width: 0;
-  padding: 22px 24px;
-  border: 1px solid var(--sq-edge);
-  border-radius: var(--sq-r-tile);
-  background: var(--sq-surface);
-  -webkit-backdrop-filter: var(--sq-frost);
-  backdrop-filter: var(--sq-frost);
-}
-
-/* A band: the one surface on a page that glows in the accent. */
-.sq-band {
-  border: 1px solid var(--sq-coreline);
-  border-radius: var(--sq-r-panel);
-  background: var(--sq-band);
-  box-shadow: var(--sq-shadow-panel);
-}
-
-.sq-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(var(--sq-min, 18rem), 100%), 1fr));
-  gap: 16px;
-}
-
-/* A chip: one item in a list of short links or facts. */
-.sq-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 0;
-  list-style: none;
-}
-
-.sq-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 13px;
-  border: 1px solid var(--sq-edge);
-  border-radius: var(--sq-r-pill);
-  background: var(--sq-surface);
-  color: var(--sq-ink);
-  font-size: var(--sq-text-small);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  text-decoration: none;
-  transition:
-    border-color var(--sq-dur-fast) var(--sq-ease),
-    background-color var(--sq-dur-fast) var(--sq-ease),
-    color var(--sq-dur-fast) var(--sq-ease);
-}
-
-a.sq-chip:hover {
-  border-color: var(--sq-coreline);
-  background: var(--sq-tint);
-  color: var(--sq-accent);
-}
-
-.sq-chip small {
-  color: var(--sq-muted);
-  font-size: var(--sq-text-caption);
-  font-weight: 400;
 }
 
 /* A round button with only an icon in it. */
@@ -103,19 +22,19 @@ a.sq-chip:hover {
   width: 36px;
   height: 36px;
   padding: 0;
-  border: 1px solid var(--sq-edge);
-  border-radius: 50%;
-  background: var(--sq-surface);
+  border: 0;
+  border-radius: var(--sq-r-control);
+  background: none;
   color: var(--sq-muted);
   cursor: pointer;
   transition:
-    border-color var(--sq-dur-fast) var(--sq-ease),
+    background-color var(--sq-dur-fast) var(--sq-ease),
     color var(--sq-dur-fast) var(--sq-ease);
 }
 
 .sq-icon-btn:hover {
-  border-color: var(--sq-coreline);
-  color: var(--sq-accent);
+  background: var(--sq-tint);
+  color: var(--sq-ink);
 }
 
 .sq-icon-btn svg {
@@ -127,7 +46,6 @@ a.sq-chip:hover {
 details {
   border: 1px solid var(--sq-edge);
   border-radius: var(--sq-r-box);
-  background: var(--sq-surface);
 }
 
 summary {
@@ -150,7 +68,7 @@ summary::before {
   width: 7px;
   height: 7px;
   border: solid var(--sq-accent);
-  border-width: 0 2px 2px 0;
+  border-width: 0 1.5px 1.5px 0;
   transform: rotate(-45deg);
   transition: transform var(--sq-dur) var(--sq-ease);
 }
@@ -167,21 +85,23 @@ details > :last-child:not(summary) {
   margin-bottom: 16px;
 }
 
-/* The alert shortcode: a full tinted border, never a bar down one side. */
+/* The alert shortcode: a note, tinted by how serious it is. */
 .alert {
   --sq-alert: var(--sq-accent);
   display: flex;
   gap: 12px;
   padding: 14px 18px;
-  border: 1px solid color-mix(in srgb, var(--sq-alert) 36%, transparent);
   border-radius: var(--sq-r-box);
-  background: color-mix(in srgb, var(--sq-alert) 7%, transparent);
-  font-size: var(--sq-text-small);
+  background: color-mix(in srgb, var(--sq-alert) 9%, transparent);
 }
 
 .alert > .w-100 {
   flex: 1;
   min-width: 0;
+}
+
+.alert .w-100 > * + * {
+  margin-top: 0.8em;
 }
 
 .alert-warning {
@@ -200,39 +120,35 @@ details > :last-child:not(summary) {
   --sq-alert: var(--sq-info);
 }
 
-/* The tabs shortcode. Bootstrap's script switches the panes. */
-.nav-tabs {
+/* The tabs shortcode. tabs.js switches the panels. */
+.sq-tablist {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 4px 20px;
   margin-bottom: 12px;
+  border-bottom: 1px solid var(--sq-edge);
 }
 
-.nav-tabs .nav-link {
-  height: 32px;
-  padding: 0 14px;
-  border: 1px solid transparent;
-  border-radius: var(--sq-r-pill);
+.sq-tablist button {
+  margin-bottom: -1px;
+  padding: 6px 0 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
   background: none;
   color: var(--sq-muted);
   font-size: var(--sq-text-small);
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   transition:
-    background-color var(--sq-dur-fast) var(--sq-ease),
+    border-color var(--sq-dur-fast) var(--sq-ease),
     color var(--sq-dur-fast) var(--sq-ease);
 }
 
-.nav-tabs .nav-link:hover {
+.sq-tablist button:hover {
   color: var(--sq-ink);
 }
 
-.nav-tabs .nav-link.active {
-  border-color: var(--sq-coreline);
-  background: var(--sq-tint-strong);
+.sq-tablist button[aria-selected="true"] {
+  border-color: var(--sq-accent);
   color: var(--sq-ink);
-}
-
-.tab-pane:not(.active) {
-  display: none;
 }

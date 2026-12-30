@@ -1,4 +1,21 @@
-/* The shell: top bar, menu, search and footer. Every page has these. */
+/* The shell: top bar, menu and footer. Every page has these. */
+
+/* For a keyboard, a way past the top bar. It shows when it has the focus. */
+.sq-skip {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 60;
+  padding: 8px 14px;
+  border-radius: var(--sq-r-control);
+  background: var(--sq-accent-fill);
+  color: var(--sq-on-accent);
+  transform: translateY(-200%);
+}
+
+.sq-skip:focus {
+  transform: none;
+}
 
 .sq-topbar {
   position: sticky;
@@ -6,8 +23,8 @@
   z-index: 50;
   border-bottom: 1px solid var(--sq-edge);
   background: var(--sq-veil);
-  -webkit-backdrop-filter: var(--sq-frost-strong);
-  backdrop-filter: var(--sq-frost-strong);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
 }
 
 .sq-topbar-inner {
@@ -27,9 +44,9 @@
   color: var(--sq-ink);
   font-family: var(--sq-font-mono);
   font-size: 1.5rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
-  letter-spacing: -0.05em;
+  letter-spacing: -0.06em;
   text-decoration: none;
 }
 
@@ -44,7 +61,7 @@
   color: var(--sq-accent);
 }
 
-.sq-topnav {
+.sq-topnav ul {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -54,7 +71,7 @@
 
 .sq-topnav a,
 .sq-menu a {
-  border-radius: var(--sq-r-pill);
+  border-radius: var(--sq-r-control);
   color: var(--sq-muted);
   font-size: var(--sq-text-small);
   font-weight: 500;
@@ -62,18 +79,17 @@
 }
 
 .sq-topnav a {
-  padding: 5px 13px;
+  padding: 6px 11px;
 }
 
 .sq-topnav a:hover,
 .sq-menu a:hover {
-  background: var(--sq-subtle);
+  background: var(--sq-tint);
   color: var(--sq-ink);
 }
 
 .sq-topnav a.is-active,
 .sq-menu a.is-active {
-  background: var(--sq-tint);
   color: var(--sq-accent);
 }
 
@@ -91,7 +107,7 @@
   align-items: center;
   gap: 7px;
   color: var(--sq-muted);
-  font-size: var(--sq-text-caption);
+  font-size: var(--sq-text-small);
   font-weight: 500;
   text-decoration: none;
 }
@@ -111,90 +127,46 @@
   display: grid;
 }
 
-/* Search. index.js fills #suggestions. */
+/* Opens the search dialog, so it looks like a search box. */
 .sq-search {
-  position: relative;
-  flex: 0 1 15rem;
-  min-width: 0;
-}
-
-.sq-search input {
-  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  width: 15rem;
   height: 36px;
-  padding: 0 14px;
-  border: 1px solid var(--sq-edge);
-  border-radius: var(--sq-r-pill);
-  background: var(--sq-surface);
-  font-size: var(--sq-text-small);
-  transition:
-    border-color var(--sq-dur-fast) var(--sq-ease),
-    box-shadow var(--sq-dur-fast) var(--sq-ease);
-}
-
-.sq-search input::placeholder {
-  color: var(--sq-dim);
-  opacity: 1;
-}
-
-.sq-search input:hover,
-.sq-search input:focus-visible {
-  border-color: var(--sq-coreline);
-}
-
-.sq-search input:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--sq-tint-strong);
-}
-
-#suggestions,
-.sq-menu {
-  border: 1px solid var(--sq-edge);
-  border-radius: var(--sq-r-panel);
-  background: var(--sq-raised);
-  color: var(--sq-ink);
-  box-shadow: var(--sq-shadow-dialog);
-}
-
-#suggestions {
-  position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
-  width: min(30rem, calc(100vw - 2 * var(--sq-gutter)));
-  padding: 6px;
-}
-
-#suggestions:empty {
-  display: none;
-}
-
-#suggestions a,
-.suggestion__no-results {
-  display: grid;
-  gap: 1px;
-  padding: 9px 12px;
+  padding: 0 7px 0 12px;
   border-radius: var(--sq-r-control);
-  line-height: 1.4;
-  text-decoration: none;
-}
-
-#suggestions a:is(:hover, :focus-visible) {
   background: var(--sq-tint);
-  outline: none;
-}
-
-.suggestion__title {
-  color: var(--sq-ink);
-  font-weight: 600;
-}
-
-.suggestion__description,
-.suggestion__no-results {
   color: var(--sq-muted);
   font-size: var(--sq-text-small);
+  text-decoration: none;
+  transition:
+    background-color var(--sq-dur-fast) var(--sq-ease),
+    color var(--sq-dur-fast) var(--sq-ease);
+}
+
+.sq-search:hover {
+  background: var(--sq-tint-strong);
+  color: var(--sq-ink);
+}
+
+.sq-search svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.sq-search kbd {
+  margin-left: auto;
 }
 
 /* The menu on narrow screens: a popover, so Esc and a click outside close it. */
 .sq-menu {
+  border: 1px solid var(--sq-edge);
+  border-radius: var(--sq-r-box);
+  background: var(--sq-raised);
+  color: var(--sq-ink);
+  box-shadow: var(--sq-shadow-dialog);
   position: fixed;
   inset: calc(var(--sq-topbar-h) + 8px) var(--sq-gutter) auto auto;
   width: min(20rem, calc(100vw - 2 * var(--sq-gutter)));
@@ -224,13 +196,6 @@
   display: none;
 }
 
-/* A docs page has more links than the top bar shows, so its menu button appears as soon as the rail goes. */
-@media (max-width: 1100px) {
-  .docs .sq-menu-btn {
-    display: inline-grid;
-  }
-}
-
 @media (max-width: 760px) {
   .sq-topnav,
   .sq-github,
@@ -241,6 +206,32 @@
   .sq-menu-btn {
     display: inline-grid;
   }
+
+  /* Only the icon, like the buttons next to it. */
+  .sq-search {
+    justify-content: center;
+    width: 36px;
+    padding: 0;
+    background: none;
+  }
+
+  .sq-search kbd {
+    display: none;
+  }
+
+  /* Out of sight, but still the link's name for a screen reader. */
+  .sq-search span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .sq-search svg {
+    width: 18px;
+    height: 18px;
+  }
 }
 
 .sq-main {
@@ -249,8 +240,8 @@
 }
 
 .sq-footer {
-  margin-top: 96px;
-  padding-block: 32px;
+  margin-top: 112px;
+  padding-block: 36px;
   border-top: 1px solid var(--sq-edge);
   color: var(--sq-muted);
   font-size: var(--sq-text-small);

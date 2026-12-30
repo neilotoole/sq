@@ -1,14 +1,33 @@
-{{- /* What sq reads and writes, as a row of cards. The links are in data/formats.toml. */ -}}
-<section class="sq-formats sq-grid">
-  {{ range site.Data.formats.groups -}}
-  <div class="sq-card">
-    <h2 id="{{ .title | anchorize }}">{{ .title }}</h2>
-    <p>{{ .text | $.Page.RenderString }}</p>
-    <ul class="sq-chips">
-      {{ range .links -}}
-      <li><a class="sq-chip" href="{{ .url }}">{{ .name }}{{ with .note }} <small>{{ . }}</small>{{ end }}</a></li>
+{{- /*
+  What sq reads, as a line of logos, and what it writes, as tabs that show one query's output in each format.
+  The sources and the outputs are in data/formats.toml. The text above each is the Markdown inside the
+  shortcode, split at <!-- outputs -->.
+*/ -}}
+{{- $data := site.Data.formats -}}
+{{- $text := split .Inner "<!-- outputs -->" -}}
+<section class="sq-formats">
+  <div class="sq-section-head">{{ index $text 0 | .Page.RenderString (dict "display" "block") }}</div>
+  <ul class="sq-logos">
+    {{ range $data.sources -}}
+    <li><a href="{{ .url }}">{{ (resources.Get (printf "images/logos/%s.svg" .logo)).Content | safeHTML }}{{ .name }}</a></li>
+    {{ end -}}
+  </ul>
+  <div class="sq-row sq-tabs sq-outputs">
+    <div class="sq-row-text">
+      {{ index $text 1 | .Page.RenderString (dict "display" "block") }}
+      <div class="sq-tablist" role="tablist" aria-label="Output format">
+        {{ range $i, $o := $data.outputs -}}
+        <button id="sq-output-{{ $i }}-tab" type="button" role="tab" aria-controls="sq-output-{{ $i }}" aria-selected="{{ eq $i 0 }}"{{ if $i }} tabindex="-1"{{ end }}>{{ .name }}</button>
+        {{ end -}}
+      </div>
+    </div>
+    <div class="sq-row-demo">
+      {{ range $i, $o := $data.outputs -}}
+      <div id="sq-output-{{ $i }}" role="tabpanel" aria-labelledby="sq-output-{{ $i }}-tab"{{ if $i }} hidden{{ end }}>
+        {{ $cmd := printf "$ sq '%s'%s" $data.query (cond (eq .flags "") "" (printf " %s" .flags)) -}}
+        {{ printf "````shell {output=%s}\n%s\n%s\n````" .lang $cmd (trim .output "\n") | $.Page.RenderString (dict "display" "block") }}
+      </div>
       {{ end -}}
-    </ul>
+    </div>
   </div>
-  {{ end -}}
 </section>

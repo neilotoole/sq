@@ -4,9 +4,6 @@
   "engines": {
     "bun": ">=1.4"
   },
-  "browserslist": [
-    "defaults"
-  ],
   "repository": "https://github.com/neilotoole/sq",
   "license": "MIT",
   "publishConfig": {
@@ -43,40 +40,25 @@
     "env": "env",
     "precheck": "bun --version",
     "check": "exec-bin node_modules/.bin/hugo/hugo version",
-    "copy:katex-fonts": "shx cp ./node_modules/katex/dist/fonts/* ./static/fonts/",
     "install:hugo": "hugo-installer --version otherDependencies.hugo --extended --destination node_modules/.bin/hugo",
     "install:lychee": "./scripts/install-lychee.sh",
     "install:tools": "bun run install:hugo && bun run install:lychee",
     "postinstall": "bun run install:tools",
     "gen:site-data": "bun scripts/gen-site-data.js",
     "gen:cmd-help": "./content/en/docs/cmd/generate-cmd-help.sh",
-    "gen:inspect-examples": "./examples/inspect/generate.sh",
-    "gen:syntax-css": "./generate-syntax-css.sh"
+    "gen:inspect-examples": "./examples/inspect/generate.sh"
   },
   "devDependencies": {
-    "@babel/cli": "^8.1",
-    "@babel/core": "^8.1",
-    "@babel/preset-env": "^8.1",
-    "@fullhuman/postcss-purgecss": "^9.1",
     "@hyas/images": "^3",
     "@netlify/plugin-lighthouse": "^6.0.6",
     "asciinema-player": "^3.19.0",
-    "autoprefixer": "^10.7.1",
-    "bootstrap": "^5.3.9",
     "esbuild": "^0.28.2",
     "exec-bin": "^1.0.0",
-    "flexsearch": "^0.8",
     "hugo-installer": ">=4.0.1",
     "instant.page": "^5.1",
-    "katex": "^0.19",
-    "lazysizes": "^5.3",
     "mermaid": "^11",
     "netlify-cli": "^27.33.0",
     "netlify-plugin-submit-sitemap": "^0.4.0",
-    "nord": "^0.2.1",
-    "postcss": "^8.5",
-    "postcss-cli": "^12",
-    "purgecss-whitelister": "^2.4",
     "serve": "^14.2.8",
     "shx": "^0.4.0"
   },

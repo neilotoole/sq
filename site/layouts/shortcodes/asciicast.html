@@ -1,0 +1,21 @@
+{{- /*
+  A terminal recording. This replaces the shortcode of the same name in the gohugo-asciinema module, which
+  still supplies the player.
+
+    {{< asciicast src="/casts/home-quick.cast" poster="npt:0:25" rows=10 >}}
+
+  cols and rows are the size of the terminal, which is the recording's own size by default. The other
+  parameters are the player's options: see https://docs.asciinema.org/manual/player/options/. Their
+  defaults are in params.toml. casts.js starts the player.
+*/ -}}
+{{- $src := .Get "src" -}}
+{{- $file := printf "static%s" $src -}}
+{{- if not (fileExists $file) }}{{ errorf "asciicast: %s doesn't exist: %s" $file .Position }}{{ end -}}
+{{- /* The first line of a recording has its size. */ -}}
+{{- $header := index (split (readFile $file) "\n") 0 | transform.Unmarshal -}}
+{{- $rows := .Get "rows" | default $header.height -}}
+{{- $cols := .Get "cols" | default $header.width -}}
+{{- $options := merge site.Params.asciinema.defaults .Params (dict "rows" (int $rows) "cols" (int $cols)) -}}
+{{- $player := resources.Get "js/asciinema-player.min.js" | fingerprint -}}
+{{- $css := resources.Get "css/asciinema-player.css" | minify | fingerprint -}}
+<div class="sq-cast" style="--rows: {{ $rows }}" data-src="{{ $src }}" data-player="{{ $player.RelPermalink }}" data-player-css="{{ $css.RelPermalink }}" data-options="{{ $options | jsonify }}"><p class="sq-cast-fallback">This is a terminal recording. To play it in a terminal, use <code>asciinema play {{ $src | absURL }}</code>.</p></div>

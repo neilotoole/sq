@@ -1,44 +1,62 @@
-# The links between docs pages, in groups. Both the sidebar (sidebar/auto-collapsible-menu.html) and
-# the new theme's navigation rail (theme/docs-nav.html) use it.
+# The docs, in groups, for the search dialog (layouts/partials/theme/palette.html) and the list at the
+# bottom of /docs.
+#
+# A link with pages = true is followed by the pages in its section. A link can set name to replace the
+# page's title. The build fails if a url isn't a page, and prints a warning for a docs page that no
+# group has.
 #
 # To reorder the links, change the pages' weights too, so that the previous and next links at the
-# bottom of each page still match. A docs section that isn't listed here, and that doesn't set
-# sidebar_skip, goes at the end of the last group.
+# bottom of each page still match.
 
 [[groups]]
+title = "Get started"
 links = [
-  { name = "Overview", url = "/docs" },
-  { name = "Install", url = "/docs/install" },
-  { name = "Tutorial", url = "/docs/tutorial" },
-  { name = "Concepts", url = "/docs/concepts" },
+  { url = "/docs", name = "Overview" },
+  { url = "/docs/install", pages = true },
+  { url = "/docs/tutorial" },
+  { url = "/docs/concepts" },
+  { url = "/docs/cookbook" },
 ]
 
 [[groups]]
+title = "Sources"
 links = [
-  { name = "Sources", url = "/docs/source" },
-  { name = "Drivers", url = "/docs/drivers" },
-  { name = "Detect", url = "/docs/detect" },
+  { url = "/docs/source" },
+  { url = "/docs/detect" },
 ]
 
 [[groups]]
+title = "Drivers"
 links = [
-  { name = "Query Guide", url = "/docs/query" },
-  { name = "Inspect Guide", url = "/docs/inspect" },
-  { name = "Output", url = "/docs/output" },
-  { name = "JSON Schema", url = "/docs/jsonschema" },
-  { name = "Diff", url = "/docs/diff" },
-  { name = "Errors", url = "/docs/errors" },
+  { url = "/docs/drivers", name = "All drivers", pages = true },
 ]
 
 [[groups]]
+title = "Query"
 links = [
-  { name = "Config", url = "/docs/config" },
-  { name = "Secrets", url = "/docs/secrets" },
-  { name = "Agent Skills", url = "/docs/agent-skills" },
+  { url = "/docs/query", pages = true },
+  { url = "/docs/output" },
+  { url = "/docs/jsonschema" },
+  { url = "/docs/diff" },
+  { url = "/docs/errors" },
 ]
 
 [[groups]]
+title = "Inspect"
 links = [
-  { name = "Commands", url = "/docs/cmd" },
-  { name = "Cookbook", url = "/docs/cookbook" },
+  { url = "/docs/inspect", pages = true },
+]
+
+[[groups]]
+title = "Configure"
+links = [
+  { url = "/docs/config", pages = true },
+  { url = "/docs/secrets" },
+  { url = "/docs/agent-skills" },
+]
+
+[[groups]]
+title = "Commands"
+links = [
+  { url = "/docs/cmd", name = "All commands", pages = true },
 ]

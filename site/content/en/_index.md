@@ -4,7 +4,6 @@ description: "sq data wrangler"
 lead: "wrangle data"
 draft: false
 images: []
-newTheme: true
 ---
 
 {{% hero %}}
@@ -16,8 +15,6 @@ like:
 ```shell
 $ sq '@postgres_db | .actor | .first_name, .last_name | .[0:5]'
 ```
-
-<!-- install -->
 
 ## Installation
 
@@ -34,10 +31,23 @@ For help, `sq help` is your starting point. And then see the [docs](/docs).
 
 <!-- demo -->
 
-{{< asciicast src="/casts/home-quick.cast" poster="npt:0:25" rows=10 autoPlay=true speed=3 idleTimeLimit=3 >}}
+{{< asciicast src="/casts/home-quick.cast" poster="npt:0:25" rows=17 autoPlay=true speed=3 idleTimeLimit=3 >}}
 {{% /hero %}}
 
 {{< formats >}}
+
+## One query language for all your data
+
+Query a database, a spreadsheet or a JSON file the same way, or join one to another.
+
+<!-- outputs -->
+
+### Get the format you need
+
+Print the results in one of these [formats](/docs/output#formats), or
+[insert](/docs/output#insert) them into another database.
+
+{{< /formats >}}
 
 {{% block class="sq-aside" %}}
 
@@ -64,7 +74,20 @@ Use the [diff](/docs/diff) command to compare source metadata or row values.
 
 <!-- demo -->
 
-![sq diff](/images/sq_diff_table_data.png)
+```shell {output=diff}
+$ sq diff @sakila/staging.actor @sakila/prod.actor --data
+sq diff --data @sakila/staging.actor @sakila/prod.actor
+--- @sakila/staging.actor
++++ @sakila/prod.actor
+@@ -198,5 +198,4 @@
+ 197       REESE         WEST          2006-02-15T04:34:33Z
+ 198       MARY          KEITEL        2006-02-15T04:34:33Z
+ 199       JULIA         FAWCETT       2006-02-15T04:34:33Z
+-200       THORA         KELLY         2023-05-26T01:44:35Z
+-201       LIAM          FARRELL       2006-02-15T04:34:33Z
++200       THORA         TEMPLE        2006-02-15T04:34:33Z
+```
+
 {{% /feature %}}
 
 {{% feature %}}
@@ -77,7 +100,7 @@ is reasonably sophisticated in that it tries to preserve data types.
 
 <!-- demo -->
 
-{{< asciicast src="/casts/excel-to-postgres.cast" poster="npt:0:5" rows=5 >}}
+{{< asciicast src="/casts/excel-to-postgres.cast" poster="npt:9:00" rows=10 >}}
 {{% /feature %}}
 
 {{% feature %}}
@@ -89,7 +112,7 @@ Typically the output is piped to jq to select the interesting elements.
 
 <!-- demo -->
 
-{{< asciicast src="/casts/inspect-sakila-mysql-json.cast" poster="npt:0:9" rows=10 >}}
+{{< asciicast src="/casts/inspect-sakila-mysql-json.cast" poster="npt:9:00" rows=10 >}}
 {{% /feature %}}
 
 {{% feature %}}
@@ -98,7 +121,7 @@ Typically the output is piped to jq to select the interesting elements.
 
 <!-- demo -->
 
-{{< asciicast src="/casts/table-column-names-mysql.cast" poster="npt:0:11" rows=8 >}}
+{{< asciicast src="/casts/table-column-names-mysql.cast" poster="npt:9:00" rows=10 >}}
 
 Even easier, just get the metadata for the table you want:
 
@@ -118,7 +141,7 @@ new [SQLite](/docs/drivers/sqlite) source. Then, a raw native SQL query is execu
 
 <!-- demo -->
 
-{{< asciicast src="/casts/sql-query-then-insert.cast" poster="npt:0:55" rows=6 >}}
+{{< asciicast src="/casts/sql-query-then-insert.cast" poster="npt:9:00" rows=10 >}}
 {{% /feature %}}
 
 {{% feature %}}
@@ -132,7 +155,7 @@ was tested on macOS.
 
 <!-- demo -->
 
-{{< asciicast src="/casts/export-all-tables-to-csv.cast" poster="npt:0:22" idleTimeLimit=0.5 rows=6 speed=2.5 >}}
+{{< asciicast src="/casts/export-all-tables-to-csv.cast" poster="npt:9:00" idleTimeLimit=0.5 rows=10 speed=2.5 >}}
 
 If you instead wanted to use `sql` mode:
 
@@ -165,7 +188,7 @@ $ sq ping /                   # ping all sources
 $ sq rm @actor_tsv            # remove a source
 ```
 
-{{< asciicast src="/casts/source-cmds.cast" poster="npt:0:20" idleTimeLimit=0.5 rows=10 speed=2 >}}
+{{< asciicast src="/casts/source-cmds.cast" poster="npt:9:00" idleTimeLimit=0.5 rows=10 speed=2 >}}
 {{% /feature %}}
 
 {{% feature %}}
@@ -187,7 +210,7 @@ $ sq tbl truncate .actor2     # truncate table "actor2"
 $ sq tbl drop .actor2         # drop table "actor2"
 ```
 
-{{< asciicast src="/casts/table-cmds.cast" poster="npt:0:20" idleTimeLimit=0.5 rows=8 speed=2 >}}
+{{< asciicast src="/casts/table-cmds.cast" poster="npt:9:00" idleTimeLimit=0.5 rows=10 speed=2 >}}
 {{% /feature %}}
 
 {{% feature %}}
@@ -206,7 +229,7 @@ We can use `sq`'s own [log](/docs/config/#logging) output as an example:
 {"level":"debug","time":"00:07:48.800031","caller":"source/files.go:61:NewFiles.func1","msg":"About to clean fscache from dir: /var/folders/68/qthwmfm93zl4mqdw_7wvsv7w0000gn/T/sq_files_fscache_2273841732"}
 ```
 
-{{< asciicast src="/casts/query-jsonl-log-file.cast" poster="npt:0:17" idleTimeLimit=0.5 rows=5 speed=2 >}}
+{{< asciicast src="/casts/query-jsonl-log-file.cast" poster="npt:9:00" idleTimeLimit=0.5 rows=10 speed=2 >}}
 {{% /feature %}}
 
 </div>

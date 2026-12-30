@@ -2,25 +2,16 @@
 {{- $tab_set_id := .Get "name" | default (printf "tabset-%s-%d" (.Page.RelPermalink) (.Page.Scratch.Get "tabset-counter") ) | anchorize -}}
 {{- $tabs := .Scratch.Get "tabs" -}}
 {{- if .Inner -}}{{- /* We don't use the inner content, but Hugo will complain if we don't reference it. */ -}}{{- end -}}
-<div class="tabs-wrapper">
-  <nav class="nav nav-tabs" id="{{ $tab_set_id }}" role="tablist">
+<div class="sq-tabs">
+  <div class="sq-tablist" id="{{ $tab_set_id }}" role="tablist">
       {{- range $i, $e := $tabs -}}
           {{- $id := printf "%s-%d" $tab_set_id $i -}}
-          {{- if (eq $i 0) -}}
-            <button class="nav-link active" id="{{ $id }}-tab" data-bs-toggle="tab" data-bs-target="#{{ $id }}" type="button" role="tab" aria-controls="{{ $id }}" aria-selected="true">{{- trim .name " " -}}{{- with .subtitle -}}<span class="subtitle">{{- . -}}</span>{{ end }}</button>
-          {{- else -}}
-            <button class="nav-link" id="{{ $id }}-tab" data-bs-toggle="tab" data-bs-target="#{{ $id }}" type="button" role="tab" aria-controls="{{ $id }}" aria-selected="false">{{- trim .name " " -}}{{- with .subtitle -}}<span class="subtitle">{{- . -}}</span>{{ end }}</button>
-          {{- end -}}
+            <button id="{{ $id }}-tab" type="button" role="tab" aria-controls="{{ $id }}" aria-selected="{{ eq $i 0 }}"{{ if $i }} tabindex="-1"{{ end }}>{{- trim .name " " -}}</button>
       {{- end -}}
-  </nav>
-  <div class="tab-content" id="{{ $tab_set_id }}-content">
+  </div>
       {{- range $i, $e := $tabs -}}
       {{- $id := printf "%s-%d" $tab_set_id $i -}}
-      {{- if (eq $i 0) -}}
-    <div class="tab-pane fade show active" id="{{ $id }}" role="tabpanel" aria-labelledby="{{ $id }}-tab">
-        {{- else -}}
-      <div class="tab-pane fade" id="{{ $id }}" role="tabpanel" aria-labelledby="{{ $id }}-tab">
-          {{- end -}}
+    <div id="{{ $id }}" role="tabpanel" aria-labelledby="{{ $id }}-tab"{{ if $i }} hidden{{ end }}>
           {{- with .content -}}
             {{- . -}}
           {{- else -}}
@@ -46,6 +37,5 @@
               {{- end -}}
           {{- end -}}
       </div>
-        {{- end -}}
-    </div>
-  </div>
+      {{- end -}}
+</div>

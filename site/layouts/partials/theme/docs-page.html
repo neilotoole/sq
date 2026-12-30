@@ -1,20 +1,22 @@
 {{- /*
-  A docs page in the new theme. The templates in layouts/docs call it when .Param "newTheme" is true.
-
-  Call with (dict "page" .), plus:
+  A docs page. The templates in layouts/docs call it with (dict "page" .), plus:
     after    HTML to put after the page's content, such as a list of the pages under it
     toc      the table of contents as a <ul>, if it isn't made from the page's own headings
+
+  The rail on the right lists the sections of this page. docs-rail.js follows the reader down the page.
+  The search dialog (palette.html) lists every page.
 */ -}}
 {{- $page := .page -}}
 {{- $toc := .toc | default (partial "theme/toc-list.html" $page) -}}
 <div class="sq-main sq-container sq-docs">
-  <main class="sq-docs-main">
-    <header class="sq-docs-hero">
+  <main id="content" class="sq-docs-main">
+    <header class="sq-docs-head">
       {{ partial "main/docs-breadcrumb.html" $page }}
       <h1>{{ $page.Title }}</h1>
       {{ with $page.Params.lead -}}
       <div class="sq-lead">{{ $page.RenderString (dict "display" "block") . }}</div>
       {{- end }}
+      {{ partial "theme/section-tabs.html" $page }}
     </header>
     {{ with $toc -}}
     <details class="sq-toc-inline">
@@ -26,11 +28,21 @@
       {{ $page.Content }}
       {{ .after | safeHTML }}
     </div>
-    <div class="page-footer-meta">
-      {{ if site.Params.lastMod }}{{ partial "main/last-modified.html" $page }}{{ end }}
-      {{ if site.Params.editPage }}{{ partial "main/edit-page.html" $page }}{{ end }}
-    </div>
-    {{ if or $page.IsPage $page.Params.docs_navigation }}{{ partial "main/docs-navigation.html" $page }}{{ end }}
+    <footer class="sq-docs-foot">
+      {{ partial "main/docs-navigation.html" $page }}
+      <div class="sq-docs-meta">
+        {{ partial "main/last-modified.html" $page }}
+        {{ partial "main/edit-page.html" $page }}
+      </div>
+    </footer>
   </main>
-  {{ partial "theme/docs-nav.html" (dict "page" $page "toc" $toc) }}
+  <aside class="sq-rail">
+    {{ with $toc -}}
+    <nav aria-label="{{ i18n "on-this-page" }}">
+      <a class="sq-rail-top" href="#content">{{ i18n "on-this-page" }}</a>
+      {{ . | safeHTML }}
+    </nav>
+    {{- end }}
+    <a class="sq-rail-all" href="/docs" data-palette>All docs <kbd data-palette-key aria-hidden="true">⌘K</kbd></a>
+  </aside>
 </div>

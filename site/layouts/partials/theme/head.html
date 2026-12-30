@@ -1,6 +1,6 @@
-{{- /* The new theme's fonts and stylesheet. None of the old SCSS is loaded with it. */ -}}
-<link rel="preload" as="font" type="font/woff2" href="{{ "fonts/vendor/outfit/outfit-latin-wght-normal.woff2" | absURL }}" crossorigin>
-<link rel="preload" as="font" type="font/woff2" href="{{ "fonts/vendor/jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2" | absURL }}" crossorigin>
+{{- /* The fonts that every page uses, and the stylesheet. */ -}}
+<link rel="preload" as="font" type="font/woff2" href="{{ "fonts/vendor/geist/geist-latin-wght-normal.woff2" | absURL }}" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="{{ "fonts/vendor/geist-mono/geist-mono-latin-wght-normal.woff2" | absURL }}" crossorigin>
 {{ $css := resources.Match "css/theme/*.css" | resources.Concat "theme.css" -}}
 {{ if hugo.IsDevelopment -}}
 <link rel="stylesheet" href="{{ $css.RelPermalink }}">

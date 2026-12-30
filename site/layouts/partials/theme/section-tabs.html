@@ -1,0 +1,18 @@
+{{- /*
+  Links to the pages of a section, above the text of each of them. A section opts in with
+  section_nav: true in its _index.md. section_nav_index is the label for the section's own page. The
+  other labels are the pages' link titles, without "output" at the end, so that they fit on one line.
+*/ -}}
+{{ $page := . -}}
+{{ with .CurrentSection -}}
+{{ if .Params.section_nav -}}
+<nav class="sq-section-tabs" aria-label="{{ .Title }}">
+  <ul>
+    <li><a href="{{ .RelPermalink }}"{{ if eq .RelPermalink $page.RelPermalink }} aria-current="page"{{ end }}>{{ .Params.section_nav_index | default "Overview" }}</a></li>
+    {{ range .RegularPages.ByWeight -}}
+    <li><a href="{{ .RelPermalink }}"{{ if eq .RelPermalink $page.RelPermalink }} aria-current="page"{{ end }}>{{ strings.TrimSuffix " output" .LinkTitle }}</a></li>
+    {{ end -}}
+  </ul>
+</nav>
+{{ end -}}
+{{ end -}}

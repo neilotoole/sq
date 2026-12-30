@@ -1,15 +1,12 @@
-// The docs navigation rail (layouts/partials/theme/docs-nav.html): mark the section in view, and set
-// each link's distance from it, which 70-docs.css uses to make closer links larger and stronger.
-(() => {
-  const rail = document.querySelector(".sq-rail");
-  const page = rail?.querySelector('[aria-current="page"]');
-  if (!page) {
-    return;
-  }
+// The rail on a docs page (layouts/partials/theme/docs-page.html): mark the section in view, and set each
+// link's distance from it, which 70-docs.css uses to make closer links larger and stronger.
+const rail = document.querySelector(".sq-rail nav");
 
+if (rail !== null) {
+  const top = rail.querySelector(".sq-rail-top");
   const links = [...rail.querySelectorAll("a")];
   const sections = links
-    .filter((link) => link.getAttribute("href").startsWith("#"))
+    .filter((link) => link !== top)
     .map((link) => ({
       link,
       heading: document.getElementById(decodeURIComponent(link.hash.slice(1))),
@@ -18,23 +15,22 @@
 
   let current = null;
 
-  function update() {
+  const update = () => {
     // The last heading above this line is the current section. Near the end of the page, the last
     // headings can't reach a fixed line, so it moves down to the bottom of the window.
     const { scrollHeight } = document.documentElement;
     const left = scrollHeight - window.innerHeight - window.scrollY;
-    const line = window.innerHeight * (0.35 + 0.65 * Math.max(0, 1 - left / window.innerHeight));
-    const atTop = window.scrollY < 8;
-    const next = atTop
-      ? page
-      : (sections.findLast(({ heading }) => heading.getBoundingClientRect().top <= line)?.link ??
-        page);
+    const line = window.innerHeight * (0.3 + 0.7 * Math.max(0, 1 - left / window.innerHeight));
+    const next =
+      (window.scrollY >= 8 &&
+        sections.findLast(({ heading }) => heading.getBoundingClientRect().top <= line)?.link) ||
+      top;
     if (next === current) {
       return;
     }
 
-    current?.classList.remove("is-current");
-    next.classList.add("is-current");
+    current?.removeAttribute("aria-current");
+    next.setAttribute("aria-current", "location");
     current = next;
 
     const at = links.indexOf(next);
@@ -42,15 +38,15 @@
       link.dataset.distance = Math.min(Math.abs(i - at), 3);
     }
 
-    // Keep the current link in view when the rail is taller than the window. Don't use
+    // Keep the current link in view when the list is taller than the window. Don't use
     // scrollIntoView, which can scroll the page too.
-    const top = next.getBoundingClientRect().top - rail.getBoundingClientRect().top;
-    if (top < 60 || top > rail.clientHeight - 60) {
-      rail.scrollTop += top - rail.clientHeight / 2;
+    const offset = next.getBoundingClientRect().top - rail.getBoundingClientRect().top;
+    if (offset < 60 || offset > rail.clientHeight - 60) {
+      rail.scrollTop += offset - rail.clientHeight / 2;
     }
-  }
+  };
 
   update();
   window.addEventListener("scroll", update, { passive: true });
   window.addEventListener("resize", update, { passive: true });
-})();
+}

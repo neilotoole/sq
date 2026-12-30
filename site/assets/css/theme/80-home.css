@@ -1,156 +1,244 @@
-/* The home page. */
+/*
+ * The home page. Everything sits on one grid: words in the narrow column on the left, and things to look at
+ * in the wide one on the right.
+ */
 
-.sq-home > * + * {
-  margin-top: clamp(72px, 9vw, 128px);
+.sq-home {
+  --sq-home-grid: minmax(0, 21rem) minmax(0, 1fr);
+  --sq-home-gap: clamp(32px, 4vw, 56px);
 }
 
-/* The hero: what sq is on the left, and how to install it on the right, over a recording of it at work. */
+/* The title is one line, the way it's typed. On a phone, sq goes above the query. */
 .sq-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  align-items: center;
-  gap: 40px clamp(32px, 4vw, 56px);
-  padding-top: clamp(48px, 7vw, 96px);
+  padding-top: clamp(44px, 6vw, 80px);
 }
 
-/* The title is a query, set the way a pipeline is written. */
 .sq-cover {
-  margin-bottom: 32px;
   font-family: var(--sq-font-mono);
-  font-size: var(--sq-text-cover);
-  font-weight: 800;
-  line-height: 1.02;
-  letter-spacing: -0.065em;
-}
-
-.sq-cover > span {
-  display: block;
+  /* 19 characters, at 0.54em each, fill the page's width. */
+  font-size: min(7rem, calc((100vw - 2 * var(--sq-gutter)) / 11));
+  font-weight: 640;
+  line-height: 1.1;
+  letter-spacing: -0.06em;
   white-space: nowrap;
 }
 
-.sq-hero-text p {
-  max-width: 38rem;
+.sq-cover b {
+  color: var(--sq-accent);
+  font-weight: inherit;
+}
+
+.sq-hero-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 39rem);
+  align-items: start;
+  gap: 40px;
+  margin-top: clamp(28px, 4vw, 52px);
+}
+
+.sq-hero-text > * + * {
+  margin-top: 24px;
+}
+
+.sq-hero-text > p:first-child {
   color: var(--sq-muted);
   font-size: var(--sq-text-lead);
   line-height: 1.55;
 }
 
-.sq-hero-text .highlight {
-  margin-top: 24px;
+.sq-hero-text h2 {
+  margin-top: 36px;
+  font-size: var(--sq-text-h3);
 }
 
-.sq-hero-side {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+.sq-hero-text h2 + * {
+  margin-top: 10px;
 }
 
-.sq-hero-install {
-  padding: clamp(20px, 2.4vw, 30px);
-}
-
-.sq-hero-install h2 {
-  margin-bottom: 14px;
-  font-size: var(--sq-text-title);
-}
-
-/* Small enough for the Linux command to fit on one line. */
-.sq-hero-install pre.chroma {
-  font-size: 0.78125rem;
-}
-
-.sq-hero-install p {
-  margin-top: 16px;
+.sq-hero-text h2 ~ p {
+  margin-top: 14px;
   color: var(--sq-muted);
-  font-size: var(--sq-text-small);
 }
 
-/* What sq reads and writes. */
-.sq-formats h2 {
-  font-size: var(--sq-text-title);
-}
-
-.sq-formats p {
-  margin: 8px 0 18px;
-  color: var(--sq-muted);
-  font-size: var(--sq-text-small);
-}
-
-.sq-aside {
-  max-width: 46rem;
-  margin-inline: auto;
-  text-align: center;
-}
-
-.sq-aside h3 {
-  margin-bottom: 10px;
-  font-size: var(--sq-text-title);
-}
-
-.sq-section-head {
+/* A row of the grid. */
+.sq-row {
   display: grid;
-  gap: 14px;
-}
-
-.sq-section-head h2 {
-  font-size: var(--sq-text-headline);
-  font-weight: 700;
-  letter-spacing: -0.025em;
-}
-
-.sq-section-head p {
-  max-width: 46rem;
-  color: var(--sq-muted);
-  font-size: var(--sq-text-lead);
-  line-height: 1.5;
-}
-
-/* A feature: the text on the left, and a recording, screenshot or commands on the right. */
-.sq-feature {
-  display: grid;
-  grid-template-columns: minmax(0, 4fr) minmax(0, 9fr);
+  grid-template-columns: var(--sq-home-grid);
   align-items: start;
-  gap: 24px clamp(28px, 4vw, 56px);
-}
-
-.sq-section-head + .sq-feature {
-  margin-top: clamp(32px, 4vw, 48px);
-}
-
-.sq-feature + .sq-feature {
-  margin-top: clamp(40px, 5vw, 64px);
-  padding-top: clamp(40px, 5vw, 64px);
+  gap: 20px var(--sq-home-gap);
+  padding-block: 44px;
   border-top: 1px solid var(--sq-edge);
 }
 
-.sq-feature h3 {
-  margin-bottom: 12px;
-  font-size: 1.375rem;
-}
-
-.sq-feature-text p {
+.sq-row p {
   color: var(--sq-muted);
 }
 
-.sq-feature-text p + p {
+.sq-row :is(h2, h3) {
+  margin-bottom: 10px;
+  font-size: var(--sq-text-h3);
+}
+
+.sq-row-text > p + p {
   margin-top: 0.8em;
 }
 
-.sq-feature-demo {
+.sq-row-demo {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
 }
 
-.sq-feature-demo img {
-  display: block;
-  width: 100%;
+.sq-formats {
+  margin-top: clamp(56px, 7vw, 96px);
 }
 
-@media (max-width: 1000px) {
-  .sq-hero,
-  .sq-feature {
+/* One line of logos, or five to a line on a smaller screen. */
+.sq-logos {
+  display: grid;
+  grid-template-columns: repeat(15, minmax(0, 1fr));
+  margin-inline: -10px;
+  padding: 0 0 44px;
+  list-style: none;
+}
+
+.sq-logos a {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding-block: 12px;
+  border-radius: var(--sq-r-control);
+  color: var(--sq-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--sq-dur-fast) var(--sq-ease);
+}
+
+.sq-logos svg {
+  width: 34px;
+  height: 34px;
+  /* A thin logo is drawn larger, past the edges of its box. */
+  overflow: visible;
+  color: var(--sq-ink);
+  transition: color var(--sq-dur-fast) var(--sq-ease), transform var(--sq-dur) var(--sq-ease);
+}
+
+.sq-logos a:hover {
+  color: var(--sq-ink);
+}
+
+.sq-logos a:hover svg {
+  color: var(--sq-accent);
+  transform: translateY(-3px);
+}
+
+/* The formats are in two columns beside the terminal, which stays the same size for all of them. */
+.sq-outputs .sq-tablist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+  margin: 20px 0 0;
+  border: 0;
+}
+
+.sq-outputs .sq-tablist button {
+  margin: 0;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--sq-edge);
+  text-align: left;
+}
+
+.sq-outputs .sq-tablist button[aria-selected="true"] {
+  border-color: var(--sq-accent);
+  box-shadow: 0 1px 0 var(--sq-accent);
+}
+
+.sq-outputs pre.chroma > code {
+  height: 25rem;
+  overflow-y: auto;
+}
+
+.sq-aside {
+  padding-block: 44px;
+  border-top: 1px solid var(--sq-edge);
+}
+
+.sq-aside > * + * {
+  margin-top: 10px;
+}
+
+.sq-aside p {
+  max-width: 44rem;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-lead);
+  line-height: 1.55;
+}
+
+.sq-features {
+  margin-top: clamp(56px, 7vw, 96px);
+}
+
+.sq-section-head {
+  padding-bottom: 44px;
+}
+
+.sq-section-head h2 {
+  font-size: var(--sq-text-h1);
+  font-weight: 620;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+}
+
+.sq-section-head p {
+  max-width: 44rem;
+  margin-top: 14px;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-lead);
+  line-height: 1.55;
+}
+
+@media (max-width: 1100px) {
+  .sq-logos {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px 0;
+  }
+
+  .sq-hero-body {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .sq-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 36px;
+  }
+}
+
+@media (max-width: 380px) {
+  .sq-logos {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .sq-outputs pre.chroma > code {
+    height: 23rem;
+  }
+
+  .sq-cover {
+    /* 15 characters */
+    font-size: calc((100vw - 2 * var(--sq-gutter)) / 8.6);
+  }
+
+  .sq-cover b {
+    display: block;
+    font-size: 1.9em;
+    line-height: 0.95;
   }
 }

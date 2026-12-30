@@ -9,7 +9,6 @@ toc: true
 url: /docs/config
 sidebar_skip: true
 docs_navigation: true
-card_list: false
 ---
 
 You can use `sq` without setting any options, but there are many available. They control things such

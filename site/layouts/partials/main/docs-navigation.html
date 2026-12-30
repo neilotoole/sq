@@ -1,44 +1,34 @@
 {{- /*
   Links to the previous and next pages, in order of weight. Keep the weights in the same order
-  as the sidebar (sidebar/auto-collapsible-menu.html).
+  as the links in data/docs_nav.toml.
 
   The chain is the section's regular pages, plus any section page that opts in with
   docs_navigation: true in its _index.md, such as /docs/inspect. If a section page also sets
   docs_navigation_own: true, as /docs/drivers does, its pages link only to each other.
 
-  A page that sets docs_navigation: false, such as /docs/install/other, isn't in the chain.
+  A page that sets docs_navigation: false, such as /docs/install/other, isn't in the chain, and nor is
+  a section page that doesn't opt in.
 */ -}}
+{{ if or .IsPage .Params.docs_navigation -}}
 {{ $pages := slice -}}
 {{ if and .IsPage .CurrentSection.Params.docs_navigation_own -}}
-	{{ $pages = .CurrentSection.RegularPages.ByWeight -}}
+  {{ $pages = .CurrentSection.RegularPages.ByWeight -}}
 {{ else -}}
-	{{ $sectionPages := where (where site.Pages "Kind" "section") "Section" .Section -}}
-	{{ $pages = where (where site.RegularPages "Section" .Section) "Params.docs_navigation" "ne" false -}}
-	{{ range where $sectionPages "Params.docs_navigation_own" true -}}
-		{{ $pages = $pages | complement .RegularPages -}}
-	{{ end -}}
-	{{ $pages = ($pages | union (where $sectionPages "Params.docs_navigation" true)).ByWeight -}}
+  {{ $sectionPages := where (where site.Pages "Kind" "section") "Section" .Section -}}
+  {{ $pages = where (where site.RegularPages "Section" .Section) "Params.docs_navigation" "ne" false -}}
+  {{ range where $sectionPages "Params.docs_navigation_own" true -}}
+    {{ $pages = $pages | complement .RegularPages -}}
+  {{ end -}}
+  {{ $pages = ($pages | union (where $sectionPages "Params.docs_navigation" true)).ByWeight -}}
 {{ end -}}
 {{ if or ($pages.Next .) ($pages.Prev .) -}}
-	<div class="docs-navigation d-flex justify-content-between">
-	<!-- https://www.feliciano.tech/blog/custom-sort-hugo-single-pages/ -->
-	{{ with $pages.Next . -}}
-		<a href="{{ .RelPermalink }}">
-			<div class="card my-1">
-				<div class="card-body py-2">
-					&larr; {{ .Title }}
-				</div>
-			</div>
-		</a>
-	{{ end -}}
-	{{ with $pages.Prev . -}}
-		<a class="ms-auto" href="{{ .RelPermalink }}">
-			<div class="card my-1">
-				<div class="card-body py-2">
-					{{ .Title }} &rarr;
-				</div>
-			</div>
-		</a>
-	{{ end -}}
-	</div>
+<nav class="docs-navigation" aria-label="Previous and next pages">
+  {{ with $pages.Next . -}}
+  <a href="{{ .RelPermalink }}" rel="prev"><small>Previous</small>{{ .Title }}</a>
+  {{ end -}}
+  {{ with $pages.Prev . -}}
+  <a href="{{ .RelPermalink }}" rel="next"><small>Next</small>{{ .Title }}</a>
+  {{ end -}}
+</nav>
+{{ end -}}
 {{ end -}}

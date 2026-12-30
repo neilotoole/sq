@@ -10,7 +10,6 @@ tocEndLevel: 4
 url: /docs/query
 sidebar_skip: true
 docs_navigation: true
-card_list: false
 section_nav: true
 section_nav_index: Query Guide
 ---

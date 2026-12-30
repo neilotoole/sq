@@ -1,47 +1,213 @@
-# What sq reads and writes, for the formats shortcode on the home page. Text can contain Markdown.
+# What sq reads and writes, for the formats shortcode on the home page.
 
-[[groups]]
-title = "SQL Sources"
-text = "`sq` supports input from and output to common databases."
-links = [
-  { name = "Postgres", url = "/docs/drivers/postgres" },
-  { name = "SQLite", url = "/docs/drivers/sqlite" },
-  { name = "MySQL, MariaDB", url = "/docs/drivers/mysql" },
-  { name = "SQL Server", url = "/docs/drivers/sqlserver" },
-  { name = "ClickHouse", url = "/docs/drivers/clickhouse" },
-  { name = "Oracle", url = "/docs/drivers/oracle" },
-  { name = "DuckDB", url = "/docs/drivers/duckdb" },
-  { name = "rqlite", url = "/docs/drivers/rqlite" },
-  { name = "Databricks", url = "/docs/drivers/databricks" },
-  { name = "BigQuery", url = "/docs/drivers/bigquery" },
-  { name = "Cassandra", url = "/docs/drivers/cassandra" },
+# Each logo is in assets/images/logos/. It has one color, currentColor.
+sources = [
+  { name = "Postgres", logo = "postgres", url = "/docs/drivers/postgres" },
+  { name = "SQLite", logo = "sqlite", url = "/docs/drivers/sqlite" },
+  { name = "MySQL", logo = "mysql", url = "/docs/drivers/mysql" },
+  { name = "MariaDB", logo = "mariadb", url = "/docs/drivers/mysql" },
+  { name = "SQL Server", logo = "sqlserver", url = "/docs/drivers/sqlserver" },
+  { name = "Oracle", logo = "oracle", url = "/docs/drivers/oracle" },
+  { name = "ClickHouse", logo = "clickhouse", url = "/docs/drivers/clickhouse" },
+  { name = "DuckDB", logo = "duckdb", url = "/docs/drivers/duckdb" },
+  { name = "BigQuery", logo = "bigquery", url = "/docs/drivers/bigquery" },
+  { name = "Databricks", logo = "databricks", url = "/docs/drivers/databricks" },
+  { name = "Cassandra", logo = "cassandra", url = "/docs/drivers/cassandra" },
+  { name = "rqlite", logo = "rqlite", url = "/docs/drivers/rqlite" },
+  { name = "Excel", logo = "excel", url = "/docs/drivers/xlsx" },
+  { name = "CSV", logo = "csv", url = "/docs/drivers/csv" },
+  { name = "JSON", logo = "json", url = "/docs/drivers/json" },
 ]
 
-[[groups]]
-title = "Other Sources"
-text = "In addition to SQL sources, `sq` can import data from these formats:"
-links = [
-  { name = "Excel XLSX", url = "/docs/drivers/xlsx" },
-  { name = "CSV", url = "/docs/drivers/csv" },
-  { name = "TSV", url = "/docs/drivers/csv/#delimiters" },
-  { name = "JSON", url = "/docs/drivers/json/#json" },
-  { name = "JSONA", url = "/docs/drivers/json/#json-array", note = "JSON Array" },
-  { name = "JSONL", url = "/docs/drivers/json/#json-lines", note = "JSON Lines" },
-]
+# The query that every output below comes from. Each one is what sq printed for it.
+# A file or a database table has a second command, which shows what's in it.
+query = "@sakila/pg.actor | .first_name, .last_name | .[0:3]"
 
-[[groups]]
-title = "Output Formats"
-text = "`sq` can output to a plethora of [formats](/docs/output#formats), or [insert](/docs/output#insert) results directly to a database table."
-links = [
-  { name = "INSERT", url = "/docs/output#insert", note = "to SQL databases" },
-  { name = "Excel XLSX", url = "/docs/output#xlsx" },
-  { name = "CSV", url = "/docs/output#csv" },
-  { name = "TSV", url = "/docs/output#tsv" },
-  { name = "JSON", url = "/docs/output#json" },
-  { name = "JSONA", url = "/docs/output#jsona", note = "JSON Array" },
-  { name = "JSONL", url = "/docs/output#jsonl", note = "JSON Lines" },
-  { name = "XML", url = "/docs/output#xml" },
-  { name = "HTML", url = "/docs/output#html" },
-  { name = "Markdown", url = "/docs/output#markdown" },
-  { name = "Raw", url = "/docs/output#raw", note = "bytes" },
+[[outputs]]
+name = "JSON"
+flags = "--json"
+lang = "json"
+output = '''
+[
+  {
+    "first_name": "PENELOPE",
+    "last_name": "GUINESS"
+  },
+  {
+    "first_name": "NICK",
+    "last_name": "WAHLBERG"
+  },
+  {
+    "first_name": "ED",
+    "last_name": "CHASE"
+  }
 ]
+'''
+
+[[outputs]]
+name = "Table"
+flags = ""
+lang = "text"
+output = '''
+first_name  last_name
+PENELOPE    GUINESS
+NICK        WAHLBERG
+ED          CHASE
+'''
+
+[[outputs]]
+name = "JSON Lines"
+flags = "--jsonl"
+lang = "json"
+output = '''
+{"first_name": "PENELOPE", "last_name": "GUINESS"}
+{"first_name": "NICK", "last_name": "WAHLBERG"}
+{"first_name": "ED", "last_name": "CHASE"}
+'''
+
+[[outputs]]
+name = "JSON Array"
+flags = "--jsona"
+lang = "json"
+output = '''
+["PENELOPE", "GUINESS"]
+["NICK", "WAHLBERG"]
+["ED", "CHASE"]
+'''
+
+[[outputs]]
+name = "CSV"
+flags = "--csv"
+lang = "text"
+output = '''
+first_name,last_name
+PENELOPE,GUINESS
+NICK,WAHLBERG
+ED,CHASE
+'''
+
+[[outputs]]
+name = "TSV"
+flags = "--tsv"
+lang = "text"
+output = '''
+first_name	last_name
+PENELOPE	GUINESS
+NICK	WAHLBERG
+ED	CHASE
+'''
+
+[[outputs]]
+name = "Excel"
+flags = "--xlsx -o actors.xlsx"
+lang = "text"
+output = '''
+$ cat actors.xlsx | sq .data
+first_name  last_name
+PENELOPE    GUINESS
+NICK        WAHLBERG
+ED          CHASE
+'''
+
+[[outputs]]
+name = "Markdown"
+flags = "--markdown"
+lang = "markdown"
+output = '''
+| first_name | last_name |
+| --- | --- |
+| PENELOPE | GUINESS |
+| NICK | WAHLBERG |
+| ED | CHASE |
+'''
+
+[[outputs]]
+name = "HTML"
+flags = "--html"
+lang = "html"
+output = '''
+<!doctype html>
+<html>
+<head>
+<title>sq output</title>
+</head>
+<body>
+
+<table>
+  <colgroup>
+    <col class="kind-text" />
+    <col class="kind-text" />
+  </colgroup>
+  <thead>
+    <tr>
+      <th scope="col">first_name</th>
+      <th scope="col">last_name</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>PENELOPE</td>
+      <td>GUINESS</td>
+    </tr>
+    <tr>
+      <td>NICK</td>
+      <td>WAHLBERG</td>
+    </tr>
+    <tr>
+      <td>ED</td>
+      <td>CHASE</td>
+    </tr>
+  </tbody>
+</table>
+
+</body>
+</html>
+'''
+
+[[outputs]]
+name = "XML"
+flags = "--xml"
+lang = "xml"
+output = '''
+<?xml version="1.0"?>
+<records>
+  <record>
+    <first_name>PENELOPE</first_name>
+    <last_name>GUINESS</last_name>
+  </record>
+  <record>
+    <first_name>NICK</first_name>
+    <last_name>WAHLBERG</last_name>
+  </record>
+  <record>
+    <first_name>ED</first_name>
+    <last_name>CHASE</last_name>
+  </record>
+</records>
+'''
+
+[[outputs]]
+name = "YAML"
+flags = "--yaml"
+lang = "yaml"
+output = '''
+- first_name: PENELOPE
+  last_name: GUINESS
+- first_name: NICK
+  last_name: WAHLBERG
+- first_name: ED
+  last_name: CHASE
+'''
+
+[[outputs]]
+name = "Database table"
+flags = "--insert @reports.actors"
+lang = "text"
+output = '''
+3 rows inserted into @reports.actors
+$ sq '@reports.actors'
+first_name  last_name
+PENELOPE    GUINESS
+NICK        WAHLBERG
+ED          CHASE
+'''

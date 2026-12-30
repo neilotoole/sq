@@ -13,46 +13,41 @@
 :root {
   color-scheme: light;
 
-  /* Type */
-  --sq-font-sans: "Outfit", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
-  --sq-font-mono:
-    "JetBrains Mono",
-    ui-monospace,
-    "SF Mono",
-    SFMono-Regular,
-    Menlo,
-    Consolas,
-    monospace;
+  /* Type. Each role has one size, everywhere on the site. */
+  --sq-font-sans:
+    "Geist",
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    sans-serif;
+  --sq-font-mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
-  --sq-text-cover: clamp(2.75rem, 7vw, 5.5rem);
-  --sq-text-display: clamp(2.6rem, 5.4vw, 4.5rem);
-  --sq-text-headline: clamp(1.75rem, 3vw, 2.5rem);
-  --sq-text-title: 1.25rem;
-  --sq-text-lead: clamp(1.0625rem, 1.5vw, 1.25rem);
-  --sq-text-body: 1.0625rem;
-  --sq-text-small: 0.9375rem;
-  --sq-text-caption: 0.8125rem;
+  --sq-text-h1: clamp(2.125rem, 1.6rem + 2vw, 2.875rem);
+  --sq-text-h2: 1.5rem;
+  --sq-text-h3: 1.1875rem;
+  --sq-text-lead: 1.125rem;
+  --sq-text-body: 1rem;
+  --sq-text-small: 0.875rem;
+  --sq-text-code: 0.84375rem;
 
-  /* Shape */
-  --sq-r-code: 5px;
-  --sq-r-control: 10px;
+  /* Shape: boxes, controls and small tags. */
   --sq-r-box: 12px;
-  --sq-r-tile: 14px;
-  --sq-r-panel: 16px;
-  --sq-r-pill: 999px;
+  --sq-r-control: 8px;
+  --sq-r-tag: 5px;
 
   /* Layout */
   --sq-container: 80rem;
-  --sq-gutter: clamp(16px, 4vw, 32px);
+  --sq-gutter: clamp(20px, 4vw, 32px);
   --sq-topbar-h: 60px;
+  --sq-text-w: 50rem;
   --sq-rail-w: 15rem;
 
-  /* Glass and motion */
-  --sq-frost: blur(14px) saturate(1.4);
-  --sq-frost-strong: blur(22px) saturate(1.6);
+  /* Motion */
   --sq-ease: cubic-bezier(0.22, 0.8, 0.24, 1);
   --sq-dur-fast: 140ms;
-  --sq-dur: 220ms;
+  --sq-dur: 240ms;
 
   /* Status: the same meanings in every accent. For states, never for decoration. */
   --sq-ok: light-dark(#047857, #34d399);
@@ -77,7 +72,7 @@
   --sq-surface: light-dark(rgb(255 255 255 / 0.78), rgb(255 255 255 / 0.075));
   --sq-surface-hover: light-dark(rgb(255 255 255 / 0.96), rgb(255 255 255 / 0.12));
   --sq-raised: light-dark(#ffffff, #0a2421);
-  --sq-solid: light-dark(#ecf7f4, #061a18);
+  --sq-terminal: #061a18;
   --sq-subtle: light-dark(rgb(0 90 80 / 0.045), rgb(255 255 255 / 0.06));
   --sq-ink: light-dark(#05221e, #f2fbf9);
   --sq-muted: light-dark(#476964, #a3bab7);
@@ -91,7 +86,7 @@
   --sq-tint: light-dark(rgb(0 140 115 / 0.08), rgb(13 235 184 / 0.1));
   --sq-tint-strong: light-dark(rgb(0 140 115 / 0.13), rgb(13 235 184 / 0.18));
   --sq-glow: light-dark(rgb(0 140 115 / 0.28), rgb(13 235 184 / 0.45));
-  --sq-veil: light-dark(rgb(246 251 250 / 0.88), rgb(4 22 20 / 0.86));
+  --sq-veil: light-dark(rgb(246 251 250 / 0.95), rgb(4 22 20 / 0.92));
   --sq-shadow: light-dark(rgb(0 60 50 / 0.16), rgb(0 0 0 / 0.5));
 }
 
@@ -106,7 +101,7 @@
   --sq-surface: light-dark(rgb(255 255 255 / 0.78), rgb(255 255 255 / 0.055));
   --sq-surface-hover: light-dark(rgb(255 255 255 / 0.96), rgb(255 255 255 / 0.09));
   --sq-raised: light-dark(#ffffff, #1d0d11);
-  --sq-solid: light-dark(#fcf1f0, #170a0d);
+  --sq-terminal: #170a0d;
   --sq-subtle: light-dark(rgb(153 27 27 / 0.045), rgb(255 255 255 / 0.06));
   --sq-ink: light-dark(#2a0b10, #fff4f4);
   --sq-muted: light-dark(#7d5358, #c4abae);
@@ -120,7 +115,7 @@
   --sq-tint: light-dark(rgb(204 0 0 / 0.07), rgb(255 70 70 / 0.12));
   --sq-tint-strong: light-dark(rgb(204 0 0 / 0.12), rgb(230 30 30 / 0.22));
   --sq-glow: light-dark(rgb(204 0 0 / 0.3), rgb(230 30 30 / 0.5));
-  --sq-veil: light-dark(rgb(255 251 250 / 0.88), rgb(22 9 12 / 0.86));
+  --sq-veil: light-dark(rgb(255 251 250 / 0.95), rgb(22 9 12 / 0.92));
   --sq-shadow: light-dark(rgb(120 10 20 / 0.18), rgb(0 0 0 / 0.5));
 }
 
@@ -135,7 +130,7 @@
   --sq-surface: light-dark(rgb(255 255 255 / 0.8), rgb(255 255 255 / 0.06));
   --sq-surface-hover: light-dark(rgb(255 255 255 / 0.97), rgb(255 255 255 / 0.1));
   --sq-raised: light-dark(#ffffff, #0c1733);
-  --sq-solid: light-dark(#eef3fd, #081128);
+  --sq-terminal: #081128;
   --sq-subtle: light-dark(rgb(30 58 138 / 0.045), rgb(255 255 255 / 0.06));
   --sq-ink: light-dark(#0a1a3f, #f1f5ff);
   --sq-muted: light-dark(#48597c, #a7b6d3);
@@ -149,7 +144,7 @@
   --sq-tint: light-dark(rgb(29 78 216 / 0.07), rgb(96 165 250 / 0.12));
   --sq-tint-strong: light-dark(rgb(29 78 216 / 0.12), rgb(59 130 246 / 0.22));
   --sq-glow: light-dark(rgb(29 78 216 / 0.28), rgb(37 99 235 / 0.5));
-  --sq-veil: light-dark(rgb(247 249 254 / 0.88), rgb(6 13 32 / 0.86));
+  --sq-veil: light-dark(rgb(247 249 254 / 0.95), rgb(6 13 32 / 0.92));
   --sq-shadow: light-dark(rgb(15 30 80 / 0.16), rgb(0 0 0 / 0.55));
 }
 
@@ -164,7 +159,7 @@
   --sq-surface: light-dark(rgb(255 255 255 / 0.82), rgb(255 255 255 / 0.05));
   --sq-surface-hover: light-dark(rgb(255 255 255 / 0.98), rgb(255 255 255 / 0.085));
   --sq-raised: light-dark(#ffffff, #18181b);
-  --sq-solid: light-dark(#f2f2f3, #111113);
+  --sq-terminal: #111113;
   --sq-subtle: light-dark(rgb(0 0 0 / 0.04), rgb(255 255 255 / 0.06));
   --sq-ink: light-dark(#0a0a0b, #fafafa);
   --sq-muted: light-dark(#55555e, #a1a1aa);
@@ -178,7 +173,7 @@
   --sq-tint: light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.08));
   --sq-tint-strong: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.14));
   --sq-glow: light-dark(rgb(0 0 0 / 0.2), rgb(255 255 255 / 0.16));
-  --sq-veil: light-dark(rgb(250 250 250 / 0.88), rgb(16 16 18 / 0.86));
+  --sq-veil: light-dark(rgb(250 250 250 / 0.95), rgb(16 16 18 / 0.92));
   --sq-shadow: light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.55));
 }
 
@@ -186,14 +181,8 @@
 :root,
 [data-accent] {
   --sq-field:
-    radial-gradient(120% 90% at 8% 0%, var(--sq-glow-a), transparent 55%),
-    radial-gradient(120% 110% at 100% 100%, var(--sq-glow-b), transparent 60%),
-    linear-gradient(160deg, var(--sq-ground-a) 0%, var(--sq-ground-b) 60%, var(--sq-ground-c) 100%);
-  --sq-band:
-    radial-gradient(70% 120% at 0% 0%, var(--sq-tint-strong), transparent 60%),
-    radial-gradient(60% 100% at 100% 100%, var(--sq-tint), transparent 60%),
-    linear-gradient(180deg, var(--sq-surface), transparent);
-  --sq-shadow-lift: 0 14px 30px -14px var(--sq-glow);
-  --sq-shadow-panel: 0 18px 50px -30px var(--sq-glow);
-  --sq-shadow-dialog: 0 28px 70px -24px var(--sq-shadow);
+    radial-gradient(90% 70% at 12% -10%, var(--sq-glow-a), transparent 60%),
+    radial-gradient(70% 60% at 100% 0%, var(--sq-glow-b), transparent 65%),
+    linear-gradient(180deg, var(--sq-ground-a) 0%, var(--sq-ground-b) 100%);
+  --sq-shadow-dialog: 0 32px 80px -24px var(--sq-shadow);
 }

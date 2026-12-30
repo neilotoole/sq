@@ -216,6 +216,7 @@ run: check_docker
 		-e HUGO_BASEURL=http://localhost:$(HOST_PORT)/ \
 		-v "$(CURDIR)/content:/app/content:ro" \
 		-v "$(CURDIR)/layouts:/app/layouts:ro" \
+		-v "$(CURDIR)/data:/app/data:ro" \
 		-v "$(CURDIR)/assets:/app/assets:ro" \
 		-v "$(CURDIR)/static:/app/static:ro" \
 		-v "$(CURDIR)/config:/app/config:ro" \
@@ -233,6 +234,7 @@ run-detached: check_docker
 		-e HUGO_BASEURL=http://localhost:$(HOST_PORT)/ \
 		-v "$(CURDIR)/content:/app/content:ro" \
 		-v "$(CURDIR)/layouts:/app/layouts:ro" \
+		-v "$(CURDIR)/data:/app/data:ro" \
 		-v "$(CURDIR)/assets:/app/assets:ro" \
 		-v "$(CURDIR)/static:/app/static:ro" \
 		-v "$(CURDIR)/config:/app/config:ro" \

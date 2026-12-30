@@ -11,7 +11,6 @@ sidebar_skip: true
 docs_navigation: true
 section_nav: true
 section_nav_index: Inspect Guide
-card_list: false
 ---
 
 [`sq inspect`](/docs/cmd/inspect) shows what's in a data source: its tables and views, their columns

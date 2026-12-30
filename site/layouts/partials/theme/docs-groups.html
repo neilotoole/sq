@@ -1,0 +1,35 @@
+{{- /*
+  Returns the docs as a list of groups, from data/docs_nav.toml. Each group has a title and links, and
+  each link has name, url, text (the page's description) and sub, which is true for a page listed
+  because its section has pages = true.
+*/ -}}
+{{- /* A page's description, or "" if it only repeats the title, such as "Postgres driver". */ -}}
+{{- define "partials/inline/about" -}}
+  {{- $text := .Description | plainify | htmlUnescape -}}
+  {{- return (cond (or (eq $text .Title) (hasSuffix $text " driver")) "" $text) -}}
+{{- end -}}
+{{- $groups := slice -}}
+{{- $seen := slice -}}
+{{- range site.Data.docs_nav.groups -}}
+  {{- $links := slice -}}
+  {{- range .links -}}
+    {{- $link := . -}}
+    {{- with site.GetPage .url -}}
+      {{- $seen = $seen | append .RelPermalink -}}
+      {{- $links = $links | append (dict "name" ($link.name | default .Title) "url" (strings.TrimSuffix "/" .RelPermalink) "text" (partial "inline/about" .) "sub" false) -}}
+      {{- if $link.pages -}}
+        {{- range .RegularPages.ByWeight -}}
+          {{- $seen = $seen | append .RelPermalink -}}
+          {{- $links = $links | append (dict "name" .LinkTitle "url" (strings.TrimSuffix "/" .RelPermalink) "text" (partial "inline/about" .) "sub" true) -}}
+        {{- end -}}
+      {{- end -}}
+    {{- else -}}
+      {{- errorf "data/docs_nav.toml: %q isn't a page" .url -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $groups = $groups | append (dict "title" .title "links" $links) -}}
+{{- end -}}
+{{- range where site.RegularPages "Section" "docs" -}}
+  {{- if not (in $seen .RelPermalink) -}}{{- warnf "data/docs_nav.toml: no group has %s" .RelPermalink -}}{{- end -}}
+{{- end -}}
+{{- return $groups -}}

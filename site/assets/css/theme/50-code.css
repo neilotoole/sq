@@ -1,41 +1,42 @@
 /*
- * Code blocks and terminal recordings. They're dark in both themes, like a terminal: color-scheme
- * switches every token inside to its dark value.
+ * Code blocks and terminal recordings: the same box, with the same type. They're dark in both themes, like
+ * a terminal. color-scheme switches every token inside to its dark value.
  */
 
 pre.chroma,
-.ap-player,
-pre.mermaid {
+.sq-cast {
+  position: relative;
   color-scheme: dark;
+  border-radius: var(--sq-r-box);
+  background: var(--sq-terminal);
+  box-shadow: inset 0 0 0 1px var(--sq-edge);
+  color: var(--sq-ink);
+  font-family: var(--sq-font-mono);
+  font-size: var(--sq-text-code);
+  line-height: 1.6;
 }
 
 .highlight {
   position: relative;
 }
 
-pre.chroma {
-  position: relative;
-  border: 1px solid var(--sq-edge);
-  border-radius: var(--sq-r-box);
-  background: var(--sq-solid);
-  color: var(--sq-ink);
-  font-size: 0.84375rem;
-  line-height: 1.65;
-}
-
 pre.chroma > code {
   display: block;
-  padding: 15px 18px;
+  padding: 16px 20px;
   overflow-x: auto;
   font-size: inherit;
+  /* A line that's too long fades at the edge, to show that there's more. */
+  mask-image: linear-gradient(to left, transparent, #000 28px);
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--sq-muted) 45%, transparent) transparent;
 }
 
+/* The space after a line keeps its end clear of the fade, once it's scrolled into view. */
 pre.chroma .line {
   display: flex;
   width: max-content;
   min-width: 100%;
+  padding-right: 12px;
 }
 
 /* A command and its output, from render-codeblock-shell.html. The output is softer, under a faint line. */
@@ -125,8 +126,8 @@ pre.chroma .btn-copy {
   width: 32px;
   height: 32px;
   padding: 0;
-  border: 1px solid var(--sq-edge);
-  border-radius: 8px;
+  border: 0;
+  border-radius: var(--sq-r-control);
   background: var(--sq-raised);
   color: var(--sq-muted);
   cursor: pointer;
@@ -166,7 +167,7 @@ pre.chroma .btn-copy:is(:focus-visible, .copied) {
   }
 
   pre.chroma .line:first-child {
-    padding-right: 36px;
+    padding-right: 48px;
   }
 }
 
@@ -182,12 +183,34 @@ pre.chroma .btn-copy:is(:focus-visible, .copied) {
 }
 
 /*
- * Terminal recordings (asciinema-player). It draws the cursor on a canvas, and reads the text color for
- * that from this property, so it has to be a plain hex value.
+ * Terminal recordings. casts.js puts the player inside .sq-cast, and this turns off the player's own box.
+ * A recording that's wider than the box scrolls, so that its type stays the same size.
  */
-.ap-wrapper .ap-player.ap-player {
+.sq-cast {
+  /* The height of the terminal, so that the page doesn't move when the player loads. */
+  min-height: calc(var(--rows) * 1.6em + 32px);
+  overflow: hidden;
+}
+
+.sq-cast-fallback {
+  padding: 16px 20px;
+  color: var(--sq-muted);
+}
+
+.sq-cast .ap-wrapper {
+  justify-content: flex-start;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sq-cast {
+  container-type: inline-size;
+}
+
+.sq-cast .ap-player.ap-player.ap-player {
+  /* The player draws on a canvas, which can only use plain hex values. */
   --term-color-foreground: #eef6f4;
-  --term-color-background: var(--sq-solid);
+  --term-color-background: var(--sq-terminal);
   --term-color-0: #3b4a52;
   --term-color-1: #e39aa1;
   --term-color-2: #b2cf98;
@@ -196,6 +219,60 @@ pre.chroma .btn-copy:is(:focus-visible, .copied) {
   --term-color-5: #cfa5c6;
   --term-color-6: #88c0d0;
   --term-color-7: #eceff4;
-  border: 1px solid var(--sq-edge);
-  border-radius: var(--sq-r-box);
+  --term-color-8: #7f9894;
+  min-width: 100%;
+  max-width: none;
+  border-radius: 0;
+  background: none;
+  font-size: inherit;
+}
+
+.sq-cast .ap-term.ap-term {
+  border-width: 16px 20px;
+  border-color: transparent;
+}
+
+.sq-cast .ap-control-bar.ap-control-bar.ap-control-bar {
+  border-top: 0;
+  background: var(--sq-terminal);
+}
+
+/* The play button is in the corner, where it doesn't cover the command. The overlay is as wide as the
+   box, even when the terminal is wider. */
+.sq-cast .ap-overlay-start.ap-overlay-start {
+  right: auto;
+  width: 100cqw;
+}
+
+.sq-cast .ap-overlay-start .ap-play-button.ap-play-button {
+  top: auto;
+  right: 16px;
+  bottom: 16px;
+  left: auto;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  max-height: none;
+  border-radius: 50%;
+  background: var(--sq-accent);
+  box-shadow: 0 8px 24px -8px rgb(0 0 0 / 0.6);
+  transition: transform var(--sq-dur) var(--sq-ease);
+}
+
+.sq-cast .ap-play-button.ap-play-button > * {
+  display: none;
+}
+
+.sq-cast .ap-overlay-start .ap-play-button::before {
+  content: "";
+  width: 15px;
+  height: 17px;
+  margin-left: 4px;
+  background: var(--sq-on-accent);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.sq-cast .ap-overlay-start:hover .ap-play-button {
+  transform: scale(1.08);
 }
