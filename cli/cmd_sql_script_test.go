@@ -255,12 +255,12 @@ func TestCmdSQL_Script_ResultDocs(t *testing.T) {
 }
 
 // TestCmdSQL_Script_OutputFails verifies that the script stops if its output can't
-// be written, as when it's piped to head, and doesn't go on to change data.
+// be written, as when it's piped to head, and doesn't go on to change data. It's
+// different for XLSX: see TestCmdSQL_XLSX_OutputFails.
 func TestCmdSQL_Script_OutputFails(t *testing.T) {
 	t.Parallel()
 	for _, format := range []string{
 		"--text", "--csv", "--tsv", "--json", "--jsona", "--jsonl", "--yaml", "--markdown", "--html", "--xml", "--raw",
-		"--xlsx",
 	} {
 		t.Run(format, func(t *testing.T) {
 			t.Parallel()
@@ -272,21 +272,6 @@ func TestCmdSQL_Script_OutputFails(t *testing.T) {
 			require.NoError(t, tr.Reset().Exec("sql", "SELECT * FROM t"), "t should still exist")
 		})
 	}
-}
-
-func TestCmdSQL_Script_XLSX(t *testing.T) {
-	t.Parallel()
-	out := filepath.Join(tu.TempDir(t), "out.xlsx")
-	tr := newScriptRun(t)
-	require.NoError(t, tr.Exec("sql", "--xlsx", "-o", out, "--script",
-		writeScript(t, "PRAGMA foreign_keys(1); SELECT 1 AS x;")))
-	fi, err := os.Stat(out)
-	require.NoError(t, err)
-	require.NotZero(t, fi.Size())
-
-	err = tr.Reset().Exec("sql", "--xlsx", "-o", out, "--script", writeScript(t, "SELECT 1;\nSELECT 2;"))
-	require.EqualError(t, err,
-		"sql: x.sql:2: statement 2 failed (1 completed): xlsx output can't hold more than one result")
 }
 
 func TestCmdSQL_Script_ReadOnly(t *testing.T) {

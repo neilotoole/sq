@@ -473,13 +473,19 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	} else {
 		w.Record = recwFn(outCfg.out, outCfg.outPr)
 	}
+	scriptRecwFn := func() output.RecordWriter { return recwFn(outCfg.out, outCfg.outPr) }
+	w.ScriptDone = func() error { return nil }
+	if fm == format.XLSX {
+		book := xlsxw.NewWorkbook(outCfg.out, outCfg.outPr)
+		scriptRecwFn, w.ScriptDone = book.NewRecordWriter, book.Write
+	}
 	w.ScriptRecord = func(n int) (output.RecordWriter, error) {
 		if n > 1 {
 			if err := writeResultSeparator(outCfg.out, fm); err != nil {
 				return nil, err
 			}
 		}
-		recw := recwFn(outCfg.out, outCfg.outPr)
+		recw := scriptRecwFn()
 		if rec, ok := outCfg.out.(*errRecorder); ok {
 			recw = &errCheckRecordWriter{RecordWriter: recw, rec: rec}
 		}
@@ -506,13 +512,10 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 
 // writeResultSeparator writes what goes between two results of a script in
 // format fm, if anything. In most formats, a reader can tell where the next
-// result starts, or there's no way to show it. It returns an error if fm can't
-// hold a second result.
+// result starts, or there's no way to show it.
 func writeResultSeparator(out io.Writer, fm format.Format) error {
 	var sep string
 	switch fm { //nolint:exhaustive
-	case format.XLSX:
-		return errz.Errorf("%s output can't hold more than one result", fm)
 	case format.YAML:
 		// Without this, the two lists would be one.
 		sep = "---\n"
