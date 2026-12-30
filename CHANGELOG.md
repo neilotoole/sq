@@ -14,9 +14,6 @@ upgrade.
 
 ### Added
 
-- [#2200]: **[Release notices](https://sq.io/docs/cmd/version#notices)**. In a terminal, `sq` now
-  tells you when a new release is out, at most once a day. To turn this off, use
-  `sq config set update.check false`. (🫡: [@drluckyspin](https://github.com/drluckyspin))
 - [#2543], [#2549]: **[Columns as conditions](https://sq.io/docs/query#boolean-values)**. You can now
   filter on a boolean column with `where(.active)`.
 - [#2481]: **[`sq sql --xlsx`](https://sq.io/docs/cmd/sql#results)**. If you run several queries at
@@ -24,6 +21,9 @@ upgrade.
   error.
 - [#2532]: **Signed macOS binaries**. macOS no longer blocks `sq` if you
   [download it](https://sq.io/docs/install/other#binaries) with a browser.
+- [#2200]: **[Release notices](https://sq.io/docs/cmd/version#notices)**. In a terminal, `sq` now
+  tells you when a new release is out, at most once a day. To turn this off, use
+  `sq config set update.check false`. (🫡: [@drluckyspin](https://github.com/drluckyspin))
 
 ### Changed
 
