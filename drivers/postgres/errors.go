@@ -167,6 +167,7 @@ func redactConnectError(err error) error {
 const (
 	errCodeRelationNotExist   = "42P01"
 	errCodeTooManyConnections = "53300"
+	errCodeQueryCanceled      = "57014"
 	// errCodeInternalError (XX000) is raised, among other cases, as "could not
 	// open relation with OID ..." when a relation is dropped between OID
 	// resolution and access, i.e. by concurrent DDL.
