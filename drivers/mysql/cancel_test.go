@@ -79,7 +79,7 @@ func TestCancel(t *testing.T) {
 		},
 		{
 			name: "truncate",
-			write: func(ctx context.Context, st *scriptTest, db sqlz.DB) error {
+			write: func(ctx context.Context, _ *scriptTest, db sqlz.DB) error {
 				_, err := db.ExecContext(ctx, "TRUNCATE TABLE locked")
 				return err
 			},

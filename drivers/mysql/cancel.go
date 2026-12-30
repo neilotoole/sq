@@ -281,7 +281,7 @@ func (w *watch) finish(err error) {
 	<-w.handled
 	switch {
 	case w.pending:
-		_ = w.conn.implConn.Close()
+		_ = w.conn.Close()
 	case w.killed && !hasErrCode(err, errNumQueryInterrupted):
 		// The statement may have ended before the server got the request. MySQL 5.6 then
 		// stops the next one, so give it one.
@@ -305,7 +305,8 @@ func (w *watch) handleCancel(ctx context.Context) {
 	if w.conn.sess.mariaDB {
 		product = "MariaDB"
 	}
-	defer w.conn.connector.grace.Hold("Waiting for " + product + " to cancel the statement")()
+	release := w.conn.connector.grace.Hold("Waiting for " + product + " to cancel the statement")
+	defer release()
 	limitCtx, cancel := context.WithTimeout(context.Background(), w.conn.connector.cancelLimit())
 	defer cancel()
 

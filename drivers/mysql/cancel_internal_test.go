@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -231,7 +232,9 @@ func TestCancel_Rows(t *testing.T) {
 					require.False(t, c.IsValid())
 				})
 				require.Equal(t, int64(1), srvr.kills.Load())
-				require.Zero(t, srvr.quits.Load())
+				if on == stops {
+					require.False(t, <-srvr.ended)
+				}
 			})
 		}
 	}
@@ -409,8 +412,9 @@ type cancelServer struct {
 	// absorbs counts the statements that use up a KILL that may have come too late.
 	absorbs atomic.Int64
 
-	// quits counts the times that the first connection said goodbye.
-	quits atomic.Int64
+	// ended gets a value when the first connection ends. The value is true if the client
+	// said goodbye.
+	ended chan bool
 
 	// sendRow is true if the server sends a row before the statement is canceled.
 	sendRow bool
@@ -424,7 +428,8 @@ func openCancel(t *testing.T, on onCancel, limit time.Duration, params string) (
 	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	s := &cancelServer{
-		running: make(chan struct{}, 1), killed: make(chan struct{}, 1), on: on, version: "9.0.0",
+		running: make(chan struct{}, 1), killed: make(chan struct{}, 1), ended: make(chan bool, 1),
+		on: on, version: "9.0.0",
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -501,6 +506,12 @@ func (s *cancelServer) serve(ctx context.Context, conn *packetConn) {
 	}
 	conn.send(okPacket(0))
 
+	quit := false
+	defer func() {
+		if connID == 1 {
+			s.ended <- quit
+		}
+	}()
 	for {
 		conn.seq = 0
 		cmd := conn.receive()
@@ -509,9 +520,7 @@ func (s *cancelServer) serve(ctx context.Context, conn *packetConn) {
 		}
 		switch query := string(cmd[1:]); {
 		case cmd[0] == comQuit:
-			if connID == 1 {
-				s.quits.Add(1)
-			}
+			quit = true
 			return
 		case cmd[0] == comClose:
 		case cmd[0] == comPrepare:
@@ -537,7 +546,7 @@ func (s *cancelServer) serve(ctx context.Context, conn *packetConn) {
 				host = "b:1"
 			}
 			conn.sendHeader(3)
-			conn.send(rowPacket(fmt.Sprint(connID), host, s.version))
+			conn.send(rowPacket(strconv.FormatInt(connID, 10), host, s.version))
 			conn.send(eofPacket())
 		case strings.HasPrefix(query, "KILL QUERY "):
 			s.kills.Add(1)
@@ -582,7 +591,7 @@ func (s *cancelServer) run(ctx context.Context, conn *packetConn) bool {
 	case ignores:
 		<-ctx.Done()
 		return false
-	default:
+	case stops, refuses, hasNoID, isOther: // The last three don't get here.
 		conn.send(errPacket(errNumQueryInterrupted, "70100", "Query execution was interrupted"))
 	}
 	return true
