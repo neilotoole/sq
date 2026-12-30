@@ -192,10 +192,8 @@ result on each database, see [Aggregate functions](#aggregate-functions).
 These functions test a column against a string and return a boolean, so they're typically used
 inside [`where`](/docs/query#filter-results-where).
 
-On SQL Server, they work only as a condition, in `where`, `having` or a join. You can't select the
-result, or compare it with `true` or `false`
-([#2380](https://github.com/neilotoole/sq/issues/2380)). Oracle versions before 23ai have the same
-limits.
+On Oracle versions before 23ai, they work only as a condition, in `where`, `having` or a join. You
+can't select the result, or compare it with `true` or `false`.
 
 | Case-sensitive              | Case-insensitive              | True when                                   |
 | --------------------------- | ----------------------------- | ------------------------------------------- |

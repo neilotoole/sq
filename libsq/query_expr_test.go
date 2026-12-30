@@ -85,6 +85,25 @@ func TestQuery_SQLServerPredicateValue(t *testing.T) {
 			},
 		},
 		{
+			// The operand of NOT stays a predicate too.
+			name:         "native not/comparison",
+			in:           `@sakila | .actor | where(_not(.actor_id == 1))`,
+			wantSQL:      `SELECT * FROM "actor" WHERE not("actor_id" = 1)`,
+			wantRecCount: sakila.TblActorCount - 1,
+		},
+		{
+			name:         "native not/match function",
+			in:           `@sakila | .actor | where(_not((contains(.first_name, "AN"))) && _NOT(.actor_id == 1))`,
+			wantRecCount: sakila.TblActorCount - 27,
+		},
+		{
+			name: "native not/iif",
+			in: `@sakila | .actor | where(.actor_id == 1) | ` +
+				`_iif(_not(contains(.first_name, "AN")), 5, 6):x`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(5))},
+		},
+		{
 			name:         "match function of null",
 			in:           `@sakila | .address | where(.address2 == null) | contains(.address2, "x"):x | .[0:1]`,
 			wantRecCount: 1,

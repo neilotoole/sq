@@ -30,9 +30,14 @@ func renderPredicateValue(node ast.Node, sql string, nullTest bool, depth int) (
 	if depth > maxCaseDepth {
 		return "", errz.Errorf("comparisons used as values are nested too deeply: SQL Server allows %d levels", maxCaseDepth)
 	}
-	// Unlike its two result arguments, IIF's first argument is a predicate.
-	if fn, ok := node.Parent().(*ast.FuncNode); ok && strings.EqualFold(fn.FuncName(), "iif") && fn.Children()[0] == node {
-		return sql, nil
+	if fn, ok := node.Parent().(*ast.FuncNode); ok && fn.Children()[0] == node {
+		switch strings.ToLower(fn.FuncName()) {
+		case "iif", "not":
+			// The first argument of IIF is a predicate, unlike its two result
+			// arguments. So is the operand of NOT, which _not(x) renders as a
+			// function call.
+			return sql, nil
+		}
 	}
 	if nullTest {
 		return "CAST(CASE WHEN " + sql + " THEN 1 ELSE 0 END AS bit)", nil
