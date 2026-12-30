@@ -97,7 +97,11 @@ group("describe", () => {
     expect(describe({ ...issue, state: "open" }, fresh, now).note).toBeNull();
   });
 
-  test("an unknown state has no card", () => {
-    expect(describe({ ...issue, state: "new-state" }, fresh, now)).toBeNull();
+  test.each([
+    ["no entry", null],
+    ["an unknown state", { ...issue, state: "new-state" }],
+    ["no title", { ...issue, state: "open", title: undefined }],
+  ])("%s has no card", (_, card) => {
+    expect(describe(card, fresh, now)).toBeNull();
   });
 });

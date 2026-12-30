@@ -10,7 +10,8 @@ beforeAll(() => {
   fs.mkdirSync(path.join(dir, "sub"));
   fs.writeFileSync(
     path.join(dir, "a.md"),
-    "See [#2](https://github.com/neilotoole/sq/pull/2), https://github.com/neilotoole/sq/issues/2.\n" +
+    "See [#2](https://github.com/neilotoole/sq/pull/2), https://github.com/neilotoole/sq/issues/2,\n" +
+      "https://github.com/neilotoole/sq/issues/3.\n" +
       "And <https://github.com/golang/go/issues/1#issuecomment-5>, https://github.com/neilotoole/sq.",
   );
   fs.writeFileSync(
@@ -27,7 +28,9 @@ const refs = [
 ];
 
 test("collectRefs finds each item once, in order", () => {
-  expect(collectRefs([dir])).toEqual(refs);
+  // Only a sentence that ends with its URL links to #3.
+  const sentenceEnd = { owner: "neilotoole", repo: "sq", number: 3 };
+  expect(collectRefs([dir])).toEqual([refs[0], refs[1], sentenceEnd, refs[2]]);
 });
 
 test("buildQuery asks for every item", () => {

@@ -18,7 +18,11 @@ const FETCH_TIMEOUT_MS = 4000;
 
 const SVG = "http://www.w3.org/2000/svg";
 
-// Octicons, from https://github.com/primer/octicons (MIT license).
+/*!
+ * Octicons (https://github.com/primer/octicons)
+ * Copyright (c) 2026 GitHub Inc.
+ * Licensed under MIT (https://github.com/primer/octicons/blob/main/LICENSE)
+ */
 const ICONS = {
   "issue-opened":
     "M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Z",
@@ -59,10 +63,10 @@ async function findCard(link) {
   const key = refKey(link.href);
   for (const url of SOURCES) {
     const data = await loadCards(url);
-    if (data?.cards && Object.hasOwn(data.cards, key)) {
-      const card = data.cards[key];
-      const info = describe(card, data.checkedAt);
-      return info && { ...info, title: card.title };
+    const card = data?.cards?.[key];
+    const info = describe(card, data?.checkedAt);
+    if (info) {
+      return { ...info, title: card.title };
     }
   }
   return null;
@@ -218,6 +222,10 @@ for (const link of document.querySelectorAll('a[href*="github.com/" i]')) {
   link.addEventListener("blur", closeSoon);
   link.addEventListener("click", close);
 }
+
+// When a drag starts, Chrome says that the pointer left while the link still
+// matches :hover, so closeSoon() would leave the card open.
+document.addEventListener("dragstart", close);
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {

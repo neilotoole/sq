@@ -49,9 +49,10 @@ function formatCount(sign, count) {
   return Number.isInteger(count) ? sign + count.toLocaleString("en-US") : null;
 }
 
-// What a card says. Returns null if the card has a state this doesn't know.
+// What a card says. Returns null for a card this can't show. The released site can
+// have an older version of this file than the one that master's data is written for.
 export function describe(card, checkedAt, now = new Date()) {
-  if (!Object.hasOwn(STATES, card.state)) {
+  if (typeof card?.title !== "string" || !Object.hasOwn(STATES, card.state)) {
     return null;
   }
   const [label, verb, prIcon, issueIcon] = STATES[card.state];
