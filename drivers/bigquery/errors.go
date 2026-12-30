@@ -341,24 +341,23 @@ func isRetryable(err error) bool {
 			http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
 		}, httpErr.Code)
 	}
-	if isContextErr(err) || errz.Has[*auth.Error](err) || errz.Has[*fs.PathError](err) {
+	if !isNetworkErr(err) || errz.Has[*tls.CertificateVerificationError](err) {
 		return false
 	}
-	if errz.Has[*tls.CertificateVerificationError](err) {
-		return false
-	}
-	cause := safeCause(err)
-	if cause == nil {
-		return false
-	}
-	switch code := statusOfText(cause.Error()); code {
+	switch code := statusOfText(safeCause(err).Error()); code {
 	case http.StatusRequestTimeout, http.StatusTooManyRequests:
 		return true
 	default:
-		// A dropped connection, or another failure of the network. But if a proxy refuses to
-		// connect, such as because it needs a login, it will again.
+		// If a proxy refuses to connect, such as because it needs a login, it will again.
 		return code/100 != 4
 	}
+}
+
+// isNetworkErr returns true if the request that returned err got no response because of the
+// network, such as a dropped connection. An earlier request may have been answered.
+func isNetworkErr(err error) bool {
+	return httpCode(err) == 0 && !isContextErr(err) && !errz.Has[*auth.Error](err) &&
+		!errz.Has[*fs.PathError](err) && safeCause(err) != nil
 }
 
 // isContextErr returns true if err is a context's error, or wraps one. Unlike errz.IsErrContext,

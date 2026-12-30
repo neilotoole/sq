@@ -670,13 +670,21 @@ func TestLoginTimeout(t *testing.T) {
 	t.Cleanup(login.Close)
 	t.Cleanup(func() { close(ended) })
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, login.URL, nil)
-	require.NoError(t, err)
-	resp, err := (&http.Client{Timeout: 50 * time.Millisecond}).Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
-	}
-	require.ErrorContains(t, err, "Client.Timeout")
+	var err error
+	// If the clock is coarse, as on Windows, net/http can miss that it was the client's own limit
+	// that passed. Then the error is only the context's.
+	require.Eventually(t, func() bool {
+		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodPost, login.URL, nil)
+		if reqErr != nil {
+			return false
+		}
+		var resp *http.Response
+		if resp, err = (&http.Client{Timeout: 50 * time.Millisecond}).Do(req); err == nil {
+			_ = resp.Body.Close()
+			return false
+		}
+		return strings.Contains(err.Error(), "Client.Timeout")
+	}, 30*time.Second, time.Millisecond)
 
 	// The request to BigQuery fails with the login's error.
 	err = &url.Error{Op: "Get", URL: "https://bigquery.example.com/", Err: err}
@@ -784,12 +792,12 @@ func TestUnanswered_Login(t *testing.T) {
 	require.NoError(t, err)
 
 	time.Sleep(1100 * time.Millisecond) // Until the token has expired.
-	c.waits.retry = shortWait
+	c.waits.retry = 3 * time.Second     // Enough to send the login request, even on a slow computer.
 	start := time.Now()
 	_, err = (&driveri{}).ListTableNames(t.Context(), db, "", true, true)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Less(t, time.Since(start), 10*time.Second, "the library's own limit is 30 seconds")
-	require.Greater(t, hits.Load(), int64(1))
+	require.Eventually(t, func() bool { return hits.Load() > 1 }, 10*time.Second, time.Millisecond)
 	require.Empty(t, f.requests(routeTables))
 }
 

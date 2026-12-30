@@ -164,7 +164,7 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 			c.connector.cancelQuery(ctx, label, sentAt)
 			return nil, errz.Err(ctx.Err())
 		}
-		if httpCode(err) == 0 && isRetryable(err) {
+		if isNetworkErr(err) {
 			// The network failed, perhaps after the query was sent.
 			warnMayBeRunning(ctx, q, err)
 		}
