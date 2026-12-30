@@ -33,13 +33,13 @@ const (
 //
 // A nil *Grace is valid: its Hold does nothing.
 type Grace struct {
+	// lastRelease is when the last hold was released.
+	lastRelease time.Time
+
 	notify func(msg string)
 
 	// changed gets a value when Wait has to look at the holds again.
 	changed chan struct{}
-
-	// lastRelease is when the last hold was released.
-	lastRelease time.Time
 
 	// holds are the current holds, oldest first.
 	holds []*hold

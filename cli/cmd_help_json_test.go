@@ -54,7 +54,9 @@ func TestJSONSchemaHelp(t *testing.T) {
 	read := func(args ...string) map[string]command {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, append([]string{"help"}, args...)), stderr.String())
+		require.NoError(t,
+			cli.Execute(t.Context(), nil, nil, &out, &stderr, append([]string{"help"}, args...)),
+			stderr.String())
 		require.Empty(t, stderr.String())
 		var doc struct {
 			JSONSchema buildinfo.JSONSchema `json:"jsonschema"`

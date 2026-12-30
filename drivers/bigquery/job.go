@@ -70,7 +70,8 @@ func (w waits) runJob(ctx context.Context, c *bigquery.Client, jobID string,
 func (c *connector) runWrite(ctx context.Context, w waits, jobID string,
 	start func(context.Context) (*bigquery.Job, error),
 ) (*bigquery.JobStatus, error) {
-	defer c.shutdown.Hold(msgConfirmWrite)()
+	release := c.shutdown.Hold(msgConfirmWrite)
+	defer release()
 	return w.runJob(ctx, c.client, jobID, start)
 }
 

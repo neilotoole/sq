@@ -222,8 +222,12 @@ func TestCmdHelp_unusableTempDir(t *testing.T) {
 	t.Setenv(config.EnvarLogEnabled, "false")
 
 	var want, got, stderr bytes.Buffer
-	require.NoError(t, cli.Execute(t.Context(), nil, os.Stdin, &want, &stderr, []string{"inspect", "--help"}), stderr.String())
-	require.NoError(t, cli.Execute(t.Context(), nil, os.Stdin, &got, &stderr, []string{"help", "inspect"}), stderr.String())
+	require.NoError(t,
+		cli.Execute(t.Context(), nil, os.Stdin, &want, &stderr, []string{"inspect", "--help"}),
+		stderr.String())
+	require.NoError(t,
+		cli.Execute(t.Context(), nil, os.Stdin, &got, &stderr, []string{"help", "inspect"}),
+		stderr.String())
 	require.Equal(t, want.String(), got.String())
 
 	args := []string{"help", "unknown", "--error.format", "json"}

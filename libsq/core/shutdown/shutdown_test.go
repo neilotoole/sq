@@ -211,7 +211,7 @@ func TestGrace_BlockedMessage(t *testing.T) {
 	})
 }
 
-func TestGrace_Nil(t *testing.T) {
+func TestGrace_Nil(_ *testing.T) {
 	var g *shutdown.Grace
 	g.SetNotify(nil)
 	release := g.Hold("a")

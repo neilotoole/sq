@@ -408,7 +408,8 @@ const (
 // doesn't succeed, a warning is logged, with attrs, which identify the query.
 func (c *connector) tryCancel(ctx context.Context, attrs []any, fn func(ctx context.Context) error) {
 	// A query that keeps running is billed.
-	defer c.shutdown.Hold(msgCancelQuery)()
+	release := c.shutdown.Hold(msgCancelQuery)
+	defer release()
 	log := lg.FromContext(ctx).With(attrs...)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.waits.findQuery)
 	defer cancel()

@@ -267,7 +267,7 @@ month. See [BigQuery pricing](https://cloud.google.com/bigquery/pricing).
 regular table, but copying a view, an external table or a snapshot runs a query. BigQuery bills
 separately for storage.
 
-If you interrupt a query, `sq` asks BigQuery to cancel it. BigQuery can still bill for a canceled
+If you interrupt a query, `sq` asks BigQuery to cancel it, which can take up to 5 seconds. BigQuery can still bill for a canceled
 query.
 
 ## Writes
@@ -519,6 +519,24 @@ INSERT INTO account VALUES ('Carol', 1);
 $ sq sql --src @sakila/bq --script open.sql
 sq: sql: open.sql: transaction not committed
 ```
+
+### Interrupted writes
+
+If you stop a write with `Ctrl-C`, `sq` asks BigQuery to cancel it, and then waits for up to 8 seconds
+to find out whether it was saved. That can be too late to stop it, and then all of it is saved.
+Press `Ctrl-C` again to exit without waiting.
+
+```shell
+$ sq sql --src @sakila/bq 'INSERT INTO account SELECT * FROM big_table'
+^CWaiting for BigQuery to confirm the write
+sq: canceled
+```
+
+- **Saved:** the output is the same as if you hadn't stopped it.
+- **Not saved:** `sq` prints `canceled`.
+- **Not known:** `sq` prints `canceled: the write may have been saved`. For `--insert`, it prints the
+  number of rows in an `unconfirmed batch`. `CALL`, `BEGIN...END` and `EXECUTE IMMEDIATE` always
+  count as not known.
 
 ### Interrupted scripts
 

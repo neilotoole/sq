@@ -29,7 +29,8 @@ func executeStub(ctx context.Context, grace *shutdown.Grace, _ *os.File, stdout,
 	}
 	grace.SetNotify(func(msg string) { _, _ = io.WriteString(stderr, msg+"\n") })
 	if !noHold {
-		defer grace.Hold(msgStubHold)()
+		release := grace.Hold(msgStubHold)
+		defer release()
 	}
 	_, _ = io.WriteString(stdout, "ready\n")
 	<-ctx.Done()
