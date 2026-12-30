@@ -140,9 +140,11 @@ type tableRow struct {
 //   - name: Table name
 //   - engine: ClickHouse engine type (MergeTree, View, MaterializedView, etc.)
 //   - total_rows: Row count. It's null if ClickHouse doesn't know the count
-//     without reading the rows, as for a view, unless it's a materialized view
-//     that stores its own rows, or for a Distributed table. The count of a
-//     MergeTree table can include rows that a DELETE only marked as deleted.
+//     without reading the rows. That depends on the engine: it's null for a
+//     View, Distributed or TinyLog table, for example. For a MaterializedView,
+//     it depends on the table that stores the rows, and it's null if the view
+//     was created with TO. The count of a MergeTree table can include rows that
+//     a DELETE only marked as deleted.
 //   - total_bytes: Storage size in bytes
 //   - sorting_key, partition_key, engine_full: the table's layout (see
 //     buildLayout).

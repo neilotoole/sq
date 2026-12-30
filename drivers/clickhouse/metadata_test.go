@@ -698,57 +698,62 @@ func TestClickHouse_RowCount(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.CH)
 
-	prefix := stringz.UniqTableName("row_count")
-	base, target := prefix+"_base", prefix+"_target"
+	// The unique part must come last in each name: see
+	// stringz.HasUniqTableNameSuffix.
+	base := stringz.UniqTableName("row_count_base")
+	target := stringz.UniqTableName("row_count_target")
+	empty := stringz.UniqTableName("row_count_empty")
+	tinyLog := stringz.UniqTableName("row_count_tinylog")
+	view := stringz.UniqTableName("row_count_view")
+	mvTo := stringz.UniqTableName("row_count_mv_to")
+
+	const mergeTree = " (v Int32) ENGINE = MergeTree ORDER BY v"
 	// Each table is created after the tables that it reads.
 	tables := []struct {
-		name string
+		name string // subtest name
+		tbl  string
 		kind string // TABLE or VIEW, for DROP
 		ddl  string
 		want int64
 	}{
-		{name: base, kind: "TABLE", ddl: "CREATE TABLE " + base + " (v Int32) ENGINE = MergeTree ORDER BY v", want: 2},
-		{name: target, kind: "TABLE", ddl: "CREATE TABLE " + target + " (v Int32) ENGINE = MergeTree ORDER BY v", want: 2},
-		{
-			name: prefix + "_empty", kind: "TABLE", want: 0,
-			ddl: "CREATE TABLE " + prefix + "_empty (v Int32) ENGINE = MergeTree ORDER BY v",
-		},
+		{name: "base", tbl: base, kind: "TABLE", ddl: "CREATE TABLE " + base + mergeTree, want: 2},
+		{name: "target", tbl: target, kind: "TABLE", ddl: "CREATE TABLE " + target + mergeTree, want: 2},
+		{name: "empty", tbl: empty, kind: "TABLE", ddl: "CREATE TABLE " + empty + mergeTree, want: 0},
 		{
 			// ClickHouse doesn't track the row count of a TinyLog table.
-			name: prefix + "_tinylog", kind: "TABLE", want: -1,
-			ddl: "CREATE TABLE " + prefix + "_tinylog (v Int32) ENGINE = TinyLog",
+			name: "tinylog", tbl: tinyLog, kind: "TABLE", want: -1,
+			ddl: "CREATE TABLE " + tinyLog + " (v Int32) ENGINE = TinyLog",
 		},
-		{name: prefix + "_view", kind: "VIEW", ddl: "CREATE VIEW " + prefix + "_view AS SELECT v FROM " + base, want: -1},
+		{name: "view", tbl: view, kind: "VIEW", ddl: "CREATE VIEW " + view + " AS SELECT v FROM " + base, want: -1},
 		{
 			// This view's rows are in the target table. A materialized view that
-			// stores its own rows has a known count, but it isn't tested here: it
-			// makes ClickHouse create a table named ".inner_id.<uuid>", which sorts
-			// before the Sakila tables, and could fail tests that run at the same
-			// time in other packages.
-			name: prefix + "_mv_to", kind: "VIEW", want: -1,
-			ddl: "CREATE MATERIALIZED VIEW " + prefix + "_mv_to TO " + target + " AS SELECT v FROM " + base,
+			// stores its own rows isn't tested here. It makes ClickHouse create a
+			// table named ".inner_id.<uuid>", which sorts before the Sakila tables,
+			// and could fail tests that run at the same time in other packages.
+			name: "mv_to", tbl: mvTo, kind: "VIEW", want: -1,
+			ddl: "CREATE MATERIALIZED VIEW " + mvTo + " TO " + target + " AS SELECT v FROM " + base,
 		},
 	}
 
-	for _, tbl := range tables {
-		th.ExecSQL(src, tbl.ddl)
-		t.Cleanup(func() { th.ExecSQL(src, "DROP "+tbl.kind+" IF EXISTS "+tbl.name) })
+	for _, tc := range tables {
+		th.ExecSQL(src, tc.ddl)
+		t.Cleanup(func() { th.ExecSQL(src, "DROP "+tc.kind+" IF EXISTS "+tc.tbl) })
 	}
 	th.ExecSQL(src, "INSERT INTO "+base+" VALUES (1), (2)")
-	th.ExecSQL(src, "INSERT INTO "+prefix+"_tinylog VALUES (1), (2)")
+	th.ExecSQL(src, "INSERT INTO "+tinyLog+" VALUES (1), (2)")
 
 	srcMeta, err := th.Open(src).SourceMetadata(th.Context, false)
 	require.NoError(t, err)
 
-	for _, tbl := range tables {
-		t.Run(strings.TrimPrefix(tbl.name, prefix+"_"), func(t *testing.T) {
-			tblMeta, err := th.Open(src).TableMetadata(th.Context, tbl.name)
+	for _, tc := range tables {
+		t.Run(tc.name, func(t *testing.T) {
+			tblMeta, err := th.Open(src).TableMetadata(th.Context, tc.tbl)
 			require.NoError(t, err)
-			require.Equal(t, tbl.want, tblMeta.RowCount)
+			require.Equal(t, tc.want, tblMeta.RowCount)
 
-			got := srcMeta.Table(tbl.name)
+			got := srcMeta.Table(tc.tbl)
 			require.NotNil(t, got)
-			require.Equal(t, tbl.want, got.RowCount)
+			require.Equal(t, tc.want, got.RowCount)
 		})
 	}
 }

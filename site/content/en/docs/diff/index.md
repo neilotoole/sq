@@ -133,12 +133,13 @@ sq diff --counts @sakila/prod.address @sakila/staging.address
 
 With two sources, it compares each table and view, with
 [some exceptions](#compare-two-databases). A table that's in only one source shows as a difference,
-even if it's empty.
+even if it's empty, as long as its row count is known.
 
 `sq` doesn't know every row count. Examples are Cassandra tables, views in BigQuery and Databricks,
-and most views in ClickHouse. With `--counts` by itself, an unknown count is an error, even if the
-table is in only one source. `sq diff` still prints the other differences, unless something else
-fails. Then it lists the tables whose counts are unknown, and its [exit status](#exit-status) is `2`.
+and most views and [some tables](/docs/drivers/clickhouse#row-counts) in ClickHouse. With `--counts`
+by itself, an unknown count is an error, even if the table is in only one source. `sq diff` still
+prints the other differences, unless something else fails. Then it lists the tables whose counts are
+unknown, and its [exit status](#exit-status) is `2`.
 
 Some row counts can be wrong, so `--counts` can miss a difference, or show one that isn't there. Use
 `--data` to be sure. For example:
