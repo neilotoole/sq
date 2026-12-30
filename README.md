@@ -26,7 +26,7 @@ into SQLite, and much more.
 ## Query data
 
 _SLQ_, the [query language](https://sq.io/docs/query) of `sq`, combines SQL with jq-style pipelines.
-This query starts with the `actor` table in Postgres, selects the `first_name` and `last_name`
+This query below starts with the `actor` table in Postgres, selects the `first_name` and `last_name`
 columns, then takes two rows. Add [`--jsonl`](https://sq.io/docs/output#jsonl) to get one JSON
 object per line.
 
