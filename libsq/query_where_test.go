@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
-	"github.com/samber/lo"
 
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -368,12 +367,13 @@ func TestQuery_loneColumn(t *testing.T) {
 			wantRecCount: 584,
 		},
 		{
-			name: "having",
-			in:   `@sakila | .customer | .store_id, count | group_by(.store_id) | having(.store_id)`,
-			// The column is an integer, and Postgres accepts only a boolean.
-			onlyFor:      lo.Without(comparisonChainDrivers, drivertype.Pg),
+			// There are two groups, and having keeps one.
+			name:         "having",
+			in:           `@sakila | .customer | .active, count | group_by(.active) | having(.active)`,
+			onlyFor:      comparisonChainDrivers,
 			minDBVersion: comparisonChainMinVersion,
-			wantRecCount: 2,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 1, int64(584))},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) { execQueryTestCase(t, tc) })

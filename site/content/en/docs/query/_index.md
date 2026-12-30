@@ -321,7 +321,7 @@ name        is_alive
 Kubla Khan  false
 ```
 
-On most databases, this also works for a number column, where zero is false. Stricter databases, such
+On most databases, this also works for an integer column, where zero is false. Stricter databases, such
 as Postgres and BigQuery, accept only a boolean column.
 
 ### Arithmetic
