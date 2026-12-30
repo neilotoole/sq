@@ -211,9 +211,9 @@ The nightly [`site-data-nightly.yml`](../.github/workflows/site-data-nightly.yml
 UTC) keeps `data/github.toml` current in `master`. When it commits a change, Site CI runs on
 `master` (build only — no production deploy until manual dispatch or the next stable release).
 
-Since `master` uses classic branch protection (`enforce_admins=false`, no per-app bypass), that push
-authenticates with the **`SITE_DATA_PUSH_TOKEN`** repo secret — a fine-grained PAT owned by a repo
-admin (Contents: read/write on `neilotoole/sq`); an admin's push bypasses the PR requirement. Keep
+The `master` [ruleset](../docs/CI.md#what-gates-what) requires a PR, and only repo admins can bypass
+it to push directly. That push therefore authenticates with the **`SITE_DATA_PUSH_TOKEN`** repo
+secret, a fine-grained PAT owned by a repo admin (Contents: read/write on `neilotoole/sq`). Keep
 the token scoped to this repo only, and prefer an expiration or periodic rotation (it is currently
 set without one). Revoke it if leaked, or if this workflow is removed.
 

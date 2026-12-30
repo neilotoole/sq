@@ -1,0 +1,4 @@
+# Who must approve changes to master. The last matching pattern wins.
+# See "What gates what" in docs/CI.md.
+*       @neilotoole
+/site/  @neilotoole @drluckyspin
