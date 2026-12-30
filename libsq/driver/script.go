@@ -33,8 +33,8 @@ type ScriptSupport struct {
 	// IsPartial, if non-nil, returns true if stmt, which ends with the first semicolon in
 	// it, is only the start of a statement. It's for a database in which a script has to
 	// say that a statement has semicolons in its body, as with MySQL's DELIMITER command.
-	// The argument of "sq sql" may have such a statement without that, and is then sent
-	// whole.
+	// The argument of "sq sql" may have such a statement without that, and is then one
+	// statement.
 	IsPartial func(stmt sqlsplit.Stmt) bool
 
 	// TxOpen returns true if conn has a transaction open, whether or not it has
@@ -95,6 +95,11 @@ type StmtClass struct {
 	// statements, but it means something else, or nothing. For a Query, it's the
 	// rows that it returns that count, unless there's a ScriptSupport.Affected.
 	ChangesRows bool
+
+	// Uncounted is true for a Query that isn't ChangesRows, but that can change rows
+	// all the same, without a count of them. For example, it runs other code, such as
+	// a block. It's not needed for the kinds of statement that libsq.ExecStmt knows.
+	Uncounted bool
 
 	// QueryAlone is true for a statement that isn't a Query in a script, because nobody
 	// needs its rows there, but is one if it runs by itself. See libsq.ExecStmt.

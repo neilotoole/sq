@@ -55,6 +55,7 @@ export function describe(card, checkedAt, now = new Date()) {
   if (
     typeof card?.title !== "string" ||
     typeof card.author !== "string" ||
+    typeof card.date !== "string" ||
     Number.isNaN(Date.parse(card.date)) ||
     !Object.hasOwn(STATES, card.state)
   ) {
