@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -53,6 +54,9 @@ func TestSplitSQLArg(t *testing.T) {
 			require.Equal(t, tc.text, got.stmt.Text)
 			require.Equal(t, tc.want.several, got.several)
 			require.Equal(t, tc.want.unsplit, got.unsplit)
+			if strings.HasPrefix(tc.name, "partial") {
+				require.Empty(t, got.stmt.Lead, "it's in the text, and must not be sent twice")
+			}
 			if tc.name == "copy" {
 				data, err := io.ReadAll(got.stmt.CopyData)
 				require.NoError(t, err)

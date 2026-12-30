@@ -132,7 +132,24 @@ func TestCmdSQL_Arg_Block(t *testing.T) {
 			"SET STATEMENT max_statement_time=60 FOR BEGIN NOT ATOMIC " + createTemp + "END",
 			"rows affected: unsupported\n",
 		},
+		{
+			"no_results_comment_before",
+			"/* c */ SET STATEMENT max_statement_time=60 FOR BEGIN NOT ATOMIC " + createTemp + "END",
+			"rows affected: unsupported\n",
+		},
+		{
+			"no_results_comment_in",
+			"SET /* c */ STATEMENT max_statement_time=60 FOR BEGIN NOT ATOMIC " + createTemp + "END",
+			"rows affected: unsupported\n",
+		},
+		// These aren't blocks, even though they have a semicolon.
 		{"set", "SET @a = ';'", "0 rows affected\n"},
+		{"set_statement_set", "SET STATEMENT max_statement_time=60 FOR SET @a = ';'", "0 rows affected\n"},
+		{
+			"set_statement_create",
+			"SET STATEMENT max_statement_time=60 FOR CREATE TEMPORARY TABLE tmp AS SELECT ';' AS a LIMIT 0",
+			"0 rows affected\n",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

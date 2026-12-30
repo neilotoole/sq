@@ -159,13 +159,31 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 	case "ALTER":
 		// So can this, but "ALTER TABLE t CHECK PARTITION p" returns rows.
 		var isPartition bool
-		if isPartition, err = sqlsplit.HasWord(stmt, sqlsplit.MySQL(), "PARTITION"); err != nil || !isPartition {
+		if isPartition, err = alterIsPartition(stmt); err != nil || !isPartition {
 			return class, err
 		}
+	case "CALL", "EXECUTE":
+		class.Uncounted = true
+	case "BEGIN", "CASE", "FOR", "IF", "LOOP", "REPEAT", "WHILE":
+		// It's a block in MariaDB, except for a BEGIN that begins a transaction.
+		var toks []string
+		toks, err = sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+		class.Uncounted = stmt.Verb != "BEGIN" || (len(toks) > 1 && toks[1] == "NOT")
 	default:
 	}
 	class.Query = class.Query || !class.ChangesRows
 	return class, err
+}
+
+// alterIsPartition returns true if stmt, whose verb is ALTER, is like "ALTER TABLE t
+// CHECK PARTITION p". That's not so for an ALTER EVENT that has one in its body.
+func alterIsPartition(stmt sqlsplit.Stmt) (bool, error) {
+	toks, err := sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+	if err != nil {
+		return false, err
+	}
+	// It can be "ALTER ONLINE IGNORE TABLE" in MariaDB.
+	return slices.Contains(toks[1:min(len(toks), 4)], "TABLE") && slices.Contains(toks, "PARTITION"), nil
 }
 
 // analyzeIsQuery returns true if stmt, whose verb is ANALYZE, returns rows that can be

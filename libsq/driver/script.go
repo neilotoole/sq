@@ -96,6 +96,10 @@ type StmtClass struct {
 	// rows that it returns that count, unless there's a ScriptSupport.Affected.
 	ChangesRows bool
 
+	// Uncounted is true for a Query that isn't ChangesRows, but that runs other code,
+	// such as a block, which can change rows. The database doesn't say how many.
+	Uncounted bool
+
 	// QueryAlone is true for a statement that isn't a Query in a script, because nobody
 	// needs its rows there, but is one if it runs by itself. See libsq.ExecStmt.
 	QueryAlone bool

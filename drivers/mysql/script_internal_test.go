@@ -16,7 +16,7 @@ func TestClassifyStmt(t *testing.T) {
 		"LOAD DATA INFILE 'x.csv' INTO TABLE t":                {ChangesRows: true},
 		"/*!40101 LOAD DATA INFILE 'x' INTO TABLE t */":        {ChangesRows: true},
 		"/*!40000 CHECK TABLE t */":                            {Query: true},
-		"CALL p()":                                             {Query: true},
+		"CALL p()":                                             {Query: true, Uncounted: true},
 		"LOAD INDEX INTO CACHE t":                              {Query: true},
 		"DO sleep(0)":                                          {Query: true},
 		"HANDLER t READ FIRST":                                 {Query: true},
@@ -38,6 +38,28 @@ func TestClassifyStmt(t *testing.T) {
 		"INSERT INTO t VALUES (1)":                        {ChangesRows: true},
 		"DELETE FROM t RETURNING a":                       {Query: true, ChangesRows: true},
 		"WITH x AS (SELECT 1) SELECT * FROM x FOR UPDATE": {Query: true},
+		"ALTER ONLINE IGNORE TABLE t DROP PARTITION p":    {Query: true},
+		"ALTER EVENT e DO ALTER TABLE t DROP PARTITION p": {},
+		"EXECUTE IMMEDIATE 'DELETE FROM t'":               {Query: true, Uncounted: true},
+
+		// Without NOT ATOMIC, it begins a transaction.
+		"BEGIN":      {Query: true},
+		"BEGIN WORK": {Query: true},
+
+		// These are blocks, up to their first semicolon.
+		"BEGIN NOT ATOMIC DELETE FROM t":                                    {Query: true, Uncounted: true},
+		"BEGIN /* a */ NOT ATOMIC DELETE FROM t":                            {Query: true, Uncounted: true},
+		"CASE 1 WHEN 1 THEN DELETE FROM t":                                  {Query: true, Uncounted: true},
+		"FOR i IN 1..2 DO DELETE FROM t":                                    {Query: true, Uncounted: true},
+		"IF 1 = 1 THEN DELETE FROM t":                                       {Query: true, Uncounted: true},
+		"LOOP DELETE FROM t":                                                {Query: true, Uncounted: true},
+		"REPEAT DELETE FROM t":                                              {Query: true, Uncounted: true},
+		"WHILE 1 = 1 DO DELETE FROM t":                                      {Query: true, Uncounted: true},
+		"SET STATEMENT x=1 FOR BEGIN NOT ATOMIC DO 1":                       {Query: true, Uncounted: true},
+		"/* a */ SET /* b */ STATEMENT x=1 FOR IF 1 = 1 THEN DELETE FROM t": {Query: true, Uncounted: true},
+		"SET STATEMENT x=1 FOR CALL p()":                                    {Query: true, Uncounted: true},
+		"SET STATEMENT x=1 FOR SET @a = ';'":                                {Query: true},
+		"SET STATEMENT x=1 FOR CREATE TABLE t AS SELECT ';' AS a":           {},
 	} {
 		s, err := sqlsplit.New(strings.NewReader(stmt), sqlsplit.MySQL()).Next()
 		require.NoError(t, err, stmt)
