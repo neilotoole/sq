@@ -265,6 +265,7 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 
 	start := time.Now()
 	res, err := libsq.ExecStmt(ctx, grip, arg.stmt, scriptRecordWriterFunc(ctx, ru))
+	err = scriptDone(ctx, ru, err)
 	switch {
 	case errors.Is(err, libsq.ErrStmtClass):
 		lg.FromContext(ctx).Debug("SQL input can't be run like a statement of a script", lga.Err, err)

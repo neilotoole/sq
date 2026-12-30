@@ -528,7 +528,7 @@ FROM dual`
 
 	var count int
 	name := strings.ToUpper(tbl)
-	err := db.QueryRowContext(ctx, query, name, name).Scan(&count)
+	err := sqlz.ScanRow(ctx, db, query, []any{name, name}, &count)
 	if err != nil {
 		return false, errw(err)
 	}

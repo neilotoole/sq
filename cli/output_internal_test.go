@@ -128,11 +128,17 @@ func TestPrintError_FallbackScrubbed(t *testing.T) {
 // TestInitShutdownNotify verifies that the message of a wait is printed, except if a
 // program may parse stderr as JSON.
 func TestInitShutdownNotify(t *testing.T) {
-	for errFormat, want := range map[format.Format]string{format.Text: "Waiting for x\n", format.JSON: ""} {
-		t.Run(string(errFormat), func(t *testing.T) {
+	for _, tc := range []struct {
+		errFormat format.Format
+		want      string
+	}{
+		{format.Text, "Waiting for x\n"},
+		{format.JSON, ""},
+	} {
+		t.Run(string(tc.errFormat), func(t *testing.T) {
 			var stderr bytes.Buffer
 			ru := &run.Run{ErrOut: &stderr, Shutdown: shutdown.New()}
-			initShutdownNotify(t.Context(), ru, options.Options{OptErrorFormat.Key(): errFormat})
+			initShutdownNotify(t.Context(), ru, options.Options{OptErrorFormat.Key(): tc.errFormat})
 
 			release := ru.Shutdown.Hold("Waiting for x")
 			force := make(chan os.Signal, 1)
@@ -142,7 +148,7 @@ func TestInitShutdownNotify(t *testing.T) {
 			release() // It waits for the message.
 			force <- os.Interrupt
 			require.Error(t, <-waited)
-			require.Equal(t, want, stderr.String())
+			require.Equal(t, tc.want, stderr.String())
 		})
 	}
 }

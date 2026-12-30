@@ -234,6 +234,56 @@ func TestIngestWriter_NoTxReadError(t *testing.T) {
 	require.Equal(t, partial.Written, n)
 }
 
+// TestIngestWriter_PanicCounts verifies the counts if the writer panics while the
+// first batch after an ALTER is executing, and that batch doesn't end in time. Only
+// its row is unconfirmed, and not that of the batch before the ALTER.
+func TestIngestWriter_PanicCounts(t *testing.T) {
+	ctx := t.Context()
+	grip, drvr, _ := newNoTxGrip(t, 1) // Batches of 1 row.
+	tbl := schema.NewTable("data", []string{"a"}, []kind.Kind{kind.Int})
+	require.NoError(t, drvr.CreateTable(ctx, grip.db, tbl))
+	entered, release := make(chan struct{}), make(chan struct{})
+	drvr.execScript = func(n int64, run func() (int64, error)) (int64, error) {
+		if n == 2 {
+			close(entered)
+			<-release
+		}
+		return run()
+	}
+	drvr.mungeFailAt = 3
+	drvr.mungePanic = func() {
+		<-entered
+		panic("bug")
+	}
+
+	altering := &ingestDriver{SQLDriver: drvr}
+	grip.sqlDriver = altering
+	detector := kind.NewDetector()
+	detector.Sample("1")
+	w := libsq.NewIngestWriter(libsq.MsgIngestRecords, grip, tbl, libsq.IngestOptions{
+		Detectors: []*kind.Detector{detector},
+	})
+	w.SetPanicWait(stuckWait)
+	read := func(_ context.Context, send func(record.Record) error) error {
+		for _, v := range []string{"1", "word", "x"} {
+			if err := send(record.Record{v}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	_, err := libsq.WriteIngestRecords(ctx, w, tbl, nil, read)
+	close(release)
+	require.Equal(t, []int{1}, altering.counts)
+	require.ErrorContains(t, err, "write records: panic: bug")
+	require.ErrorContains(t, err, "stop batch insert: did not return within")
+	partial, ok := errz.As[*libsq.PartialWriteError](err)
+	require.True(t, ok, "got: %v", err)
+	require.EqualValues(t, 1, partial.Written)
+	require.EqualValues(t, 1, partial.Unconfirmed)
+	require.Eventually(t, func() bool { return grip.db.Stats().InUse == 0 }, 10*time.Second, time.Millisecond)
+}
+
 // TestIngestWriter_FlushError checks that a failed batch stops the ALTER.
 func TestIngestWriter_FlushError(t *testing.T) {
 	ctx, drvr, db := newIngestDB(t)
@@ -632,6 +682,33 @@ func TestIngest_ScratchDecimal(t *testing.T) {
 			}
 			require.NoError(t, rows.Err())
 			require.ElementsMatch(t, []string{tc.first, tc.second}, got)
+		})
+	}
+}
+
+// TestWriteIngestRecords_ReadPanics verifies that a panic while reading the input
+// is reported as an error, and that the writer rolls back. It crashed sq.
+func TestWriteIngestRecords_ReadPanics(t *testing.T) {
+	for _, txSupport := range []dialect.TxSupport{dialect.TxFull, dialect.TxNone} {
+		t.Run(txSupport.String(), func(t *testing.T) {
+			grip, sdb, _ := newScripted(t, txSupport)
+			tbl := schema.NewTable(noTxTbl, []string{"a"}, []kind.Kind{kind.Int})
+			w := libsq.NewIngestWriter(libsq.MsgIngestRecords, grip, tbl, libsq.IngestOptions{
+				MungeFuncs: []kind.MungeFunc{nil},
+			})
+			var interrupted bool
+			_, err := libsq.WriteIngestRecords(t.Context(), w, tbl, func() { interrupted = true },
+				func(_ context.Context, send func(record.Record) error) error {
+					if err := send(record.Record{int64(1)}); err != nil {
+						return err
+					}
+					panic("bug")
+				})
+			require.True(t, errz.Has[*errz.PanicError](err), "got: %v", err)
+			require.ErrorContains(t, err, "ingest: read records: panic: bug")
+			require.False(t, interrupted, "the reader had already stopped")
+			require.Zero(t, sdb.commits.Load())
+			require.Zero(t, grip.db.Stats().InUse)
 		})
 	}
 }

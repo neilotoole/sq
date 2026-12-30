@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"time"
 
 	"github.com/samber/lo"
 
@@ -140,3 +141,6 @@ func ExecSLQWithJoinEngine(ctx context.Context, qc *QueryContext, query string, 
 func NewCopyTableHook(engine driver.ScratchEngine, tbl tablefq.T) DBWriterPreWriteHook {
 	return newJoinDestTableHook(engine, tbl)
 }
+
+// SetPanicWait sets how long w waits for the database driver after a panic.
+func (w *DBWriter) SetPanicWait(d time.Duration) { w.panicWait = d }

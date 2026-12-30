@@ -558,7 +558,7 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 
 	var count int64
-	err := db.QueryRowContext(ctx, query, tbl).Scan(&count)
+	err := sqlz.ScanRow(ctx, db, query, []any{tbl}, &count)
 	if err != nil {
 		return false, errw(err)
 	}

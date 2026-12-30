@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/samber/lo"
 
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -1295,9 +1296,12 @@ func TestQuery_string_ilike(t *testing.T) {
 // give the right result on either side of a comparison. Most render as a
 // comparison themselves, so without parentheses, SQLite and rqlite grouped
 // true = "first_name" LIKE 'AN%' from the left, and returned the wrong rows.
-// ClickHouse and Oracle returned the wrong rows or an error. SQL Server can't compare the result of one: see #2380.
+// ClickHouse and Oracle returned the wrong rows or an error. SQL Server is left
+// out because it can't compare the result of one: see #2380.
 func TestQuery_string_operand(t *testing.T) {
 	t.Parallel()
+
+	onlyFor := lo.Without(comparisonChainDrivers, drivertype.MSSQL)
 
 	for _, fn := range []struct {
 		call string
@@ -1322,7 +1326,7 @@ func TestQuery_string_operand(t *testing.T) {
 			t.Run(tc.where, func(t *testing.T) {
 				execQueryTestCase(t, queryTestCase{
 					in:           `@sakila | .actor | where(` + tc.where + `)`,
-					onlyFor:      comparisonChainDrivers,
+					onlyFor:      onlyFor,
 					minDBVersion: comparisonChainMinVersion,
 					wantRecCount: tc.want,
 				})

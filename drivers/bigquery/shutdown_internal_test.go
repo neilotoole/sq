@@ -198,7 +198,8 @@ func (w *discardWriter) Open(context.Context, context.CancelFunc, record.Meta) (
 	w.done = make(chan struct{})
 	go func() {
 		defer close(w.done)
-		for range recCh { //nolint:revive // Drain it.
+		for range recCh {
+			continue
 		}
 	}()
 	return recCh, make(chan error), nil

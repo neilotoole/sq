@@ -32,7 +32,7 @@ func TableExists(ctx context.Context, db sqlz.DB, schema, tbl string) (bool, err
 
 	var count int64
 	q := "SELECT COUNT(*) FROM " + MasterTable(schema) + " WHERE name = ? COLLATE NOCASE AND type='table'"
-	if err := db.QueryRowContext(ctx, q, tbl).Scan(&count); err != nil {
+	if err := sqlz.ScanRow(ctx, db, q, []any{tbl}, &count); err != nil {
 		return false, errz.Err(err)
 	}
 	return count == 1, nil
