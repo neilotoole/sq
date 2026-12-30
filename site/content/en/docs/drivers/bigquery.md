@@ -304,6 +304,9 @@ $ sq sql --src @sakila/bq --insert @sakila/bq.amounts 'SELECT 1 AS id, 1.234 AS 
 sq: insert @sakila/bq.amounts failed: insert into amounts: 0 rows written: row 1: bigquery: column {amount} of type NUMERIC(5,2): value {1.234} doesn't fit NUMERIC(5,2)
 ```
 
+- If BigQuery refuses the job because there are too many at once, `sq` tries again for up to 30
+  seconds. It can't do that for an insert of more than 16 MB that's refused after its upload has
+  started.
 - If the error says `0 rows written`, and doesn't mention an unconfirmed batch, nothing was written.
   You can run the command again.
 - If the error mentions an unconfirmed batch, `sq` couldn't find out whether BigQuery wrote the rows.

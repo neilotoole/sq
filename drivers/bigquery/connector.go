@@ -70,7 +70,8 @@ type waits struct {
 
 	// rateLimit limits the time for which a statement that BigQuery refuses, because a
 	// table's definition has changed too often, is sent again. BigQuery counts the changes
-	// of the last ten seconds. See session.run.
+	// of the last ten seconds. See session.run. It also limits the time for which a load job
+	// is submitted again: see loader.run.
 	rateLimit time.Duration
 
 	// retry limits the time for which a failing read is tried again. It also limits the time

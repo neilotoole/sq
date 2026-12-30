@@ -33,6 +33,7 @@ const (
 	reasonBytesLimit   = "bytesBilledLimitExceeded"
 	reasonStopped      = "stopped"
 	reasonRateLimit    = "rateLimitExceeded"
+	reasonJobRateLimit = "jobRateLimitExceeded"
 	reasonBackend      = "backendError"
 )
 

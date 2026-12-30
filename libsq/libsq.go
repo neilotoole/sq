@@ -373,13 +373,13 @@ func ctxDoneErr(ctx context.Context, err error) error {
 
 // canceledQueryErr returns the error to report for query, which ended with err. That's
 // err, unless ctx was canceled and query may have written something: see
-// driver.QueryWriteDetector.
-func canceledQueryErr(ctx context.Context, grip driver.Grip, query string, err error) error {
+// driver.QueryWriteDetector. Arg started is that of QueryMayWrite.
+func canceledQueryErr(ctx context.Context, grip driver.Grip, query string, started bool, err error) error {
 	if !errors.Is(err, context.Canceled) || !errors.Is(ctx.Err(), context.Canceled) ||
 		errz.Has[*driver.CanceledWriteError](err) {
 		return err
 	}
-	if d, ok := grip.SQLDriver().(driver.QueryWriteDetector); ok && d.QueryMayWrite(query) {
+	if d, ok := grip.SQLDriver().(driver.QueryWriteDetector); ok && d.QueryMayWrite(query, started) {
 		return driver.NewCanceledWriteError(err)
 	}
 	return err
@@ -462,7 +462,8 @@ func queryDB(ctx context.Context, grip driver.Grip, db sqlz.DB, recw RecordWrite
 func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	recw RecordWriter, hints map[int]kind.Kind, query sqlQuery,
 ) (err error) {
-	defer func(ctx context.Context) { err = canceledQueryErr(ctx, grip, query.text, err) }(ctx)
+	var started bool
+	defer func(ctx context.Context) { err = canceledQueryErr(ctx, grip, query.text, started, err) }(ctx)
 	log := lg.FromContext(ctx)
 	errw := grip.SQLDriver().ErrWrapFunc()
 
@@ -488,6 +489,7 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	if err != nil {
 		return err
 	}
+	started = true
 
 	defer func() {
 		if state.rowsLocked {

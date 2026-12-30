@@ -176,7 +176,8 @@ optional alias. Role (table vs. column vs. table-column) is decided by
 position via the narrowing passes.
 
 **`join`**: `join(.film, .actor.id == .film.id)`. Maps to `JOIN ... ON
-...`. Seven join types, each with a short alias (`left_join` / `ljoin`),
+...`. If the condition is only a column, such as `.film_id` or `.film.film_id`, the column is
+compared in two tables: `expandJoinCol` rewrites the form with a table name. Seven join types, each with a short alias (`left_join` / `ljoin`),
 including `cross_join`; `NATURAL JOIN` is excluded by design.
 
 **`where`**: `where(.id > 10)`. Maps to `WHERE`. Also spelled

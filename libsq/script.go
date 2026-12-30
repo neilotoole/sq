@@ -469,7 +469,7 @@ func (x *scriptExec) execStmt(ctx context.Context, stmt string) (affected int64,
 func (x *scriptExec) copyIn(ctx context.Context, stmt sqlsplit.Stmt) (affected int64, err error) {
 	affected, err = x.support.CopyIn(ctx, x.conn, stmt.Text, x.bar.copyReader(stmt.CopyData))
 	if err != nil && ctx.Err() != nil {
-		return 0, ctx.Err()
+		return 0, ctxDoneErr(ctx, err)
 	}
 	if dataErr := stmt.CopyData.Err(); dataErr != nil {
 		// The database's error only repeats it.
@@ -506,7 +506,7 @@ func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtCl
 	if err != nil {
 		return results.written, PreferWriterErr(err, waitErr)
 	}
-	return results.written, canceledQueryErr(ctx, x.grip, stmt, waitErr)
+	return results.written, canceledQueryErr(ctx, x.grip, stmt, true, waitErr)
 }
 
 var _ moreResults = (*scriptResults)(nil)

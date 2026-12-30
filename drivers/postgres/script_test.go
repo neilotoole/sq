@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
@@ -470,7 +470,7 @@ func TestSplitter_MatchesPostgres(t *testing.T) {
 	}
 
 	require.NoError(t, conn.Raw(func(driverConn any) error {
-		pgConn := driverConn.(*stdlib.Conn).Conn().PgConn()
+		pgConn := driverConn.(interface{ Conn() *pgx.Conn }).Conn().PgConn()
 		var valid, multi int
 		for range 500 {
 			script := randomScript()
