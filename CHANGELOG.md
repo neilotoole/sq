@@ -6,6 +6,72 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
+## [v0.61.0] - 2026-12-30
+
+> [!IMPORTANT]
+> **Before upgrading**, review the breaking changes (☢️). If you're on `v0.59.0` or earlier, also
+> review those in [`v0.60.0`](https://github.com/neilotoole/sq/releases/tag/v0.60.0).
+
+### Added
+
+- [#2543], [#2549]: **[Columns as conditions](https://sq.io/docs/query#boolean-values)**. Filter on a
+  boolean column with `where(.active)`.
+- [#2481]: **[`sq sql --xlsx`](https://sq.io/docs/cmd/sql#results)**. If you run several queries at
+  once, the results of each one now get their own worksheet.
+- [#2532]: **Signed macOS binaries**. macOS no longer blocks `sq` if you
+  [download it](https://sq.io/docs/install/other#binaries) with a browser.
+- [#2200]: **[Release notices](https://sq.io/docs/cmd/version#notices)**. In a terminal, `sq` tells
+  you about a new release, at most once a day. To turn this off, use
+  `sq config set update.check false`. (🫡: [@drluckyspin](https://github.com/drluckyspin))
+
+### Changed
+
+- ☢️ [#2552]: **Boolean columns in files**. In CSV, Excel and some JSON files, filters such as
+  `where(.active == true)` silently gave wrong results. They now work, but `.active == "true"` no
+  longer matches.
+- ☢️ [#2557]: **[Joins](https://sq.io/docs/query/joins#join-conditions)** on a column with its table
+  name, such as `join(.address, .address.address_id)`, matched nearly every pair of rows. They now
+  compare the column in the two tables. To join on a boolean being true, use `.b.active == true`.
+- ☢️ [#2510], [#2514]: **[Source locations](https://sq.io/docs/source)**. The
+  [keyring](https://sq.io/docs/secrets#keyring) now stores only the password, not the whole
+  location. Existing sources still work. Output shows a placeholder such as `${env:PW}`, not
+  `xxxxx`. [`sq add`](https://sq.io/docs/cmd/add) refuses an invalid location, even with
+  `--skip-verify`.
+- ☢️ [#2527], [#2537], [#2548]: **[`sq diff`](https://sq.io/docs/diff)** is faster on large tables,
+  and includes Postgres materialized views and foreign tables, and MariaDB system-versioned tables.
+  [`--counts`](https://sq.io/docs/diff#compare-row-counts) now works by itself, and then fails if a
+  count is unknown. Flags that compare nothing fail too.
+- ☢️ [#2533], [#2537]: **[`sq inspect`](https://sq.io/docs/inspect) output**. ClickHouse row counts,
+  and some Postgres and MariaDB table types, have changed. See the
+  [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-61-0).
+- ☢️ [#2384]: **[ClickHouse outer joins](https://sq.io/docs/drivers/clickhouse#outer-joins)**.
+  Columns of unmatched rows are now null, not a default such as `0`. To undo this, or if the
+  ClickHouse user has `readonly = 1`, add `join_use_nulls=0` to the source's location.
+
+### Fixed
+
+- 🔒 [#2514]: **Passwords in errors**. An error no longer shows the password if you type a location
+  in place of a name, as in `sq ping rqlite://alice:hunter2@db`.
+- [#2375]: **Ctrl-C during a write** to [Postgres](https://sq.io/docs/drivers/postgres) or
+  [BigQuery](https://sq.io/docs/drivers/bigquery#interrupted-writes). `sq` could say `canceled` when
+  the write was saved. It now checks first.
+- [#2542]: **[`having`](https://sq.io/docs/query#having)** with an aggregate's alias could give wrong
+  results or an error.
+- [#2453]: **[Piped CSV and TSV](https://sq.io/docs/source/detect#driver-type)** with two columns is
+  now detected, if it has at least three rows. (🫡: [@ump45nose](https://github.com/ump45nose))
+- **Databases**:
+  - [#1679], [#2380]: [SQL Server](https://sq.io/docs/drivers/sqlserver): selecting or comparing the
+    result of a comparison or [`contains()`](https://sq.io/docs/query/functions#contains) was an
+    error. (🫡: [@khoipn21](https://github.com/khoipn21))
+  - [#2537]: [Postgres](https://sq.io/docs/drivers/postgres#materialized-views): `sq inspect` failed
+    on some materialized views.
+  - [#2541]: [MariaDB](https://sq.io/docs/drivers/mysql#mariadb): `sq sql` lost the results of a
+    block such as `BEGIN NOT ATOMIC ... END`.
+  - [#2525], [#2556]: [BigQuery](https://sq.io/docs/drivers/bigquery): stalled connections, and
+    inserts refused because of a rate limit.
+  - [#2526]: [rqlite](https://sq.io/docs/drivers/rqlite): `not authorized` errors with the next
+    release, `v10.11.2`.
+
 ## [v0.60.1] - 2026-12-29
 
 > [!IMPORTANT]
@@ -2527,6 +2593,29 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2473]: https://github.com/neilotoole/sq/pull/2473
 [#2498]: https://github.com/neilotoole/sq/pull/2498
 [#2506]: https://github.com/neilotoole/sq/pull/2506
+[#1679]: https://github.com/neilotoole/sq/issues/1679
+[#2200]: https://github.com/neilotoole/sq/pull/2200
+[#2375]: https://github.com/neilotoole/sq/issues/2375
+[#2380]: https://github.com/neilotoole/sq/issues/2380
+[#2384]: https://github.com/neilotoole/sq/issues/2384
+[#2453]: https://github.com/neilotoole/sq/issues/2453
+[#2481]: https://github.com/neilotoole/sq/issues/2481
+[#2510]: https://github.com/neilotoole/sq/pull/2510
+[#2514]: https://github.com/neilotoole/sq/pull/2514
+[#2525]: https://github.com/neilotoole/sq/pull/2525
+[#2526]: https://github.com/neilotoole/sq/issues/2526
+[#2527]: https://github.com/neilotoole/sq/pull/2527
+[#2532]: https://github.com/neilotoole/sq/pull/2532
+[#2533]: https://github.com/neilotoole/sq/pull/2533
+[#2537]: https://github.com/neilotoole/sq/pull/2537
+[#2541]: https://github.com/neilotoole/sq/pull/2541
+[#2542]: https://github.com/neilotoole/sq/pull/2542
+[#2543]: https://github.com/neilotoole/sq/pull/2543
+[#2548]: https://github.com/neilotoole/sq/pull/2548
+[#2549]: https://github.com/neilotoole/sq/pull/2549
+[#2552]: https://github.com/neilotoole/sq/issues/2552
+[#2556]: https://github.com/neilotoole/sq/pull/2556
+[#2557]: https://github.com/neilotoole/sq/pull/2557
 [#2515]: https://github.com/neilotoole/sq/pull/2515
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
@@ -2606,6 +2695,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
 [v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
+[v0.61.0]: https://github.com/neilotoole/sq/compare/v0.60.1...v0.61.0
 [v0.60.1]: https://github.com/neilotoole/sq/compare/v0.60.0...v0.60.1
 [v0.60.0]: https://github.com/neilotoole/sq/compare/v0.59.0...v0.60.0
 [v0.59.0]: https://github.com/neilotoole/sq/compare/v0.58.2...v0.59.0

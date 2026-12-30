@@ -1668,6 +1668,18 @@
     "result": "ok"
   },
   {
+    "query": ".actor:a, .x.id == .a.actor_id) | .x.id, .x.v, .last_name | order_by(.x.id)",
+    "result": "line 1, col 31: unexpected ')'"
+  },
+  {
+    "query": ".actor:a, .x.id == .a.actor_id) | .x.v, .a.last_name",
+    "result": "line 1, col 31: unexpected ')'"
+  },
+  {
+    "query": ".actor:a, .x.id == .a.actor_id) | .x.v, .y.v:w | order_by(.x.id)",
+    "result": "line 1, col 31: unexpected ')'"
+  },
+  {
     "query": ".actor_id | order_by(.actor.actor_id-) | join(.customer,.actor.actor_id==.customer.customer_id) | .actor.actor_id,.customer.first_name | .[0:3]",
     "result": "ok"
   },
@@ -1836,7 +1848,7 @@
     "result": "ok"
   },
   {
-    "query": ".customer\n    | join(.rental, .customer_id)\n    | join(.address, .customer.address_id == .address.address_id)\n    | count",
+    "query": ".customer\n    | join(.rental, .customer_id)\n    | join(.address, .customer.address_id)\n    | count",
     "result": "ok"
   },
   {
@@ -1888,7 +1900,7 @@
     "result": "invalid query: {count:n} can't share a segment with {.customer_id}"
   },
   {
-    "query": ".customer_id, count:n, \"FROM \\\"A\\\"                  AS \\\"B\\\"\":txt | group_by(.customer_id) | having(.n > 40) | .[0:3] | .customer_id",
+    "query": ".customer_id, count:n, \"FROM \\\"A\\\"                  AS \\\"B\\\"\":txt | group_by(.customer_id) | having(.N > 40) | .[0:3] | .customer_id",
     "result": "invalid query: {count:n} can't share a segment with {.customer_id}"
   },
   {
@@ -2076,6 +2088,18 @@
     "result": "ok"
   },
   {
+    "query": ".film | ljoin(.inventory, .film_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".film | ljoin(.inventory, .film_id) | .inventory.inventory_id:inv | .[0:5000] | where(.inv == null)",
+    "result": "ok"
+  },
+  {
+    "query": ".film | ljoin(.inventory, .film_id) | where(.inventory.last_update == null)",
+    "result": "ok"
+  },
+  {
     "query": ".film | where((.film_id == 1 || .film_id == $v) && $v == .original_language_id) | .film_id",
     "result": "ok"
   },
@@ -2121,6 +2145,10 @@
   },
   {
     "query": ".film_actor, .actor_id) | count",
+    "result": "line 1, col 23: unexpected ')'"
+  },
+  {
+    "query": ".film_actor, .actor_id) | order_by(.data.actor_id, .film_id) | .first_name, .film_id | .[0:500]",
     "result": "line 1, col 23: unexpected ')'"
   },
   {
@@ -2236,6 +2264,10 @@
     "result": "ok"
   },
   {
+    "query": ".payment\n    | .customer_id, sum(.amount):amount\n    | group_by(.customer_id)\n    | having(.amount > 180 && .amount < 195)\n    | order_by(.customer_id)",
+    "result": "ok"
+  },
+  {
     "query": ".payment\n    | order_by(.n-, .customer_id)\n    | .customer_id, count:n\n    | group_by(.customer_id)\n    | .[0:3]",
     "result": "ok"
   },
@@ -2292,11 +2324,7 @@
     "result": "line 1, col 61: unexpected end of input"
   },
   {
-    "query": ".payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)",
-    "result": "ok"
-  },
-  {
-    "query": ".payment | .customer_id, count:n, \"HAVING \\\"N\\\" > 40\":txt | group_by(.customer_id) | having(.n > 40)",
+    "query": ".payment | .customer_id, count:n, \"HAVING \\\"N\\\" > 40\":txt | group_by(.customer_id) | having(.N > 40)",
     "result": "ok"
   },
   {
@@ -2396,7 +2424,7 @@
     "result": "ok"
   },
   {
-    "query": ".payment | 1:g, 2:G, count:n | group_by(.g) | having(.n > 40)",
+    "query": ".payment | 1:g, 2:G, count:n | group_by(.g) | having(.N > 40)",
     "result": "ok"
   },
   {
@@ -2672,11 +2700,19 @@
     "result": "ok"
   },
   {
+    "query": ".people | where(!.is_alive)",
+    "result": "ok"
+  },
+  {
     "query": ".people | where(.is_alive == false)",
     "result": "ok"
   },
   {
     "query": ".people | where(.is_alive == true)",
+    "result": "ok"
+  },
+  {
+    "query": ".people | where(.is_alive)",
     "result": "ok"
   },
   {
@@ -2780,7 +2816,7 @@
     "result": "invalid query: {rownum()+1:rn} can't share a segment with {.staff_id}"
   },
   {
-    "query": ".staff_id, rownum():rn, count:n | group_by(.staff_id) | having(.n > 1)",
+    "query": ".staff_id, rownum():rn, count:n | group_by(.staff_id) | having(.N > 1)",
     "result": "invalid query: {rownum():rn} can't share a segment with {.staff_id}"
   },
   {
@@ -2796,7 +2832,7 @@
     "result": "invalid query: {count:n} can't share a segment with {.staff_id:amount}"
   },
   {
-    "query": ".staff_id:k, count:n | group_by(.staff_id) | having(sum(.k) > 2 && .k > 0)",
+    "query": ".staff_id:k, count:n | group_by(.staff_id) | having(sum(.k) > 2 && .K > 0)",
     "result": "invalid query: {count:n} can't share a segment with {.staff_id:k}"
   },
   {
@@ -2834,6 +2870,10 @@
   {
     "query": ".t | where(.a == \"{\\\"x\\\":2}\") | .c",
     "result": "ok"
+  },
+  {
+    "query": ".t.a",
+    "result": "table selector .t.a must have only one name"
   },
   {
     "query": ".tables | .[0:3]",
@@ -3068,6 +3108,22 @@
     "result": "ok"
   },
   {
+    "query": "@a.customer | join(@b.customer, .customer.customer_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@a.customer | join(@b.store, .store_id) | join(@b.customer, .customer.address_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@a.customer | join(@b.store, .store_id) | join(@b.customer, .store.store_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@a.store:address | join(@b.customer:c, .store_id) | join(@b.address, .c.address_id)",
+    "result": "ok"
+  },
+  {
     "query": "@active | @active.actor",
     "result": "ok"
   },
@@ -3144,6 +3200,18 @@
     "result": "ok"
   },
   {
+    "query": "@d.t | join(@sakila_sl3.actor, .id == .actor_id) | .v",
+    "result": "ok"
+  },
+  {
+    "query": "@d.t:a | join(@sakila_sl3.actor:b, .a.id == .b.actor_id) | join(@d.t:c, .a.v == .c.v) | .a.id, .c.id",
+    "result": "ok"
+  },
+  {
+    "query": "@d.too_big:x | join(@o.too_big:y, .x.id == .y.id) | .x.v",
+    "result": "ok"
+  },
+  {
     "query": "@db.film_actor | join(@stdin.data, .actor_id)",
     "result": "ok"
   },
@@ -3201,6 +3269,10 @@
   },
   {
     "query": "@inv.data | join(@ord.data, .ExternalID) | .Item, .Ordered | order_by(.Item)",
+    "result": "ok"
+  },
+  {
+    "query": "@l.t | join(@sakila_duck.actor, .id == .actor_id) | .v, .id | order_by(.id)",
     "result": "ok"
   },
   {
@@ -3405,6 +3477,10 @@
   },
   {
     "query": "@pl.actor:a | join(@sakila_sl3.actor, .actor_id) | .a.first_name | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": "@pl.actor:a | join(@sakila_sl3.film_actor:f, .a.actor_id == .f.actor_id) | where(.a.actor_id == 1) | .a.last_name, .f.film_id",
     "result": "ok"
   },
   {
@@ -5432,6 +5508,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | contains(.first_name, \"AN\"):x, count:n | group_by(contains(.first_name, \"AN\")) | order_by(.x)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | count",
     "result": "ok"
   },
@@ -6148,6 +6228,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | where(.actor_id == 1) | _iif(_not(contains(.first_name, \"AN\")), 5, 6):x",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | where(.actor_id == 100)",
     "result": "ok"
   },
@@ -6217,6 +6301,14 @@
   },
   {
     "query": "@sakila | .actor | where(.is_alive == true)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(_not((contains(.first_name, \"AN\"))) && _NOT(.actor_id == 1))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(_not(.actor_id == 1))",
     "result": "ok"
   },
   {
@@ -6516,6 +6608,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | where(startswith(.first_name, \"PEN\") && .actor_id == 1) | startswith(.first_name, \"PEN\"):x, !startswith(.first_name, \"PEN\"):y, _iif(startswith(.first_name, \"PEN\"), 5, 6):z",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | where(startswith(.last_name))",
     "result": "ok"
   },
@@ -6660,6 +6756,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .address | where(.address2 == null) | contains(.address2, \"x\"):x | .[0:1]",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .address | where(.postal_code != null)",
     "result": "ok"
   },
@@ -6684,11 +6784,39 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .customer | .active, count | group_by(.active) | having(.active)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | .store_id, count:n | group_by(.store_id) | having(.store_id && .store_id < 2)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .customer | group_by(.customer.customer_id) | order_by(.customer.customer_id) | .[0:3] | unique | join(.payment, .customer_id) | .customer.customer_id, count:n",
     "result": "ok"
   },
   {
+    "query": "@sakila | .customer | join(.address, .address_id) | .customer.customer_id, .address.address_id | .[0:5] | join(.address, .address.address_id) | .address.address",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | join(.address, .address_id) | .customer.customer_id, .customer.address_id | .[0:5] | join(.address, .customer.address_id) | .address.address",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | join(.address, .address_id) | where(.customer.active) | .customer.customer_id",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | join(.address, .customer.address_id == .address.address_id && .customer.active) | .customer.customer_id",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .customer | join(.payment,.customer_id) | group_by(.customer.customer_id) | .customer.customer_id,count:n | order_by(.customer.customer_id) | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | join(.rental, .customer_id) | join(.address, .customer.address_id) | .customer.customer_id, .address.address",
     "result": "ok"
   },
   {
@@ -6700,11 +6828,63 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .customer | order_by(.customer_id) | .[0:5] | join(.address, .customer.address_id) | .address.address",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .customer | unique | order_by(.address_id-) | join(.staff, .store_id) | group_by(.address_id) | .staff.address_id, count:n | .[0:1]",
     "result": "ok"
   },
   {
+    "query": "@sakila | .customer | where(!(.customer_id < 50 && $v) && .customer_id < 60)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .customer | where(!.active)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | where((.active))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | where(.active && .customer_id < 50)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | where(.active == true && !(.customer_id >= 50))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | where(.active)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | where(.customer.active)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | where(.customer_id - 1 && (.customer_id - 2) && .customer_id < 50)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | where(.customer_id < 50 && $v)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | where(.customer_id < 50 && true || false)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | where(.customer_id == 1) | .active && .store_id:x",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | where(_not(.customer_id == 1) && .active)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .customer | where(true)",
     "result": "ok"
   },
   {
@@ -7328,11 +7508,35 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .payment | .staff_id+10:customer_id, count:n | group_by(.staff_id) | having(.customer_id > 11)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | .staff_id, avg(.amount):amount | group_by(.staff_id) | having(.amount >= 4.2)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | .staff_id, avg(.amount):customer_id | group_by(.staff_id) | having(.customer_id < 4.2)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | .staff_id, avg(.amount):staff_id | group_by(.staff_id) | having(.staff_id >= 2)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | .staff_id, count:n | group_by(.staff_id) | having(.n * 2 > 16000 && .n < 9000)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .payment | .staff_id, count:n | unique | group_by(.staff_id) | where(.n > 8000)",
     "result": "ok"
   },
   {
     "query": "@sakila | .payment | .staff_id:Sid, count:SID | group_by(.sid)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | .staff_id:customer_id, count:n | group_by(.staff_id) | having(.customer_id == 2)",
     "result": "ok"
   },
   {
@@ -7465,6 +7669,10 @@
   },
   {
     "query": "@sakila | .payment | group_by(.staff_id) | .[0:5] | order_by(.staff_id-) | .payment.staff_id:n, count:c | unique | count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | group_by(.staff_id) | having(.amount >= 4.2) | .staff_id, avg(.amount):amount",
     "result": "ok"
   },
   {
@@ -7908,6 +8116,30 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .payment:p | join(.customer:c, .customer_id) | .c.store_id, avg(.amount):amount | group_by(.c.store_id) | having(.amount >= 4.2)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment:p | join(.customer:c, .customer_id) | .c.store_id, avg(.p.amount):amount | group_by(.c.store_id) | having(.amount >= 4.2)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(!(.rental_id > 1)) | !(.rental_id == 1):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.rental_id == 1) | .rental_id, .rental_id == 1",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.rental_id == 1) | .return_date == $v:n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.rental_id == 1) | _iif(.rental_id == 1, (.rental_id == 1 || .rental_id == 2) && .return_date != null, false):n",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .rental | where(.return_date != null || .rental_id == 11496)",
     "result": "ok"
   },
@@ -7917,6 +8149,10 @@
   },
   {
     "query": "@sakila | .rental | where(.return_date == null || .rental_id == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.return_date == null) | .return_date == null:missing, .return_date == .return_date:same | .[0:1]",
     "result": "ok"
   },
   {
@@ -7944,6 +8180,18 @@
     "result": "line 1, col 25: unexpected ')'"
   },
   {
+    "query": "@sakila | .store | join(.address, ((.address.address_id)))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .store | join(.address, ((.address_id)))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .store | join(.address, .address.address_id)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .store | join(.address, .address_id)",
     "result": "ok"
   },
@@ -7952,11 +8200,23 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .store | join(.address, .store.address_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .store:s | join(.address:a, .a.address_id)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .store:s | join(.address:a, .address_id)",
     "result": "ok"
   },
   {
     "query": "@sakila | .store:s | join(.address:a, .s.address_id == .a.address_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .store:s | join(.address:a, .s.address_id)",
     "result": "ok"
   },
   {
@@ -8124,6 +8384,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila/ch.film_list | count",
+    "result": "ok"
+  },
+  {
     "query": "@sakila/dbx | schema(), catalog()",
     "result": "ok"
   },
@@ -8240,6 +8504,14 @@
     "result": "ok"
   },
   {
+    "query": "@sakila_csv_actor.data | join(@sakila_sl3.actor, .actor_id) | count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_csv_actor.data | left_join(@sakila_sl3.film_actor, .actor_id) | where(.film_id > 900) | .first_name, count | group_by(.first_name) | order_by(.first_name)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila_db.actor\n  | join(.film_actor, .actor_id)\n  | join(@film.data, .film_id)\n  | .first_name, .last_name, .title\n  | .[0:3]",
     "result": "ok"
   },
@@ -8269,6 +8541,10 @@
   },
   {
     "query": "@sakila_duck.actor, @sakila_sl3.film_actor | join(@active.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_duck.customer:c | join(@sakila_sl3.payment:p, .customer_id) | where(.c.customer_id < 5) | .last_name, count:n | group_by(.last_name) | order_by(.last_name)",
     "result": "ok"
   },
   {
@@ -8317,6 +8593,14 @@
   },
   {
     "query": "@sakila_sl3.actor | join(@sakila_csv_actor.data, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_sl3.actor | join(@sakila_duck.film_actor, .actor_id) | join(@sakila_duck.film, .film_id) | order_by(.actor.actor_id, .film.film_id) | .first_name, .last_name, .title, .film.film_id | .[0:200]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_sl3.actor:a | join(@sakila_duck.actor:b, .a.actor_id == .b.actor_id) | count",
     "result": "ok"
   },
   {
