@@ -47,6 +47,55 @@ func (copyEngine) open(ctx context.Context, scratch *driver.Scratch, reads []*pl
 	return grip, nil
 }
 
+// attachEngine is a joinEngine that attaches the tables that the scratch database
+// can read where they are, and copies the others.
+type attachEngine struct {
+	attacher driver.TableAttacher
+}
+
+var _ joinEngine = attachEngine{}
+
+// open implements joinEngine.
+func (e attachEngine) open(ctx context.Context, scratch *driver.Scratch, reads []*plannedRead) (driver.Grip, error) {
+	grip, err := scratch.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	db, err := grip.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// A read that the source's driver planned isn't of the whole table.
+	tableReads, copies := lo.FilterReject(reads, func(read *plannedRead, _ int) bool { return !read.isNative })
+	tbls := lo.Map(tableReads, func(read *plannedRead, _ int) driver.AttachTable {
+		return driver.AttachTable{Grip: read.fromGrip, From: read.fromTbl, To: read.toTbl}
+	})
+	attached, err := e.attacher.AttachTables(ctx, db, tbls)
+	if err != nil {
+		return nil, err
+	}
+	for i, read := range tableReads {
+		if !attached[i] {
+			copies = append(copies, read)
+		}
+	}
+
+	if err = copyReads(ctx, grip, scratch.Engine(), copies); err != nil {
+		return nil, scratch.SQLDriver().ErrWrapFunc()(err)
+	}
+	return grip, nil
+}
+
+// newJoinEngine returns the joinEngine for a scratch database whose engine is
+// engine.
+func newJoinEngine(engine driver.ScratchEngine) joinEngine {
+	if attacher, ok := engine.(driver.TableAttacher); ok {
+		return attachEngine{attacher: attacher}
+	}
+	return copyEngine{}
+}
+
 // copyReads copies the rows of each of reads to a table of the scratch database
 // that grip is on, and whose engine is engine.
 func copyReads(ctx context.Context, grip driver.Grip, engine driver.ScratchEngine, reads []*plannedRead) error {

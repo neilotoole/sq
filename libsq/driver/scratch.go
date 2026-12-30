@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -52,6 +53,34 @@ type ScratchEngine interface {
 	// that's so only for a table whose source's driver is a TableReadPlanner, and
 	// the database may change the values of others.
 	ChecksCopies() bool
+}
+
+// TableAttacher is an optional interface that a [ScratchEngine] implements if its
+// database can read a table in the file of another database, which saves a copy.
+type TableAttacher interface {
+	// AttachTables makes each of tbls that it can available in db, a scratch
+	// database, as a view that reads the table where it is. A query must have the
+	// same result with the view as with a copy of the table. The result has an
+	// element for each of tbls, which is false if the caller has to copy the table.
+	// That includes a table that could be attached in principle, but for which
+	// the database returned an error. AttachTables itself returns an error only
+	// if ctx is done.
+	//
+	// The database holds the tables' files open until it's closed.
+	AttachTables(ctx context.Context, db sqlz.DB, tbls []AttachTable) (attached []bool, err error)
+}
+
+// AttachTable is a table for [TableAttacher] to attach.
+type AttachTable struct {
+	// Grip is on the table's source. It must stay open until the scratch database
+	// is closed.
+	Grip Grip
+
+	// From is the table's name in the source: see Grip.QualifyTable.
+	From tablefq.T
+
+	// To is the name of the view.
+	To tablefq.T
 }
 
 // ScratchEngines holds the engine for each use of a scratch database.

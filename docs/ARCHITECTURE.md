@@ -523,8 +523,9 @@ ingest it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the p
 `ExecSLQ` executes the plan:
 
 1. If the target is a scratch database, a [`joinEngine`](../libsq/join_engine.go) creates it, with
-   each read available as a table. `sq` has one engine, `copyEngine`, which copies the rows. The
-   interface leaves room for an engine that attaches a source's file instead.
+   each read available as a table. There are two: `copyEngine`, for SQLite, copies the rows of every
+   read. `attachEngine`, for DuckDB, attaches what it can, and copies the rest: see
+   [below](#the-joinengine-option).
 2. It executes the statements that have to come before the query on the same connection, if any. Some
    are the caller's, such as those that start a transaction for `sq diff`. Others are from rendering
    the query, such as MySQL's that set a variable. If planning needed that connection to check a
@@ -565,8 +566,37 @@ has the tag `options.TagHidden`: `sq config set` and `sq config get` accept it, 
 only if it's set. Help and the published schemas never do, so an editor that checks `sq.yml` against its
 schema marks the option as an error. `sq` still accepts it.
 
-DuckDB's columns have strict types, and SQLite's don't. This is what each does with a value that
-doesn't fit:
+A `ScratchEngine` that also implements `driver.TableAttacher` can read a table where it is, instead
+of copying it. DuckDB's does so for the tables of a DuckDB source: it attaches the source's file
+read-only, and creates a view with the name that the query has for the table. It copies these:
+
+- A table in a file that's open for writing, such as that of the `--insert` destination. DuckDB
+  doesn't attach a file that the same process has open for writing.
+- A view, or a table with a generated column, because its values can depend on the connection.
+- A table with a column that `viewColumn` can't convert to the type that a copy has. That's so for a
+  list, array, struct, map, union, JSON, `INTERVAL`, `BIT`, `BIGNUM`, `TIMETZ` or `TIMESTAMP_NS` column,
+  a `DECIMAL` that doesn't fit in `DECIMAL(38,9)`, and any type that `sq` doesn't know.
+- A table of a source whose location has params other than `access_mode`.
+- A table that DuckDB returns an error for. `sq` logs a warning.
+
+A query has the same result with an attached table as with a copy of it. So the view converts each
+column to the type that the column has in a copy: an integer to `BIGINT`, an enum to `VARCHAR`, and a
+`TIMESTAMP WITH TIME ZONE` to a `TIMESTAMP` in UTC. If a column kept its type, DuckDB would convert the
+other side of a comparison to that type. For example, the text `1.501` would match a `DECIMAL(5,2)` of
+`1.50`. The differences are in values that a copy can't hold, and that fail the query if the table is copied:
+
+- A `HUGEINT` with more than 29 digits is an error only if the query uses its column.
+- The date or timestamp `infinity`, a timestamp after the year 294246, and the `TIME` value `24:00:00`
+  aren't errors. `sq` shows and inserts them as it does for a query on the source, except that the
+  `infinity` of a `TIMESTAMP_S` or `TIMESTAMP_MS` is that of a `TIMESTAMP`.
+
+DuckDB's `rowid` also isn't available for an attached table.
+
+`sq` attaches what's at the file's path when the join starts. If another process replaces the file
+after `sq` opens the source, an attached table is from the new file, and a copied one is from the old.
+
+DuckDB's columns have strict types, and SQLite's don't. This is what each does with a copied value
+that doesn't fit:
 
 | Value                                                                 | SQLite                  | DuckDB         |
 | --------------------------------------------------------------------- | ----------------------- | -------------- |
