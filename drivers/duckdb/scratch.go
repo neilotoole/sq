@@ -56,6 +56,34 @@ func (ScratchEngine) NewSource(_ context.Context, fpath string) (src *source.Sou
 	return src, clnup, nil
 }
 
+// QueryDriver implements driver.ScratchEngine. Two of DuckDB's defaults would
+// give a query other results than on SQLite, the default engine: see
+// scratchInitStmt and likeOperand.
+func (ScratchEngine) QueryDriver(drvr driver.SQLDriver) driver.SQLDriver {
+	d, ok := drvr.(*driveri)
+	if !ok {
+		return drvr
+	}
+	return &driveri{log: d.log, isScratch: true}
+}
+
+// scratchInitStmt makes a null sort as the lowest value, so it's first in
+// ascending order, and last in descending order. DuckDB's own default is always
+// last. It applies to the ORDER BY of a window, such as that of rownum(), too.
+const scratchInitStmt = "SET default_null_order = 'nulls_first_on_asc_last_on_desc'"
+
+// likeOperand returns the text of the column colSQL: see
+// render.Renderer.LikeOperand. DuckDB's LIKE accepts only text. A decimal's text
+// has as many decimal places as its type, which is nine for a copied column, so
+// the zeros at the end are removed, as they are in sq's output. DuckDB knows the
+// type when it plans the query, so for a column that's text, it uses the column
+// as it is.
+func likeOperand(colSQL string) string {
+	text := "CAST(" + colSQL + " AS VARCHAR)"
+	return "CASE WHEN typeof(" + colSQL + ") LIKE 'DECIMAL%' THEN regexp_replace(" + text +
+		`, '(\.[0-9]*[1-9])0+$|\.0+$', '\1') ELSE ` + text + " END"
+}
+
 // CreateCopyTable implements driver.ScratchEngine. DuckDB has no column that
 // holds values of any type, so a column of kind.Unknown holds text.
 func (ScratchEngine) CreateCopyTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
