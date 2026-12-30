@@ -125,7 +125,7 @@ func TestCmdSQL_Arg_Block(t *testing.T) {
 			"changes_and_result", "BEGIN NOT ATOMIC " + createTemp + "DELETE FROM tmp WHERE a = 1; SELECT a FROM tmp; END",
 			"a\n2\n",
 		},
-		// The database doesn't say how many rows a query changed.
+		// The driver can't get both the results and the number of affected rows.
 		{"no_results", "BEGIN NOT ATOMIC " + createTemp + "END", "rows affected: unsupported\n"},
 		{"no_results_if", "IF 1 = 1 THEN " + createTemp + "END IF", "rows affected: unsupported\n"},
 		{
@@ -214,6 +214,17 @@ func TestCmdSQL_Arg_Unsplit(t *testing.T) {
 			require.Equal(t, "a\nx\\\nb\n2\n", tr.Out.String())
 		})
 	}
+}
+
+// TestCmdSQL_Arg_UnsplitNoResults verifies that sq doesn't say that no rows are affected
+// if it can't split the SQL, and gets no results. The comment isn't closed.
+func TestCmdSQL_Arg_UnsplitNoResults(t *testing.T) {
+	t.Parallel()
+	tr := newArgRun(t, newScriptRun(t))
+	require.NoError(t, tr.Exec("sql", "SELECT 1; INSERT INTO t VALUES (2) /* c"))
+	require.Equal(t, "rows affected: unsupported\n", tr.Out.String())
+	require.NoError(t, tr.Reset().Exec("sql", "--csv", "SELECT a FROM t"))
+	require.Equal(t, "a\n1\n2\n", tr.Out.String())
 }
 
 func TestCmdSQL_Arg_Errors(t *testing.T) {
