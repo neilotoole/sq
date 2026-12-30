@@ -538,6 +538,11 @@ func (w *DBWriter) commit(ctx context.Context, tx *sql.Tx) {
 		return
 	}
 
+	if err := w.finishIngest(ctx, tx); err != nil {
+		w.rollback(ctx, tx, err)
+		return
+	}
+
 	// BeginTx used a non-cancelable context. Check again for cancellation
 	// while writing the final batch before calling Commit.
 	if err := ctx.Err(); err != nil {
@@ -677,6 +682,11 @@ func (w *DBWriter) endSuccess(ctx context.Context) {
 	}
 
 	if err := w.flushBatch(); err != nil {
+		w.endFailure(ctx, err)
+		return
+	}
+
+	if err := w.finishIngest(ctx, w.conn); err != nil {
 		w.endFailure(ctx, err)
 		return
 	}

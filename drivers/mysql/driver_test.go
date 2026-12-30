@@ -179,9 +179,9 @@ func TestDriver_MariaDB_SystemVersioned(t *testing.T) {
 	}
 
 	grip := th.Open(src)
-	srcMeta, err := grip.SourceMetadata(ctx, false)
+	srcMeta, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
-	tblMeta, err := grip.TableMetadata(ctx, tbl)
+	tblMeta, err := grip.TableMetadata(ctx, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	for _, got := range []*metadata.Table{srcMeta.Table(tbl), tblMeta} {
@@ -207,7 +207,7 @@ func TestDriver_MariaDB_SystemVersioned(t *testing.T) {
 
 	// MariaDB adds the row-end column to each key. If the table declares the
 	// column, it's part of the constraint.
-	tblMeta, err = grip.TableMetadata(ctx, tblPeriod)
+	tblMeta, err = grip.TableMetadata(ctx, tblPeriod, driver.WithRowCounts)
 	require.NoError(t, err)
 	for _, got := range []*metadata.Table{srcMeta.Table(tblPeriod), tblMeta} {
 		require.NotNil(t, got)

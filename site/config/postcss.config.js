@@ -31,6 +31,7 @@ module.exports = {
           "./assets/scss/components/_code.scss",
           "./assets/scss/components/_copy-button.scss",
           "./assets/scss/components/_diagrams.scss",
+          "./assets/scss/components/_gh-cards.scss",
           "./assets/scss/components/_mermaid.scss",
           "./assets/scss/components/_syntax.scss",
           "./assets/scss/components/_syntax-dark.scss",

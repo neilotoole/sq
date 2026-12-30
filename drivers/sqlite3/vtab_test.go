@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 )
@@ -142,8 +143,8 @@ func TestMetadata_UnreadableVTab_Canceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(th.Context)
 	cancel()
 
-	_, err := grip.SourceMetadata(ctx, false)
+	_, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = grip.TableMetadata(ctx, "no_module")
+	_, err = grip.TableMetadata(ctx, "no_module", driver.WithRowCounts)
 	require.ErrorIs(t, err, context.Canceled)
 }

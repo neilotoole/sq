@@ -4,14 +4,17 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -357,6 +360,11 @@ type queryTestCase struct {
 	// the query. This is N/A if skipExec is true.
 	wantRecCount int
 
+	// joinEngineDiff says why the query's rows differ if DuckDB, and not SQLite,
+	// executes a join. If it's empty, they must be the same: see
+	// checkJoinEngines.
+	joinEngineDiff string
+
 	// sinkTest, if non-nil, is executed against the sink returned
 	// from the query execution.
 	sinkFns []SinkTestFunc
@@ -403,6 +411,76 @@ func checkQueryResult(t *testing.T, th *testh.Helper, qc *libsq.QueryContext, tc
 
 	for _, fn := range tc.sinkFns {
 		fn(t, sink)
+	}
+	checkJoinEngines(t, qc, tc, src, in, sink)
+}
+
+// checkJoinEngines checks that a query that executes on a join DB has the same
+// rows on DuckDB as in sink, its result on SQLite. It ignores the order of the
+// rows, because rows that sort alike can be in any order. It does nothing for a
+// query that its source executes.
+func checkJoinEngines(t *testing.T, qc *libsq.QueryContext, tc queryTestCase,
+	src *source.Source, in string, sink *testh.RecordSink,
+) {
+	t.Helper()
+	if src.Type() != drivertype.Cassandra && len(testh.ExtractHandlesFromQuery(t, in, true)) < 2 {
+		return
+	}
+	if tc.joinEngineDiff != "" {
+		t.Logf("Not compared with DuckDB as the join engine: %s", tc.joinEngineDiff)
+		return
+	}
+
+	th := testh.New(t, testh.OptJoinEngine(duckdb.ScratchEngine{}))
+	duckQC := &libsq.QueryContext{Collection: qc.Collection, Grips: th.Grips(), Args: qc.Args}
+	if tc.beforeRun != nil {
+		tc.beforeRun(tc, th, duckQC)
+	}
+	got, err := th.QuerySLQWithContext(in, duckQC)
+	require.NoError(t, err, "DuckDB as the join engine")
+
+	// The name of a result column such as count(.first_name) is the database's.
+	// SQLite's has the quotes that the SQL has.
+	names := func(sink *testh.RecordSink) string {
+		return strings.ReplaceAll(strings.Join(sink.RecMeta.MungedNames(), "|"), `"`, "")
+	}
+	rows := func(sink *testh.RecordSink) []string {
+		rows := make([]string, len(sink.Recs))
+		for i, rec := range sink.Recs {
+			for _, val := range rec {
+				rows[i] += comparableText(val) + "|"
+			}
+		}
+		slices.Sort(rows)
+		return rows
+	}
+	if len(sink.Recs) > 0 {
+		require.Equal(t, names(sink), names(got), "DuckDB as the join engine")
+	}
+	require.Equal(t, rows(sink), rows(got), "DuckDB as the join engine")
+}
+
+// comparableText returns val, a value of a record, as text that's the same for
+// each form that the join engines return an equal value in. A number is rounded,
+// because SQLite adds decimals as floats.
+func comparableText(val any) string {
+	number := func(f float64) string { return "number " + strconv.FormatFloat(f+0, 'g', 12, 64) }
+	switch val := val.(type) {
+	case int64:
+		return number(float64(val))
+	case float64:
+		return number(val)
+	case decimal.Decimal:
+		return number(val.InexactFloat64())
+	case time.Time:
+		if val.Year() <= 1 {
+			return "text " + val.Format("15:04:05.999999999") // DuckDB's TIME. SQLite has text.
+		}
+		return "time " + val.UTC().Format(time.RFC3339Nano)
+	case string:
+		return "text " + val
+	default:
+		return fmt.Sprintf("%T %v", val, val)
 	}
 }
 

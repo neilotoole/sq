@@ -451,9 +451,12 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     when every column is text (#2458), and reading the value of an XLSX
 //     number or date cell instead of the text that Excel displays (PR #2316),
 //     which merged before v5 was released.
+//   - v6 stores booleans as 1 and 0, not as text such as "true" (#2552). That
+//     changes CSV, TSV and XLSX, and strings such as "yes" in JSON, JSONA and
+//     JSONL.
 const (
-	cacheDBName        = "cache.v5.sqlite.db"
-	cacheChecksumsName = "checksums.v5.txt"
+	cacheDBName        = "cache.v6.sqlite.db"
+	cacheChecksumsName = "checksums.v6.txt"
 )
 
 // CacheDBPath returns the path of the cache DB in cacheDir, a dir returned

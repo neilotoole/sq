@@ -1122,6 +1122,43 @@ func TestIngestHeaderText(t *testing.T) {
 	require.Equal(t, [][]string{{"name", "Jan-24", "50%"}, {"alice", "10", "20"}}, tr.BindCSV())
 }
 
+// TestIngestBoolFilter verifies that a filter on a boolean column matches,
+// whether the cells are Excel booleans or text (#2552).
+func TestIngestBoolFilter(t *testing.T) {
+	const sheet = "Sheet1"
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	for i, row := range [][]any{
+		{"name", "cell", "txt"},
+		{"a", true, "yes"},
+		{"b", false, "no"},
+		{"c", nil, nil},
+		{"d", true, "yes"},
+	} {
+		require.NoError(t, xf.SetSheetRow(sheet, "A"+strconv.Itoa(i+1), &row))
+	}
+	fp := filepath.Join(tu.TempDir(t), "bool.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", "@bool_filter", "--ingest.header=true", fp))
+
+	for _, col := range []string{".cell", ".txt"} {
+		for _, tc := range []struct{ where, want string }{
+			{col + " == true", "a d"},
+			{col, "a d"},
+			{col + " == false", "b"},
+			{"!" + col, "b"},
+		} {
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--csv", "--header=false",
+				"@bool_filter."+sheet+" | where("+tc.where+") | .name"))
+			require.Equal(t, tc.want, strings.Join(strings.Fields(tr.Out.String()), " "), tc.where)
+		}
+	}
+}
+
 // TestIngestHeaderDisplayedText verifies that the header row is detected from
 // the text that Excel displays, and that this text names the columns only if it
 // comes from the first row that has values.

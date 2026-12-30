@@ -40,7 +40,7 @@ func TestSourceMetadata_DroppedTable(t *testing.T) {
 	_, err := scanDB.ExecContext(ctx, "CREATE TABLE disappearing (id int)")
 	require.NoError(t, err)
 
-	md, err := postgres.GetSourceMetadata(ctx, src, dropBeforeColumnMetadata{DB: scanDB}, false)
+	md, err := postgres.GetSourceMetadata(ctx, src, dropBeforeColumnMetadata{DB: scanDB}, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, schema, md.Schema)
 	require.Empty(t, md.Tables, "the table dropped during the scan should be omitted")
@@ -87,7 +87,7 @@ CREATE TRIGGER b_retained BEFORE INSERT ON probe FOR EACH ROW EXECUTE PROCEDURE 
 			"pg_get_constraintdef(con.oid, TRUE)",
 			"pg_get_constraintdef(CASE WHEN con.conname = 'a_missing' THEN 0::oid ELSE con.oid END, TRUE)",
 		)}
-		md, err := postgres.GetSourceMetadata(ctx, src, db, false)
+		md, err := postgres.GetSourceMetadata(ctx, src, db, false, driver.WithRowCounts)
 		require.NoError(t, err)
 		tbl := md.Table("probe")
 		require.NotNil(t, tbl)
@@ -103,7 +103,7 @@ CREATE TRIGGER b_retained BEFORE INSERT ON probe FOR EACH ROW EXECUTE PROCEDURE 
 			"pg_get_triggerdef(t.oid, TRUE)",
 			"pg_get_triggerdef(CASE WHEN t.tgname = 'a_missing' THEN 0::oid ELSE t.oid END, TRUE)",
 		)}
-		md, err := postgres.GetSourceMetadata(ctx, src, db, false)
+		md, err := postgres.GetSourceMetadata(ctx, src, db, false, driver.WithRowCounts)
 		require.NoError(t, err)
 		tbl := md.Table("probe")
 		require.NotNil(t, tbl)
@@ -158,7 +158,7 @@ func TestIndexes_ExpressionArity_Postgres(t *testing.T) {
 		"CREATE INDEX ix_allexpr ON "+tbl+" (lower(b))")
 	require.NoError(t, err)
 
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
+	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	mixed := pgIndexByName(md.Indexes, "ix_mixed")
@@ -195,7 +195,7 @@ func TestIndexes_IncludeFilter_Postgres(t *testing.T) {
 		"CREATE UNIQUE INDEX ix_inc ON "+tbl+" (k) INCLUDE (extra)")
 	require.NoError(t, err)
 
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
+	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	inc := pgIndexByName(md.Indexes, "ix_inc")
@@ -229,7 +229,7 @@ CREATE TABLE shipments (owner_id int, CONSTRAINT fk_owner FOREIGN KEY (owner_id)
   REFERENCES users(id) ON DELETE SET DEFAULT);`)
 	require.NoError(t, err)
 
-	all, err := grip.SourceMetadata(ctx, false)
+	all, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	key := func(child, parent, onDelete, onUpdate string) *metadata.ForeignKey {
 		return &metadata.ForeignKey{
@@ -250,7 +250,7 @@ CREATE TABLE shipments (owner_id int, CONSTRAINT fk_owner FOREIGN KEY (owner_id)
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			tbl, err := grip.TableMetadata(ctx, name)
+			tbl, err := grip.TableMetadata(ctx, name, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, want, tbl.FK)
 			require.NotNil(t, all.Table(name))
@@ -290,11 +290,11 @@ CREATE TABLE orders (
 CREATE TABLE `+other+`.orders (owner_id int REFERENCES users(id));`)
 	require.NoError(t, err)
 
-	users, err := grip.TableMetadata(ctx, "users")
+	users, err := grip.TableMetadata(ctx, "users", driver.WithRowCounts)
 	require.NoError(t, err)
-	orders, err := grip.TableMetadata(ctx, "orders")
+	orders, err := grip.TableMetadata(ctx, "orders", driver.WithRowCounts)
 	require.NoError(t, err)
-	all, err := grip.SourceMetadata(ctx, false)
+	all, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	for _, tbl := range []*metadata.Table{orders, all.Table("orders")} {
 		require.NotNil(t, tbl)
@@ -347,7 +347,7 @@ func TestForeignKey_CompositeOrdering_Postgres(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, child)
+	md, err := th.Open(src).TableMetadata(th.Context, child, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 1)
@@ -379,7 +379,7 @@ func TestForeignKey_OnDeleteOnUpdate_Postgres(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, child)
+	md, err := th.Open(src).TableMetadata(th.Context, child, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.FK.Outgoing, 1)
 	fk := md.FK.Outgoing[0]
@@ -410,7 +410,7 @@ func TestForeignKey_ReservedWordColumn_Postgres(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, child)
+	md, err := th.Open(src).TableMetadata(th.Context, child, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.FK.Outgoing, 1)
 	fk := md.FK.Outgoing[0]
@@ -436,7 +436,7 @@ func TestPostgres_CheckConstraints(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
+	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, md.CheckConstraints, "CheckConstraints should not be empty")
 
@@ -479,7 +479,7 @@ func TestPostgres_QuotedTableName_Metadata(t *testing.T) {
 	_, err = db.ExecContext(th.Context, `INSERT INTO `+qtbl+` (id, name) VALUES (1, 'a'), (2, 'b')`)
 	require.NoError(t, err)
 
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
+	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, tbl, md.Name)
 	require.Equal(t, int64(2), md.RowCount, "RowCount must load for a quoted table name")
@@ -519,7 +519,7 @@ func TestPostgres_QuotedMatviewName_Metadata(t *testing.T) {
 		_, _ = db.ExecContext(th.Context, `DROP MATERIALIZED VIEW IF EXISTS `+qmv)
 	})
 
-	md, err := th.Open(src).TableMetadata(th.Context, mv)
+	md, err := th.Open(src).TableMetadata(th.Context, mv, driver.WithRowCounts)
 	require.NoError(t, err, "TableMetadata must load for a quoted matview name")
 	require.Equal(t, mv, md.Name)
 	require.Equal(t, sqlz.TableTypeMaterializedView, md.TableType)
@@ -572,7 +572,7 @@ func TestPostgres_TempTableShadow_TableMetadata(t *testing.T) {
 		`INSERT INTO pg_temp.`+tbl+` (id) VALUES (1), (2), (3), (4), (5)`)
 	require.NoError(t, err)
 
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
+	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), md.RowCount,
 		"RowCount must come from the schema table, not the pg_temp shadow")
@@ -596,7 +596,7 @@ func TestPostgres_TableMetadata_NotFound(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.Pg)
 
-	_, err := th.Open(src).TableMetadata(th.Context, stringz.UniqTableName("no_such"))
+	_, err := th.Open(src).TableMetadata(th.Context, stringz.UniqTableName("no_such"), driver.WithRowCounts)
 	require.Error(t, err)
 	require.True(t, errz.Has[*driver.NotExistError](err),
 		"a missing table must surface as driver.NotExistError")
@@ -628,7 +628,7 @@ func TestPostgres_ViewDefinition(t *testing.T) {
 		th.DropTable(src, tablefq.New(tbl))
 	})
 
-	viewMd, err := th.Open(src).TableMetadata(th.Context, view)
+	viewMd, err := th.Open(src).TableMetadata(th.Context, view, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, sqlz.TableTypeView, viewMd.TableType, "TableType should be 'view'")
 	require.NotEmpty(t, viewMd.ViewDefinition, "ViewDefinition should not be empty for a view")
@@ -636,7 +636,7 @@ func TestPostgres_ViewDefinition(t *testing.T) {
 		"ViewDefinition should contain 'WHERE'")
 
 	// Base table must have empty ViewDefinition.
-	tblMd, err := th.Open(src).TableMetadata(th.Context, tbl)
+	tblMd, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Empty(t, tblMd.ViewDefinition, "ViewDefinition should be empty for a base table")
 }
@@ -671,7 +671,7 @@ func TestPostgres_Triggers(t *testing.T) {
 			` FOR EACH ROW EXECUTE PROCEDURE `+fnName+`()`)
 	require.NoError(t, err)
 
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
+	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, md.Triggers, "Triggers should not be empty")
 
@@ -734,7 +734,7 @@ func TestPostgres_ViewInsteadOfTrigger(t *testing.T) {
 	require.NoError(t, err)
 	// Dropping the view removes its triggers; no separate trigger DROP needed.
 
-	md, err := th.Open(src).TableMetadata(th.Context, viewName)
+	md, err := th.Open(src).TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, sqlz.TableTypeView, md.TableType)
 	require.NotEmpty(t, md.Triggers, "INSTEAD OF trigger must appear in per-table view inspect")
@@ -790,7 +790,7 @@ func TestPostgres_Matview(t *testing.T) {
 	})
 
 	// Per-table path.
-	mvMd, err := th.Open(src).TableMetadata(th.Context, mv)
+	mvMd, err := th.Open(src).TableMetadata(th.Context, mv, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, sqlz.TableTypeMaterializedView, mvMd.TableType,
 		"TableType should be materialized_view")
@@ -807,7 +807,7 @@ func TestPostgres_Matview(t *testing.T) {
 	requirePgMatviewTypeFields(t, mvMd)
 
 	// Source-wide path.
-	srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+	srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	var mvFromSrc *metadata.Table

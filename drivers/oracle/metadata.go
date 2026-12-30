@@ -25,7 +25,8 @@ import (
 )
 
 // getSourceMetadata returns metadata for the Oracle source.
-func getSourceMetadata(ctx context.Context, src *source.Source, db *sql.DB, noSchema bool) (*metadata.Source, error) {
+func getSourceMetadata(ctx context.Context, src *source.Source, db *sql.DB, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 
 	md := &metadata.Source{
@@ -119,7 +120,7 @@ FROM DUAL`
 		return md, nil
 	}
 
-	tables, err := loadSchemaObjectsMetadata(ctx, log, src.Handle, db, schema)
+	tables, err := loadSchemaObjectsMetadata(ctx, log, src.Handle, db, schema, counts)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +186,7 @@ FROM DUAL`
 // loadSchemaObjectsMetadata returns metadata for the selected owner's
 // base tables, materialized views and views.
 func loadSchemaObjectsMetadata(
-	ctx context.Context, log *slog.Logger, handle string, db *sql.DB, owner string,
+	ctx context.Context, log *slog.Logger, handle string, db *sql.DB, owner string, counts driver.RowCounts,
 ) ([]*metadata.Table, error) {
 	baseNames, err := queryOracleObjectNames(ctx, db, owner, queryTables)
 	if err != nil {
@@ -206,7 +207,7 @@ func loadSchemaObjectsMetadata(
 	out := make([]*metadata.Table, 0, nCap)
 
 	for _, tblName := range baseNames {
-		tblMeta, err := getTableMetadata(ctx, db, owner, tblName, false)
+		tblMeta, err := getTableMetadata(ctx, db, owner, tblName, false, counts)
 		if err != nil {
 			log.Warn(
 				"oracle metadata: skipped base table (continuing)",
@@ -220,7 +221,7 @@ func loadSchemaObjectsMetadata(
 	}
 
 	for _, mvName := range mviewNames {
-		tblMeta, err := getMaterializedViewMetadata(ctx, db, owner, mvName)
+		tblMeta, err := getMaterializedViewMetadata(ctx, db, owner, mvName, counts)
 		if err != nil {
 			log.Warn(
 				"oracle metadata: skipped materialized view (continuing)",
@@ -234,7 +235,7 @@ func loadSchemaObjectsMetadata(
 	}
 
 	for _, viewName := range viewNames {
-		tblMeta, err := getViewMetadata(ctx, db, owner, viewName, false)
+		tblMeta, err := getViewMetadata(ctx, db, owner, viewName, false, counts)
 		if err != nil {
 			log.Warn(
 				"oracle metadata: skipped view (continuing)",
@@ -269,7 +270,8 @@ func queryOracleObjectNames(ctx context.Context, db sqlz.DB, owner, query string
 // When an object name resolves to both a TABLE row and a MATERIALIZED VIEW
 // row (Oracle backs an MV with a base table of the same name), QueryRow
 // takes the first row, so order the MV first.
-func getObjectMetadata(ctx context.Context, db *sql.DB, schema, name string) (*metadata.Table, error) {
+func getObjectMetadata(ctx context.Context, db *sql.DB, schema, name string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	// Match enquoteOracle's handling of both identifiers.
 	canonical := strings.ToUpper(name)
 	args := []any{canonical}
@@ -304,11 +306,11 @@ END`
 
 	switch objType {
 	case "MATERIALIZED VIEW":
-		return getMaterializedViewMetadata(ctx, db, owner, canonical)
+		return getMaterializedViewMetadata(ctx, db, owner, canonical, counts)
 	case "VIEW":
-		return getViewMetadata(ctx, db, owner, canonical, true)
+		return getViewMetadata(ctx, db, owner, canonical, true, counts)
 	case "TABLE":
-		return getTableMetadata(ctx, db, owner, canonical, true)
+		return getTableMetadata(ctx, db, owner, canonical, true, counts)
 	default:
 		return nil, errz.Errorf("unsupported Oracle object type %q for {%s}", objType, name)
 	}
@@ -317,6 +319,7 @@ END`
 // getTableMetadata reads a base table. Single-table inspect loads its
 // constraints, indexes and triggers here. Source inspect loads them in bulk.
 func getTableMetadata(ctx context.Context, db *sql.DB, owner, tblName string, loadConstraints bool,
+	counts driver.RowCounts,
 ) (*metadata.Table, error) {
 	_ = progress.FromContext(ctx) // Future: use for progress tracking
 
@@ -361,8 +364,8 @@ WHERE t.owner = :1 AND t.table_name = :2`
 	// full COUNT(*) on every metadata fetch would be unacceptably expensive
 	// on large tables.
 	rowCount := numRows.Int64
-	if !numRows.Valid {
-		if rowCount, err = liveRowCount(ctx, db, owner, tblName); err != nil {
+	if !numRows.Valid || counts == driver.NoRowCounts {
+		if rowCount, err = liveRowCount(ctx, db, owner, tblName, counts); err != nil {
 			return nil, err
 		}
 	}
@@ -876,6 +879,7 @@ func getOracleViewDefinition(ctx context.Context, db *sql.DB, owner, viewName st
 //     returns and would overwrite any per-view result; fetching triggers here
 //     would be an unnecessary N extra round-trips.
 func getViewMetadata(ctx context.Context, db *sql.DB, owner, viewName string, loadTriggers bool,
+	counts driver.RowCounts,
 ) (*metadata.Table, error) {
 	const q = `SELECT v.view_name, tc.comments
 FROM all_views v
@@ -894,7 +898,7 @@ WHERE v.owner = :1 AND v.view_name = :2`
 	// one; the view is virtual). Match the behavior of other drivers
 	// (e.g. Postgres) by running a live COUNT(*) so `sq inspect` reports
 	// the actual cardinality the user would see when querying the view.
-	rowCount, err := liveRowCount(ctx, db, owner, viewName)
+	rowCount, err := liveRowCount(ctx, db, owner, viewName, counts)
 	if err != nil {
 		return nil, err
 	}
@@ -937,7 +941,8 @@ WHERE v.owner = :1 AND v.view_name = :2`
 }
 
 // getMaterializedViewMetadata returns metadata for a materialized view.
-func getMaterializedViewMetadata(ctx context.Context, db *sql.DB, owner, mvName string) (*metadata.Table, error) {
+func getMaterializedViewMetadata(ctx context.Context, db *sql.DB, owner, mvName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	// ALL_MVIEWS has no NUM_ROWS column. Read the statistics of the
 	// materialized view's container table from ALL_TABLES instead.
 	const q = `SELECT m.mview_name, tc.comments, t.num_rows,
@@ -966,9 +971,9 @@ WHERE m.owner = :1 AND m.mview_name = :2`
 
 	// Use a live count until Oracle gathers statistics, as in getTableMetadata.
 	rowCount := numRows.Int64
-	if !numRows.Valid {
+	if !numRows.Valid || counts == driver.NoRowCounts {
 		var err error
-		if rowCount, err = liveRowCount(ctx, db, owner, mvName); err != nil {
+		if rowCount, err = liveRowCount(ctx, db, owner, mvName, counts); err != nil {
 			return nil, err
 		}
 	}
@@ -1006,8 +1011,14 @@ WHERE m.owner = :1 AND m.mview_name = :2`
 }
 
 // liveRowCount counts a view's rows or supplies a missing ALL_TABLES.NUM_ROWS.
-// Both names have the spelling stored in Oracle's dictionary.
-func liveRowCount(ctx context.Context, db *sql.DB, owner, tblName string) (int64, error) {
+// Both names have the spelling stored in Oracle's dictionary. If counts is
+// driver.NoRowCounts, it returns -1 without a query.
+func liveRowCount(ctx context.Context, db *sql.DB, owner, tblName string, counts driver.RowCounts,
+) (int64, error) {
+	if counts == driver.NoRowCounts {
+		return -1, nil
+	}
+
 	quoted := tablefq.T{Schema: owner, Table: tblName}.String()
 	var count int64
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quoted).Scan(&count); err != nil {

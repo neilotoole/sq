@@ -104,6 +104,9 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		if err == nil {
 			return
 		}
+		if ru != nil {
+			ru.UpdateSession.Stop()
+		}
 		err = commandExitError(invokedCmd, err)
 		PrintError(ctx, ru, err)
 	}()
@@ -228,6 +231,11 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		if ru.DataWritten && errors.Is(err, context.Canceled) {
 			err = driver.NewCanceledWriteError(err)
 		}
+	}
+	if err == nil {
+		// Don't do this in a deferred func, where err is also nil if the
+		// command panics.
+		printUpdateNotice(ctx, ru)
 	}
 	return err
 }

@@ -41,6 +41,7 @@ func NewIngestWriter(msg string, dest driver.Grip, tbl *schema.Table, opts Inges
 		opts:    opts,
 		names:   tbl.ColNames(),
 		widener: kind.NewWidener(tbl.ColKinds(), opts.Detectors),
+		strBool: make([]bool, len(tbl.Cols)),
 	}
 	return w
 }
@@ -48,6 +49,7 @@ func NewIngestWriter(msg string, dest driver.Grip, tbl *schema.Table, opts Inges
 type ingestState struct {
 	widener *kind.Widener
 	names   []string
+	strBool []bool // Whether a string was written to the column while its kind was Bool.
 	opts    IngestOptions
 	row     int
 	written int64 // Rows written by batch inserters closed before an ALTER.
@@ -79,6 +81,9 @@ func (w *DBWriter) prepareIngest(ctx context.Context, conn *sql.Conn, db sqlz.DB
 			return errz.Wrapf(err, "column %q, row %d", s.names[i], s.row)
 		}
 		rec[i] = mv
+		if s.widener.Kind(i) == kind.Bool && !s.strBool[i] {
+			_, s.strBool[i] = mv.(string)
+		}
 	}
 
 	changes := s.widener.Changes()
@@ -111,6 +116,23 @@ func (w *DBWriter) prepareIngest(ctx context.Context, conn *sql.Conn, db sqlz.DB
 	s.acked += counts.acked
 	w.bi, w.sent, w.biDone = bi, 0, false
 	return nil
+}
+
+// finishIngest runs after the last row is written, and before the commit. It
+// converts the strings written to the columns whose kind is still Bool.
+func (w *DBWriter) finishIngest(ctx context.Context, db sqlz.DB) error {
+	s := w.ingest
+	if s == nil {
+		return nil
+	}
+
+	var names []string
+	for i, isStr := range s.strBool {
+		if isStr && s.widener.Kind(i) == kind.Bool {
+			names = append(names, s.names[i])
+		}
+	}
+	return driver.ConvertIngestBools(ctx, w.destGrip.SQLDriver(), db, w.destTbl, names)
 }
 
 // WriteIngestRecords feeds rows to w and returns the number of rows written.

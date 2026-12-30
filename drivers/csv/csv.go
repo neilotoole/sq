@@ -133,13 +133,14 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	if tblName != source.MonotableName {
 		return nil, errz.Errorf("table name should be %s for CSV/TSV etc., but got: %s",
 			source.MonotableName, tblName)
 	}
 
-	srcMeta, err := g.SourceMetadata(ctx, false)
+	srcMeta, err := g.SourceMetadata(ctx, false, counts)
 	if err != nil {
 		return nil, err
 	}
@@ -153,8 +154,9 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
-	md, err := g.impl.SourceMetadata(ctx, noSchema)
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
+	md, err := g.impl.SourceMetadata(ctx, noSchema, counts)
 	if err != nil {
 		return nil, err
 	}

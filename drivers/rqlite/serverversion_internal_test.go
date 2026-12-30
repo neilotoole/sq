@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -102,12 +103,12 @@ func TestOverviewVersionProbe(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	src := &source.Source{Location: location.Parse(drivertype.Rqlite, "rqlite://"+strings.TrimPrefix(srv.URL, "http://"))}
-	md, err := getSourceMetadata(ctx, src, db, true)
+	md, err := getSourceMetadata(ctx, src, db, true, driver.WithRowCounts)
 	srv.Close()
 	require.ErrorIs(t, err, cause)
 	require.Nil(t, md)
 
-	md, err = getSourceMetadata(t.Context(), src, db, true)
+	md, err = getSourceMetadata(t.Context(), src, db, true, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Empty(t, md.DBVersion)
 	require.NotNil(t, md.DBDialect)

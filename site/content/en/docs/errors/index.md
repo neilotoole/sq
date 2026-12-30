@@ -4,7 +4,7 @@ description: The exit codes that sq returns, its error messages, and how to hand
 lead: ""
 draft: false
 images: []
-weight: 1260
+weight: 1420
 toc: true
 url: /docs/errors
 ---
@@ -169,7 +169,7 @@ If you aren't piping data to `sq`, add `</dev/null` to the command, so that `sq`
 $ sq '@sakila/pg.actor' </dev/null
 ```
 
-If you are, `sq` can't tell what kind of data it is. See [Detect](/docs/detect#driver-type).
+If you are, `sq` can't tell what kind of data it is. See [Detect](/docs/source/detect#driver-type).
 
 ### AI agents
 
