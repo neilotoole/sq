@@ -96,7 +96,6 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	var invokedCmd *cobra.Command
 	defer func() {
 		if err == nil {
-			printUpdateNotice(ctx, ru)
 			return
 		}
 		if ru != nil {
@@ -223,6 +222,11 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		// source. Closing the run closed that file: Windows can't replace an
 		// open file.
 		err = commitOutputFile(ctx, ru.OutputFile)
+	}
+	if err == nil {
+		// Don't do this in a deferred func, where err is also nil if the
+		// command panics.
+		printUpdateNotice(ctx, ru)
 	}
 	return err
 }

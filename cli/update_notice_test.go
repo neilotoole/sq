@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -29,34 +30,79 @@ func setupUpdateNotice(t *testing.T) {
 	t.Cleanup(cli.SetNoticeIsTerminalForTest(func(io.Writer) bool { return true }))
 }
 
+// cacheRelease makes v0.60.0 the latest known release for tr, as after a lookup
+// by an earlier command, so that a test doesn't depend on how fast a background
+// lookup is.
+func cacheRelease(t *testing.T, tr *testrun.TestRun) {
+	t.Helper()
+	checker := *tr.Run.UpdateChecker
+	checker.Fetch, _ = fakeFetch("0.60.0")
+	latest, err := checker.Latest(tr.Context, updatecheck.ModeFetch, "v0.50.0", time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, "v0.60.0", latest)
+}
+
+// addSL3 adds the SQLite Sakila source to tr.
+func addSL3(t *testing.T, tr *testrun.TestRun) {
+	t.Helper()
+	tr.Add(*testh.New(t).Source(sakila.SL3))
+}
+
 func TestUpdateNotice(t *testing.T) {
 	setupUpdateNotice(t)
-	ctx := context.Background()
 
-	tr := testrun.New(ctx, t, nil)
-	fetch, calls := fakeFetch("0.60.0")
-	tr.Run.UpdateChecker.Fetch = fetch
+	// The testrun's default fetch fails the test if it's called.
+	tr := testrun.New(context.Background(), t, nil)
+	cacheRelease(t, tr)
 	require.NoError(t, tr.Exec("ls"))
-	require.Equal(t, 1, calls())
 	require.Equal(t, "\n"+wantNotice, tr.ErrOut.String())
 	require.NotContains(t, tr.OutString(), "available")
 
-	// The next command uses the cached result, and the notice has been
-	// shown, so there's no request and no notice.
-	tr = testrun.New(ctx, t, tr)
-	tr.Run.UpdateChecker.Fetch = fetch
+	// The notice has been shown, so the next command doesn't repeat it.
+	tr.Reset()
 	require.NoError(t, tr.Exec("ls"))
-	require.Equal(t, 1, calls())
 	require.Empty(t, tr.ErrOut.String())
+}
+
+// TestUpdateNotice_error verifies that a command that fails doesn't show a
+// notice that's due, and leaves it for the next command.
+func TestUpdateNotice_error(t *testing.T) {
+	setupUpdateNotice(t)
+
+	tr := testrun.New(context.Background(), t, nil)
+	cacheRelease(t, tr)
+	require.Error(t, tr.Exec("inspect", "@does_not_exist"))
+	require.NotNil(t, tr.Run.UpdateSession)
+	require.NotContains(t, tr.ErrOut.String(), "is available")
+
+	tr.Reset()
+	require.NoError(t, tr.Exec("ls"))
+	require.Equal(t, "\n"+wantNotice, tr.ErrOut.String())
+}
+
+// panicWriter panics when written to.
+type panicWriter struct{}
+
+func (panicWriter) Write([]byte) (int, error) {
+	panic("write")
+}
+
+// TestUpdateNotice_panic verifies that a command that panics doesn't show a
+// notice that's due.
+func TestUpdateNotice_panic(t *testing.T) {
+	setupUpdateNotice(t)
+
+	tr := testrun.New(context.Background(), t, nil)
+	cacheRelease(t, tr)
+	tr.Run.Stdout = panicWriter{}
+	require.Panics(t, func() { _ = tr.Exec("driver", "ls", "--json") })
+	require.NotNil(t, tr.Run.UpdateSession)
+	require.NotContains(t, tr.ErrOut.String(), "is available")
 }
 
 func TestUpdateNotice_none(t *testing.T) {
 	ctx := context.Background()
 	outFile := filepath.Join(tu.TempDir(t), "out.txt")
-	addSL3 := func(t *testing.T, tr *testrun.TestRun) {
-		t.Helper()
-		tr.Add(*testh.New(t).Source(sakila.SL3))
-	}
 
 	testCases := []struct {
 		name  string
@@ -73,7 +119,8 @@ func TestUpdateNotice_none(t *testing.T) {
 		{name: "version_flag", args: []string{"--version"}, wantCalls: 1},
 		{name: "help", args: []string{"help"}},
 		{name: "command_group", args: []string{"tbl"}},
-		{name: "completion", args: []string{"__complete", "ls", ""}},
+		{name: "x_command_group", args: []string{"x"}},
+		{name: "completion", args: []string{"__complete", "inspect", ""}, setup: addSL3},
 		{name: "cache_clear", args: []string{"cache", "clear"}},
 		{name: "output", args: []string{"sql", "SELECT 1", "--output", outFile}, setup: addSL3},
 		// This command handles --output itself. It fails because SQLite has no
@@ -165,19 +212,25 @@ func TestUpdateNotice_turnOff(t *testing.T) {
 	require.Empty(t, tr.ErrOut.String())
 }
 
-// TestUpdateNotice_failedCommand verifies that a command that fails during its
-// lookup stops the lookup, and shows only the error.
-func TestUpdateNotice_failedCommand(t *testing.T) {
+// TestUpdateNotice_stop verifies that a command makes its lookup in the
+// background, and that a command that fails during its lookup stops it.
+func TestUpdateNotice_stop(t *testing.T) {
 	setupUpdateNotice(t)
 
-	tr := testrun.New(context.Background(), t, nil)
-	tr.Add(*testh.New(t).Source(sakila.SL3))
+	// The command reads its script from stdin, and the lookup writes the script,
+	// so the command can't fail until the lookup has started. If there's no
+	// lookup, the command ends at the deadline.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	tr := testrun.New(ctx, t, nil)
+	addSL3(t, tr)
 
-	// The command reads its script from stdin, so it can't fail until the
-	// lookup has started.
 	stdin, script, err := os.Pipe()
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = stdin.Close() })
+	t.Cleanup(func() {
+		_ = script.Close()
+		_ = stdin.Close()
+	})
 	tr.Run.Stdin = stdin
 
 	fetchErr := make(chan error, 1)
@@ -190,7 +243,11 @@ func TestUpdateNotice_failedCommand(t *testing.T) {
 	}
 
 	require.Error(t, tr.Exec("sql", "--script", "-"))
-	// Without the stop, the lookup would end later, with DeadlineExceeded.
-	require.ErrorIs(t, <-fetchErr, context.Canceled)
-	require.NotContains(t, tr.ErrOut.String(), "is available")
+	select {
+	case err = <-fetchErr:
+		// Without the stop, the lookup would end later, with DeadlineExceeded.
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(10 * time.Second):
+		require.Fail(t, "no lookup, or it wasn't stopped")
+	}
 }

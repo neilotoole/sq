@@ -94,10 +94,10 @@ You see the notice at most once a day, or sooner when another release comes out.
 the exit code, and never shows after an error. When the lookup is still running as the command
 ends, `sq` waits up to 250ms for it.
 
-`sq` only checks when both stdout and stderr go to a terminal. It doesn't check when either is piped
-or redirected, with `--output`, in CI, or during shell completion. The `help`, `man`, `skill`,
-`explore`, `cache` and `config` commands never check, and `sq version` shows a new release in its own
-output instead.
+These commands only check when both stdout and stderr go to a terminal. They don't check when either
+is piped or redirected, with `--output`, in CI, or during shell completion. The `help`, `man`,
+`skill`, `explore`, `cache` and `config` commands never check, and `sq version` shows a new release
+in its own output instead.
 
 A shell script that you run in a terminal can check too, and the notice then appears in the script's
 output. To prevent that, turn off the check in the script:

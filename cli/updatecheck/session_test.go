@@ -25,6 +25,17 @@ func sessionChecker(t *testing.T, now *time.Time, fetch func(context.Context) (s
 	}
 }
 
+// waitStarted waits for a fake fetch to close started, and fails the test if
+// that doesn't happen.
+func waitStarted(t *testing.T, started <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		require.Fail(t, "lookup didn't start")
+	}
+}
+
 // offlineFetch fails as a fetch does without connectivity.
 func offlineFetch(context.Context) (string, error) {
 	return "", errors.New("offline")
@@ -252,7 +263,7 @@ func TestSession_slowFetch(t *testing.T) {
 	})
 
 	s := c.Start(ctx, "v0.50.0")
-	<-started
+	waitStarted(t, started)
 
 	const grace = 50 * time.Millisecond
 	begin := time.Now()
@@ -277,7 +288,7 @@ func TestSession_stop(t *testing.T) {
 
 	// Stop ends the lookup without a notice, so the notice isn't recorded.
 	s := c.Start(ctx, "v0.50.0")
-	<-started
+	waitStarted(t, started)
 	s.Stop()
 
 	entry, ok := readCache(c.CacheDir)
