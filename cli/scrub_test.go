@@ -37,7 +37,7 @@ collection:
 	})
 
 	var stdout, stderr bytes.Buffer
-	err = cli.Execute(t.Context(), os.Stdin, &stdout, &stderr, args)
+	err = cli.Execute(t.Context(), nil, os.Stdin, &stdout, &stderr, args)
 	logBytes, readErr := os.ReadFile(logFile)
 	require.NoError(t, readErr)
 	require.NotEmpty(t, logBytes)

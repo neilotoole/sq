@@ -26,21 +26,38 @@ a change that can break a script.
 
 ### Source output
 
-These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
+These changes affect `sq inspect @sales`, and the first also affects `sq inspect @sales --overview`
 ([field reference](/docs/inspect/source)).
 
 - [`location`](/docs/inspect/source#source-location) now shows a placeholder for a password, as in
   `postgres://alice:${env:PW}@db.acme.com/sales`. Before, it was `xxxxx`. If your script looks for
   `xxxxx`, allow for a placeholder too. ([#2510])
+- ☢️ Postgres and MariaDB: [`table_count`](/docs/inspect/source#source-table_count) now includes
+  Postgres foreign tables and MariaDB system-versioned tables. ([#2537])
+- Postgres: a materialized view that you don't have permission to read is now left out of `tables`,
+  as other tables are. Before, `sq inspect` failed. ([#2537])
 
 ### Table output
 
-This change affects `sq inspect @sales.orders` and the `tables` array of `sq inspect @sales`
+These changes affect `sq inspect @sales.orders` and the `tables` array of `sq inspect @sales`
 ([field reference](/docs/inspect/table)).
 
 - ☢️ ClickHouse: [`row_count`](/docs/inspect/table#table-row_count) is now `-1`, which means unknown,
   if ClickHouse doesn't report a count, as for most views and `Distributed` tables. Before, it was
   `0`. If you add up row counts, skip negative values. ([#2533])
+- Postgres: `row_count` is now `-1` for a table or view that Postgres can't read yet, such as a
+  materialized view created or refreshed `WITH NO DATA`, or a view that reads one. Before, `sq inspect`
+  failed. ([#2537])
+- ☢️ Postgres and MariaDB: [`table_type`](/docs/inspect/table#table-table_type) is now `table` for a
+  Postgres foreign table and a MariaDB system-versioned table. Before, it wasn't present. Use
+  [`table_type_db`](/docs/inspect/table#table-table_type_db) to tell them apart from other tables.
+  ([#2537])
+- Postgres: `sq inspect @sales.orders` now includes the constraints and triggers of a foreign table.
+  Before, only `sq inspect @sales` did. ([#2537])
+- MariaDB: `sq inspect @sales.orders` now includes the indexes, foreign keys, constraints and triggers
+  of a system-versioned table. Before, only `sq inspect @sales` did. ([#2537])
+- MariaDB: [`unique_constraints`](/docs/inspect/table#table-unique_constraints) no longer includes the
+  hidden `row_end` column of a system-versioned table. ([#2537])
 
 ## v0.60.0 {#v0-60-0}
 
@@ -427,3 +444,4 @@ each revision.
 [#2506]: https://github.com/neilotoole/sq/pull/2506
 [#2510]: https://github.com/neilotoole/sq/pull/2510
 [#2533]: https://github.com/neilotoole/sq/pull/2533
+[#2537]: https://github.com/neilotoole/sq/pull/2537

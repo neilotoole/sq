@@ -65,6 +65,16 @@ func (w waits) runJob(ctx context.Context, c *bigquery.Client, jobID string,
 	return st, err
 }
 
+// runWrite is waits.runJob, for a job that isn't part of a script. If the user
+// interrupts sq, it asks for the time to find out what became of the job.
+func (c *connector) runWrite(ctx context.Context, w waits, jobID string,
+	start func(context.Context) (*bigquery.Job, error),
+) (*bigquery.JobStatus, error) {
+	release := c.shutdown.Hold(msgConfirmWrite)
+	defer release()
+	return w.runJob(ctx, c.client, jobID, start)
+}
+
 // runJobHandle is runJob, but it also returns the job, unless it couldn't be submitted. The
 // location is where the job runs, or empty if BigQuery decides that.
 func (w waits) runJobHandle(ctx context.Context, c *bigquery.Client, jobID, location string,
@@ -273,7 +283,8 @@ func finalStatus(ctx context.Context, job *bigquery.Job, st *bigquery.JobStatus)
 	}
 
 	err := jobError(st)
-	if ctx.Err() != nil && err.Reason == reasonStopped {
+	if ctx.Err() != nil && (err.Reason == reasonStopped || class == driver.ExecErrUnconfirmed) {
+		lg.FromContext(ctx).Debug("BigQuery job failed after it was canceled", logJobID, job.ID(), lga.Err, err)
 		return st, newOutcomeError(class, ctx.Err())
 	}
 	return st, newOutcomeError(class, err)

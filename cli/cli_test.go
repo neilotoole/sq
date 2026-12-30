@@ -41,12 +41,12 @@ func TestConfigWriteOnFreshInstall(t *testing.T) {
 	// we write, just that we write something.
 	args := []string{"config", "set", cli.OptPingCmdTimeout.Key(), "3m33s"}
 
-	err := cli.Execute(ctx, os.Stdin, os.Stdout, os.Stderr, args)
+	err := cli.Execute(ctx, nil, os.Stdin, os.Stdout, os.Stderr, args)
 	require.NoError(t, err)
 
 	args = []string{"config", "get", cli.OptPingCmdTimeout.Key()}
 	buf := &bytes.Buffer{}
-	err = cli.Execute(ctx, os.Stdin, buf, os.Stderr, args)
+	err = cli.Execute(ctx, nil, os.Stdin, buf, os.Stderr, args)
 	require.NoError(t, err)
 	require.Equal(t, "3m33s\n", buf.String())
 }
@@ -68,7 +68,7 @@ func TestExecute_FlagArgBootstrap(t *testing.T) {
 	exec := func(t *testing.T, args ...string) string {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
-		err := cli.Execute(t.Context(), stdin, &stdout, &stderr, args)
+		err := cli.Execute(t.Context(), nil, stdin, &stdout, &stderr, args)
 		require.NoError(t, err, stderr.String())
 		return stdout.String()
 	}
@@ -97,7 +97,7 @@ func TestExecute_FlagArgBootstrap(t *testing.T) {
 			{"slq", "--arg", "bad.key", "--log=true", "--config", cfgDir, "--arg", "other.key", "VALUE", "--", ".data"},
 		} {
 			var stdout, stderr bytes.Buffer
-			err := cli.Execute(t.Context(), stdin, &stdout, &stderr, args)
+			err := cli.Execute(t.Context(), nil, stdin, &stdout, &stderr, args)
 			require.ErrorContains(t, err, "invalid --arg key: bad.key")
 			require.JSONEq(t, `{"error":"invalid --arg key: bad.key"}`, stderr.String())
 			require.NoFileExists(t, logPath)
@@ -130,7 +130,7 @@ func TestExecute_headerShorthand(t *testing.T) {
 	exec := func(args ...string) string {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
-		require.NoError(t, cli.Execute(t.Context(), stdin, &stdout, &stderr, args), "args: %q", args)
+		require.NoError(t, cli.Execute(t.Context(), nil, stdin, &stdout, &stderr, args), "args: %q", args)
 		return stdout.String()
 	}
 
@@ -222,12 +222,16 @@ func TestCmdHelp_unusableTempDir(t *testing.T) {
 	t.Setenv(config.EnvarLogEnabled, "false")
 
 	var want, got, stderr bytes.Buffer
-	require.NoError(t, cli.Execute(t.Context(), os.Stdin, &want, &stderr, []string{"inspect", "--help"}), stderr.String())
-	require.NoError(t, cli.Execute(t.Context(), os.Stdin, &got, &stderr, []string{"help", "inspect"}), stderr.String())
+	require.NoError(t,
+		cli.Execute(t.Context(), nil, os.Stdin, &want, &stderr, []string{"inspect", "--help"}),
+		stderr.String())
+	require.NoError(t,
+		cli.Execute(t.Context(), nil, os.Stdin, &got, &stderr, []string{"help", "inspect"}),
+		stderr.String())
 	require.Equal(t, want.String(), got.String())
 
 	args := []string{"help", "unknown", "--error.format", "json"}
-	require.ErrorContains(t, cli.Execute(t.Context(), os.Stdin, &got, &stderr, args), "unknown help topic")
+	require.ErrorContains(t, cli.Execute(t.Context(), nil, os.Stdin, &got, &stderr, args), "unknown help topic")
 	require.JSONEq(t, `{"error":"unknown help topic \"unknown\""}`, stderr.String())
 }
 

@@ -122,7 +122,7 @@ func (ld *loader) run(ctx context.Context, recCh <-chan []any) (rows int64, err 
 	// If this panics once the rows are uploaded, the job may write them, so the
 	// caller must still get their number.
 	err = errz.Guard(lg.FromContext(ctx), "run load job", func() (err error) {
-		_, err = ld.connector.waits.runJob(ctx, ld.connector.client, jobID,
+		_, err = ld.connector.runWrite(ctx, ld.connector.waits, jobID,
 			func(ctx context.Context) (job *bigquery.Job, err error) {
 				job, rows, err = ld.upload(ctx, jobID, first, recCh)
 				return job, err

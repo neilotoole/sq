@@ -224,7 +224,7 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []sqldriver.N
 	q.JobID = newJobID()
 	w := c.connector.waits
 	w.longPoll = c.connector.longPoll
-	st, err := w.runJob(ctx, c.connector.client, q.JobID, q.Run)
+	st, err := c.connector.runWrite(ctx, w, q.JobID, q.Run)
 	if err != nil {
 		return nil, err
 	}

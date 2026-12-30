@@ -271,6 +271,7 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]any,
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),
 		lga.Count, affected, lga.Elapsed, elapsed)
 
+	ru.DataWritten = true
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
 }
 
