@@ -166,6 +166,76 @@ func TestIngestWriter_NoTx(t *testing.T) {
 	}
 }
 
+// boolIngestDriver is a SQLDriver whose ConvertIngestBools records the columns
+// that it's called with, calls conv, and then returns fail if it's set.
+type boolIngestDriver struct {
+	driver.SQLDriver
+	conv  driver.IngestBoolConverter
+	fail  error
+	calls [][]string
+}
+
+func (d *boolIngestDriver) ConvertIngestBools(ctx context.Context, db sqlz.DB, tbl string, cols []string) error {
+	d.calls = append(d.calls, cols)
+	if err := d.conv.ConvertIngestBools(ctx, db, tbl, cols); err != nil {
+		return err
+	}
+	return d.fail
+}
+
+// TestIngestWriter_ConvertBools verifies that the writer converts only the
+// columns that are still boolean at the end, and that hold a string. If that
+// fails, a transaction rolls back the rows, and without one they stay.
+func TestIngestWriter_ConvertBools(t *testing.T) {
+	errFail := errz.New("failed to convert")
+	rows := func() []record.Record {
+		return []record.Record{
+			{"yes", true, "TRUE", int64(1)},
+			{"F", false, "maybe", int64(0)},
+			{nil, nil, nil, nil},
+		}
+	}
+	tbl := schema.NewTable("data", []string{"str", "native", "late text", "num"},
+		[]kind.Kind{kind.Bool, kind.Bool, kind.Bool, kind.Int})
+	const q = "SELECT group_concat(typeof(str) || ' ' || ifnull(str, '')) FROM (SELECT * FROM data ORDER BY rowid)"
+
+	for _, tx := range []bool{true, false} {
+		for _, wantErr := range []error{nil, errFail} {
+			t.Run(tu.Name("tx", tx, "fail", wantErr != nil), func(t *testing.T) {
+				ctx, sqlDrvr, db := newIngestDB(t)
+				d := &boolIngestDriver{SQLDriver: sqlDrvr, conv: sqlDrvr.(driver.IngestBoolConverter), fail: wantErr}
+				if !tx {
+					noTxGrip, noTxDrvr, _ := newNoTxGrip(t, 3)
+					db, d.SQLDriver = noTxGrip.db, noTxDrvr
+				}
+				require.NoError(t, d.CreateTable(ctx, db, tbl))
+
+				n, err := writeIngestRows(t, ctx, &stubGrip{db: db, sqlDriver: d}, tbl, rows())
+				require.Equal(t, [][]string{{"str"}}, d.calls)
+				require.Zero(t, db.Stats().InUse)
+				var count int
+				require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM data").Scan(&count))
+				if wantErr != nil {
+					require.ErrorIs(t, err, wantErr)
+					require.Zero(t, n)
+					if tx {
+						require.Zero(t, count)
+					} else {
+						require.Equal(t, 3, count)
+					}
+					return
+				}
+
+				require.NoError(t, err)
+				require.Equal(t, int64(3), n)
+				var got string
+				require.NoError(t, db.QueryRowContext(ctx, q).Scan(&got))
+				require.Equal(t, "integer 1,integer 0,null ", got)
+			})
+		}
+	}
+}
+
 // An ALTER can fail after a previous batch has already been replaced.
 // The partial write must include the rows acknowledged by both batches.
 func TestIngestWriter_NoTxPartialWrite(t *testing.T) {
