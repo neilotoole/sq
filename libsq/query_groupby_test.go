@@ -493,7 +493,7 @@ func TestQuery_groupby(t *testing.T) {
 				drivertype.ClickHouse: "SELECT `staff_id`, avg(`payment`.`amount`) AS `amount` FROM `payment` GROUP BY `staff_id` HAVING `amount` >= 4.2",
 				drivertype.DuckDB:     `SELECT "staff_id", avg("amount") AS "amount" FROM "payment" GROUP BY "staff_id" HAVING "amount" >= 4.2`,
 				drivertype.Oracle:     `SELECT "STAFF_ID", CAST(avg("AMOUNT") AS BINARY_DOUBLE) AS "AMOUNT" FROM "PAYMENT" GROUP BY "STAFF_ID" HAVING (CAST(avg("AMOUNT") AS BINARY_DOUBLE)) >= 4.2`,
-				drivertype.BigQuery:   "SELECT `staff_id`, avg(`amount`) AS `amount` FROM `payment` AS `sq_tbl_payment` GROUP BY `staff_id` HAVING `amount` >= 4.2",
+				drivertype.BigQuery:   "SELECT `staff_id`, CAST(avg(`amount`) AS FLOAT64) AS `amount` FROM `payment` AS `sq_tbl_payment` GROUP BY `staff_id` HAVING `amount` >= 4.2",
 			},
 			mysqlAvgVersionSQL: true,
 			wantRecCount:       1,
