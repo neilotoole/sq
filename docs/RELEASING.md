@@ -431,7 +431,10 @@ A few weeks before the certificate expires, the Apple account holder:
 
 6. Updates the expiry date above.
 
-The notarization key doesn't expire.
+The notarization key doesn't expire, but Apple only lets you download it once. If the `.p8` file is
+lost, create a new team key with the **Developer** role on the App Store Connect API page, update
+`MACOS_NOTARY_KEY` (the `.p8` file, base64-encoded), `MACOS_NOTARY_KEY_ID` and
+`MACOS_NOTARY_ISSUER_ID`, and then revoke the old key.
 
 ### `install.sh`
 

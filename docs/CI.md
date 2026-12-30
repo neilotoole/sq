@@ -629,11 +629,12 @@ If `binaries-darwin` fails, `publish` doesn't run, so there's no GitHub release 
 [channel](#channels) is updated. The [Docker images](#docker-images) don't wait for it, so they may
 already be public, including `latest`:
 
-- If Apple's notary service was slow or [down](https://developer.apple.com/system-status/), or a
-  secret was wrong, rerun the job. The Docker images are still right.
-- If the fix needs a commit, check ghcr.io and Docker Hub for the version's images before you move
-  the tag. If they're there, release the fix as a new patch version instead. A version's image tag
-  is never replaced, so `docker-publish` would fail.
+- If Apple's notary service was slow or [down](https://developer.apple.com/system-status/), rerun
+  the job. If a secret was wrong, correct it first. The Docker images are still right.
+- If the fix needs a commit, cancel the run, wait for its publishing jobs to stop, and release the
+  fix as the next patch version. Keep the failed tag: a published tag is never moved. If the failed
+  release had a new JSON Schema revision, see
+  [Recovering from a failed schema release](./RELEASING.md#recovering-from-a-failed-schema-release).
 
 Apple can't attach its notarization ticket to a bare binary, so Gatekeeper looks it up online the
 first time the binary runs. To check a published binary on a Mac:
