@@ -24,8 +24,8 @@ func hasHeaderRow(ctx context.Context, recs [][]string, opts options.Options) (b
 	return detectHeaderRow(recs)
 }
 
-// detectHeaderRow returns true if recs has a header row, by the rule of
-// driver.DetectHeaderRow, which the XLSX driver also uses.
+// detectHeaderRow returns true if recs has a header row. It uses
+// driver.DetectHeaderRow, as the XLSX driver does.
 func detectHeaderRow(recs [][]string) (hasHeader bool, err error) {
 	return driver.DetectHeaderRow(recs)
 }

@@ -454,9 +454,11 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //   - v6 stores booleans as 1 and 0, not as text such as "true" (#2552). That
 //     changes CSV, TSV and XLSX, and strings such as "yes" in JSON, JSONA and
 //     JSONL.
+//   - v7 detects the header row of CSV, TSV and XLSX with a model, which
+//     decides differently for some files. See package headermodel.
 const (
-	cacheDBName        = "cache.v6.sqlite.db"
-	cacheChecksumsName = "checksums.v6.txt"
+	cacheDBName        = "cache.v7.sqlite.db"
+	cacheChecksumsName = "checksums.v7.txt"
 )
 
 // CacheDBPath returns the path of the cache DB in cacheDir, a dir returned

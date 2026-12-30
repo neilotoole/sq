@@ -22,6 +22,18 @@ a change that can break a script.
 
 <div class="inspect-changelog">
 
+## Unreleased {#unreleased}
+
+### Table output
+
+These changes affect `sq inspect @sales.orders` and the `tables` array of `sq inspect @sales`
+([field reference](/docs/inspect/table)).
+
+- ☢️ CSV, TSV and Excel: `sq` now [detects the header row](/docs/source/detect#header-row) in another
+  way, which is right more often. For some files, the column names change between those in the file and
+  `A`, `B`, and the row count changes by one. To choose yourself, set `--ingest.header` or
+  `--ingest.header=false`.
+
 ## v0.61.0 {#v0-61-0}
 
 This release mostly changes ClickHouse row counts, and how Postgres foreign tables and MariaDB

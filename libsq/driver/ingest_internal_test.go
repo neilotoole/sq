@@ -1,0 +1,212 @@
+package driver
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/driver/internal/headermodel"
+)
+
+// TestIsSureData verifies that a date or time in the first row marks it as data
+// when every column is text, including in layouts that sq doesn't ingest as a
+// date, while names that merely mention a month or a number don't.
+func TestIsSureData(t *testing.T) {
+	testCases := []struct {
+		val  string
+		want bool
+	}{
+		{"01/02/2024 3:04 PM", true},
+		{"1/2/2024 3:04:05 PM", true},
+		{"2024-01-02 10:00:00 UTC", true},
+		{"2.1.2024 10:00 CET", true},
+		{"1 Jan 2024", true},
+		{"1-Jan-24", true},
+		{"1 Jan 2024 10:00:00 UTC", true},
+		{"2nd January 2024", true},
+		{"10/Oct/2023:13:55:36 +0000", true},
+		{"Jan 2 2024", true},
+		{"January 2, 2024", true},
+		{"Sept. 2, 2024", true},
+		{"Wed Jan 3 2024", true},
+		{"Wednesday, January 3, 2024", true},
+		{"Wed, 03 Jan 2024 15:04:05 GMT", true},
+		{"Wed Jan  3 15:04:05 UTC 2024", true},
+		{"Jan  3 15:04:05", true},
+		{"3:04 PM", true},
+		{"3:04\u202fPM", true}, // Narrow no-break space, as some locales use.
+		{"3:04:05 pm", true},
+		{"3:04 p.m.", true},
+		{"15:04 UTC", true},
+		{"1/2/24 3 PM", true},
+		{"Tue, 01/02/2024", true},
+		{"Wednesday 3 January 2024", true},
+		{"02JAN2024", true},
+		{"02.Jan.2024", true},
+		{"2024-Jan-02", true},
+		{"2024 Jan 2", true},
+		{"Jan-02-24", true},
+		{"Jan 2, 24", true},
+		{"02-JAN-24 10.30.00.000000 AM", true},
+		{"02-JAN-2024 10.30.00 AM", true},
+		{"Jan  2 2024 10:30:00:000AM", true},
+		{"20240102T100000Z", true},
+		{"2024-01-02 10:00:00 +0000 UTC", true}, // As time.Time.String formats it.
+		{"2 Jan 2024 10:00:00 +0000 UTC", true},
+		{"2024-01-02 10:00:00 America/New_York", true},
+		{"2024-01-02T10:00:00+01:00[Europe/Paris]", true},
+		{"2024-01-02 10:00:00 BRT", true},
+		{"2024-01-02 10:00:00 INFO started", true},
+		{"2024-01-02 10:00 +0000 UTC", true},
+		{"2024-01-02 10:00 America/New_York", true},
+		{"2024-01-02 10:00 BRT", true},
+		{"Jan 2, 2024 at 3:04 PM", true},
+		{"January 2, 2024 at 3:04:05 PM GMT+1", true},
+		{"Wed Jan 03 2024 15:04:05 GMT+0000 (Coordinated Universal Time)", true},
+
+		{"2024-01-02 10:00 to 11:00", false},
+		{"Jan 3 15:04 Failover Status", false},
+		{"10:00 open", false},
+		{"09:00 UTC (Orders)", false},
+		{"2024-01-02 10:00 (Orders)", false},
+		{"9am", false}, // A bare hour, as in a timetable.
+		{"3 PM", false},
+		{"Mon 9 AM", false},
+		{"2024 May 10-12", false},
+		// Known limit: only English month names are recognized.
+		{"2 janvier 2024", false},
+		{"May", false},
+		{"March 2024", false},
+		{"Jan 2024 Sales", false},
+		{"1 Jan 2024 Sales", false},
+		{"Mark 1 2024", false},
+		{"Decision 1 2024", false},
+		{"Q1 2024", false},
+		{"2024-01-02 balance", false},
+		{"date", false},
+
+		{"1e309", true},
+		{"a@x.com ", true},
+		{"https://x.com/1", true},
+		{"NULL", true},
+		{"n/a", true},
+		{`\N`, true},
+		{"nullable", false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.val, func(t *testing.T) {
+			require.Equal(t, tc.want, isSureData(tc.val))
+			if !tc.want {
+				return
+			}
+			got, err := DetectHeaderRow([][]string{{tc.val, "name"}, {"foo", "db"}, {"bar", "api"}})
+			require.NoError(t, err)
+			require.False(t, got)
+		})
+	}
+}
+
+// TestHeaderEvidence verifies what the model is told about the first row.
+func TestHeaderEvidence(t *testing.T) {
+	testCases := []struct {
+		name string
+		rows [][]string
+		want headermodel.Evidence
+	}{
+		{"text_over_ints", [][]string{{"id", "name"}, {"1", "Alice"}}, headermodel.OtherKind},
+		{"text_over_money", [][]string{{"price"}, {"$1,234.50"}}, headermodel.OtherKind},
+		{"percent_over_ints", [][]string{{"25%", "50%"}, {"1", "2"}}, headermodel.OtherKind},
+		{"percent_over_percents", [][]string{{"25%", "50%"}, {"1", "2%"}, {"3%", "4"}}, headermodel.SameKinds},
+		{"int_over_ints", [][]string{{"1", "Alice"}, {"2", "Bob"}}, headermodel.SameKinds},
+		{"int_over_text", [][]string{{"1", "x"}, {"foo", "2"}}, headermodel.OtherKind},
+		{"blank_over_ints", [][]string{{"", "name"}, {"1", "Alice"}}, headermodel.SameKinds},
+		{"narrower_first_row", [][]string{{"a"}, {"b", "c"}}, headermodel.SameKinds},
+
+		{"names", [][]string{{"name", "city"}, {"Alice", "Paris"}}, headermodel.AllText},
+		{"duplicate_names", [][]string{{"name", "name"}, {"Alice", "Bob"}}, headermodel.AllText},
+		{"names_over_blanks", [][]string{{"name", "note"}, {"Alice", ""}}, headermodel.AllText},
+		{"repeated", [][]string{{"Paris"}, {"Oslo"}, {"Paris"}}, headermodel.Repeats},
+		{"repeated_with_spaces", [][]string{{"Paris "}, {"Oslo"}, {" Paris"}}, headermodel.Repeats},
+		{"blank_name", [][]string{{"name", " "}, {"Alice", "Paris"}}, headermodel.OddName},
+		{"no_letters", [][]string{{"name", "#"}, {"Alice", "Paris"}}, headermodel.OddName},
+		{"bool_name", [][]string{{"name", "no"}, {"Alice", "Paris"}}, headermodel.OddName},
+		{"len_100", [][]string{{strings.Repeat("é", 100)}, {"Alice"}}, headermodel.AllText},
+		{"len_101", [][]string{{strings.Repeat("é", 101)}, {"Alice"}}, headermodel.OddName},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := headerEvidence(tc.rows)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestPlainNumber(t *testing.T) {
+	testCases := []struct{ in, want string }{
+		{"23,045", "23045"},
+		{"$5", "5"},
+		{"-$1,234.50", "-1234.50"},
+		{"12 %", "12"},
+		{".5%", ".5"},
+		{"5", "5"},
+		{"", ""},
+		{"$", "$"},
+		{"1,2", "1,2"},
+		{"1,2345", "1,2345"},
+		{"5 apples", "5 apples"},
+		{"1 234", "1 234"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.in, func(t *testing.T) {
+			require.Equal(t, tc.want, plainNumber(tc.in))
+		})
+	}
+}
+
+func TestHasRowNumbers(t *testing.T) {
+	testCases := []struct {
+		name string
+		rows [][]string
+		want bool
+	}{
+		{"from_0", [][]string{{"", "a"}, {"0", "x"}, {"1", "y"}}, true},
+		{"from_7", [][]string{{" ", "a"}, {"7", "x"}, {"8", "y"}, {"9", "z"}}, true},
+		{"gap", [][]string{{"", "a"}, {"0", "x"}, {"2", "y"}}, false},
+		{"not_numbers", [][]string{{"", "a"}, {"x", "x"}, {"y", "y"}}, false},
+		{"two_blank_names", [][]string{{"", "a", ""}, {"0", "x", "p"}, {"1", "y", "q"}}, false},
+		{"no_blank_name", [][]string{{"n", "a"}, {"0", "x"}, {"1", "y"}}, false},
+		{"one_column", [][]string{{""}, {"0"}, {"1"}}, false},
+		{"one_data_row", [][]string{{"", "a"}, {"0", "x"}}, false},
+		{"empty_row", [][]string{{"", "a"}, {"0", "x"}, {}}, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, hasRowNumbers(tc.rows))
+		})
+	}
+}
+
+func TestHasYearNames(t *testing.T) {
+	testCases := []struct {
+		name string
+		rows [][]string
+		want bool
+	}{
+		{"up", [][]string{{"state", "2023", "2024"}, {"NY", "1", "2"}}, true},
+		{"down", [][]string{{"2024", "2023"}, {"1.5", "2"}}, true},
+		{"over_years", [][]string{{"2023", "2024"}, {"2021", "2022"}, {"2020", "2021"}}, false},
+		{"over_blanks", [][]string{{"2023", "2024"}, {"", ""}}, false},
+		{"gap", [][]string{{"2020", "2024"}, {"1", "2"}}, false},
+		{"not_years", [][]string{{"1", "2"}, {"30", "40"}}, false},
+		{"one_year", [][]string{{"state", "2024"}, {"NY", "1"}}, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, hasYearNames(tc.rows))
+		})
+	}
+}

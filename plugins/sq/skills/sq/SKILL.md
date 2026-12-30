@@ -187,12 +187,10 @@ use `sq <command> --help` instead. See [JSON Schema](https://sq.io/docs/jsonsche
 SQLite or DuckDB file).
 Detection fails on a CSV or TSV with only one column, or with two columns and fewer than three
 rows, and can pick CSV for a TSV whose values contain commas; name the driver with
-`--ingest.driver`. `sq` detects a header row when
-a first-row value is a different type from the values below and doesn't fit them. If every column is
-text (UUIDs count as text), it assumes a header unless a first-row value looks like data: blank,
-`NULL`, a number, date, email or URL, or repeated in its column. When you know the answer, say so
-with `--ingest.header` or `--ingest.header=false`. Without the latter, headerless all-text data can
-lose its first row to the column names:
+`--ingest.driver`. `sq` detects a header row from how the first row differs from the rows below it,
+such as a name above numbers. It can be wrong, most often if every column is text and there are only
+a few rows. When you know the answer, say so with `--ingest.header` or `--ingest.header=false`.
+Without the latter, data that has no header can lose its first row to the column names:
 
 ```shell
 cat people.csv | sq --ingest.driver=csv '.data | .name, .email'

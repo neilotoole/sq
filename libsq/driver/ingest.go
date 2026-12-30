@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 	"unicode"
@@ -16,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/templatez"
+	"github.com/neilotoole/sq/libsq/driver/internal/headermodel"
 )
 
 // OptIngestHeader specifies whether ingested data has a header row or not.
@@ -38,6 +40,7 @@ it to false: otherwise the first row can be taken for the column names.`,
 // Sample each column in order, since earlier values can rule out Decimal
 // and change how later numbers are parsed. UUIDs count as text and all
 // numeric kinds compare alike, even when storage requires Text (gh1486).
+// Numbers such as "23,045" and "$5" count as numbers here; see plainNumber.
 // The result has one kind per column of the widest row; rows may be ragged
 // or empty. It is an error for rows itself to be empty.
 func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
@@ -54,7 +57,7 @@ func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
 			if strings.TrimSpace(v) == "" {
 				v = "" // Only spaces: blank, rather than text.
 			}
-			detectors[i].Sample(v)
+			detectors[i].Sample(plainNumber(v))
 		}
 	}
 
@@ -69,107 +72,227 @@ func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
 	return kinds, nil
 }
 
+// formattedNumberRegex matches a number that has separators between thousands,
+// a dollar sign or a percent sign, but also one without these.
+var formattedNumberRegex = regexp.MustCompile(
+	`^\s*[+-]?\s*\$?\s*(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?\s*%?\s*$`,
+)
+
+// plainNumber returns s without its formatting if it's a number such as
+// "23,045", "$5" or "12%". Any other value is returned as is. The ingesters store
+// such numbers as text, but a name over them is as good a sign of a header row as
+// it is over plain numbers.
+func plainNumber(s string) string {
+	const marks = ",$% "
+	if !strings.ContainsAny(s, marks) || !strings.ContainsFunc(s, unicode.IsDigit) ||
+		!formattedNumberRegex.MatchString(s) {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if strings.ContainsRune(marks, r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 // DetectHeaderRow reports whether the first of the sample rows is a header
-// row. The CSV and XLSX drivers use this rule.
+// row. The CSV and XLSX drivers use this.
 //
-// It is, if in some column the first row's value is a different kind from the
-// values below it, and doesn't fit them: including it changes the kind of the
-// column. These columns give no evidence either way: one whose first cell is
-// blank, one that is blank below the first row, and one that is text (or UUID)
-// below the first row, as any value fits text. A missing cell in a ragged row
-// counts as blank.
+// Some samples are clear enough for a rule. There's no header row if there are no
+// values below the first row, or if every column is text and the first row has a
+// date, an email address, a URL or a null marker; see isSureData. It is a header
+// row if only its first value is blank, over a column that counts up by one, or
+// if it has consecutive years as names; see hasRowNumbers and hasYearNames.
 //
-// So a text value over numbers marks a header, while a number over text
-// doesn't, as the number fits a text column. Nor does a date in a layout
-// that differs from the dates below it, as it is still a date.
+// Otherwise a small model decides, from how the first row differs from the rows
+// below it, and from what headerEvidence finds. See package headermodel.
 //
-// If every column that has values below the first row is text, there's nothing
-// to compare. The first row is then taken for a header unless it looks like
-// data; see isTextHeader. That can be wrong either way: the first row of
-// headerless data such as country names is taken for a header, and a real
-// header with a blank name, or a name such as "2024" or "no" (a bool), isn't
-// detected. The user can set OptIngestHeader.
+// That can be wrong either way, mostly if every column is text and there are few
+// rows. The user can set OptIngestHeader.
 func DetectHeaderRow(rows [][]string) (bool, error) {
-	if len(rows) < 2 || len(rows[0]) == 0 {
+	if len(rows) < 2 || len(rows[0]) == 0 || !hasAnyValueBelow(rows) {
 		return false, nil
 	}
+	if hasRowNumbers(rows) {
+		return true, nil
+	}
 
-	first, err := DetectHeaderKinds(rows[:1])
+	ev, err := headerEvidence(rows)
 	if err != nil {
 		return false, err
+	}
+	if ev != headermodel.OtherKind && hasYearNames(rows) {
+		return true, nil
+	}
+	if ev.IsAllText() && slices.ContainsFunc(rows[0], isSureData) {
+		return false, nil
+	}
+	return headermodel.IsHeader(rows, ev)
+}
+
+// headerEvidence compares the kinds of the values in the first row with those of
+// the values below it.
+//
+// The result is headermodel.OtherKind if in some column the first row's value is
+// a different kind from the values below it, and doesn't fit them: including it
+// changes the kind of the column. A percentage above plain numbers counts too.
+// These columns give no evidence either way: one whose first cell is blank, one
+// that is blank below the first row, and one that is text (or UUID) below the
+// first row, as any value fits text. A missing cell in a ragged row counts as
+// blank.
+//
+// So a text value over numbers is evidence for a header row, while a number over
+// text isn't, as the number fits a text column. Nor is a date in a layout that
+// differs from the dates below it, as it is still a date.
+//
+// If every column that has values below the first row is text, there's nothing to
+// compare, and the result depends on the first row; see textEvidence. In any
+// other case, it's headermodel.SameKinds.
+func headerEvidence(rows [][]string) (headermodel.Evidence, error) {
+	first, err := DetectHeaderKinds(rows[:1])
+	if err != nil {
+		return 0, err
 	}
 	all, err := DetectHeaderKinds(rows)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	below, err := DetectHeaderKinds(rows[1:])
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 
-	for c := range all {
-		if c >= len(first) || c >= len(below) || below[c] == kind.Text ||
-			strings.TrimSpace(rows[0][c]) == "" || !hasValueBelow(rows, c) {
-			// A text column below fits any first value, and a blank column
-			// gives no evidence.
+	isAllText := len(rows[0]) >= len(below)
+	for c := range below {
+		if !hasValueBelow(rows, c) || below[c] == kind.Text {
 			continue
 		}
-		if first[c] != below[c] && all[c] != below[c] {
-			return true, nil
+		isAllText = false
+		if c < len(rows[0]) && strings.TrimSpace(rows[0][c]) != "" &&
+			((first[c] != below[c] && all[c] != below[c]) || isOnlyPercent(rows, c)) {
+			return headermodel.OtherKind, nil
 		}
 	}
-
-	return isTextHeader(rows, below)
+	if !isAllText {
+		return headermodel.SameKinds, nil
+	}
+	return textEvidence(rows)
 }
 
-// maxHeaderNameLen is the length in characters above which isTextHeader takes
+// isOnlyPercent reports whether the first row has a percentage in column c, and
+// no other row does. That's a name, such as "25%" for a quartile.
+func isOnlyPercent(rows [][]string, c int) bool {
+	for i, row := range rows {
+		if isPercent := c < len(row) && strings.HasSuffix(strings.TrimSpace(row[c]), "%"); isPercent != (i == 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// hasRowNumbers reports whether the first row has a name for every column but
+// the first, and the first column counts up by one. That's how pandas and R
+// write a table with its row numbers.
+func hasRowNumbers(rows [][]string) bool {
+	if len(rows) < 3 || len(rows[0]) < 2 {
+		return false
+	}
+	for c, v := range rows[0] {
+		if isBlank := strings.TrimSpace(v) == ""; isBlank != (c == 0) {
+			return false
+		}
+	}
+	var last int
+	for i, row := range rows[1:] {
+		if len(row) == 0 {
+			return false
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(row[0]))
+		if err != nil || (i > 0 && n != last+1) {
+			return false
+		}
+		last = n
+	}
+	return true
+}
+
+// hasYearNames reports whether two neighbors in the first row are consecutive
+// years, over columns that don't hold years themselves. A table with a column
+// per year has such names.
+func hasYearNames(rows [][]string) bool {
+	year := func(s string) (int, bool) {
+		n, err := strconv.Atoi(strings.TrimSpace(s))
+		return n, err == nil && n >= 1900 && n <= 2100
+	}
+	holdsYears := func(c int) bool {
+		var years, filled int
+		for _, row := range rows[1:] {
+			if c >= len(row) || strings.TrimSpace(row[c]) == "" {
+				continue
+			}
+			filled++
+			if _, ok := year(row[c]); ok {
+				years++
+			}
+		}
+		return 2*years >= filled // Also if the column is blank.
+	}
+
+	for c := 1; c < len(rows[0]); c++ {
+		a, okA := year(rows[0][c-1])
+		b, okB := year(rows[0][c])
+		if okA && okB && (b-a == 1 || a-b == 1) && !holdsYears(c-1) && !holdsYears(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// maxHeaderNameLen is the length in characters above which textEvidence takes
 // a value for data rather than a column name.
 const maxHeaderNameLen = 100
 
-// isTextHeader reports whether the first of rows is a header, for a table
-// whose columns are all text below the first row. The arg below has the kinds
-// of those columns, from DetectHeaderKinds, which counts UUIDs as text. A
-// column with no values below the first row is ignored here, but if there are
-// no other columns, or any column isn't text, the result is false.
-//
-// The first row is a header unless one of its values looks like data: it is
-// blank or missing, is longer than maxHeaderNameLen, appears again in the same
-// column, or satisfies isDataValue. Duplicate names are allowed, as they're
-// common in the output of a join.
-func isTextHeader(rows [][]string, below []kind.Kind) (bool, error) {
-	var hasText bool
-	for c := range below {
-		if !hasValueBelow(rows, c) {
-			continue
+// textEvidence is headerEvidence for a table whose columns are all text below the
+// first row. The result is headermodel.OddName if a value in the first row is
+// blank, is longer than maxHeaderNameLen, has no letters, such as "01/02/2024",
+// "$5.00" or a phone number, or is of a kind other than text, such as "no".
+// Duplicate names don't count, as they're common in the output of a join.
+func textEvidence(rows [][]string) (headermodel.Evidence, error) {
+	for _, v := range rows[0] {
+		name := plainSpaces(v)
+		if utf8.RuneCountInString(name) > maxHeaderNameLen || !strings.ContainsFunc(name, unicode.IsLetter) {
+			return headermodel.OddName, nil
 		}
-		if below[c] != kind.Text {
-			return false, nil
-		}
-		hasText = true
-	}
-	if !hasText || len(rows[0]) < len(below) {
-		return false, nil
-	}
 
-	for c, v := range rows[0] {
-		name := strings.TrimSpace(strings.Map(plainSpace, v))
-		if name == "" || utf8.RuneCountInString(name) > maxHeaderNameLen || repeatsBelow(rows, c) {
-			return false, nil
+		d := kind.NewHeaderDetector()
+		d.Sample(name)
+		k, _, err := d.Detect()
+		if err != nil {
+			return 0, err
 		}
-		if isData, err := isDataValue(name); err != nil || isData {
-			return false, err
+		if k != kind.Text {
+			return headermodel.OddName, nil
 		}
 	}
-	return true, nil
+	for c := range rows[0] {
+		if repeatsBelow(rows, c) {
+			return headermodel.Repeats, nil
+		}
+	}
+	return headermodel.AllText, nil
 }
 
-// plainSpace maps every kind of space to ' ', for use with strings.Map. Some
-// locales write a narrow no-break space (U+202F) between a time and "PM".
-func plainSpace(r rune) rune {
-	if unicode.IsSpace(r) {
-		return ' '
-	}
-	return r
+// plainSpaces returns s without the space around it, and with every other kind
+// of space replaced by ' '. Some locales write a narrow no-break space (U+202F)
+// between a time and "PM".
+func plainSpaces(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, s))
 }
 
 // repeatsBelow reports whether the first row's value in column c appears
@@ -234,24 +357,26 @@ func newDateRegex() *regexp.Regexp {
 		`)$`)
 }
 
-// isDataValue reports whether s is more likely to be data than a column name:
-// it is of a kind other than text (UUID included), is a date or time in another
-// layout, is a null marker such as "NULL" or "N/A", is an email address or a
-// URL, or has no letters, such as "01/02/2024", "$5.00" or a phone number.
-func isDataValue(s string) (bool, error) {
-	if !strings.ContainsFunc(s, unicode.IsLetter) ||
-		emailRegex.MatchString(s) || urlRegex.MatchString(s) || expNumRegex.MatchString(s) ||
-		nullRegex.MatchString(s) || dateRegex.MatchString(s) {
-		return true, nil
-	}
+// isSureData reports whether s is something that isn't used as a column name: a
+// date or time in a layout that the kind detector doesn't know, a null marker such
+// as "NULL" or "N/A", an email address, a URL, or a number with an exponent.
+func isSureData(s string) bool {
+	s = plainSpaces(s)
+	return emailRegex.MatchString(s) || urlRegex.MatchString(s) || expNumRegex.MatchString(s) ||
+		nullRegex.MatchString(s) || dateRegex.MatchString(s)
+}
 
-	d := kind.NewHeaderDetector()
-	d.Sample(s)
-	k, _, err := d.Detect()
-	if err != nil {
-		return false, err
+// hasAnyValueBelow reports whether any row after the first has a value that isn't
+// blank.
+func hasAnyValueBelow(rows [][]string) bool {
+	for _, row := range rows[1:] {
+		for _, v := range row {
+			if strings.TrimSpace(v) != "" {
+				return true
+			}
+		}
 	}
-	return k != kind.Text, nil
+	return false
 }
 
 // hasValueBelow reports whether any row after the first has a non-blank

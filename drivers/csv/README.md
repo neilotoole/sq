@@ -5,36 +5,66 @@ This driver ingests CSV and TSV files. For how to use it, see the
 
 ## Header row detection
 
-A CSV file doesn't say whether its first row is a header. The rule `sq` uses is
-`driver.DetectHeaderRow` in [`libsq/driver/ingest.go`](../../libsq/driver/ingest.go), which the
-[XLSX driver](../xlsx) shares. It compares the first row with the rows below it: a value that
-doesn't fit its column, such as `actor_id` above numbers, marks a header.
-[`ingest.header`](https://sq.io/docs/config/#ingestheader) overrides it. The user docs are at
-[Header row](https://sq.io/docs/detect#header-row).
+A CSV file doesn't say whether its first row is a header. `driver.DetectHeaderRow` in
+[`libsq/driver/ingest.go`](../../libsq/driver/ingest.go) decides, for this driver and the
+[XLSX driver](../xlsx). [`ingest.header`](https://sq.io/docs/config/#ingestheader) overrides it. The
+user docs are at [Header row](https://sq.io/docs/detect#header-row).
 
-The hard case is a file where every column is text. Any value fits a text column, so comparing types
-tells you nothing. `sq` then assumes a header, unless a value in the first row looks like data: it's
-blank, a null marker, longer than 100 characters, repeated in its column, or a number, date, email
-address, URL or similar. See `isTextHeader`, and
+1. **Rules** settle what's clear. It's a header if only the first name is blank, over a column that
+   counts up by one, as pandas and R write row numbers, or if the names have consecutive years. It's
+   data if every column is text and the first row has a date, email address, URL or null marker.
+2. **A model** decides the rest: 100 small decision trees in
+   [`libsq/driver/internal/headermodel`](../../libsq/driver/internal/headermodel). It looks at how the
+   first row differs from the rows below it. The strongest sign is a value that doesn't fit its column,
+   such as `actor_id` above numbers. Others are the length of the values, their share of digits and
+   capitals, whether they appear again below, and whether they have words that column names often have.
+
+The hard case is a file where every column is text, as then every value fits its column. See
 [#2458](https://github.com/neilotoole/sq/issues/2458) for the background.
+
+### The model
+
+- The model is in `model.json`, which is 52 KB and part of the `sq` binary. It runs in plain Go, and
+  takes about half a millisecond per file.
+- It was trained on 8,500 CSV files from [Data.gov][datagov], each with its header and without its
+  first three rows. It never sees how many rows there are, as that would give the answer away.
+- Its 1,000 column name words are English. So that it doesn't need them, it was also trained on copies
+  of the files with every word replaced by a made-up one, in Latin, Arabic and Chinese characters.
+- [sq-model.md][sq-model] says how to train and test it. If you change `features.go` or `headerEvidence`,
+  the model has to be trained again.
 
 ### How well it works
 
-We ran the rule on the CSV files in [fivethirtyeight/data][fte] and [Rdatasets][rdatasets] in December
-2026, on up to 256 rows of each file, with its header and then without it.
+[sq-bench][sq-bench] compared it with the rule that `sq` used up to v0.61.0, on 2,471 CSV files from
+GitHub that nothing had been trained or tuned on. Each was tested as it is and without its first three
+rows.
 
-| Files                              | Count | Header missed | Data read as a header |
-| ---------------------------------- | ----- | ------------- | --------------------- |
-| Every column is text               | 34    | 11            | 12                    |
-| All files, using only text columns | 2,534 | 50 (2%)       | 349 (14%)             |
+| Files cut to | Errors, v0.61.0 | Errors, model |
+| ------------ | --------------- | ------------- |
+| 2 rows       | 418             | 167           |
+| 3 rows       | 377             | 118           |
+| 6 rows       | 347             | 99            |
+| Whole        | 337             | 75            |
 
-- Before this rule, `sq` missed the header of every all-text file, and never read data as a header.
-- Few public files are all text, so the second row drops the typed columns of the others to get a
-  larger sample. `sq` detects the headers of most of those files by type.
-- Most of the 11 missed headers have blank cells, as in survey exports with a two-row header. The
-  others have a year as a column name.
-- Requiring repeated values in two columns, not one, found 22 more headers but hid a row in 265 more
-  headerless files. That was measured on an earlier version of the rule.
+- An AI read the 389 files that decide this. Those where both agree weren't read, so mistakes that they
+  share are missing from the table. With an estimate for those, the model makes about 60% fewer errors.
+- On whole files, the missed headers went from 147 to 38, and data read as a header from 190 to 37.
+- With every word replaced by a made-up one, the errors on whole files went from 339 to 83 in Latin
+  letters, from 342 to 101 in Arabic letters, and from 375 to 127 in Chinese characters.
+
+We also ran both on the CSV files in [fivethirtyeight/data][fte] and [Rdatasets][rdatasets], on up to
+256 rows of each file, with its header and then without it. Few public files are all text, so the last
+row of this table drops the typed columns of the others to get a larger sample.
+
+| Files                              | Count | Header missed: v0.61.0, model | Data read as a header: v0.61.0, model |
+| ---------------------------------- | ----- | ----------------------------- | ------------------------------------- |
+| All                                | 4,170 | 20, 5                         | 22, 11                                |
+| Every column is text               | 38    | 11, 2                         | 14, 6                                 |
+| All files, using only text columns | 2,873 | 51, 43                        | 361, 57                               |
+
+It's most often wrong if every column is text and there are only a few rows. For example, it takes
+`fruit` above `apple` for data, and so it does with many tables of two or three rows in Chinese or
+Japanese. XLSX files use the same code, but they haven't been measured.
 
 ### Research
 
@@ -79,6 +109,9 @@ that's when it infers the schema: given column names, it looks for them in the f
 | Python `csv.Sniffer`  | A guess, from the values' lengths | [docs][sniffer-docs], [source][sniffer-src]     |
 | CleverCSV             | As `csv.Sniffer`                  | [docs][clevercsv-docs], [source][clevercsv-src] |
 
+[datagov]: https://data.gov
+[sq-bench]: https://github.com/drluckyspin/sq-bench
+[sq-model]: https://github.com/drluckyspin/sq-bench/blob/4c8465c37e4ca5bf1209137a68d3d215d09dfd53/experiments/sq-model.md
 [fte]: https://github.com/fivethirtyeight/data
 [rdatasets]: https://github.com/vincentarelbundock/Rdatasets
 [paper]: https://www.vldb.org/2026/Workshops/VLDB-Workshops-2026/QDB/QDB26_5.pdf
