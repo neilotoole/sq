@@ -33,9 +33,9 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
   `postgres://alice:${env:PW}@db.acme.com/sales`. Before, it was `xxxxx`. If your script looks for
   `xxxxx`, allow for a placeholder too. ([#2510])
 - ☢️ Postgres and MariaDB: [`table_count`](/docs/inspect/source#source-table_count) now includes
-  Postgres foreign tables and MariaDB system-versioned tables. ([#0000])
+  Postgres foreign tables and MariaDB system-versioned tables. ([#2537])
 - Postgres: a materialized view that you don't have permission to read is now left out of `tables`,
-  as other tables are. Before, `sq inspect` failed. ([#0000])
+  as other tables are. Before, `sq inspect` failed. ([#2537])
 
 ### Table output
 
@@ -46,15 +46,15 @@ These changes affect `sq inspect @sales.orders` and the `tables` array of `sq in
   if ClickHouse doesn't report a count, as for most views and `Distributed` tables. Before, it was
   `0`. If you add up row counts, skip negative values. ([#2533])
 - Postgres: `row_count` is now `-1` for a materialized view that has never been filled, and for a view
-  that reads one. Before, `sq inspect` failed. ([#0000])
+  that reads one. Before, `sq inspect` failed. ([#2537])
 - ☢️ Postgres and MariaDB: [`table_type`](/docs/inspect/table#table-table_type) is now `table` for a
   Postgres foreign table and a MariaDB system-versioned table. Before, it wasn't present. Use
   [`table_type_db`](/docs/inspect/table#table-table_type_db) to tell them apart from other tables.
-  ([#0000])
+  ([#2537])
 - MariaDB: `sq inspect @sales.orders` now includes the indexes, foreign keys and constraints of a
-  system-versioned table. Before, only `sq inspect @sales` did. ([#0000])
+  system-versioned table. Before, only `sq inspect @sales` did. ([#2537])
 - MariaDB: [`unique_constraints`](/docs/inspect/table#table-unique_constraints) no longer includes the
-  hidden `row_end` column of a system-versioned table. ([#0000])
+  hidden `row_end` column of a system-versioned table. ([#2537])
 
 ## v0.60.0 {#v0-60-0}
 
@@ -441,3 +441,4 @@ each revision.
 [#2506]: https://github.com/neilotoole/sq/pull/2506
 [#2510]: https://github.com/neilotoole/sq/pull/2510
 [#2533]: https://github.com/neilotoole/sq/pull/2533
+[#2537]: https://github.com/neilotoole/sq/pull/2537
