@@ -379,6 +379,7 @@ func execSQLUnsplit(ctx context.Context, ru *run.Run, fromSrc *source.Source, gr
 	if err = scriptDone(ctx, ru, err); err != nil || results > 0 {
 		return err
 	}
+	ru.DataWritten = true
 	return ru.Writers.StmtExec.StmtExecuted(ctx, fromSrc, dialect.RowsAffectedUnsupported, time.Since(start))
 }
 
