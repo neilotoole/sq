@@ -189,7 +189,8 @@ func canonicalSchemaName(ctx context.Context, db sqlz.DB, schma string) (string,
 // overflow (error 8115).
 const sizeBytesExpr = `SUM(CAST(size AS BIGINT)) * 8192`
 
-func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool) (*metadata.Source, error) {
+func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 	ctx = options.NewContext(ctx, src.Options)
 
@@ -254,7 +255,7 @@ GROUP BY database_id) AS total_size_bytes`
 			}
 
 			tblMeta, gErr := loadWithRetry(gCtx, func() (*metadata.Table, error) {
-				return getTableMetadata(gCtx, db, catalog, schema, tblNames[i], tblTypes[i], false)
+				return getTableMetadata(gCtx, db, catalog, schema, tblNames[i], tblTypes[i], false, counts)
 			})
 			if gErr != nil {
 				if isObjectVanishedErr(gErr) {
@@ -373,8 +374,8 @@ GROUP BY database_id) AS total_size_bytes`
 //   - Single-table inspect (grip.TableMetadata) passes true so the
 //     standalone [metadata.Table] carries its full metadata directly,
 //     including [FK.Incoming].
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
-	tblSchema, tblName, tblType string, loadConstraints bool,
+func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog, //nolint:revive // argument-limit
+	tblSchema, tblName, tblType string, loadConstraints bool, counts driver.RowCounts,
 ) (tblMeta *metadata.Table, err error) {
 	// sp_spaceused parses @objname as a multipart identifier. Quote each
 	// part separately so a dot or bracket in either name stays literal.
@@ -438,51 +439,19 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		}
 	}()
 
-	if rowCount.Valid {
+	switch {
+	case counts == driver.NoRowCounts:
+		tblMeta.RowCount = -1
+	case rowCount.Valid:
 		tblMeta.RowCount, err = strconv.ParseInt(strings.TrimSpace(rowCount.String), 10, 64)
 		if err != nil {
 			return nil, errw(err)
 		}
-	} else {
+	default:
 		// sp_spaceused doesn't report a row count for a view, unless it's an
 		// indexed view.
-		err = db.QueryRowContext(ctx, `SELECT COUNT_BIG(*) FROM `+qualified).Scan(&tblMeta.RowCount)
-		switch {
-		case err == nil:
-			progress.Incr(ctx, 1)
-			debugz.DebugSleep(ctx)
-		case ctx.Err() != nil:
-			return nil, errw(context.Cause(ctx))
-		case isErrDeadlockVictim(err), hasErrCode(err, errCodeBadObject),
-			!errz.Has[mssql.Error](err), errz.Has[mssql.ServerError](err):
-			// The caller retries a deadlock, and skips an object that's gone.
-			// The other two mean that the connection was lost, which isn't a
-			// problem with the view. go-mssqldb returns ServerError, which
-			// unwraps to mssql.Error, when a fatal error ends the session.
-			return nil, errw(err)
-		case hasErrCode(err, errCodeViewBindingErr):
-			// Error 4413: the view exists but is unusable because an
-			// underlying object is gone (e.g. its base table was dropped).
-			// Keep the view visible with an unknown row count rather than
-			// failing the scan or omitting the view from the results.
-			lg.FromContext(ctx).Warn("View has binding errors; row count unavailable",
-				lga.Table, tblName, lga.Err, err)
-			tblMeta.RowCount = -1
-		case isErrReadDenied(err):
-			// The catalog lists the object if the user has any permission on
-			// it, but counting its rows needs SELECT on every column, and
-			// access to whatever a view reads.
-			lg.FromContext(ctx).Warn("Not allowed to read object; row count unavailable",
-				lga.Table, tblName, lga.Err, err)
-			tblMeta.RowCount = -1
-		default:
-			// SQL Server can report many reasons a view can't be counted,
-			// such as an offline database or a divide-by-zero. Keep the view
-			// visible with an unknown row count rather than failing the
-			// whole scan.
-			lg.FromContext(ctx).Warn("Count view rows failed; row count unavailable",
-				lga.Table, tblName, lga.Err, err)
-			tblMeta.RowCount = -1
+		if tblMeta.RowCount, err = getViewRowCount(ctx, db, tblName, qualified); err != nil {
+			return nil, err
 		}
 	}
 
@@ -588,6 +557,51 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	}
 
 	return tblMeta, nil
+}
+
+// getViewRowCount returns the number of rows in the view tblName, whose quoted
+// and qualified name is qualified, or -1 (unknown) if the view exists but can't
+// be counted. An error is returned if the view is gone, if the caller should
+// retry, or if the connection was lost.
+func getViewRowCount(ctx context.Context, db sqlz.DB, tblName, qualified string) (int64, error) {
+	var count int64
+	err := db.QueryRowContext(ctx, `SELECT COUNT_BIG(*) FROM `+qualified).Scan(&count)
+	switch {
+	case err == nil:
+		progress.Incr(ctx, 1)
+		debugz.DebugSleep(ctx)
+		return count, nil
+	case ctx.Err() != nil:
+		return 0, errw(context.Cause(ctx))
+	case isErrDeadlockVictim(err), hasErrCode(err, errCodeBadObject),
+		!errz.Has[mssql.Error](err), errz.Has[mssql.ServerError](err):
+		// The caller retries a deadlock, and skips an object that's gone.
+		// The other two mean that the connection was lost, which isn't a
+		// problem with the view. go-mssqldb returns ServerError, which
+		// unwraps to mssql.Error, when a fatal error ends the session.
+		return 0, errw(err)
+	case hasErrCode(err, errCodeViewBindingErr):
+		// Error 4413: the view exists but is unusable because an
+		// underlying object is gone (e.g. its base table was dropped).
+		// Keep the view visible with an unknown row count rather than
+		// failing the scan or omitting the view from the results.
+		lg.FromContext(ctx).Warn("View has binding errors; row count unavailable",
+			lga.Table, tblName, lga.Err, err)
+	case isErrReadDenied(err):
+		// The catalog lists the object if the user has any permission on
+		// it, but counting its rows needs SELECT on every column, and
+		// access to whatever a view reads.
+		lg.FromContext(ctx).Warn("Not allowed to read object; row count unavailable",
+			lga.Table, tblName, lga.Err, err)
+	default:
+		// SQL Server can report many reasons a view can't be counted,
+		// such as an offline database or a divide-by-zero. Keep the view
+		// visible with an unknown row count rather than failing the
+		// whole scan.
+		lg.FromContext(ctx).Warn("Count view rows failed; row count unavailable",
+			lga.Table, tblName, lga.Err, err)
+	}
+	return -1, nil
 }
 
 // getMSSQLIndexes returns the physical indexes declared on tables in

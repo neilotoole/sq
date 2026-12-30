@@ -336,7 +336,7 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 	// and we fall back to the legacy positional alignment.
 	var pkColNames []string
 	var md1, md2 *metadata.Table
-	r1, r2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
+	r1, r2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2, cfg.rowCounts())
 	if mdErr == nil {
 		md1, md2 = r1.Meta, r2.Meta
 		if names, ok := pkMergeKey(md1, md2); ok {
@@ -378,7 +378,7 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 			// too, such as when the first failure canceled it. A side that
 			// isn't sorted doesn't need its metadata.
 			tableMeta := func(td source.Table) (*metadata.Table, error) {
-				r, err := cfg.Run.MDCache.TableMeta(ctx, td)
+				r, err := cfg.Run.MDCache.TableMeta(ctx, td, cfg.rowCounts())
 				return r.Meta, err
 			}
 			if sr1.OrderByColumns {

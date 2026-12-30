@@ -40,7 +40,7 @@ func TestGetTableMetadata_TableChangedMidScan(t *testing.T) {
 				objectIDs:      tc.objectIDs,
 			}
 			md, err := getTableMetadata(
-				context.Background(), fake.open(t), "sakila", "dbo", tblName, "BASE TABLE", false,
+				context.Background(), fake.open(t), "sakila", "dbo", tblName, "BASE TABLE", false, sqdriver.WithRowCounts,
 			)
 			if !tc.wantErr {
 				require.NoError(t, err)

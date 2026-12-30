@@ -2,7 +2,6 @@ package postgres_test
 
 import (
 	"net/url"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,10 +17,6 @@ import (
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
-
-// createFileFDWMu guards the creation of the file_fdw extension: IF NOT EXISTS
-// doesn't prevent an error if two sessions create an extension at once.
-var createFileFDWMu sync.Mutex
 
 // withUser returns loc, which must be a URL, with the given login.
 func withUser(t *testing.T, loc location.Loc, user, password string) location.Loc {
@@ -75,13 +70,7 @@ func newTableKindsSchema(t *testing.T, th *testh.Helper) (src *source.Source, ex
 	// line.
 	var dataDir string
 	require.NoError(t, conn.QueryRowContext(th.Context, "SELECT current_setting('data_directory')").Scan(&dataDir))
-	// A database can have an extension only once, so the tests share it, and none
-	// of them can drop it.
-	func() {
-		createFileFDWMu.Lock()
-		defer createFileFDWMu.Unlock()
-		exec("CREATE EXTENSION IF NOT EXISTS file_fdw SCHEMA public")
-	}()
+	th.CreateFileFDW(base)
 	exec("CREATE SERVER " + server + " FOREIGN DATA WRAPPER file_fdw")
 	exec("CREATE FOREIGN TABLE foreign_tbl (version TEXT) SERVER " + server +
 		" OPTIONS (filename " + stringz.SingleQuote(dataDir+"/PG_VERSION") + ")")
@@ -176,7 +165,7 @@ func TestPostgres_SourceMetadata_Kinds(t *testing.T) {
 		}
 	}
 
-	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, srcMeta.Tables, len(want))
 	require.Equal(t, int64(2), srcMeta.TableCount)
@@ -184,7 +173,7 @@ func TestPostgres_SourceMetadata_Kinds(t *testing.T) {
 	for i := range want {
 		requireTable(want[i], srcMeta.Tables[i])
 
-		tblMeta, err := grip.TableMetadata(th.Context, want[i].Name)
+		tblMeta, err := grip.TableMetadata(th.Context, want[i].Name, driver.WithRowCounts)
 		require.NoError(t, err, want[i].Name)
 		requireTable(want[i], tblMeta)
 	}
@@ -200,7 +189,7 @@ func TestPostgres_SourceMetadata_Kinds(t *testing.T) {
 	} {
 		exec(tc.stmt)
 		for _, name := range []string{"matvw_unfilled", "vw_unfilled"} {
-			tblMeta, err := grip.TableMetadata(th.Context, name)
+			tblMeta, err := grip.TableMetadata(th.Context, name, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, tblMeta.RowCount, "%s: %s", tc.stmt, name)
 		}
@@ -246,7 +235,7 @@ func TestPostgres_UnreadableMatview(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 
-	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, want, srcMeta.TableNames())
 
@@ -256,7 +245,7 @@ func TestPostgres_UnreadableMatview(t *testing.T) {
 	exec("CREATE TABLE tbl_unreadable (id INT)")
 	exec("CREATE MATERIALIZED VIEW matvw_unreadable AS SELECT * FROM tbl")
 	for _, name := range []string{"tbl_unreadable", "matvw_unreadable"} {
-		_, err = grip.TableMetadata(th.Context, name)
+		_, err = grip.TableMetadata(th.Context, name, driver.WithRowCounts)
 		require.True(t, errz.Has[*driver.NotExistError](err), "%s: %v", name, err)
 	}
 }

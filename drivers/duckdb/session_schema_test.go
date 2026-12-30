@@ -65,7 +65,7 @@ func TestSchemaOverride_SessionSchema(t *testing.T) {
 		require.Equal(t, 2, count)
 	}
 
-	md, err := grip.SourceMetadata(th.Context, true)
+	md, err := grip.SourceMetadata(th.Context, true, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "alt", md.Schema)
 }

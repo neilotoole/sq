@@ -392,7 +392,7 @@ func TestDriver_Metadata_IncomingFK_UniqueConstraint(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-	md, err := th.Open(src).TableMetadata(ctx, parent)
+	md, err := th.Open(src).TableMetadata(ctx, parent, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	// Parent has one incoming FK (from child) and one UNIQUE constraint (code).

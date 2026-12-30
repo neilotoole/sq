@@ -707,13 +707,13 @@ func TestEmptyAggregation(t *testing.T) {
 			})
 
 			t.Run("source_metadata", func(t *testing.T) {
-				md, err := th.Open(newSource(t, "_no_tables", emptyDBName)).SourceMetadata(ctx, false)
+				md, err := th.Open(newSource(t, "_no_tables", emptyDBName)).SourceMetadata(ctx, false, driver.WithRowCounts)
 				require.NoError(t, err)
 				require.Equal(t, emptyDBName, md.Name)
 				require.Empty(t, md.Tables)
 				require.Nil(t, md.Size)
 
-				md, err = th.Open(tcSrc).SourceMetadata(ctx, true)
+				md, err = th.Open(tcSrc).SourceMetadata(ctx, true, driver.WithRowCounts)
 				require.NoError(t, err)
 				require.NotNil(t, md.Size)
 				require.Positive(t, *md.Size)

@@ -84,7 +84,7 @@ func diffTableMeta(ctx context.Context, cfg *Config,
 
 	defer func() { doc.Seal(err) }()
 
-	r1, r2, err := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
+	r1, r2, err := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2, cfg.rowCounts())
 	if err != nil {
 		return
 	}
