@@ -1,0 +1,7 @@
+{{- /* Returns the accent color, from `accent` in params.toml. The colors are in 10-tokens.css. */ -}}
+{{- $accent := site.Params.accent | default "green" | lower -}}
+{{- $accents := slice "green" "red" "blue" "black" -}}
+{{- if not (in $accents $accent) -}}
+  {{- errorf "params.toml: accent = %q: use one of %s" $accent (delimit $accents ", ") -}}
+{{- end -}}
+{{- return $accent -}}

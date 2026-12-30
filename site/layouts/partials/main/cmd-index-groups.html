@@ -1,0 +1,6 @@
+{{- /* The groups of commands on /docs/cmd, each with a heading and a table. See docs/cmd-index.html. */ -}}
+{{ range . }}
+  <h2 id="{{ .key }}">{{ .title }} <a href="#{{ .key }}" class="anchor" aria-hidden="true">#</a></h2>
+  {{ with .blurb }}<p>{{ . | markdownify }}</p>{{ end }}
+  {{ partial "main/cmd-index-rows.html" .pages }}
+{{ end }}

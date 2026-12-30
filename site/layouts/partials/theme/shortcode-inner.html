@@ -1,0 +1,5 @@
+{{- /*
+  Returns Markdown that can hold the output of other shortcodes. Some of them indent their HTML, and
+  Markdown would show an indented tag as code.
+*/ -}}
+{{- return (. | replaceRE `(?m)^[ \t]+<` "<" | safeHTML) -}}

@@ -1,0 +1,291 @@
+/* The shell: top bar, menu, search and footer. Every page has these. */
+
+.sq-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  border-bottom: 1px solid var(--sq-edge);
+  background: var(--sq-veil);
+  -webkit-backdrop-filter: var(--sq-frost-strong);
+  backdrop-filter: var(--sq-frost-strong);
+}
+
+.sq-topbar-inner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--sq-topbar-h);
+}
+
+.sq-brand {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.sq-brand-name {
+  color: var(--sq-ink);
+  font-family: var(--sq-font-mono);
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  text-decoration: none;
+}
+
+.sq-brand-version {
+  color: var(--sq-muted);
+  font-family: var(--sq-font-mono);
+  font-size: 0.75rem;
+  text-decoration: none;
+}
+
+.sq-brand-version:hover {
+  color: var(--sq-accent);
+}
+
+.sq-topnav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  list-style: none;
+}
+
+.sq-topnav a,
+.sq-menu a {
+  border-radius: var(--sq-r-pill);
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.sq-topnav a {
+  padding: 5px 13px;
+}
+
+.sq-topnav a:hover,
+.sq-menu a:hover {
+  background: var(--sq-subtle);
+  color: var(--sq-ink);
+}
+
+.sq-topnav a.is-active,
+.sq-menu a.is-active {
+  background: var(--sq-tint);
+  color: var(--sq-accent);
+}
+
+.sq-topbar-end {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sq-github {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-caption);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.sq-github:hover {
+  color: var(--sq-ink);
+}
+
+/* The theme toggle: a moon in the light theme and a sun in the dark one. darkmode.js keeps its label right. */
+#mode .toggle-light,
+[data-dark-mode] #mode .toggle-dark {
+  display: none;
+}
+
+#mode .toggle-dark,
+[data-dark-mode] #mode .toggle-light {
+  display: grid;
+}
+
+/* Search. index.js fills #suggestions. */
+.sq-search {
+  position: relative;
+  flex: 0 1 15rem;
+  min-width: 0;
+}
+
+.sq-search input {
+  width: 100%;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--sq-edge);
+  border-radius: var(--sq-r-pill);
+  background: var(--sq-surface);
+  font-size: var(--sq-text-small);
+  transition:
+    border-color var(--sq-dur-fast) var(--sq-ease),
+    box-shadow var(--sq-dur-fast) var(--sq-ease);
+}
+
+.sq-search input::placeholder {
+  color: var(--sq-dim);
+  opacity: 1;
+}
+
+.sq-search input:hover,
+.sq-search input:focus-visible {
+  border-color: var(--sq-coreline);
+}
+
+.sq-search input:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--sq-tint-strong);
+}
+
+#suggestions,
+.sq-menu {
+  border: 1px solid var(--sq-edge);
+  border-radius: var(--sq-r-panel);
+  background: var(--sq-raised);
+  color: var(--sq-ink);
+  box-shadow: var(--sq-shadow-dialog);
+}
+
+#suggestions {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: min(30rem, calc(100vw - 2 * var(--sq-gutter)));
+  padding: 6px;
+}
+
+#suggestions:empty {
+  display: none;
+}
+
+#suggestions a,
+.suggestion__no-results {
+  display: grid;
+  gap: 1px;
+  padding: 9px 12px;
+  border-radius: var(--sq-r-control);
+  line-height: 1.4;
+  text-decoration: none;
+}
+
+#suggestions a:is(:hover, :focus-visible) {
+  background: var(--sq-tint);
+  outline: none;
+}
+
+.suggestion__title {
+  color: var(--sq-ink);
+  font-weight: 600;
+}
+
+.suggestion__description,
+.suggestion__no-results {
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+}
+
+/* The menu on narrow screens: a popover, so Esc and a click outside close it. */
+.sq-menu {
+  position: fixed;
+  inset: calc(var(--sq-topbar-h) + 8px) var(--sq-gutter) auto auto;
+  width: min(20rem, calc(100vw - 2 * var(--sq-gutter)));
+  max-height: calc(100dvh - var(--sq-topbar-h) - 24px);
+  margin: 0;
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.sq-menu ul {
+  padding: 0;
+  list-style: none;
+}
+
+.sq-menu ul + ul {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sq-edge);
+}
+
+.sq-menu a {
+  display: block;
+  padding: 8px 14px;
+}
+
+.sq-menu-btn {
+  display: none;
+}
+
+/* A docs page has more links than the top bar shows, so its menu button appears as soon as the rail goes. */
+@media (max-width: 1100px) {
+  .docs .sq-menu-btn {
+    display: inline-grid;
+  }
+}
+
+@media (max-width: 760px) {
+  .sq-topnav,
+  .sq-github,
+  .sq-brand-version {
+    display: none;
+  }
+
+  .sq-menu-btn {
+    display: inline-grid;
+  }
+}
+
+.sq-main {
+  flex: 1;
+  width: 100%;
+}
+
+.sq-footer {
+  margin-top: 96px;
+  padding-block: 32px;
+  border-top: 1px solid var(--sq-edge);
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+}
+
+.sq-footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.sq-footer ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding: 0;
+  list-style: none;
+}
+
+.sq-footer a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.sq-footer a:hover {
+  color: var(--sq-ink);
+}
+
+.sq-footer img {
+  display: block;
+}
+
+[data-dark-mode] .netlify-badge-light,
+:root:not([data-dark-mode]) .netlify-badge-dark {
+  display: none;
+}

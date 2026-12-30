@@ -1,5 +1,7 @@
+{{- /* A page uses the new theme when newTheme is true in its front matter, or in params.toml for every page. */ -}}
+{{- $newTheme := .Param "newTheme" -}}
 <!doctype html>
-<html lang="{{ .Site.Params.languageTag | default "en-US" }}">
+<html lang="{{ .Site.Params.languageTag | default "en-US" }}"{{ if $newTheme }} data-accent="{{ partial "theme/accent.html" . }}"{{ end }}>
   {{ partial "head/head.html" . }}
   {{ if eq .Kind "home" -}}
     {{ .Scratch.Set "class" "home" -}}
@@ -12,16 +14,20 @@
     {{ .Scratch.Set "class" .Type -}}
     {{ .Scratch.Add "class" " list" -}}
   {{ end -}}
-  <body class="{{ .Scratch.Get "class" }}{{ if eq .Layout "install-doc" }} install-doc-poc{{ end }}"{{ if eq .Site.Params.options.scrollSpy true }} data-bs-spy="scroll" data-bs-target="#toc" data-bs-root-margin="0px 0px -90%" data-bs-smooth-scroll="true" tabindex="0"{{ end }}>
+  <body class="{{ .Scratch.Get "class" }}"{{ if eq .Site.Params.options.scrollSpy true }} data-bs-spy="scroll" data-bs-target="#toc" data-bs-root-margin="0px 0px -90%" data-bs-smooth-scroll="true" tabindex="0"{{ end }}>
+    {{ if $newTheme }}{{ partial "theme/topbar.html" . }}{{ else }}
     {{ partial "header/header.html" . }}
     <div class="wrap container-{{ if .Site.Params.options.fullWidth }}fluid{{ else }}xxl{{ end }}" role="document">
       <div class="content">
+    {{ end }}
         {{ block "main" . }}{{ end }}
+    {{ if $newTheme }}{{ partial "theme/footer.html" . }}{{ else }}
       </div>
     </div>
     {{ block "sidebar-prefooter" . }}{{ end }}
     {{ block "sidebar-footer" . }}{{ end }}
     {{ partial "footer/footer.html" . }}
+    {{ end }}
     {{ partial "footer/script-footer.html" . }}
     {{ if eq .Site.Params.options.toTopButton true -}}
     <div class="d-flex fixed-bottom pb-4 pb-lg-5 pe-4 pe-lg-5">

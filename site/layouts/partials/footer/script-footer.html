@@ -78,9 +78,9 @@
     <script src="{{ $katexAutoRender.RelPermalink }}" onload="renderMathInElement(document.body);" defer></script>
   {{ end -}}
   <script src="{{ $js.RelPermalink }}" defer></script>
-  {{ if eq .Layout "install-doc" -}}
-    {{ $installRail := resources.Get "js/docs-toc-rail.js" | js.Build -}}
-    <script src="{{ $installRail.RelPermalink }}" defer></script>
+  {{ if and (.Param "newTheme") (eq .Section "docs") -}}
+    {{ $docsRail := resources.Get "js/docs-rail.js" | js.Build -}}
+    <script src="{{ $docsRail.RelPermalink }}" defer></script>
   {{ end -}}
   {{ if $showFlexSearch -}}
     <script src="{{ $index.RelPermalink }}" defer></script>
@@ -99,9 +99,9 @@
     <script src="{{ $katexAutoRender.RelPermalink }}" integrity="{{ $katexAutoRender.Data.Integrity }}" crossorigin="anonymous" defer></script>
   {{ end -}}
   <script src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}" crossorigin="anonymous" defer></script>
-  {{ if eq .Layout "install-doc" -}}
-    {{ $installRail := resources.Get "js/docs-toc-rail.js" | js.Build | minify | fingerprint "sha512" -}}
-    <script src="{{ $installRail.RelPermalink }}" integrity="{{ $installRail.Data.Integrity }}" crossorigin="anonymous" defer></script>
+  {{ if and (.Param "newTheme") (eq .Section "docs") -}}
+    {{ $docsRail := resources.Get "js/docs-rail.js" | js.Build | minify | fingerprint "sha512" -}}
+    <script src="{{ $docsRail.RelPermalink }}" integrity="{{ $docsRail.Data.Integrity }}" crossorigin="anonymous" defer></script>
   {{ end -}}
   {{ if $showFlexSearch -}}
     <script src="{{ $index.Permalink }}" integrity="{{ $index.Data.Integrity }}" crossorigin="anonymous" defer></script>

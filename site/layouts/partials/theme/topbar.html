@@ -1,0 +1,60 @@
+{{- /* scripts/validate-*.sh and smoke-production.sh look for navbar-version and gh-stars-count. */ -}}
+{{- $isDocs := eq .Section "docs" -}}
+{{- $icon := `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">%s</svg>` -}}
+<header class="sq-topbar">
+  <div class="sq-container sq-topbar-inner">
+    <div class="sq-brand">
+      <a class="sq-brand-name" href="{{ "/" | relLangURL }}" aria-label="sq home page">sq</a>
+      {{ with site.Data.github.latest_version -}}
+      <a class="navbar-version sq-brand-version" href="https://github.com/neilotoole/sq/releases" aria-label="sq releases: latest is v{{ . }}">v{{ . }}</a>
+      {{- end }}
+    </div>
+    <nav aria-label="Main">
+      <ul class="sq-topnav">
+        {{ partial "theme/main-menu.html" . }}
+      </ul>
+    </nav>
+    <div class="sq-topbar-end">
+      {{ if site.Params.options.flexSearch -}}
+      <form class="sq-search" role="search">
+        <input id="search" type="search" placeholder="{{ i18n "search-text" }}" aria-label="{{ i18n "search-text" }}" autocomplete="off">
+        <div id="suggestions" class="d-none"></div>
+      </form>
+      {{ end -}}
+      {{ range site.Menus.social -}}
+      <a class="sq-github" href="{{ .URL }}" aria-label="sq on {{ .Name }}">
+        {{ .Pre | safeHTML }}
+        {{ with site.Data.github.stars -}}
+        <span class="gh-stars-count">{{ if ge . 1000 }}{{ printf "%.1f" (div (float .) 1000.0) | strings.TrimSuffix ".0" }}k{{ else }}{{ . }}{{ end }}</span>
+        {{- end }}
+      </a>
+      {{ end -}}
+      {{ if site.Params.options.darkMode -}}
+      <button id="mode" class="sq-icon-btn" type="button" aria-label="Switch to dark theme">
+        <span class="toggle-dark">{{ printf $icon `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>` | safeHTML }}</span>
+        <span class="toggle-light">{{ printf $icon `<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>` | safeHTML }}</span>
+      </button>
+      {{ end -}}
+      <button class="sq-icon-btn sq-menu-btn" type="button" popovertarget="sq-menu" aria-label="Menu">
+        {{ printf $icon `<path d="M4 7h16M4 12h16M4 17h16"/>` | safeHTML }}
+      </button>
+    </div>
+  </div>
+</header>
+<nav id="sq-menu" class="sq-menu" popover aria-label="Menu">
+  <ul>
+    {{ partial "theme/main-menu.html" . }}
+    {{ range site.Menus.social -}}
+    <li><a href="{{ .URL }}">{{ .Name }}</a></li>
+    {{ end -}}
+  </ul>
+  {{ if $isDocs -}}
+  {{ range partial "sidebar/docs-links.html" . -}}
+  <ul>
+    {{ range .links -}}
+    <li><a href="{{ .url }}"{{ if .active }} class="is-active"{{ end }}>{{ .name }}</a></li>
+    {{ end -}}
+  </ul>
+  {{ end -}}
+  {{ end -}}
+</nav>

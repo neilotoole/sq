@@ -1,4 +1,7 @@
 {{ define "main" }}
+{{ if .Param "newTheme" -}}
+{{ partial "theme/docs-page.html" (dict "page" .) }}
+{{ else -}}
 	<div class="row flex-xl-nowrap">
 		<div class="col-lg-5 col-xl-4 docs-sidebar{{ if ne .Site.Params.options.navbarSticky true }} docs-sidebar-top{{ end }} d-none d-lg-block">
 			<nav {{ if eq .Site.Params.menu.section.collapsibleSidebar false }}id="sidebar-default" {{ end }}class="docs-links" aria-label="Main navigation">
@@ -44,4 +47,5 @@
 			-->
 		</main>
 	</div>
+{{ end -}}
 {{ end }}

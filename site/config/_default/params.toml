@@ -1,3 +1,11 @@
+# New theme
+#
+# accent is the new theme's color: "green", "red", "blue" or "black". On the local server, add
+# ?accent=blue to a URL to try another one.
+accent = "green"
+# true gives every page the new theme. A page sets newTheme in its front matter to go first.
+newTheme = false
+
 # Meta Data for SEO
 
 ## Homepage

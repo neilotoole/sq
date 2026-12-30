@@ -1,0 +1,20 @@
+{{- /* The new theme's fonts and stylesheet. None of the old SCSS is loaded with it. */ -}}
+<link rel="preload" as="font" type="font/woff2" href="{{ "fonts/vendor/outfit/outfit-latin-wght-normal.woff2" | absURL }}" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="{{ "fonts/vendor/jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2" | absURL }}" crossorigin>
+{{ $css := resources.Match "css/theme/*.css" | resources.Concat "theme.css" -}}
+{{ if hugo.IsDevelopment -}}
+<link rel="stylesheet" href="{{ $css.RelPermalink }}">
+{{- /* On the local server only: ?accent=blue tries another accent until the tab closes. */}}
+<script>
+(() => {
+  const accent = new URLSearchParams(location.search).get("accent") ?? sessionStorage.getItem("accent");
+  if (/^(green|red|blue|black)$/.test(accent)) {
+    sessionStorage.setItem("accent", accent);
+    document.documentElement.dataset.accent = accent;
+  }
+})();
+</script>
+{{ else -}}
+{{ $css = $css | minify | fingerprint "sha512" -}}
+<link rel="stylesheet" href="{{ $css.Permalink }}" integrity="{{ $css.Data.Integrity }}" crossorigin="anonymous">
+{{ end -}}

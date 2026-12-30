@@ -1,0 +1,104 @@
+/* Prose: rendered Markdown. */
+
+.sq-prose > * + * {
+  margin-top: 1.1em;
+}
+
+.sq-prose :is(h2, h3, h4) + * {
+  margin-top: 0.7em;
+}
+
+.sq-prose > :is(p, ul, ol, blockquote) {
+  max-width: 46rem;
+}
+
+.sq-prose h2 {
+  margin-top: 2.2em;
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.sq-prose h3 {
+  margin-top: 1.9em;
+  font-size: 1.3rem;
+}
+
+.sq-prose h4 {
+  margin-top: 1.7em;
+  font-size: 1.0625rem;
+}
+
+.sq-prose > :first-child {
+  margin-top: 0;
+}
+
+.sq-prose :is(ul, ol) {
+  padding-left: 1.3em;
+}
+
+.sq-prose li + li,
+.sq-prose li > :is(ul, ol) {
+  margin-top: 0.4em;
+}
+
+.sq-prose li > * + :is(p, .highlight) {
+  margin-top: 0.8em;
+}
+
+.sq-prose li::marker {
+  color: var(--sq-accent);
+}
+
+.sq-prose blockquote {
+  padding: 12px 16px;
+  border: 1px solid var(--sq-edge);
+  border-radius: var(--sq-r-box);
+  background: var(--sq-subtle);
+  color: var(--sq-muted);
+}
+
+.sq-prose img {
+  border-radius: var(--sq-r-tile);
+}
+
+/* Tables */
+.sq-prose table {
+  width: 100%;
+  border: 1px solid var(--sq-edge);
+  border-spacing: 0;
+  border-radius: var(--sq-r-tile);
+  background: var(--sq-surface);
+  font-size: var(--sq-text-small);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.sq-prose :is(th, td) {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--sq-edge);
+  text-align: left;
+  vertical-align: top;
+}
+
+.sq-prose th {
+  color: var(--sq-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sq-prose tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* On a phone, a wide table scrolls in its own box, so that the page doesn't scroll sideways. */
+@media (max-width: 760px) {
+  .sq-prose table {
+    display: block;
+    overflow-x: auto;
+  }
+
+  .sq-prose td {
+    min-width: 9rem;
+  }
+}

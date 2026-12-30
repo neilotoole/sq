@@ -1,0 +1,285 @@
+/* Docs pages: a wide column of text, with one navigation rail on the right. */
+
+.sq-docs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--sq-rail-w);
+  gap: clamp(32px, 6vw, 96px);
+}
+
+.sq-docs-main {
+  min-width: 0;
+  padding-top: clamp(40px, 6vw, 72px);
+}
+
+.sq-docs-hero {
+  display: grid;
+  gap: 18px;
+  margin-bottom: clamp(36px, 5vw, 56px);
+}
+
+.sq-docs-hero h1,
+.sq-plain h1 {
+  font-size: var(--sq-text-display);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+  overflow-wrap: break-word;
+}
+
+.breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  list-style: none;
+}
+
+.breadcrumb a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.breadcrumb a:hover {
+  color: var(--sq-accent);
+}
+
+.breadcrumb-item + .breadcrumb-item::before {
+  content: "/";
+  padding-inline: 9px;
+  color: var(--sq-dim);
+}
+
+/*
+ * The rail lists the docs pages, and the current page opens to show its sections. docs-rail.js marks
+ * the section in view and sets data-distance on every link, by how far it is from that one. Each row
+ * has a fixed height, so nothing moves when the text changes size.
+ */
+.sq-rail {
+  position: sticky;
+  top: var(--sq-topbar-h);
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--sq-topbar-h));
+  padding-block: 32px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.sq-rail::-webkit-scrollbar {
+  display: none;
+}
+
+/* Auto margins center a short rail, and let a long one scroll from its top. */
+.sq-rail > :first-child {
+  margin-top: auto;
+}
+
+.sq-rail > :last-child {
+  margin-bottom: auto;
+}
+
+.sq-rail ul {
+  padding: 0;
+  list-style: none;
+}
+
+.sq-rail > ul + ul {
+  margin-top: 14px;
+}
+
+.sq-rail a {
+  position: relative;
+  display: block;
+  height: 26px;
+  padding-left: 14px;
+  overflow: hidden;
+  color: var(--sq-dim);
+  font-family: var(--sq-font-mono);
+  font-size: 0.71875rem;
+  line-height: 26px;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transition: color var(--sq-dur) var(--sq-ease), font-size var(--sq-dur) var(--sq-ease);
+}
+
+/* Sections aren't uppercase: they can hold commands and flags, where case matters. */
+.sq-rail ul ul a {
+  padding-left: 28px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.sq-rail ul ul ul a {
+  padding-left: 42px;
+}
+
+.sq-rail a::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 2.5px;
+  height: 0;
+  border-radius: 2px;
+  background: var(--sq-accent);
+  transform: translateY(-50%);
+  transition: height var(--sq-dur) var(--sq-ease);
+}
+
+.sq-rail a code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: inherit;
+}
+
+.sq-rail a[data-distance="2"] {
+  color: var(--sq-muted);
+  font-size: 0.75rem;
+}
+
+.sq-rail a[data-distance="1"] {
+  color: var(--sq-muted);
+  font-size: 0.8125rem;
+}
+
+.sq-rail a[aria-current="page"] {
+  color: var(--sq-accent);
+  font-weight: 600;
+}
+
+.sq-rail a.is-current {
+  color: var(--sq-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.sq-rail a.is-current::before {
+  height: 16px;
+}
+
+.sq-rail a:hover {
+  color: var(--sq-ink);
+}
+
+/* "On this page", above the text when there's no room for the rail. */
+.sq-toc-inline {
+  display: none;
+  margin-bottom: 40px;
+}
+
+.sq-toc-inline ul {
+  padding: 0;
+  list-style: none;
+}
+
+.sq-toc-inline ul ul {
+  padding-left: 16px;
+}
+
+.sq-toc-inline a {
+  display: block;
+  padding: 5px 0;
+  color: var(--sq-muted);
+  text-decoration: none;
+}
+
+.sq-toc-inline a:hover {
+  color: var(--sq-accent);
+}
+
+@media (max-width: 1100px) {
+  .sq-docs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sq-rail {
+    display: none;
+  }
+
+  .sq-toc-inline {
+    display: block;
+  }
+}
+
+/* The end of a page: when it changed, how to edit it, and the pages before and after it. */
+.page-footer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+  margin-top: 72px;
+  font-size: var(--sq-text-small);
+}
+
+.page-footer-meta a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sq-muted);
+  text-decoration: none;
+}
+
+.page-footer-meta a:hover {
+  color: var(--sq-accent);
+}
+
+.docs-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--sq-edge);
+}
+
+.docs-navigation a,
+.card-list a {
+  padding: 12px 20px;
+  border: 1px solid var(--sq-edge);
+  border-radius: var(--sq-r-box);
+  background: var(--sq-surface);
+  color: var(--sq-ink);
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    border-color var(--sq-dur) var(--sq-ease),
+    box-shadow var(--sq-dur) var(--sq-ease),
+    transform var(--sq-dur) var(--sq-ease);
+}
+
+.docs-navigation a:hover,
+.card-list a:hover {
+  border-color: var(--sq-coreline);
+  box-shadow: var(--sq-shadow-lift);
+  transform: translateY(-2px);
+}
+
+.docs-navigation .ms-auto {
+  margin-left: auto;
+}
+
+/* The pages of a section, on the section's own page. */
+.card-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+  gap: 12px;
+}
+
+.card-list a {
+  display: block;
+}
+
+/* A page outside the docs with only a title and text. */
+.sq-plain {
+  padding-top: clamp(48px, 7vw, 96px);
+}
+
+.sq-plain h1 {
+  margin-bottom: 28px;
+}

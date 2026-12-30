@@ -1,0 +1,40 @@
+{{- /*
+  The docs navigation rail, on the right. It lists every docs page, and the current one opens to show
+  its sections. docs-rail.js follows the reader down the page.
+
+  Call with (dict "page" . "toc" $toc), where $toc is the page's table of contents as a <ul>, or "".
+*/ -}}
+{{- $page := .page -}}
+{{- $toc := .toc -}}
+{{- $url := strings.TrimSuffix "/" $page.RelPermalink -}}
+<nav class="sq-rail" aria-label="Documentation">
+  {{ range partial "sidebar/docs-links.html" $page -}}
+  <ul>
+    {{ range .links -}}
+    <li>
+      <a href="{{ .url }}"{{ if eq .url $url }} aria-current="page"{{ end }}>{{ .name }}</a>
+      {{ if .active -}}
+      {{ if eq .url $url -}}
+      {{ $toc | safeHTML }}
+      {{ end -}}
+      {{- /* A section with section_nav lists all its pages. In any other, show only the current one. */ -}}
+      {{ $sec := $page.CurrentSection -}}
+      {{ $pages := cond (eq .url $url) slice (slice $page) -}}
+      {{ if $sec.Params.section_nav }}{{ $pages = $sec.RegularPages.ByWeight }}{{ end -}}
+      {{ with $pages -}}
+      <ul>
+        {{ range . -}}
+        {{ $isPage := eq .RelPermalink $page.RelPermalink -}}
+        <li>
+          <a href="{{ strings.TrimSuffix "/" .RelPermalink }}"{{ if $isPage }} aria-current="page"{{ end }}>{{ .LinkTitle }}</a>
+          {{ if $isPage }}{{ $toc | safeHTML }}{{ end }}
+        </li>
+        {{ end -}}
+      </ul>
+      {{ end -}}
+      {{ end -}}
+    </li>
+    {{ end -}}
+  </ul>
+  {{ end -}}
+</nav>

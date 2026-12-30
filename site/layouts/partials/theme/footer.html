@@ -1,0 +1,17 @@
+<footer class="sq-footer">
+  <div class="sq-container sq-footer-inner">
+    <ul>
+      {{ range site.Menus.main -}}
+      <li><a href="{{ .URL }}">{{ .Name }}</a></li>
+      {{ end -}}
+      {{ range site.Menus.social -}}
+      <li><a href="{{ .URL }}">{{ .Name }}</a></li>
+      {{ end -}}
+    </ul>
+    <a href="https://www.netlify.com">
+      {{/* The badge is 114x51, shown at 75%. */}}
+      <img class="netlify-badge-light" src="https://www.netlify.com/assets/badges/netlify-badge-color-bg.svg" alt="Deploys by Netlify" width="86" height="38">
+      <img class="netlify-badge-dark" src="https://www.netlify.com/assets/badges/netlify-badge-light.svg" alt="Deploys by Netlify" width="86" height="38">
+    </a>
+  </div>
+</footer>

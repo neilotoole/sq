@@ -1,4 +1,7 @@
 {{ define "main" }}
+{{ if .Param "newTheme" -}}
+{{ partial "theme/docs-page.html" (dict "page" . "after" (partial "main/card-list.html" .)) }}
+{{ else -}}
 <div class="row flex-xl-nowrap">
   <div class="col-lg-5 col-xl-4 docs-sidebar{{ if ne .Site.Params.options.navbarSticky true }} docs-sidebar-top{{ end }} d-none d-lg-block">
     <nav {{ if eq .Site.Params.menu.section.collapsibleSidebar false }}id="sidebar-default" {{ end }}class="docs-links" aria-label="Main navigation">
@@ -24,27 +27,7 @@
       </nav>
       {{ end -}}
       {{ .Content }}
-			{{- /* A section page can turn off the card list with card_list: false. */}}
-			{{ if ne .Params.card_list false -}}
-			<div class="card-list">
-				{{ $currentSection := .CurrentSection }}
-				{{- /* The cards are the section's regular pages, plus any section page that opts in
-				  with docs_navigation: true (as /docs/inspect does), like the prev/next chain. */}}
-				{{ $cardPages := where .Site.RegularPages "Section" .Section }}
-				{{ $sectionPages := where (where site.Pages "Kind" "section") "Params.docs_navigation" true }}
-				{{ $cardPages = ($cardPages | union (where $sectionPages "Section" .Section)).ByTitle }}
-				{{ range $cardPages }}
-					{{/* Command pages are indexed by /docs/cmd (layout cmd-index), not card lists. */}}
-					{{ if and (in (.RelPermalink | string) $currentSection.RelPermalink) (ne .RelPermalink $currentSection.RelPermalink) (not (in (.RelPermalink | string) "/docs/cmd/")) }}
-						<div class="card my-3">
-							<div class="card-body">
-                <a class="stretched-link" href="{{ .RelPermalink }}">{{ .Params.title | title }} &rarr;</a>
-							</div>
-						</div>
-					{{ end }}
-				{{ end }}
-			</div>
-			{{ end -}}
+			{{ partial "main/card-list.html" . }}
       {{ if .Params.toc -}}
       <div class="page-footer-meta d-flex flex-column flex-md-row justify-content-between">
         {{ if .Site.Params.lastMod -}}
@@ -60,4 +43,5 @@
       {{ end -}}
   </main>
 </div>
+{{ end -}}
 {{ end }}

@@ -1,4 +1,7 @@
 {{ define "main" }}
+{{ if .Param "newTheme" -}}
+{{ partial "theme/plain-page.html" (dict "title" .Title "content" .Content) }}
+{{ else -}}
 <div class="row justify-content-center">
   <div class="col-md-12 col-lg-10 col-xl-8">
     <article>
@@ -7,4 +10,5 @@
     </article>
   </div>
 </div>
+{{ end -}}
 {{ end }}
