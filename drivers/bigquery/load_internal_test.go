@@ -451,6 +451,185 @@ func TestLoad_UploadFails(t *testing.T) {
 	})
 }
 
+// TestLoad_RateLimit verifies that if BigQuery refuses a load job for now, the rows are sent
+// again, each of them once, and in order.
+func TestLoad_RateLimit(t *testing.T) {
+	const limitMsg = "Exceeded rate limits: too many api requests per user per method"
+	limited := respErr(http.StatusForbidden, "rateLimitExceeded", limitMsg)
+	jobLimited := &bq.ErrorProto{Reason: "rateLimitExceeded", Message: "too many table update operations"}
+	numberedRow := func(i int) []any { // The line is a bit more than 1 MiB.
+		return []any{fmt.Sprintf("%05d", i) + strings.Repeat("x", 1<<20)}
+	}
+
+	testCases := []struct {
+		name string
+		rows int
+		// refuse returns true for each request of routeUpload that's refused.
+		refuse func(r *fakeReq) bool
+		// jobsLimited is the number of jobs that start, and then fail.
+		jobsLimited int
+		wantJobs    int
+		wantErr     string
+	}{
+		{name: "one_request", rows: 3, refuse: func(r *fakeReq) bool { return r.N <= 2 }, wantJobs: 3},
+		{name: "chunks", rows: 40, refuse: func(r *fakeReq) bool { return r.N <= 2 }, wantJobs: 3},
+		{name: "one_full_chunk", rows: 16, refuse: func(r *fakeReq) bool { return r.N <= 2 }, wantJobs: 3},
+		{name: "job", rows: 3, jobsLimited: 2, wantJobs: 3},
+		{
+			// By then, the start of the upload is no longer kept.
+			name: "last_chunk", rows: 40, wantJobs: 1, wantErr: limitMsg,
+			refuse: func(r *fakeReq) bool {
+				_, total, err := parseContentRange(r.Header.Get("Content-Range"))
+				return err == nil && total > 0
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLoadFake(t, col("s", "STRING"))
+			jobIDs := map[string]bool{}
+			var uploads []*fakeUpload
+			accept := acceptUploads(f, func(_ *fakeReq, u *fakeUpload) fakeResp {
+				uploads = append(uploads, u)
+				return respOK(loadJob(u.job.JobReference.JobId, "RUNNING"))
+			})
+			f.handle(routeUpload, func(r *fakeReq) fakeResp {
+				if r.Header.Get("Content-Range") == "" {
+					jobIDs[uploadedID(t, r)] = true
+				}
+				if tc.refuse != nil && tc.refuse(r) {
+					return limited
+				}
+				return accept(r)
+			})
+			f.handle(routeGet, func(r *fakeReq) fakeResp {
+				switch {
+				case len(uploads) == 0 || uploads[len(uploads)-1].job.JobReference.JobId != r.ID:
+					return respErr(http.StatusNotFound, "notFound", "Not found: Job")
+				case len(uploads) <= tc.jobsLimited:
+					return respOK(loadJob(r.ID, "DONE", jobLimited))
+				default:
+					return respOK(loadJob(r.ID, "DONE"))
+				}
+			})
+
+			bi, err := newInsert(t.Context(), t, f, "s")
+			require.NoError(t, err)
+			newRow := numberedRow
+			if tc.name == "one_full_chunk" {
+				newRow = bigRow
+			}
+			require.NoError(t, sendRows(bi, tc.rows, newRow))
+			close(bi.RecordCh)
+			err = waitInsert(t, bi)
+			require.Len(t, jobIDs, tc.wantJobs)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				requireCounts(t, bi, 0, 0)
+				return
+			}
+			require.NoError(t, err)
+			requireCounts(t, bi, tc.rows, 0)
+			lines := uploads[len(uploads)-1].lines()
+			require.Len(t, lines, tc.rows)
+			for i, line := range lines {
+				want := fmt.Sprintf(`{"s":%q}`, newRow(i + 1)[0])
+				require.True(t, want == line, "line %d is wrong", i+1) //nolint:testifylint // The diff would be huge.
+			}
+		})
+	}
+
+	t.Run("source_still_sending", func(t *testing.T) {
+		// The job is refused while the source has rows left, but none that's ready.
+		f := newLoadFake(t, col("s", "STRING"))
+		var got *fakeUpload
+		accept := acceptUploads(f, func(_ *fakeReq, u *fakeUpload) fakeResp {
+			got = u
+			return respOK(loadJob(u.job.JobReference.JobId, "DONE"))
+		})
+		accepted := make(chan struct{})
+		f.handle(routeUpload, func(r *fakeReq) fakeResp {
+			if r.N <= 2 {
+				return limited
+			}
+			if r.N == 3 {
+				close(accepted)
+			}
+			return accept(r)
+		})
+		f.handle(routeGet, func(r *fakeReq) fakeResp { return respOK(loadJob(r.ID, "DONE")) })
+		bi, err := newInsert(t.Context(), t, f, "s")
+		require.NoError(t, err)
+		require.NoError(t, sendRows(bi, 17, numberedRow))
+		<-accepted
+		require.NoError(t, sendRows(bi, 3, numberedRow))
+		close(bi.RecordCh)
+		require.NoError(t, waitInsert(t, bi))
+		requireCounts(t, bi, 20, 0)
+		require.Len(t, got.lines(), 20)
+	})
+
+	t.Run("gives_up", func(t *testing.T) {
+		f := newLoadFake(t, col("id", "INTEGER"))
+		f.waits.rateLimit = shortWait
+		f.handle(routeUpload, func(*fakeReq) fakeResp { return limited })
+		f.handle(routeGet, func(*fakeReq) fakeResp { return respErr(http.StatusNotFound, "notFound", "no") })
+		bi, err := newInsert(t.Context(), t, f, "id")
+		require.NoError(t, err)
+		require.NoError(t, sendRows(bi, 3, intRow))
+		close(bi.RecordCh)
+		require.EqualError(t, waitInsert(t, bi), "bigquery: "+limitMsg)
+		requireCounts(t, bi, 0, 0)
+		require.Greater(t, len(f.requests(routeUpload)), 1)
+	})
+
+	t.Run("quota", func(t *testing.T) {
+		// It lasts for the rest of the day.
+		f := newLoadFake(t, col("id", "INTEGER"))
+		f.handle(routeUpload, func(*fakeReq) fakeResp {
+			return respErr(http.StatusForbidden, "quotaExceeded", "too many jobs today")
+		})
+		f.handle(routeGet, func(*fakeReq) fakeResp { return respErr(http.StatusNotFound, "notFound", "no") })
+		bi, err := newInsert(t.Context(), t, f, "id")
+		require.NoError(t, err)
+		require.NoError(t, sendRows(bi, 3, intRow))
+		close(bi.RecordCh)
+		require.ErrorContains(t, waitInsert(t, bi), "too many jobs today")
+		require.Len(t, f.requests(routeUpload), 1)
+	})
+
+	t.Run("canceled", func(t *testing.T) {
+		f := newLoadFake(t, col("id", "INTEGER"))
+		f.waits.pause, f.waits.maxPause = time.Minute, time.Minute
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		f.handle(routeUpload, func(*fakeReq) fakeResp { return limited })
+		f.handle(routeGet, func(*fakeReq) fakeResp {
+			time.AfterFunc(30*time.Millisecond, cancel)
+			return respErr(http.StatusNotFound, "notFound", "no")
+		})
+		bi, err := newInsert(ctx, t, f, "id")
+		require.NoError(t, err)
+		require.NoError(t, sendRows(bi, 3, intRow))
+		close(bi.RecordCh)
+		err = waitInsert(t, bi)
+		require.ErrorIs(t, err, context.Canceled)
+		require.False(t, errz.Has[*driver.CanceledWriteError](err))
+		requireCounts(t, bi, 0, 0)
+	})
+}
+
+// uploadedID returns the job ID in r, the first or only request of an upload.
+func uploadedID(t *testing.T, r *fakeReq) string {
+	t.Helper()
+	if r.Query.Get("uploadType") == "multipart" {
+		u, err := parseUpload(r)
+		require.NoError(t, err)
+		return u.job.JobReference.JobId
+	}
+	return insertedID(t, r)
+}
+
 // TestLoad_SubmitFails checks what's reported if the request that ends the
 // upload fails.
 func TestLoad_SubmitFails(t *testing.T) {
