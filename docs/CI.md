@@ -534,7 +534,10 @@ BigQuery is hosted only, so it is not part of the container matrix either.
   sign-in step.
 - **Stalled opens:** opening a source in CI takes four requests in a row: GitHub's ID token, Google's
   token exchange, the service account's token, and the dataset. They share the 10 seconds of
-  `conn.open-timeout`, and if one stalls, the error is only `context deadline exceeded`.
+  `conn.open-timeout`, and if one stalls, the error may be only `context deadline exceeded`. If it
+  stalls in the TLS handshake, `sq` gives up on that after 3 seconds, and tries again on a new
+  connection, until the open runs out of time. The log then has each try, with about 3000 ms of `tls`
+  for those that stalled, and it can have the requests before it more than once too.
   `bqfixture opens` prints each open that failed or took over 3 seconds, with the time (UTC) at which
   it ended and how long each request took, and then statistics for all the opens. If an open timed
   out, the last item of its line is what it was waiting for. It prints only times, package paths and
