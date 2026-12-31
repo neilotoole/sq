@@ -623,10 +623,10 @@ exception, in [`packages/macos/sq.entitlements`](../packages/macos/sq.entitlemen
 | ---------------------------- | ----------------------------------------------------------------------------- |
 | `disable-library-validation` | DuckDB extensions aren't signed by our team. Without this, they fail to load. |
 
-A new dependency that generates code or loads libraries may need another one. For example, a
-library that generates machine code, such as a WebAssembly compiler, needs
-`allow-unsigned-executable-memory`: without it, macOS kills `sq` on arm64. Keep comments out of the
-entitlements file, because it's embedded in the signature as is.
+A new dependency that generates code or loads libraries may need another one. For example,
+`wazero`, which `sq` no longer uses, needs `allow-unsigned-executable-memory`: without it, macOS
+kills `sq` on arm64. Keep comments out of the entitlements file, because it's embedded in the
+signature as is.
 
 GoReleaser fails if Apple rejects a binary or takes over 18 minutes, but not if a missing secret
 makes it skip signing or notarization. So

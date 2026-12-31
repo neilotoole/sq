@@ -179,6 +179,7 @@ func TestFonts(t *testing.T) {
 	const special = "\u2318"
 
 	machineFonts := fstest.MapFS{"font.ttf": {Data: humanist.Font().Data()}}
+	lastResort := fstest.MapFS{"fonts/LastResort.otf": {Data: humanist.Font().Data()}}
 	const wantWarning = "sq: warning: the diagram is missing some characters, " +
 		"because no font on this machine has them\n"
 
@@ -192,6 +193,7 @@ func TestFonts(t *testing.T) {
 		{name: "built_in", table: "\u00e9t\u00e9", fonts: nil, wantSVG: ">\u00e9t\u00e9</text>"},
 		{name: "machine", table: "a" + special, fonts: machineFonts, wantSVG: special},
 		{name: "missing", table: "a" + special, fonts: nil, wantSVG: ">a</text>", wantWarning: wantWarning},
+		{name: "last_resort", table: "a" + special, fonts: lastResort, wantSVG: ">a</text>", wantWarning: wantWarning},
 	}
 
 	for _, tc := range testCases {

@@ -122,7 +122,7 @@ func (w *metadataWriter) render(dot string) error {
 
 	var opts []zuzu.RenderOption
 	if len(text.NewEstimate().Missing(dot)) > 0 {
-		opts = append(opts, zuzu.WithFonts(w.fonts))
+		opts = append(opts, zuzu.WithFonts(realFonts{w.fonts}))
 	}
 
 	img, drawReport, err := w.draw(ctx, chart, opts...)

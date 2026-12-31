@@ -62,7 +62,8 @@ $ sq inspect @sakila/pg -f svg-erd -o sakila.svg
 
 `sq` has a font built in too. If a name has characters that the font lacks, such as Chinese or
 Japanese, `sq` uses your machine's fonts for them. If those fonts lack them too, `sq` leaves the
-characters out of the image, and prints a warning.
+characters out of the image, and prints a warning. An SVG doesn't include the fonts, so to share a
+diagram that has such names, use a PNG.
 
 ## Mermaid
 
