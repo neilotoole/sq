@@ -160,6 +160,8 @@ func TestCmdDBExec_StopOnError(t *testing.T) {
 	if _, err := exec.LookPath("psql"); err != nil {
 		t.Skip("psql isn't installed")
 	}
+	// The developer's own psqlrc could change ON_ERROR_STOP.
+	t.Setenv("PSQLRC", os.DevNull)
 
 	const (
 		script = "SELECT 'before';\nSELECT * FROM no_such_table;\nSELECT 'after';\n"
