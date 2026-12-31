@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -91,6 +93,7 @@ func TestSynonym_Identity(t *testing.T) {
 			}
 		}
 		inDB("CREATE VIEW own.vw AS SELECT * FROM own." + tblAll)
+		inDB("CREATE VIEW dbo.hidden_vw AS SELECT * FROM dbo." + tblAll)
 	}
 
 	// reset gives every table three rows.
@@ -162,7 +165,17 @@ func TestSynonym_Identity(t *testing.T) {
 		{
 			// As for the view itself, the view's table isn't used instead.
 			name: "view", schema: "dbo", def: "own.vw", want: db1 + ".own." + tblAll,
-			insertErr: "ERROR 8105", truncateErr: "ERROR 5239", deletes: true,
+			insertErr: "ERROR 8105", truncateErr: "is a synonym for a view",
+		},
+		{
+			name: "other_db_view", schema: "dbo", def: db2 + ".own.vw", want: db2 + ".own." + tblAll,
+			insertErr: "ERROR 8105", truncateErr: "is a synonym for a view",
+		},
+		{
+			// The user can write through the synonym, but can't see the view.
+			name: "hidden_view", schema: "syn", def: "dbo.hidden_vw", want: db1 + ".dbo." + tblAll,
+			grants:    "SELECT, INSERT, DELETE",
+			insertErr: "ERROR 1088", truncateErr: "is a synonym for a view",
 		},
 		{
 			// SQL Server doesn't say what the synonym refers to.
@@ -175,6 +188,23 @@ func TestSynonym_Identity(t *testing.T) {
 			insertErr:   "refers to an invalid object",
 			truncateErr: "deleted no rows",
 		},
+	}
+
+	// open opens a source that logs in to db1 as user.
+	open := func(t *testing.T, name, user, schma string) (*source.Source, driver.Grip) {
+		t.Helper()
+		loc, err := url.Parse(src.Location.Reveal())
+		require.NoError(t, err)
+		loc.User = url.UserPassword(user, password)
+		query := loc.Query()
+		query.Set("database", db1)
+		loc.RawQuery = query.Encode()
+		userSrc := src.Clone()
+		userSrc.Handle += "_" + name
+		userSrc.Location = src.Location.WithText(loc.String())
+		userSrc.Schema = schma
+		th.Add(userSrc)
+		return userSrc, th.Open(userSrc)
 	}
 
 	for _, tc := range testCases {
@@ -194,18 +224,7 @@ func TestSynonym_Identity(t *testing.T) {
 				inDB("GRANT " + tc.grants + " ON " + fqSyn + " TO " + user)
 			}
 
-			loc, err := url.Parse(src.Location.Reveal())
-			require.NoError(t, err)
-			loc.User = url.UserPassword(user, password)
-			query := loc.Query()
-			query.Set("database", db1)
-			loc.RawQuery = query.Encode()
-			userSrc := src.Clone()
-			userSrc.Handle += "_" + tc.name
-			userSrc.Location = src.Location.WithText(loc.String())
-			userSrc.Schema = tc.schema
-			th.Add(userSrc)
-			grip := th.Open(userSrc)
+			userSrc, grip := open(t, tc.name, user, tc.schema)
 			db, err := grip.DB(ctx)
 			require.NoError(t, err)
 			drvr := grip.SQLDriver()
@@ -252,4 +271,19 @@ func TestSynonym_Identity(t *testing.T) {
 			}
 		})
 	}
+
+	// This has no synonym, but it needs a user that can't see the view.
+	t.Run("hidden_view_without_synonym", func(t *testing.T) {
+		reset()
+		exec("EXEC " + db1 + "..sp_executesql N" + stringz.SingleQuote(
+			"GRANT SELECT, DELETE ON dbo.hidden_vw TO "+limited+
+				"; DENY VIEW DEFINITION ON dbo.hidden_vw TO "+limited,
+		))
+
+		userSrc, grip := open(t, "hidden_view_without_synonym", limited, "dbo")
+		affected, err := grip.SQLDriver().Truncate(ctx, userSrc, "hidden_vw", true)
+		require.ErrorContains(t, err, "is a view, not a table")
+		require.Zero(t, affected)
+		require.Equal(t, wantState("", [2]int{}), state())
+	})
 }

@@ -390,6 +390,9 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 // delete all rows. Then, if reset is true, the table sequence counter
 // is reset via RESEED.
 //
+// It's an error if tbl is a view, or a synonym for one. SQL Server would delete
+// the rows of the table that the view reads, but can't RESEED through a view.
+//
 //nolint:lll
 func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, reset bool,
 ) (affected int64, err error) {
@@ -413,13 +416,17 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	// another source.
 	tblName := d.withSchema(src.Schema).qualify(tablefq.New(tbl))
 
-	// Look up the table to reseed before deleting, so that nothing is deleted if
-	// the lookup fails.
-	var reseedName string
-	if reset {
-		if reseedName, err = baseTableName(ctx, db, tblName); err != nil {
-			return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
+	// Look up the table before deleting, so that nothing is deleted if the lookup
+	// fails, or if it's a view.
+	baseName, err := baseTableName(ctx, db, tblName)
+	if err != nil {
+		return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
+	}
+	if isView(ctx, db, baseName) {
+		if baseName != tblName.Render(bracketQuote) {
+			return 0, errz.Errorf("truncate: %q is a synonym for a view, not a table", tbl)
 		}
+		return 0, errz.Errorf("truncate: %q is a view, not a table", tbl)
 	}
 
 	affected, err = sqlz.ExecAffected(ctx, db, `DELETE FROM `+tblfmt(tblName))
@@ -433,7 +440,7 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		// quoting as sp_spaceused: bracket-quote so a name with a '.' resolves
 		// as one identifier (matching the DELETE above), then single-quote the
 		// literal. Raw single-quoting diverged from the DELETE for such names.
-		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(reseedName)+`, RESEED, 1)`)
+		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(baseName)+`, RESEED, 1)`)
 		if err != nil {
 			if hasErrCode(err, errNoIdentityColumn) {
 				// The table has no identity column, so we can't reseed.
@@ -1074,6 +1081,18 @@ WHERE s.object_id = OBJECT_ID(@p1)`
 	default:
 		return tablefq.T{Catalog: catalog.String, Schema: schma.String, Table: table.String}.Render(bracketQuote), nil
 	}
+}
+
+// isView returns true if name, which must be quoted and can include a database
+// and schema, is a view. It works even if the user isn't allowed to see the
+// view's definition, in which case OBJECT_ID and sys.views don't have the view.
+//
+// With NORESEED, DBCC CHECKIDENT changes nothing. Other errors are ignored: the
+// table may have no identity column, or the user may not have the permission
+// that DBCC CHECKIDENT needs, which SQL Server checks after the object's type.
+func isView(ctx context.Context, db sqlz.DB, name string) bool {
+	_, err := db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(name)+`, NORESEED)`)
+	return hasErrCode(err, errCodeDBCCObjectType)
 }
 
 // setIdentityInsert enables (or disables) "identity insert" for tbl on db. If

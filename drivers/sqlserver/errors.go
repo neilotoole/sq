@@ -24,6 +24,7 @@ const (
 	errCodeDatabaseDenied int32 = 916
 	errCodeActionDenied   int32 = 297
 	errNoIdentityColumn   int32 = 7997
+	errCodeDBCCObjectType int32 = 5239 // DBCC command doesn't support objects of this type.
 )
 
 // hasErrCode returns true if err (or its cause err) is
