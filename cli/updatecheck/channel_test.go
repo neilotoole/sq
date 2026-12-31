@@ -388,6 +388,13 @@ func TestInstallScript(t *testing.T) {
 	require.True(t, ok)
 	require.Contains(t, pin+"\n", "\n"+aptPin)
 	require.Contains(t, string(data), "\n  apt install -y sqio sq-\n")
+
+	// The notice about the new package name links to a section of the docs.
+	require.Contains(t, string(data), " https://sq.io/docs/install/other#sqio\n")
+	docs, err := os.ReadFile(filepath.Join("..", "..", "site", "content", "en", "docs", "install", "other.md"))
+	require.NoError(t, err)
+	require.Contains(t, string(docs), "\nurl: /docs/install/other\n")
+	require.Contains(t, string(docs), " {#sqio}\n")
 }
 
 // TestDebPackage verifies that the .deb has the name that DetectChannel looks

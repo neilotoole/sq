@@ -118,9 +118,43 @@ Pin-Priority: -1
 EOF
   }
 
+  # Tell people who had our old sq package about the new name. The notice doesn't
+  # mention Sequoia, because that's better known as a version of macOS.
+  print_rename_notice() {
+    bold="" reset=""
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+      bold=$(printf '\033[1;33m') reset=$(printf '\033[0m')
+    fi
+    rule="========================================================================"
+    printf "%s\n" "$bold$rule" '  NOTICE: The apt package for sq is now called "sqio"' "$rule$reset"
+    cat <<'EOF'
+
+  sq is installed, and works as before. The command is still "sq", and
+  your sq config and data sources haven't changed.
+
+  Only the name of the apt package is new. Debian and Ubuntu have their
+  own package called "sq": an encryption tool that has nothing to do
+  with this project (https://sq.io). apt could confuse the two, so we
+  renamed ours. The other program has NOT been installed.
+
+  From now on, use the new name with apt:
+
+    Upgrade:  sudo apt update && sudo apt install --only-upgrade sqio
+    Remove:   sudo apt remove sqio
+
+  Don't run "apt install sq". It would replace this program with the
+  unrelated encryption tool.
+
+  More about this change: https://sq.io/docs/install/other#sqio
+
+EOF
+    printf "%s\n\n" "$bold$rule$reset"
+  }
+
   # If our old sq is installed, keep its pin until sqio has replaced it. That pin
   # stops apt from replacing it with Sequoia, and this script could still fail.
-  has_deb sq || write_pin
+  renamed=""
+  if has_deb sq; then renamed=true; else write_pin; fi
 
   # Separate commands, so set -e stops with apt's error if our repo fails
   # its signature check, instead of going on to "sqio: not found".
@@ -145,6 +179,8 @@ EOF
   printf "\n"
   sq version
   printf "\n"
+  # Last, so that it isn't lost in apt's output.
+  if [ -n "$renamed" ]; then print_rename_notice; fi
   exit
 fi
 

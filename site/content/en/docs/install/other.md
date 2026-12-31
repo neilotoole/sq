@@ -161,14 +161,21 @@ To keep both, [download a binary](#binaries) of this project's `sq`, and give it
 
 ## The `sqio` package on Debian and Ubuntu {#sqio}
 
-Debian and Ubuntu have their own `sq` package, which is [Sequoia](#sequoia). So starting with
-v0.62.0, this project's `.deb` package is called `sqio`. The command is still `sq`, and the packages
-for other systems are still called `sq`.
+Starting with v0.62.0, this project's `.deb` package is called `sqio` instead of `sq`. Only the name
+of the package is different. The command is still `sq`, your config and data sources don't change, and
+the packages for other systems are still called `sq`.
+
+We renamed it because Debian and Ubuntu have their own package called `sq`: an encryption tool that
+has nothing to do with this project. It's part of [Sequoia PGP](https://sequoia-pgp.org/), which is
+also unrelated to the macOS version called Sequoia. `apt` couldn't tell the two `sq` packages apart,
+and an upgrade could replace ours with theirs.
 
 If you installed `sq` with the [install script](#install-script), run the
 [install command](/docs/install#linux) again to switch to `sqio`. `sudo apt update && sudo apt upgrade`
-also switches you, but `apt-get upgrade` doesn't. After you run the install command, `apt install sq`
-installs Sequoia, and removes `sqio`.
+also switches you, but `apt-get upgrade` doesn't.
+
+After you run the install command, use the name `sqio` with `apt`. Don't run `apt install sq`: it
+installs the encryption tool, and removes `sqio`.
 
 If you downloaded the `.deb`, install the new one with `sudo dpkg -i`. It replaces the old one. The
 file is now called `sqio_<version>_linux_<arch>.deb`.

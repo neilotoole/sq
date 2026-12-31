@@ -203,6 +203,23 @@ upgrade_all() {
   apt-get dist-upgrade -y > /tmp/upgrade.log 2>&1 || { cat /tmp/upgrade.log; fail "apt-get dist-upgrade"; }
 }
 
+# apt_install notice|quiet: run install.sh, and check that it ends with the notice
+# about the new package name, or doesn'"'"'t print it.
+apt_install() {
+  run_install > /tmp/install.log 2>&1 && st=0 || st=$?
+  cat /tmp/install.log
+  [ "$st" -eq 0 ] || fail "install.sh: exit $st"
+  if [ "$1" = quiet ]; then no_notice; return 0; fi
+  [ "$(grep -c "NOTICE: The apt package for sq is now called" /tmp/install.log)" = 1 ] || fail "no notice of the new name"
+  tail -n 4 /tmp/install.log | grep -q "https://sq.io/docs/install/other#sqio" || fail "the notice isn'"'"'t the last output"
+  if grep -q "$(printf "\\033")" /tmp/install.log; then fail "color codes in output that isn'"'"'t a terminal"; fi
+  ok "printed the notice"
+}
+no_notice() {
+  if grep -q "NOTICE: The apt package" /tmp/install.log; then fail "unexpected notice of the new name"; fi
+  ok "no notice"
+}
+
 # old_install TAG: install sq with that release'"'"'s own install.sh.
 old_install() {
   /bin/sh -c "$(cat "/old/install-$1.sh")" < /dev/null > /tmp/old-install.log 2>&1 ||
@@ -253,6 +270,7 @@ case "$test_case" in
     fi
     script="$apt_helpers"'
 install_twice
+no_notice
 want_moved "${SQ_WANT#v}"
 '
     ;;
@@ -286,9 +304,10 @@ state later
 upgrade_all
 want_debs "sq=0.62.0 sqio=0.63.0"
 want_sq 0.63.0
-run_install
+apt_install notice
 want_moved 0.63.0
 want_sq 0.63.0
+apt_install quiet
 [ "$(dpkg-query -W -f="\${db:Status-Status}" software-properties-common 2> /dev/null || true)" = "$spc" ] ||
   fail "software-properties-common was removed"
 '
@@ -305,7 +324,18 @@ state new
 upgrade_all
 want_debs "sq=0.62.0 sqio=0.62.0"
 want_sq 0.62.0
-run_install
+# In a terminal, the notice has a colored heading. NO_COLOR turns that off.
+esc=$(printf "\033")
+cp -a "$pin" /tmp/old_pin
+script -qec "/bin/sh /install.sh" /dev/null < /dev/null > /tmp/tty.log
+grep -q "^$esc\[1;33m=====" /tmp/tty.log || { cat /tmp/tty.log; fail "no color in a terminal"; }
+want_moved 0.62.0
+cp -a /tmp/old_pin "$pin"
+apt-get install -y -qq sq > /dev/null
+NO_COLOR=1 script -qec "/bin/sh /install.sh" /dev/null < /dev/null > /tmp/tty.log
+grep -q "NOTICE: The apt package" /tmp/tty.log || fail "no notice"
+if grep -q "$esc\[1;33m" /tmp/tty.log; then fail "color in spite of NO_COLOR"; fi
+ok "the heading is colored only in a terminal, and not with NO_COLOR"
 want_moved 0.62.0
 '
     ;;
@@ -321,7 +351,7 @@ for s in gap new; do
     state old
     old_install "$tag"
     state "$s"
-    run_install
+    apt_install notice
     want_sq 0.62.0
     want_moved 0.62.0
     apt-get purge -y -qq sqio > /dev/null
@@ -381,7 +411,7 @@ curl -fsSL -o /tmp/sq.deb "https://github.com/neilotoole/sq/releases/download/v0
 dpkg -i /tmp/sq.deb
 want_debs "sq=0.55.0"
 state later
-run_install
+apt_install notice
 want_sq 0.63.0
 want_moved 0.63.0
 '
@@ -398,7 +428,7 @@ state later
 curl -fsS -o /tmp/sqio.deb https://apt.fury.io/neilotoole/files/sqio_0.63.0.deb
 dpkg -i /tmp/sqio.deb
 curl -fsS https://apt.fury.io/state/new
-run_install
+apt_install quiet
 [ "$(apt-cache madison sqio | grep -c .)" = 1 ] || fail "the repo has more than one sqio: $(apt-cache madison sqio)"
 want_sq 0.63.0
 want_moved 0.63.0
@@ -420,8 +450,9 @@ install_must_fail "The sq package is on hold"
 want_debs "sq=$old_version"
 [ "$(apt-mark showhold)" = sq ] || fail "the hold is gone"
 [ "$(cat "$pin" /etc/apt/sources.list.d/sq.list | cksum)" = "$before" ] || fail "the apt config changed"
+no_notice
 apt-mark unhold sq
-run_install
+apt_install notice
 want_moved 0.62.0
 '
     ;;
@@ -433,7 +464,7 @@ want_moved 0.62.0
     script="$apt_helpers"'
 need_curl
 state new
-run_install
+apt_install quiet
 want_moved 0.62.0
 apt-get install -y sq
 want_sequoia
@@ -492,6 +523,7 @@ old_install '"$old_tag"'
 before=$(cksum < "$pin")
 install_must_fail "The sqio package isn.t available from https://apt.fury.io/neilotoole"
 [ "$(cksum < "$pin")" = "$before" ] || fail "the pin changed"
+no_notice
 upgrade_all
 want_debs "sq=$old_version"
 want_sq "$old_version"
