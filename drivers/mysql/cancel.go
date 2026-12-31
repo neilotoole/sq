@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"slices"
 	"strconv"
@@ -95,7 +96,7 @@ func (c *connector) connect(ctx context.Context) (*cancelConn, error) {
 		}
 		// The connection is still good. It's only that its statements can't be stopped.
 		c.log.Warn("Failed to get the ID of the MySQL connection", lga.Err, err)
-	} else if uint32(sess.id) != netConn.id { //nolint:gosec // The greeting has the low 32 bits.
+	} else if sess.id&math.MaxUint32 != uint64(netConn.id) { // The greeting has the low 32 bits.
 		// A proxy, such as ProxySQL or MaxScale, has IDs of its own, and takes the one in a KILL for
 		// one of those. That can be the connection of another client.
 		c.log.Debug("The statements of this connection can't be stopped: the server is behind a proxy",
