@@ -176,7 +176,7 @@ func TestExecScript_Error(t *testing.T) {
 		{"no_data", "INSERT INTO t VALUES;", "s.sql:2: statement 3 failed (2 completed): INSERT has no data", 0, 0},
 		{
 			"outfile", "SELECT 1 INTO OUTFILE 'a.csv';",
-			"s.sql:2: statement 3 failed (2 completed): SELECT ... INTO OUTFILE is not supported", 0, 0,
+			"s.sql:2: statement 3 failed (2 completed): INTO OUTFILE is not supported", 0, 0,
 		},
 	}
 	for _, tc := range testCases {

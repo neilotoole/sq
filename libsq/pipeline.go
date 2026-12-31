@@ -63,7 +63,7 @@ type pipeline struct {
 
 	// operands maps a value in the query to the one that the scratch database
 	// compares a column of reads with. See driver.TableReadCol.Operand.
-	operands map[ast.Node]any
+	operands map[ast.Node]scratchOperand
 
 	// tableRead is set if the query is a single read of a table, which its
 	// driver planned. It's executed in place of targetSQL.
@@ -298,6 +298,9 @@ func (p *pipeline) plan() *queryPlan {
 		noTableHandle: p.noTableHandle,
 		query:         sqlQuery{rc: p.rc, text: p.targetSQL, hideSQL: len(p.qc.Args) > 0},
 	}
+	if p.target.scratch != nil {
+		plan.joinEngine = newJoinEngine(p.target.scratch.Engine())
+	}
 	if p.tableRead != nil {
 		// The values are args of the statement, and not part of its text.
 		plan.query = sqlQuery{text: p.tableRead.Stmt, args: p.tableRead.Args}
@@ -442,7 +445,7 @@ func (p *pipeline) setNoTableTarget(ctx context.Context, a *ast.AST) error {
 		return p.setScratchTarget(ctx, driver.ScratchEphemeral)
 	}
 
-	grip, err := p.openHandle(ctx, src.Handle)
+	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src))
 	if err != nil {
 		return err
 	}

@@ -80,6 +80,36 @@ func TestNewColorizer(t *testing.T) {
 	require.Equal(t, colorFixture, got.Bytes())
 }
 
+// TestColorizeHunks_sectionComment verifies that the text after the second "@@"
+// of a hunk header has the section comment's color, and that a header without
+// such text is one section.
+func TestColorizeHunks_sectionComment(t *testing.T) {
+	clrs := diffdoc.NewColors()
+	require.NotEqual(t, clrs.Section.Sprint("x"), clrs.SectionComment.Sprint("x"))
+
+	testCases := []struct {
+		in, want string
+	}{
+		{"@@ -2,3 +2,3 @@", clrs.Section.Sprint("@@ -2,3 +2,3 @@")},
+		{"@@ -2,3 +2,3 @@ rows 2-4", clrs.Section.Sprint("@@ -2,3 +2,3 @@") + clrs.SectionComment.Sprint(" rows 2-4")},
+		{"@@", clrs.Section.Sprint("@@")},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.in, func(t *testing.T) {
+			got := &bytes.Buffer{}
+			require.NoError(t, diffdoc.ColorizeHunks(context.Background(), got, clrs, tc.in+"\n"))
+			require.Equal(t, tc.want+"\n", got.String())
+
+			mono := clrs.Clone()
+			mono.EnableColor(false)
+			got.Reset()
+			require.NoError(t, diffdoc.ColorizeHunks(context.Background(), got, mono, tc.in+"\n"))
+			require.Equal(t, tc.in+"\n", got.String())
+		})
+	}
+}
+
 // TestColors_Clone verifies that Colors.Clone handles a nil receiver, handles
 // nil style fields, produces independent style instances, and keeps
 // EnableColor independent.

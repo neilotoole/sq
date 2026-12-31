@@ -4,8 +4,17 @@
 ### ms_ado_1
 "dsn: sqlserver://alice:hunter2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hunter2@db.example?database=cat&dial+timeout=10&disableretry=false"
 
+### ms_ado_2
+"dsn: sqlserver://alice:hunter2@db.example:1433?database=sakila&dial+timeout=10&disableretry=false&encrypt=true&protocol=tcp\ncatalog: sqlserver://alice:hunter2@db.example:1433?database=cat&dial+timeout=10&disableretry=false&encrypt=true&protocol=tcp"
+
+### ms_ado_3
+"dsn: sqlserver://alice:hun;ter2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hun;ter2@db.example?database=cat&dial+timeout=10&disableretry=false"
+
+### ms_fragment_1
+"dsn: sqlserver://alice:hunter2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hunter2@db.example?database=cat&dial+timeout=10&disableretry=false"
+
 ### ms_j_1
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_j_1: invalid sqlserver location: invalid port at byte 24"
 
 ### ms_lit_1
 "dsn: sqlserver://sakila:p_ssW0rd@localhost?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://sakila:p_ssW0rd@localhost?database=cat&dial+timeout=10&disableretry=false"
@@ -59,10 +68,10 @@
 "dsn: sqlserver://sq:s3cret@localhost?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://sq:s3cret@localhost?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_lit_25
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_lit_25: invalid sqlserver location: character must be percent-encoded at byte 18"
 
 ### ms_lit_26
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_lit_26: invalid sqlserver location: invalid port at byte 22"
 
 ### ms_lit_27
 "dsn: sqlserver://alice:@db?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:@db?database=cat&dial+timeout=10&disableretry=false"
@@ -71,10 +80,10 @@
 "dsn: sqlserver://:@alice:1234?dial+timeout=10&disableretry=false\ncatalog: sqlserver://:@alice:1234?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_lit_29
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"dsn: error: source @ms_lit_29: invalid sqlserver location: invalid param {password}\ncatalog: error: source @ms_lit_29: invalid sqlserver location: invalid param {password}"
 
 ### ms_lit_3
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_lit_3: invalid sqlserver location: invalid port at byte 36"
 
 ### ms_lit_30
 "dsn: sqlserver://alice:@server:1433?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:@server:1433?database=cat&dial+timeout=10&disableretry=false"
@@ -92,7 +101,7 @@
 "dsn: sqlserver://:@db;password=?dial+timeout=10&disableretry=false\ncatalog: sqlserver://:@db;password=?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_lit_35
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_lit_35: invalid sqlserver location: invalid port at byte 19"
 
 ### ms_lit_36
 "dsn: sqlserver://sa:ab@db?dial+timeout=10&disableretry=false\ncatalog: sqlserver://sa:ab@db?database=cat&dial+timeout=10&disableretry=false"
@@ -152,22 +161,25 @@
 "error: parse placeholders for @ms_lit_6: unclosed ${...} at offset 55"
 
 ### ms_lit_7
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_lit_7: invalid sqlserver location: invalid port at byte 19"
 
 ### ms_lit_8
 "dsn: sqlserver://sq:p_ssW0rd@localhost?database=sqtest&dial+timeout=10&disableretry=false\ncatalog: sqlserver://sq:p_ssW0rd@localhost?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_lit_9
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_lit_9: invalid sqlserver location: invalid port at byte 24"
 
 ### ms_odbc_1
 "dsn: sqlserver://alice:hunter;2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hunter;2@db.example?database=cat&dial+timeout=10&disableretry=false"
+
+### ms_odbc_2
+"dsn: sqlserver://alice:hun;t%7Der2@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:hun;t%7Der2@db.example?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_p_1
 "dsn: sqlserver://alice:@db.example?database=sakila&dial+timeout=10&disableretry=false\ncatalog: sqlserver://alice:@db.example?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_pw_1
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_pw_1: invalid sqlserver location: invalid port at byte 15"
 
 ### ms_pw_10
 "dsn: sqlserver://u:a%3Ab@h:1/d?dial+timeout=10&disableretry=false\ncatalog: sqlserver://u:a%3Ab@h:1/d?database=cat&dial+timeout=10&disableretry=false"
@@ -182,25 +194,25 @@
 "dsn: sqlserver://u:a&b@h:1/d?dial+timeout=10&disableretry=false\ncatalog: sqlserver://u:a&b@h:1/d?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_pw_2
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_pw_2: invalid sqlserver location: invalid port at byte 15"
 
 ### ms_pw_3
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_pw_3: invalid sqlserver location: character must be percent-encoded at byte 16"
 
 ### ms_pw_4
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_pw_4: invalid sqlserver location: character must be percent-encoded at byte 16"
 
 ### ms_pw_5
 "dsn: sqlserver://u:a%40b@h:1/d?dial+timeout=10&disableretry=false\ncatalog: sqlserver://u:a%40b@h:1/d?database=cat&dial+timeout=10&disableretry=false"
 
 ### ms_pw_6
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_pw_6: invalid sqlserver location: invalid port at byte 15"
 
 ### ms_pw_7
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_pw_7: invalid sqlserver location: invalid percent-encoding at byte 16"
 
 ### ms_pw_8
-"dsn: error: <cause>\ncatalog: error: <cause>"
+"error: source @ms_pw_8: invalid sqlserver location: character must be percent-encoded at byte 16"
 
 ### ms_pw_9
 "dsn: sqlserver://:@u:12/b@h:1/d?dial+timeout=10&disableretry=false\ncatalog: sqlserver://:@u:12/b@h:1/d?database=cat&dial+timeout=10&disableretry=false"

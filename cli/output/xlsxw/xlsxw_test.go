@@ -9,8 +9,11 @@ import (
 	"image/gif"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	excelize "github.com/xuri/excelize/v2"
@@ -18,6 +21,8 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/xlsxw"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
@@ -210,4 +215,108 @@ func TestOptDatetimeFormats(t *testing.T) {
 	assert.Equal(t, "89/11/09 - 16:07:01", gotDatetime)
 	assert.Equal(t, "89/Nov/09", gotDate)
 	assert.Equal(t, "4:07 pm", gotTime)
+}
+
+// newWorkbookMeta returns the metadata for records with a column of each kind.
+func newWorkbookMeta(kinds ...kind.Kind) record.Meta {
+	recMeta := make(record.Meta, len(kinds))
+	for i, knd := range kinds {
+		recMeta[i] = record.NewFieldMeta(&record.ColumnTypeData{Name: knd.String(), Kind: knd}, knd.String())
+	}
+	return recMeta
+}
+
+func TestWorkbook(t *testing.T) {
+	ctx := t.Context()
+	pr := output.NewPrinting()
+	pr.ExcelDatetimeFormat = "yyyy-mm-dd hh:mm"
+	pr.ExcelDateFormat = "yyyy/mm/dd"
+	pr.ExcelTimeFormat = "hh:mm"
+	buf := &bytes.Buffer{}
+	book := xlsxw.NewWorkbook(buf, pr)
+
+	recMeta := newWorkbookMeta(kind.Datetime, kind.Date, kind.Time, kind.Decimal)
+	tm := time.Date(2026, 12, 29, 13, 45, 0, 0, time.UTC)
+	// Each decimal has the style for its number of places, which the last
+	// worksheet shares with the first.
+	sheets := []struct{ name, dec, decFmt string }{
+		{"data", "1.5", "0.0"},
+		{"data2", "1.125", "0.000"},
+		{"data3", "2.5", "0.0"},
+	}
+	for _, sheet := range sheets {
+		w := book.NewRecordWriter()
+		require.NoError(t, w.Open(ctx, recMeta))
+		rec := record.Record{tm, tm, tm, decimal.RequireFromString(sheet.dec)}
+		require.NoError(t, w.WriteRecords(ctx, []record.Record{rec}))
+		require.NoError(t, w.Close(ctx))
+	}
+	require.Zero(t, buf.Len(), "nothing should be written before Write")
+	require.NoError(t, book.Write())
+	size := buf.Len()
+	require.NoError(t, book.Write())
+	require.Equal(t, size, buf.Len(), "the workbook should be written once")
+
+	xl, err := excelize.OpenReader(buf)
+	require.NoError(t, err)
+	require.Equal(t, []string{"data", "data2", "data3"}, xl.GetSheetList())
+	require.Zero(t, xl.GetActiveSheetIndex())
+	cellStyle := func(sheet, cell string) *excelize.Style {
+		id, err := xl.GetCellStyle(sheet, cell)
+		require.NoError(t, err)
+		style, err := xl.GetStyle(id)
+		require.NoError(t, err)
+		return style
+	}
+	for _, sheet := range sheets {
+		// GetRows formats the dates and times by their style.
+		rows, err := xl.GetRows(sheet.name)
+		require.NoError(t, err)
+		require.Equal(t, [][]string{
+			{"datetime", "date", "time", "decimal"},
+			{"2026-12-29 13:45", "2026/12/29", "13:45", sheet.dec},
+		}, rows, sheet.name)
+		// The other styles don't change the text.
+		for _, cell := range []string{"A1", "B1", "C1", "D1"} {
+			font := cellStyle(sheet.name, cell).Font
+			require.NotNil(t, font, "%s %s", sheet.name, cell)
+			require.True(t, font.Bold, "%s %s", sheet.name, cell)
+		}
+		decFmt := cellStyle(sheet.name, "D2").CustomNumFmt
+		require.NotNil(t, decFmt, sheet.name)
+		require.Equal(t, sheet.decFmt, *decFmt, sheet.name)
+		width, err := xl.GetColWidth(sheet.name, "D")
+		require.NoError(t, err)
+		require.InDelta(t, 20, width, 0.01, sheet.name)
+	}
+}
+
+func TestWorkbook_Empty(t *testing.T) {
+	buf := &bytes.Buffer{}
+	book := xlsxw.NewWorkbook(buf, output.NewPrinting())
+	_ = book.NewRecordWriter() // It's not opened, so it has no worksheet.
+	require.NoError(t, book.Write())
+	require.Zero(t, buf.Len())
+}
+
+// TestWorkbook_OpenFails verifies that a result that can't be opened, because it
+// has more columns than a worksheet can, leaves no worksheet behind.
+func TestWorkbook_OpenFails(t *testing.T) {
+	ctx := t.Context()
+	tooWide := newWorkbookMeta(slices.Repeat([]kind.Kind{kind.Int}, excelize.MaxColumns+1)...)
+
+	buf := &bytes.Buffer{}
+	book := xlsxw.NewWorkbook(buf, output.NewPrinting())
+	require.Error(t, book.NewRecordWriter().Open(ctx, tooWide))
+	require.NoError(t, book.Write())
+	require.Zero(t, buf.Len())
+
+	w := book.NewRecordWriter()
+	require.NoError(t, w.Open(ctx, newWorkbookMeta(kind.Int)))
+	require.NoError(t, w.Close(ctx))
+	require.Error(t, book.NewRecordWriter().Open(ctx, tooWide))
+	require.NoError(t, book.Write())
+	xl, err := excelize.OpenReader(buf)
+	require.NoError(t, err)
+	require.Equal(t, []string{"data"}, xl.GetSheetList())
 }

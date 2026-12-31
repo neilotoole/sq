@@ -1,12 +1,17 @@
-For each source (or one specified by handle), write its
-Location URL to the OS keyring at a fresh opaque ID and replace the
-Location with a bare ${keyring:<id>} placeholder. The driver type stays
-in the driver: field; the keyring entry holds the entire DSN.
+For each source (or one specified by handle), move each secret in
+its location from sq.yml to an entry in the OS keyring. In sq.yml, a
+${keyring:<id>} placeholder for that entry takes its place. The rest of
+the location stays the same.
 
-Sources skipped automatically:
-  - Non-URL locations (file paths, sqlite, Excel, etc.)
-  - URLs with no password component
-  - Locations that already contain a ${...} placeholder
+A secret is a password or an access token. For a database server, it's
+anything that "sq ls -v" masks.
+
+A source is skipped if its location has no secret. It's also skipped if
+sq can't tell if the location has a secret, or which part it is, or if
+sq would read the location differently with a placeholder in it. In those two
+cases the secret stays in sq.yml, and the output always lists the
+source. Other skipped sources are listed only with --verbose or, for
+--json, with --dry-run.
 
 Use --dry-run to preview without making any changes. Use --yes to skip
 the confirmation prompt.

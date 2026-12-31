@@ -241,6 +241,7 @@ lint: jsonschema-lint lint-shell ## Run linters: golangci-lint, shellcheck, dpri
 	@bash scripts/release-notes_test.sh
 	@bash scripts/release-checks_test.sh
 	@bash scripts/docker-publish_test.sh
+	@bash scripts/publish-clickhouse-source_test.sh
 	@bash scripts/docker-sbom_test.sh
 	@bash scripts/repology-check_test.sh
 	@bash scripts/cpe-check_test.sh
@@ -272,6 +273,7 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/build-db-matrix.sh \
 		scripts/build-db-matrix_test.sh \
 		scripts/check-darwin-minos.sh \
+		scripts/check-darwin-signature.sh \
 		scripts/check-duckdb-pin.sh \
 		scripts/check-release-tag.sh \
 		scripts/compat/build-bundle.sh \
@@ -294,6 +296,7 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/lint-jsonschema.sh \
 		scripts/lint-jsonschemer.sh \
 		scripts/publish-clickhouse-source.sh \
+		scripts/publish-clickhouse-source_test.sh \
 		scripts/release-checks_test.sh \
 		scripts/release-notes.sh \
 		scripts/release-notes_test.sh \
@@ -311,6 +314,7 @@ lint-shell-site: ## Check the site's shell scripts with the pinned ShellCheck re
 	@.devcontainer/shellcheck.sh \
 		site/examples/inspect/capture-changes.sh \
 		site/scripts/check-min-version.sh \
+		site/scripts/push-gh-cards.sh \
 		site/scripts/stage-jsonschema.sh \
 		site/scripts/screencap/screencap-terminal.sh
 

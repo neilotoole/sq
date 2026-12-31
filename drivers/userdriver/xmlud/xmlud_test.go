@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/drivers/userdriver/xmlud"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -41,7 +42,7 @@ func TestIngest_Ppl(t *testing.T) {
 	err = xmlud.Ingest(th.Context, udDef, bytes.NewReader(data), grip)
 	require.NoError(t, err)
 
-	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, 2, len(srcMeta.Tables))
 	require.Equal(t, "person", srcMeta.Tables[0].Name)
@@ -86,7 +87,7 @@ func TestIngest_RSS(t *testing.T) {
 	err = xmlud.Ingest(th.Context, udDef, bytes.NewReader(data), scratchDB)
 	require.NoError(t, err)
 
-	srcMeta, err := scratchDB.SourceMetadata(th.Context, false)
+	srcMeta, err := scratchDB.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, 3, len(srcMeta.Tables))
 	require.Equal(t, "category", srcMeta.Tables[0].Name)

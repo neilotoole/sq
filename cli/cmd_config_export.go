@@ -39,9 +39,9 @@ snapshot suitable for transferring between machines, at the cost of
 writing every referenced secret in plaintext. Resolution may fail
 per-source if a keyring entry, envar, or file is missing.
 
-When --output is used, the output file is created with mode 0600 (the
-same permission sq uses for the live config file), since the export
-may contain credentials regardless of whether --expand was set.`,
+When --output is used, the file's mode is always set to 0600, even if it
+already exists, since the export may contain credentials regardless of
+whether --expand was set. On Windows, an existing file keeps its permissions.`,
 		RunE: execConfigExport,
 		Example: `  # Export to stdout (placeholders preserved)
   $ sq config export
@@ -110,12 +110,15 @@ func execConfigExport(cmd *cobra.Command, _ []string) error {
 		return errz.Errorf("config export: --%s is specified, but empty", flag.FileOutput)
 	}
 
-	if dst, ok := ioz.ReplaceablePath(fpath); ok {
-		if err = checkOutputNotDatabase(dst); err != nil {
-			return err
-		}
-		fpath = dst // If fpath is a symlink, keep it, and replace its target.
+	dst, ok := ioz.ReplaceablePath(fpath)
+	if !ok {
+		// It's a pipe, or a device such as /dev/stdout.
+		return errz.Wrap(appendToFile(fpath, data), "config export: write")
 	}
+	if err = checkOutputNotDatabase(dst); err != nil {
+		return err
+	}
+	fpath = dst // If fpath is a symlink, keep it, and replace its target.
 
 	// Create parent dirs at 0o700 (not os.ModePerm) because the export
 	// may contain credentials — restrict new dirs to the current user.
@@ -125,10 +128,24 @@ func execConfigExport(cmd *cobra.Command, _ []string) error {
 		return errz.Wrap(err, "config export: create parent dir")
 	}
 
-	if err = ioz.WriteFileAtomic(fpath, data, ioz.RWPerms); err != nil {
+	if err = ioz.WriteFilePrivate(fpath, data); err != nil {
 		return errz.Wrap(err, "config export: write")
 	}
 	return nil
+}
+
+// appendToFile writes data to fpath, which must exist. It doesn't truncate it,
+// because on Linux /dev/stdout can be a file that already has other output in it.
+func appendToFile(fpath string, data []byte) error {
+	f, err := os.OpenFile(fpath, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return errz.Err(err)
+	}
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return errz.Err(err)
 }
 
 // exportExpandConfig returns a copy of cfg with every source's Location

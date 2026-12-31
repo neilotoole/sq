@@ -166,7 +166,7 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 				Colors:      diffdoc.NewColors(),
 				Concurrency: tuning.OptErrgroupLimit.Default(),
 			}
-			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 			// A query waiting for a connection gives up at ctx's deadline, so
 			// a hang fails the test at the deadline. The diff runs on a
@@ -337,7 +337,7 @@ SELECT CASE WHEN i = 2 THEN abs(-9223372036854775807 - 1) ELSE i END AS x FROM s
 	require.NoError(t, ru.Config.Collection.Add(right))
 	ru.Out = &bytes.Buffer{}
 	_, _, err := ru.MDCache.TableMetaPair(ctx,
-		source.Table{Handle: left.Handle, Name: "a"}, source.Table{Handle: right.Handle, Name: "a"})
+		source.Table{Handle: left.Handle, Name: "a"}, source.Table{Handle: right.Handle, Name: "a"}, driver.NoRowCounts)
 	require.NoError(t, err)
 
 	cfg := &diff.Config{

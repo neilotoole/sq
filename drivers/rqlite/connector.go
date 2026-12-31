@@ -1,6 +1,7 @@
 package rqlite
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"database/sql/driver"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/rqlite/gorqlite"
 	"github.com/rqlite/gorqlite/stdlib"
+
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 )
 
 // connector is a database/sql connector that opens gorqlite connections with
@@ -19,6 +22,7 @@ import (
 type connector struct {
 	// transport is used for every request.
 	transport http.RoundTripper
+	grace     *shutdown.Grace
 	dsn       string
 
 	// openTimeout limits the time that Connect takes.
@@ -27,7 +31,14 @@ type connector struct {
 	// reqTimeout limits the time that each HTTP request takes, including those
 	// that Connect makes.
 	reqTimeout time.Duration
+
+	// cancelLimit is that of writeGuard. If it's zero, it's defaultCancelLimit.
+	cancelLimit time.Duration
 }
+
+// defaultCancelLimit is how long the driver waits for the outcome of a write that was canceled. It
+// must be less than shutdown.HoldLimit.
+const defaultCancelLimit = 8 * time.Second
 
 // Connect implements driver.Connector. Unless cluster discovery is disabled,
 // gorqlite makes requests to the node here, but without a context. So, until
@@ -52,7 +63,9 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 
 	// The conn is open, and nothing else uses client yet. From here on, each
 	// request has the context of its query.
-	guard := &writeGuard{inner: c.transport}
+	guard := &writeGuard{
+		inner: c.transport, grace: c.grace, cancelLimit: cmp.Or(c.cancelLimit, defaultCancelLimit),
+	}
 	client.Transport = guard
 
 	// Wrap with sqConn (matching sqDriver.Open) so the

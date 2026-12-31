@@ -63,6 +63,14 @@ func TestConnParams(t *testing.T) {
 	require.Equal(t, collations, params["collation"])
 }
 
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	for key := range (&driveri{}).ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.MySQL, key), key)
+	}
+}
+
 func TestLocationShape(t *testing.T) {
 	d := &driveri{}
 	shape := d.LocationShape()
@@ -125,8 +133,10 @@ func TestDBTypeNameFromKind(t *testing.T) {
 
 func TestCanonicalTableType(t *testing.T) {
 	require.Equal(t, sqlz.TableTypeTable, canonicalTableType("BASE TABLE"))
+	require.Equal(t, sqlz.TableTypeTable, canonicalTableType("SYSTEM VERSIONED"))
 	require.Equal(t, sqlz.TableTypeView, canonicalTableType("VIEW"))
 	require.Equal(t, "", canonicalTableType("SYSTEM VIEW"))
+	require.Equal(t, "", canonicalTableType("SEQUENCE"))
 	require.Equal(t, "", canonicalTableType(""))
 }
 

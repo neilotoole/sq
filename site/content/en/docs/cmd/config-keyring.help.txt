@@ -37,7 +37,7 @@ Available Commands:
   update       Update an existing keyring entry
   get          Get a keyring secret
   rm           Delete a keyring secret
-  migrate      Migrate inline-credential sources to the keyring
+  migrate      Migrate the secrets in sq.yml to the keyring
 
 Examples:
   # List keyring paths referenced by sources

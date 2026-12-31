@@ -28,11 +28,9 @@ func newXCmd() *cobra.Command {
 		Short:  "Run hidden dev/test commands",
 		Args:   cobra.NoArgs,
 		Hidden: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
 	}
 
+	markCommandGroup(cmd)
 	return cmd
 }
 

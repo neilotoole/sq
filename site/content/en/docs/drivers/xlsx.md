@@ -41,7 +41,7 @@ an absolute path when saved to `sq`'s config).
 
 {{< alert icon="👉" >}}
 The `sq add` command accepts a `--driver=TYPE` flag, e.g. `--driver=xlsx`. However,
-in practice this flag can be omitted, because sq can [detect](/docs/detect/#driver-type)
+in practice this flag can be omitted, because sq can [detect](/docs/source/detect/#driver-type)
 the driver type. {{< /alert >}}
 
 ## Worksheets
@@ -57,7 +57,7 @@ Excel sheets will often have a header row containing column names. If the sheet
 doesn't have a header row, by default `sq` will name the columns `A`, `B`, `C`, etc.
 (Note that the column naming behavior is [configurable](/docs/config/#ingestcolumnrename).)
 
-Generally, `sq` will automatically [detect](/docs/detect), for each sheet,
+Generally, `sq` will automatically [detect](/docs/source/detect), for each sheet,
 whether or not the first row is a header row. If the header row detection
 is having difficulty with your workbook, you can explicitly specify that a
 header row is present (or not) via [`--ingest.header`](/docs/config/#ingestheader).
@@ -95,6 +95,13 @@ The renaming behavior is configurable via [`ingest.column.rename`](/docs/config#
 
 ## Column kind
 
-`sq` detects the [kind](/docs/detect/#column-kind) of data in each column of an Excel workbook, such
+`sq` detects the [kind](/docs/source/detect/#column-kind) of data in each column of an Excel workbook, such
 as `int`, `float` or `text`. For example, an Excel date becomes a date in the backing DB, and an
 Excel number becomes an int or a float.
+
+`sq` reads the value of a number or date cell, regardless of how Excel displays it. For
+example, if a cell holds `0.125` and its number format is a percentage, Excel displays `13%`,
+but `sq` reads `0.125`. Likewise, if Excel displays only the month and year of a date, `sq` reads
+the day too. However, if the cell's number format shows only a date, `sq` doesn't read the time, and
+if it shows only a time, `sq` doesn't read the date. If a header cell is a number or date, the
+column name is the text that Excel displays.

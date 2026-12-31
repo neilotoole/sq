@@ -4,7 +4,7 @@ description: The exit codes that sq returns, its error messages, and how to hand
 lead: ""
 draft: false
 images: []
-weight: 1260
+weight: 1420
 toc: true
 url: /docs/errors
 ---
@@ -154,5 +154,24 @@ $ echo $?
 1
 ```
 
-If an AI agent runs `sq` for you, install the [`sq` skill](/docs/agent-skills), which covers this
-too.
+### Empty input
+
+Some tools that run commands for you, such as some CI systems, connect an empty pipe to a command's
+`stdin`. A query, or `sq sql`, then expects [data](/docs/query#stdin) from it, and fails:
+
+```text
+sq: unable to detect type of stdin
+```
+
+If you aren't piping data to `sq`, add `</dev/null` to the command, so that `sq` doesn't expect any:
+
+```shell
+$ sq '@sakila/pg.actor' </dev/null
+```
+
+If you are, `sq` can't tell what kind of data it is. See [Detect](/docs/source/detect#driver-type).
+
+### AI agents
+
+If an AI agent runs `sq` for you, install the [`sq` skill](/docs/agent-skills), which tells it how to
+check for errors.

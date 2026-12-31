@@ -118,6 +118,49 @@ func TestQuerySQL_RecordFuncPanicNil(t *testing.T) {
 	requireConnReleased(t, th, grip, err)
 }
 
+// errRecordFuncDriver wraps a driver.SQLDriver, and returns a NewRecordFunc
+// that fails with err.
+type errRecordFuncDriver struct {
+	driver.SQLDriver
+	err error
+}
+
+func (d errRecordFuncDriver) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, hints map[int]kind.Kind) (
+	record.Meta, driver.NewRecordFunc, error,
+) {
+	recMeta, _, err := d.SQLDriver.RecordMeta(ctx, colTypes, hints)
+	if err != nil {
+		return nil, nil, err
+	}
+	return recMeta, func([]any) (record.Record, error) { return nil, d.err }, nil
+}
+
+// errRecordFuncGrip wraps a driver.Grip, and returns a SQLDriver whose
+// NewRecordFunc fails with err.
+type errRecordFuncGrip struct {
+	driver.Grip
+	err error
+}
+
+func (g errRecordFuncGrip) SQLDriver() driver.SQLDriver {
+	return errRecordFuncDriver{SQLDriver: g.Grip.SQLDriver(), err: g.err}
+}
+
+// TestQuerySQL_RecordFuncError verifies that an error from a driver's
+// NewRecordFunc fails the query with an error that names the source.
+func TestQuerySQL_RecordFuncError(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Duck)
+	wantErr := errors.New("can't convert")
+	grip := errRecordFuncGrip{Grip: th.Open(src), err: wantErr}
+
+	recw := output.NewRecordWriterAdapter(th.Context, &testh.RecordSink{})
+	err := libsq.QuerySQL(th.Context, grip, nil, recw, nil, "SELECT * FROM actor ORDER BY actor_id")
+	require.ErrorIs(t, err, wantErr)
+	require.Equal(t, "query against "+sakila.Duck+": can't convert", err.Error())
+	requireConnReleased(t, th, grip, err)
+}
+
 // requireConnReleased requires that QuerySQL, which returned err, closed its
 // rows and released the connection from grip's pool.
 func requireConnReleased(t *testing.T, th *testh.Helper, grip driver.Grip, err error) {

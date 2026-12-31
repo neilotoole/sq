@@ -32,7 +32,7 @@ $ sq add ./sakila.duckdb --handle @sakila/duck
 @sakila/duck  duckdb  sakila.duckdb
 ```
 
-`sq` can [detect](/docs/detect#driver-type) that a file is a DuckDB datafile
+`sq` can [detect](/docs/source/detect#driver-type) that a file is a DuckDB datafile
 via the `.duckdb` or `.ddb` extension, or by the `DUCK` magic header at byte
 offset 8. If auto-detection doesn't trigger, specify the driver explicitly:
 
@@ -106,14 +106,22 @@ already cached; only the statically linked extensions remain usable.
 Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script:
 
 ```shell
-$ sq sql --src @sakila/duck --script schema.sql
+$ cat people.sql
+CREATE TABLE person (id INT, name TEXT);
+INSERT INTO person VALUES (1, 'Alice'), (2, 'Bob');
+COPY person TO 'person.parquet';
+SELECT * FROM 'person.parquet';
+
+$ sq sql --src @sakila/duck --script people.sql
+id  name
+1   Alice
+2   Bob
+4 statements executed, 2 rows affected
 ```
 
 DuckDB is slow at running many small `INSERT` statements: 10,000 of them can take several seconds.
 If a script has that many, it's much faster to insert many rows with each one, or to use
 `COPY ... FROM`.
-
-The rows that `COPY ... TO` returns with the option `RETURN_STATS` aren't printed.
 
 ## Connection parameters
 

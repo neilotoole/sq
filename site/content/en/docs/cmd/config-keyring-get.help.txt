@@ -5,9 +5,9 @@ PATH is the body of a ${keyring:PATH} placeholder. Use 'sq config
 keyring ls' to find the ids referenced by your sources.
 
 By default (no --reveal), the value is NOT printed — only that the
-entry exists. With --reveal, the stored value (which for entries
-written by 'sq add --store keyring' is the entire conn string,
-including credentials) is written to stdout.
+entry exists. With --reveal, the stored value is written to stdout.
+It's a password or other secret. But an entry that an older version of
+sq created can have the source's entire conn string in it.
 
 Usage:
   sq config keyring get PATH

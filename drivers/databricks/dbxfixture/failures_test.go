@@ -3,11 +3,14 @@ package dbxfixture
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 // failuresLoc is a location whose token has escaped forms that differ from
@@ -135,4 +138,21 @@ func TestWriteFailures_NoConfig(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, WriteFailures(&out, strings.NewReader(in), nil))
 	require.Equal(t, "FAIL p T (1.00s)\n", out.String())
+}
+
+func TestRedactForLog(t *testing.T) {
+	const host = "dbc-test.cloud.databricks.com"
+	t.Setenv(EnvVar, testLoc)
+	cfg, _, err := LoadConfig()
+	require.NoError(t, err)
+	require.Equal(t, host, cfg.Host)
+
+	err = errz.Wrap(errors.New(`Post "https://`+host+`:443/api": dial tcp: lookup `+host+": no such host"), "spend")
+	require.Equal(t, `spend: Post "[url]": dial tcp: lookup xxxxx: no such host`, RedactForLog(err))
+	require.Equal(t, "xxxxx on xxxxx", RedactForLog(errors.New(cfg.Token+" on "+cfg.WarehouseID)))
+	require.Equal(t, "3 usage records have no price: SKU_A AWS DBU",
+		RedactForLog(errors.New("3 usage records have no price: SKU_A AWS DBU")))
+
+	t.Setenv(EnvVar, "")
+	require.Equal(t, "Get [url]", RedactForLog(errors.New("Get https://"+host+"/x")))
 }

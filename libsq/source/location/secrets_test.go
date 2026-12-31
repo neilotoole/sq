@@ -2,13 +2,20 @@ package location_test
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
 
+	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/microsoft/go-mssqldb/msdsn"
+	"github.com/sijms/go-ora/v2/configurations"
 	"github.com/stretchr/testify/require"
+	"github.com/xo/dburl"
 
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -25,6 +32,17 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		refs     []string
 		in, want string
 	}{
+		{
+			// A list of hosts, from a placeholder.
+			pg, "postgres://db1.example:5432,db2.example:5433/sakila",
+			[]string{"postgres://db1.example:5432,db2.example:5433/sakila"},
+			"dial db2.example:5433 and db1.example port 5432", "dial db2.example:5433 and db1.example port 5432",
+		},
+		{
+			pg, "postgres://h/d?x=postgres://db1.example:5432,db2.example:5433,[::1]:5434/sakila", nil,
+			"dial db2.example:5433, [::1]:5434 and db1.example port 5432",
+			"dial db2.example:5433, [::1]:5434 and db1.example port 5432",
+		},
 		{
 			pg, "postgres://alice:p%40ss1@db.example/sales", nil,
 			"alice p@ss1 p%40ss1 db.example sales", "alice xxxxx xxxxx db.example sales",
@@ -203,7 +221,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		// pgx rejects this.
 		{pg, "postgres://alice@h/d?hunter2", nil, `"hunter2"`, `"xxxxx"`},
 
-		// Drivers with no grammar.
+		// Other forms of login.
 		{
 			drivertype.MySQL, "mysql://alice:p%40ss1@db.example/sales",
 			[]string{"p@ss1"},
@@ -231,7 +249,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{
 			drivertype.DuckDB, "duckdb:///x/postgres:/u:hunter2pass@h.example/d",
 			[]string{"postgres://u:hunter2pass@h.example/d"},
-			"/x/postgres:/u:hunter2pass@h.example/d", "/x/postgres:/u:xxxxx@h.example/d",
+			"/x/postgres:/u:hunter2pass@h.example/d", "/xxxxx@xxxxx/xxxxx",
 		},
 		{
 			drivertype.SQLite, "sqlite3:///data/x/app.db?_auth_pass=k3y",
@@ -246,7 +264,7 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.CSV, "/data/x/a.csv", []string{"/data/x"}, "/data/x/a.csv", "/data/x/a.csv"},
 		{
 			drivertype.CSV, "https://alice:hunter2@h.example/a.csv?token=tok12345", nil,
-			"alice hunter2 tok12345 a.csv", "alice xxxxx xxxxx a.csv",
+			"alice hunter2 tok12345 a.csv", "xxxxx xxxxx xxxxx a.csv",
 		},
 		{
 			drivertype.CSV, "https://h.example/a.csv?token=p%40tok!123", nil,
@@ -269,20 +287,48 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.CSV, "token:a1b2c3@h/u:d4e5f6@x", nil, "a1b2c3 d4e5f6", "xxxxx xxxxx"},
 		{
 			drivertype.DuckDB, "duckdb:///x/postgres:/u:hunter2pass@h/d", nil,
-			"/x/postgres:/u:hunter2pass@h/d", "/x/postgres:/u:xxxxx@h/d",
+			"/x/postgres:/u:hunter2pass@h/d", "/xxxxx@xxxxx/xxxxx",
 		},
 		{
 			drivertype.DuckDB, "duckdb:///x/postgres:/u:a%2Fb1@h/d",
 			[]string{"postgres://u:a%2Fb1@h/d"},
-			"u:a%2Fb1@h", "u:xxxxx@h",
+			"u:a%2Fb1@h", "xxxxx@xxxxx",
 		},
 		{
 			drivertype.BigQuery, "bigquery://example.com:proj/ds1?credentials_file=/home/me@x/c.json",
 			[]string{"bigquery://example.com:proj/ds1?credentials_file=/home/me@x/c.json"},
 			"example.com:proj ds1 me", "example.com:proj ds1 me",
 		},
+		{
+			drivertype.BigQuery, "bigquery://p/d?token=hunter2&x9zz", nil,
+			"p d hunter2 x9zz token", "p d xxxxx xxxxx token",
+		},
+		// An ambiguous location: the first word after the scheme isn't masked.
+		{
+			drivertype.BigQuery, "bigquery://alice:hunter2/sakila", nil,
+			"alice hunter2 sakila bigquery", "alice xxxxx xxxxx bigquery",
+		},
+		{
+			drivertype.BigQuery, "bigquery://user.name:hunter2/d?x@h9", nil,
+			"user.name hunter2 h9", "user.name xxxxx xxxxx",
+		},
+		{
+			drivertype.BigQuery, "bigquery://p/d?credentials_file=/keys/env=prod/k.json", nil,
+			"open /keys/env=prod/k.json: env prod", "open /keys/env=prod/k.json: env prod",
+		},
+		{
+			drivertype.BigQuery,
+			`bigquery://p/d?credentials_file={"client_id":"x1","client_secret":"hunter2"}`, nil,
+			"open: hunter2 x1", "open: xxxxx xxxxx",
+		},
+		{
+			drivertype.BigQuery,
+			"bigquery://p/d?credentials_file=%7B%22client_secret%22%3A%22hunter2%22%7D", nil,
+			"open: hunter2", "open: xxxxx",
+		},
+		// Display masks what looks like a login in the path of a file.
+		{drivertype.SQLite, "sqlite3:exports/batch:2026@team.db", nil, "2026-12-28", "xxxxx-12-28"},
 		// It looks like a login, but Display shows it.
-		{drivertype.SQLite, "sqlite3:exports/batch:2026@team.db", nil, "2026-12-28", "2026-12-28"},
 		{drivertype.CSV, "https://h.example/photos/a:beta@v2/x.csv", nil, "beta", "beta"},
 		{drivertype.CSV, "https://h.example/photos/a:béta@v2/x.csv", nil, "béta", "béta"},
 		{drivertype.CSV, "https://h.example/photos/a:p%40b9@v2/x.csv", nil, "p%40b9", "p%40b9"},
@@ -298,6 +344,13 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			"hun1 ter2x", "xxxxx xxxxx",
 		},
 		{drivertype.CSV, "https://h.example/a.csv?hunter2", nil, "hunter2", "xxxxx"},
+		{
+			drivertype.CSV, "https://h.example/a.csv?format=csv&year=2024&sig=x9&q=longervalue", nil,
+			"csv 2024 x9 longervalue", "csv 2024 xxxxx xxxxx",
+		},
+		{drivertype.CSV, "https://h.example/a.csv?page=", nil, "page", "page"},
+		{drivertype.CSV, "https://h.example/a.csv?c2VjcmV0==", nil, "c2VjcmV0==", "xxxxx"},
+		{drivertype.CSV, "https://h.example/a.csv#fr4gment", nil, "fr4gment", "xxxxx"},
 		{drivertype.CSV, "https://h.example/a.csv?1", nil, "1 row", "1 row"},
 		// Decoded, all but the last of these are ordinary.
 		{drivertype.CSV, "https://h.example/a.csv?%2E", nil, "dial tcp 127.0.0.1:1", "dial tcp 127.0.0.1:1"},
@@ -312,6 +365,15 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		},
 		{drivertype.MSSQL, "sqlserver://h.example:1433?user+id", nil, "user id", "user id"},
 		{drivertype.Rqlite, "rqlite://127.0.0.1:1?password=123", nil, "123", "xxxxx"},
+		{drivertype.Rqlite, "rqlite://h?Auth%5FToken=on&foo=123", nil, "on 123", "xxxxx 123"},
+		{drivertype.ClickHouse, "http://h:1/d?sig=123&foo=456", nil, "123 456", "xxxxx 456"},
+		{drivertype.MSSQL, "server=h;app_token=123;foo=456", nil, "123 456", "xxxxx 456"},
+		{drivertype.Databricks, "databricks://token:pw@h:443/sql?accessToken=123", nil, "123", "xxxxx"},
+		// With no password, the user is probably the token.
+		{drivertype.Databricks, "databricks://dapi1@h:443/sql", nil, "dapi1 h", "xxxxx h"},
+		{drivertype.Databricks, "databricks://dapi%2D1:@h:443/sql", nil, "dapi%2D1 dapi-1 h", "xxxxx xxxxx h"},
+		{drivertype.Databricks, "databricks://alice:pw9@h:443/sql", nil, "alice pw9", "alice xxxxx"},
+		{drivertype.Databricks, "databricks://token@h:443/sql", nil, "token h", "token h"},
 		// The "?" is part of a file's name.
 		{drivertype.CSV, "/data/what?me.csv", nil, "me.csv", "me.csv"},
 		// A URL in a param.
@@ -329,19 +391,48 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		},
 		{
 			drivertype.CSV, "https://h.example/a.csv?X-Amz-Date=20261228&X-Amz-Signature=abc123", nil,
-			"20261228 abc123", "20261228 xxxxx",
+			"20261228 abc123", "xxxxx xxxxx",
 		},
 		{drivertype.CSV, "https://h.example/a.csv?%74oken=a+b9", nil, "a b9", "xxxxx"},
-		{drivertype.CSV, "https://h.example/a.csv?token=p%40tok!1%zz", nil, "p@tok!1%zz", "xxxxx"},
+		{drivertype.CSV, "https://h.example/a.csv?token=p%40tok!1%zz", nil, "p@tok!1%zz", "xxxxx@xxxxx"},
 		// The value of a param ends at the "#", or doesn't, depending on who reads it.
 		{
 			drivertype.CSV, "https://h.example/a.csv?token=tok12#x9", nil,
-			"tok12 tok12#x9", "xxxxx xxxxx",
+			"tok12 tok12#x9", "xxxxx xxxxx#xxxxx",
 		},
 		// net/url rejects these two.
 		{
 			drivertype.CSV, "ftp://alice:hunter2%zz@h.example/a.csv", nil,
-			"open ftp://alice:hunter2%zz@h.example/a.csv", "open ftp://alice:xxxxx@h.example/a.csv",
+			"open ftp://alice:hunter2%zz@h.example/a.csv", "open ftp://alice:xxxxx@xxxxx/xxxxx",
+		},
+		// It isn't an HTTP URL, so sq can't tell where the password ends.
+		{
+			drivertype.CSV, "sftp://u:hun/ter2@h/a.csv", nil,
+			"open sftp:/u:hun/ter2@h: no hun or ter2", "open sftp:/u:xxxxx@xxxxx: no xxxxx or xxxxx",
+		},
+		// DuckDB's error has the decoded value.
+		{
+			drivertype.DuckDB,
+			"duckdb:///tmp/x.duckdb?allowed_directories=%5B'https%3A%2F%2Fu%3Ahunter2%40b.example%2Fy'%5D", nil,
+			"config: allowed_directories=['https://u:hunter2@b.example/y']: hunter2",
+			"config: allowed_directories=xxxxx: xxxxx",
+		},
+		{
+			drivertype.DuckDB, "duckdb:///x/a.duckdb?threads=4&temp_directory=/t/hunter2&foo=true", nil,
+			"/x/a.duckdb a 4 /t/hunter2 true", "/x/a.duckdb a 4 /t/hunter2 true",
+		},
+		{
+			drivertype.SQLite, "sqlite3:x.db?_auth_pass=p%40ss1&foo=hunter33#hunter4", nil,
+			"x.db p@ss1 p%40ss1 hunter33 hunter4", "x.db xxxxx xxxxx xxxxx xxxxx",
+		},
+		// The value of a param that sq doesn't know can be an ordinary word, unless it's long.
+		{
+			drivertype.DuckDB, "duckdb:///x/a.duckdb?schema=main&allowed_paths=/tmp/abc", nil,
+			"table main.t in /tmp/abc", "table main.t in xxxxx",
+		},
+		{
+			drivertype.SQLite, "sqlite3:x.db?key=k3y&_key=word&k4y&foo=u:h2@h", nil,
+			"k3y word k4y h2 u:h2@h", "xxxxx word xxxxx xxxxx xxxxx",
 		},
 		{
 			drivertype.SQLite, `sqlite3://C:\data\app.db?_auth_pass=k3y`, nil,
@@ -358,6 +449,15 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.MySQL, "mysql://alice:20/mysql@h/d", nil, "mysql", "mysql"},
 		{drivertype.MySQL, "mysql://alice:20/x9@h/d?token=a+b9", nil, "a b9", "xxxxx"},
 		{drivertype.MySQL, "mysql://alice:20/é@h/d", nil, "é", "xxxxx"},
+		// go-sql-driver reads params in the path, and decodes them again.
+		{
+			drivertype.MySQL, "mysql://alice@h/sales%3Fapp_token%3Dt0ken", nil,
+			"alice sales?app_token=t0ken t0ken", "alice xxxxx?xxxxx xxxxx",
+		},
+		{
+			drivertype.MySQL, "mysql://alice@h/sales%3Fapp_token%3Dt0k%2565n%2Bx9", nil,
+			"alice t0ken x9", "alice xxxxx xxxxx",
+		},
 		{
 			drivertype.MySQL, "mysql://alice:20/x9@[::1]:3306/d", nil,
 			"[a] b arr[0] 2026-12-28T10:00:00.123", "[a] b arr[0] 2026-12-28T10:00:00.123",
@@ -392,14 +492,83 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 			"user id me", "user id xxxxx",
 		},
 		{
-			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=http://bob:a1?uid=x9@proxy", nil,
-			"uid a1 x9", "uid xxxxx xxxxx",
+			drivertype.MySQL, "mysql://alice:hun[ter]2xyz", nil,
+			`parse "mysql://alice:hun[ter]2xyz": invalid port "2xyz" after host`,
+			`parse "mysql://alice:xxxxx": invalid port "xxxxx" after host`,
+		},
+		{
+			drivertype.MySQL, "mysql://alice:pw@[hunter2]/d", nil,
+			`parse "mysql://alice:pw@[hunter2]/d": ParseAddr("hunter2"): unable to parse IP`,
+			`parse "mysql://alice:xxxxx@xxxxx/xxxxx": ParseAddr("xxxxx"): unable to parse IP`,
+		},
+		// go-mssqldb changes the value of "encrypt" to lower case.
+		{
+			drivertype.MSSQL, "sqlserver://alice@h?database=sakila&encrypt=true password=Hunter2x", nil,
+			"invalid encrypt 'true password=hunter2x'", "invalid encrypt 'xxxxx'",
+		},
+		{
+			drivertype.MSSQL, "sqlserver://alice:1?encrypt=Hunter2x@db1", nil,
+			"invalid encrypt 'hunter2x@db1'", "invalid encrypt 'xxxxx@xxxxx'",
+		},
+		{
+			// An error can still name the user.
+			drivertype.MSSQL, "sqlserver://hunter2:Hunter2@h", nil,
+			"login failed for user 'hunter2': Hunter2", "login failed for user 'hunter2': xxxxx",
+		},
+		// A proxy with no scheme.
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//bob:hunter2", nil,
+			`parse "//bob:hunter2": invalid port ":hunter2" after host`,
+			`parse "xxxxx": invalid port ":xxxxx" after host`,
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//bob:hunter2/x", nil,
+			`invalid port ":hunter2" after host`, `invalid port ":xxxxx" after host`,
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//bob:,hunter2", nil,
+			`invalid port ":,hunter2" after host`, `invalid port ":xxxxx" after host`,
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//bob:12,hunter2", nil,
+			`invalid port ":12,hunter2" after host`, `invalid port ":xxxxx" after host`,
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=//proxy:3128", nil,
+			"dial tcp proxy:3128", "dial tcp proxy:3128",
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?foo=bob:hunter2@p/?u=http://x", nil,
+			"bob hunter2 p", "bob xxxxx p",
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?foo=proxy:3128", nil,
+			"dial tcp proxy:3128 port 3128", "dial tcp xxxxx port 3128",
+		},
+		{
+			// The proxy has no host.
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=http://bob:hunter2", nil,
+			`parse "http://bob:hunter2": invalid port ":hunter2" after host`,
+			`parse "xxxxx": invalid port ":xxxxx" after host`,
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=http://proxy:3128", nil,
+			"dial tcp proxy:3128", "dial tcp proxy:3128",
+		},
+		{
+			drivertype.Pg, "postgres://h1:5432,h2:5433/d",
+			[]string{"postgres://h1:5432,h2:5433/d"},
+			"dial tcp h2:5433", "dial tcp h2:5433",
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice@h:9000/d?http_proxy=http://bob:a1?secure=x9@proxy", nil,
+			"secure a1 x9", "secure xxxxx xxxxx",
 		},
 		{
 			drivertype.MSSQL, "sqlserver://h.example:1433?USER=a1&userid=b2&uid=c3&username=d4" +
 				"&password=e5&pwd=f6&server=g7&fedauth=h8@h", nil,
-			"USER userid uid username password pwd server fedauth",
-			"USER userid uid username password pwd server fedauth",
+			"USER userid uid username password pwd server fedauth", // Two aren't SQL Server's.
+			"USER xxxxx uid xxxxx password pwd server fedauth",
 		},
 		{
 			drivertype.ClickHouse, "http://ch.example:8123/default?username=alice&password=p%40ss2024", nil,
@@ -415,6 +584,206 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{drivertype.MySQL, "mysql://alice:20/x?sslmode=abc@h/d", nil, "sslmode", "xxxxx"},
 		{pg, "postgres://alice:2024/x?uid=word@h/d", nil, "uid", "xxxxx"},
 		{pg, "postgres://alice@h/d?x=http://u:2024?uid%3Dword@h", nil, "uid", "xxxxx"},
+		// The URLs of SQL Server, MySQL, ClickHouse and Oracle. If one is ambiguous, an error can
+		// still have the first word after the "://".
+		{
+			drivertype.MSSQL, "sqlserver://db1:1433?user id=me@corp", nil,
+			`dial tcp: lookup db1: no such host; user id "me@corp"`,
+			`dial tcp: lookup db1: no such host; user id "xxxxx@xxxxx"`,
+		},
+		{drivertype.MySQL, "mysql://alice/hunter2@h/d", nil, "alice hunter2 h d", "alice xxxxx xxxxx xxxxx"},
+		{drivertype.MySQL, "mysql://:hunter2/d", nil, "hunter2 d", "xxxxx xxxxx"},
+		{
+			drivertype.MSSQL, "sqlserver://alice%3Ahunter2@h", nil,
+			"'alice:hunter2' alice%3Ahunter2 alice", "'alice:xxxxx' alice%xxxxx alice",
+		},
+		{drivertype.MySQL, "mysql://a1%3Ab2:c3@h/d", nil, "a1 b2 c3 b2:c3", "a1 xxxxx xxxxx xxxxx"},
+		// The path is the instance.
+		{
+			drivertype.MSSQL, "sqlserver://alice:/bunter2@h", nil,
+			"no instance matching 'BUNTER2@H' returned from host 'alice'",
+			"no instance matching 'xxxxx@xxxxx' returned from host 'alice'",
+		},
+		{drivertype.MSSQL, "sqlserver://alice:/a%2fbunter2@h", nil, "'A/BUNTER2@H'", "'xxxxx/xxxxx@xxxxx'"},
+		{drivertype.MySQL, "mysql://alice:/bunter2@h", nil, "bunter2 BUNTER2", "xxxxx BUNTER2"},
+		{
+			drivertype.Oracle, "oracle://alice:12?hunter2@127.0.0.1:1/db", nil,
+			"unknown URL option: hunter2@127.0.0.1:1/db", "unknown URL option: xxxxx",
+		},
+		// With no "://", the first word isn't left out.
+		{
+			drivertype.ClickHouse, "clickhouse:/alice:hunter2@localhost:1/db", nil,
+			"clickhouse Database `alice:hunter2@localhost:1/db` does not exist",
+			"clickhouse Database `xxxxx@xxxxx/xxxxx` does not exist",
+		},
+		{
+			drivertype.MySQL, "alice:hun/ter2@tcp(db1:3306)/sakila", nil,
+			"alice hun ter2 hun/ter2 sakila", "xxxxx xxxxx xxxxx xxxxx/xxxxx xxxxx",
+		},
+		{
+			drivertype.MySQL, "hunter2://alice@h/d", nil,
+			"unknown scheme hunter2", "unknown scheme xxxxx",
+		},
+		{drivertype.ClickHouse, "//alice:hunter2/d", nil, "alice hunter2", "alice xxxxx"},
+		{drivertype.Oracle, "//alice:12?hunter2@h:1/d", nil, "alice hunter2", "alice xxxxx"},
+		{drivertype.ClickHouse, "//alice:p%40ss1@h:1/d?x=y9", nil, "alice p@ss1 p%40ss1 y9 d", "alice xxxxx xxxxx xxxxx d"},
+		// SQL Server's keyword strings. The value of a field can be in quotes or braces.
+		{
+			drivertype.MSSQL, `server=db1;user id=alice;password="hun;ter2";database=d1`, nil,
+			"Login failed for user 'alice': hun;ter2", "Login failed for user 'alice': xxxxx",
+		},
+		{
+			drivertype.MSSQL, `server=db1;password="hun""ter2"`, nil,
+			`password="hun""ter2", hun"ter2`, `password="xxxxx", xxxxx`,
+		},
+		{
+			drivertype.MSSQL, "odbc:server=db1;user id=alice;password={hun;t}}er2};database=d1", nil,
+			"hun;t}er2 hun;t}}er2 alice db1 d1 server odbc", "xxxxx xxxxx alice db1 d1 server odbc",
+		},
+		{
+			drivertype.MSSQL, "server=db1;PWD=hun1;ter2;change password=hun3;foo=hun4;=hun5;wallet;log;x=on", nil,
+			"hun1 ter2 hun3 hun4 hun5 wallet log on", "xxxxx xxxxx xxxxx xxxxx xxxxx xxxxx log on",
+		},
+		{drivertype.MSSQL, "server=db1;password=12", nil, "12", "xxxxx"},
+		// An error can name the user, database, host and instance.
+		{
+			drivertype.MSSQL, `Data Source=tcp:db1\inst1,1433;Initial Catalog=d1;UID=a1;password=db1`,
+			[]string{"db1", "inst1", "d1", "a1"},
+			"db1 inst1 d1 a1", "db1 inst1 d1 a1",
+		},
+		{drivertype.MSSQL, `server=tcp:db1\inst1,1433;password=inst1`, nil, "inst1", "inst1"},
+		{
+			drivertype.MSSQL,
+			"Data Source=db1;Initial Catalog=d1;User ID=alice;Password=hun1;Multiple Active Result Sets=True;Command Timeout=30",
+			nil,
+			`Cannot open database "d1" requested by the login 'alice' on db1: hun1`,
+			`Cannot open database "d1" requested by the login 'alice' on db1: xxxxx`,
+		},
+		{drivertype.MSSQL, "server=db1;user id=a1;password=a1", nil, "a1", "a1"},
+		// The port is masked, so the rest of the field is too. For ODBC, the library reads all of it as
+		// the host and instance, and changes the instance to upper case.
+		{
+			drivertype.MSSQL, "server=db1,hunter2;database=d1", nil,
+			"invalid tcp port 'hunter2': d1", "invalid tcp port 'xxxxx': d1",
+		},
+		{
+			drivertype.MSSQL, `odbc:server=db1\inst1,hunter2`, nil,
+			`no instance matching 'INST1,HUNTER2' returned from host 'db1'`,
+			`no instance matching 'xxxxx' returned from host 'xxxxx'`,
+		},
+		// go-mssqldb changes the value of "encrypt" to lower case.
+		{
+			drivertype.MSSQL, "server=db1;encrypt=true password=Hunter2x", nil,
+			"invalid encrypt 'true password=hunter2x'", "invalid encrypt 'xxxxx'",
+		},
+		{
+			drivertype.MSSQL, "server=db1;encrypt=http://Hunter2x", nil,
+			"invalid encrypt 'http://hunter2x'", "invalid encrypt 'xxxxx'",
+		},
+		// Ambiguous, so each word is masked, other than the names of params that sq knows.
+		{
+			drivertype.MSSQL, "server=db1;user id=alice;pass word=hun1;app name=sq1", nil,
+			"db1 alice pass word hun1 sq1 server user id app name",
+			"xxxxx xxxxx xxxxx xxxxx xxxxx xxxxx server user id app name",
+		},
+		{
+			drivertype.MSSQL, `server=alice:hun1\ter2@db1;password=12`, nil,
+			"no instance matching 'TER2@DB1' returned from host 'alice:hun1' 12",
+			"no instance matching 'xxxxx' returned from host 'xxxxx' xxxxx",
+		},
+		// A short number can be the host, instance or port that go-mssqldb takes from a login.
+		{
+			drivertype.MSSQL, "server=alice:hun,42@db1", nil,
+			`invalid tcp port '42@db1': strconv.ParseUint: parsing "42@db1": invalid syntax`,
+			`invalid tcp port 'xxxxx': strconv.ParseUint: parsing "xxxxx": invalid syntax`,
+		},
+		{
+			drivertype.MSSQL, `server=alice:x\12@db1`, nil,
+			"no instance matching '12@DB1' returned from host 'alice:x'",
+			"no instance matching 'xxxxx' returned from host 'xxxxx'",
+		},
+		{
+			drivertype.MSSQL, `odbc:server=tcp:alice:12,13\14,15@db1`, nil,
+			"no instance matching '14,15@DB1' returned from host 'tcp:alice:12,13'",
+			"no instance matching 'xxxxx' returned from host 'xxxxx'",
+		},
+		{
+			drivertype.MSSQL, "server=tcp:alice:12,13,14", nil,
+			"unable to connect to 'alice:12,13,14:1433'", "unable to connect to 'xxxxx:1433'",
+		},
+		{
+			drivertype.MSSQL, "server=tcp:admin:7@db1", nil,
+			"unable to connect to '7@db1:1434'", "unable to connect to 'xxxxx:1434'",
+		},
+		{
+			drivertype.MSSQL, `odbc:server=db1\12,x3`, nil,
+			"no instance matching '12,X3' returned from host 'db1'",
+			"no instance matching 'xxxxx' returned from host 'xxxxx'",
+		},
+		{
+			drivertype.MSSQL, `server=db1\12;pass word=hun1`, nil,
+			"no instance matching '12' returned from host 'db1'",
+			"no instance matching 'xxxxx' returned from host 'xxxxx'",
+		},
+		// The user is what's ambiguous here, so the port is shown.
+		{drivertype.MSSQL, "server=db1,1;user id=alice:hun1", nil, "hun1 1", "xxxxx 1"},
+		{
+			drivertype.MSSQL, "server=alice/hun1@db1", nil,
+			"lookup alice/hun1@db1: no such host", "lookup xxxxx: no such host",
+		},
+		{
+			drivertype.MSSQL, "odbc:server=db1;password={hun1}ter2;database=d1", nil,
+			"odbc hun1 ter2 db1 d1", "odbc xxxxx xxxxx xxxxx xxxxx",
+		},
+		// The value of a secret param is masked even if it's a short number.
+		{
+			drivertype.ClickHouse, "clickhouse://h:1/d?password=12&x=34&username=me@corp", nil,
+			"12 34", "xxxxx 34",
+		},
+		// What's masked: a param that sq doesn't know, one that net/url drops, and the fragment.
+		{
+			drivertype.MySQL, "mysql://alice@h/d?foo=b+9&readTimeout=c9&database=d9&user=e9", nil,
+			"'b 9' b+9 c9 d9 e9", "'xxxxx' xxxxx c9 xxxxx xxxxx",
+		},
+		{
+			drivertype.MySQL, "mysql://alice@h/d?hunter%32&a=b;c=d9&e+f%zz&off#frag%41", nil,
+			"hunter%32 hunter2 'a=b;c=d9' 'e f%zz' off frag%41 fragA",
+			"xxxxx xxxxx 'xxxxx' 'xxxxx' off xxxxx xxxxx",
+		},
+		{
+			drivertype.MSSQL, "sqlserver://alice@h?database=d;password=x9#a&pwd=y9", nil,
+			"database password x9 pwd y9 alice h", "database password xxxxx pwd xxxxx alice h",
+		},
+		{drivertype.MySQL, "mysql://alice@h/d#1", nil, "1 row", "1 row"},
+		// The name of a param that sq knows isn't a secret, or a user, host or database.
+		{
+			drivertype.MSSQL, "sqlserver://alice:database@h?Password&database", nil,
+			"Password: database", "Password: xxxxx",
+		},
+		// A secret that's the same as a name.
+		{
+			drivertype.MSSQL, "sqlserver://alice:d1@h/i1?database=d1&password=i1", nil,
+			"d1 i1", "d1 i1",
+		},
+		{
+			drivertype.ClickHouse, "clickhouse://alice:h3@h1:1,h2:2/d?alt_hosts=h3:1,h4&password=h2", nil,
+			"h3 h2", "xxxxx h2",
+		},
+		{drivertype.Oracle, "oracle://alice:s1@h:1/d?service+name=s1&foo=sid&sid=x1", nil, "s1 sid x1", "s1 xxxxx x1"},
+		{drivertype.None, "oracle://alice:oracle@h:1/d", nil, "oracle", "oracle"},
+		{
+			drivertype.Databricks, "databricks://token:main@h.example:443/sql?catalog=main", nil,
+			"no such catalog: main", "no such catalog: main",
+		},
+		{
+			drivertype.Rqlite, "rqlite://alice:pw9@h.example?foo=hunter2x&level=strong", nil,
+			"foo hunter2x level strong", "foo xxxxx level strong",
+		},
+		// A Databricks location that isn't in sq's own form.
+		{
+			drivertype.Databricks, "jdbc:databricks://h.example:443/default;UID=token;PWD=dapi%2D1", nil,
+			"databricks: PWD=dapi%2D1 dapi-1", "databricks: xxxxx=xxxxx xxxxx",
+		},
 		// The login in the header of an HTTP request: "alice:p@?" and "alice:hunter2".
 		{
 			drivertype.Rqlite, "rqlite://alice:p%40%3F@h", nil,
@@ -458,6 +827,15 @@ func TestLoc_RegisterSecrets(t *testing.T) {
 		{
 			drivertype.ClickHouse, "http://alice:pw1@h:8123/d?username=carol", nil,
 			"Basic Y2Fyb2w6cHcx", "Basic xxxxx",
+		},
+		// "alice:p@ss1", for each host of a list, and if any part can be the password.
+		{
+			drivertype.ClickHouse, "http://alice:p%40ss1@h1:8123,h2:8123/d", nil,
+			"Basic YWxpY2U6cEBzczE=", "Basic xxxxx",
+		},
+		{
+			drivertype.ClickHouse, "http://alice:p%40ss1@h:8123/d@e", nil,
+			"Basic YWxpY2U6cEBzczE=", "Basic xxxxx",
 		},
 		// "default:p@ss2". If there's no username, ClickHouse's library sends "default".
 		{
@@ -547,38 +925,243 @@ func FuzzRegisterSecrets(f *testing.F) {
 			return
 		}
 
-		loc := location.ParseLiteral(drivertype.Pg, text)
-		s := &secret.Scrubber{}
-		loc.RegisterSecrets(s, nil)
-		got, shown := s.Scrub(quotePostgresConfig(cfg, text)), loc.Display()
-
-		words := strings.FieldsFunc(pw, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-		for _, word := range words {
-			if len(word) < 4 || !strings.ContainsFunc(word, unicode.IsLetter) ||
-				!strings.ContainsFunc(word, unicode.IsDigit) || strings.Contains(shown, word) {
-				continue
-			}
-			// Without the masks, whose "x" can be next to the start of the word.
-			require.False(t, secret.HasWord(strings.ReplaceAll(got, "xxxxx", " "), word),
-				"%q is in %q, from %q, shown as %q", word, got, text, shown)
+		values := []string{text, cfg.Password, cfg.User, cfg.Host, cfg.Database}
+		for _, fallback := range cfg.Fallbacks {
+			values = append(values, fallback.Host)
 		}
+		for name, value := range cfg.RuntimeParams {
+			values = append(values, name, value)
+		}
+		checkScrubbed(t, drivertype.Pg, text, pw, quoteValues(values))
 	})
 }
 
-// quotePostgresConfig returns text that quotes loc, and each part of it that pgx read, in
-// the ways that an error can.
-func quotePostgresConfig(cfg *pgconn.Config, loc string) string {
-	values := []string{loc, cfg.Password, cfg.User, cfg.Host, cfg.Database}
-	for _, fallback := range cfg.Fallbacks {
-		values = append(values, fallback.Host)
-	}
-	for name, value := range cfg.RuntimeParams {
-		values = append(values, name, value)
-	}
-
+// quoteValues returns text that quotes each of values in the ways that an error can.
+func quoteValues(values []string) string {
 	var sb strings.Builder
 	for _, v := range values {
 		fmt.Fprintf(&sb, "a %s b, %q, `%s`, (%s), %s.\n", v, v, v, url.QueryEscape(v), url.PathEscape(v))
 	}
 	return sb.String()
+}
+
+// checkScrubbed checks that no part of pw is in quoted after it's scrubbed, unless Display
+// shows it too. The location is text, of driver typ, and pw is the password in it.
+func checkScrubbed(t *testing.T, typ drivertype.Type, text, pw, quoted string) {
+	t.Helper()
+	loc := location.ParseLiteral(typ, text)
+	s := &secret.Scrubber{}
+	loc.RegisterSecrets(s, nil)
+	got, shown := s.Scrub(quoted), loc.Display()
+	if typ == drivertype.MSSQL { // go-mssqldb changes the case of some values before it quotes them.
+		got, shown, pw = strings.ToLower(got), strings.ToLower(shown), strings.ToLower(pw)
+	}
+
+	words := strings.FieldsFunc(pw, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	for _, word := range words {
+		decoded := word
+		if strings.Contains(pw, "%"+word) { // It starts with the end of an escape, as "0A00" does in "%0A00".
+			decoded = word[min(2, len(word)):]
+		}
+		if len(decoded) < 4 || !strings.ContainsFunc(decoded, unicode.IsLetter) ||
+			!strings.ContainsFunc(decoded, unicode.IsDigit) || strings.Contains(shown, word) {
+			continue
+		}
+		// Without the masks, whose "x" can be next to the start of the word.
+		require.False(t, secret.HasWord(strings.ReplaceAll(got, "xxxxx", " "), word),
+			"%q is in %q, from %q, shown as %q", word, got, text, shown)
+	}
+}
+
+// FuzzRegisterSecrets_URL is like FuzzRegisterSecrets, for the drivers whose URLs net/url
+// parses, and for the keyword strings of SQL Server.
+func FuzzRegisterSecrets_URL(f *testing.F) {
+	schemes := []struct {
+		typ                       drivertype.Type
+		scheme, userParam, secret string
+	}{
+		{drivertype.MSSQL, "sqlserver://", "user+id", "password"},
+		{drivertype.MySQL, "mysql://", "user", "password"},
+		{drivertype.ClickHouse, "clickhouse://", "username", "http_proxy"},
+		{drivertype.ClickHouse, "http://", "username", "password"},
+		{drivertype.ClickHouse, "//", "username", "password"},
+		{drivertype.Oracle, "oracle://", "user", "wallet+password"},
+		{drivertype.Oracle, "//", "user", "wallet+password"},
+		{drivertype.Rqlite, "rqlite://", "user", "password"},
+		{drivertype.Cassandra, "cassandra://", "user", "password"},
+		{drivertype.Databricks, "databricks://", "clientId", "accessToken"},
+	}
+	templates := []string{
+		"alice:PW@db.example/sakila",
+		"alice:PW",
+		"alice:PW/sakila",
+		"alice/PW@db.example/sakila",
+		"alice:/PW@db.example/sakila",
+		"alice:12?PW@db.example/sakila",
+		"alice:12#PW@db.example/sakila",
+		"alice:12:PW@db.example/sakila",
+		"db.example:1?USER=alice&SECRET=PW",
+		"alice@db.example/sakila?app_token=PW",
+		"alice@db.example/sakila?SECRET=PW",
+		"alice@db.example/sakila?SECRET=http://u:PW@h/d",
+		"alice@db.example/sakila?app_token=http://u:PW@h/d",
+		"alice@db.example/sakila?USER=alice;SECRET=PW",
+		"alice@db.example/sakila?PW",
+		"alice@db.example/sakila#PW",
+		// The library changes, or quotes on its own, a value or part of one.
+		"alice@db.example/sakila?encrypt=true password=PW",
+		"alice:1?encrypt=PW@db.example",
+		"alice@db.example/sakila?SECRET=//u:PW",
+		"alice@db.example/sakila?SECRET=//u:PW@h/d",
+		"alice@db.example/sakila?SECRET=u:PW@h/d",
+		"alice@db.example/sakila?http_path=PW",
+		"alice@db.example/sakila%3Fapp_token%3DPW",
+		// A Databricks URL must have a port.
+		"token:PW@db.example:443/sql?catalog=sakila",
+		"token:pw@db.example:443/sql?SECRET=PW",
+		"token:pw@db.example:443/sql?catalog=sakila;SECRET=PW",
+		"token:pw@db.example:443/sql;SECRET=PW",
+		"token:pw@db.example:443/sql?PW",
+		"token:pw@db.example:443/sql#PW",
+	}
+	keywordTemplates := []string{
+		"server=db.example;user id=alice;password=PW;database=sakila",
+		`Data Source=db.example;UID=alice;PWD="PW";Initial Catalog=sakila`,
+		`server=db.example;password="PW;database=sakila`,
+		"server=db.example;change password=PW",
+		"server=db.example;PW;database=sakila",
+		"server=db.example;app_token=PW;database=sakila",
+		"server=db.example;pass word=PW;database=sakila",
+		"server=db.example;encrypt=true password=PW",
+		"server=db.example;app name=http://u:PW@h/d",
+		"server=alice:PW@db.example;database=sakila",
+		"server=alice/PW@db.example;database=sakila",
+		"odbc:server={PW@db.example};database=sakila",
+		"server=tcp:db.example,PW;database=sakila",
+		`server=db.example\sql,PW,1433;database=sakila`,
+		`server=alice:x\PW;database=sakila`,
+		"server=db.example;user id=alice:PW;database=sakila",
+		"sqlserver:/alice:PW@db.example/sakila",
+		"odbc:server=db.example;user id=alice;password=PW;database=sakila",
+		"odbc:server=db.example;user id=alice;pwd={PW};database=sakila",
+		"odbc:server=db.example;PW;database=sakila",
+		"odbc:server=db.example;app_token={PW};database=sakila",
+		"odbc:server=db.example;app name={x;password=PW};database=sakila",
+		"odbc:server={alice:PW@db.example};database=sakila",
+		`odbc:server=db.example\sql,PW;database=sakila`,
+	}
+	for i := range len(schemes) + 1 {
+		for j := range max(len(templates), len(keywordTemplates)) {
+			for _, pw := range []string{
+				"hunter2", "hun1/ter2", "hun1@ter2", "hun1?x=ter2", "hun1#ter2", "hun1%40ter2", `hun1\ter2`,
+				"hun1 ter2", "hun1+ter2", "hun1;ter2", "hun1&ter2=x", "0xxx", "A000:000", "Hun1 Ter2",
+				`hun1"ter2`, `hun1"";ter2`, "hun1}ter2", "hun1}};ter2", "hun1,ter2",
+			} {
+				f.Add(uint8(i), uint8(j), pw)
+			}
+		}
+	}
+	loccorpus.Setup(f)
+
+	f.Fuzz(func(t *testing.T, i, j uint8, pw string) {
+		if len(pw) > 100 {
+			return
+		}
+		n := int(i) % (len(schemes) + 1)
+		if n == len(schemes) {
+			text := strings.ReplaceAll(keywordTemplates[int(j)%len(keywordTemplates)], "PW", pw)
+			checkScrubbed(t, drivertype.MSSQL, text, pw, quoteValues([]string{text})+quoteURL(drivertype.MSSQL, text))
+			return
+		}
+		scheme, template := schemes[n], templates[int(j)%len(templates)]
+		if strings.HasSuffix(template, "//u:PW") && strings.Contains(pw, "@") {
+			return // What follows the "@" is the proxy's host, which an error can name.
+		}
+		text := scheme.scheme + strings.NewReplacer("USER", scheme.userParam, "SECRET", scheme.secret, "PW", pw).
+			Replace(template)
+		checkScrubbed(t, scheme.typ, text, pw, quoteValues([]string{text})+quoteURL(scheme.typ, text))
+	})
+}
+
+// quoteURL returns text that quotes what the library of driver typ reads from text, a URL or, for
+// SQL Server, a keyword string, or the library's error.
+func quoteURL(typ drivertype.Type, text string) string {
+	var values []string
+	switch typ { //nolint:exhaustive
+	case drivertype.MSSQL:
+		cfg, err := msdsn.Parse(text)
+		if err != nil {
+			return err.Error()
+		}
+		values = []string{cfg.Host, cfg.User, cfg.Password, cfg.Database, strings.ToUpper(cfg.Instance)}
+		for name, value := range cfg.Parameters {
+			values = append(values, name, value)
+		}
+		return quoteValues(values)
+
+	case drivertype.MySQL:
+		u, err := dburl.Parse(text)
+		if err != nil {
+			return err.Error()
+		}
+		if strings.Contains(u.DSN, "strict") {
+			return u.DSN // The library panics if there's a param named "strict".
+		}
+		cfg, err := mysql.ParseDSN(u.DSN)
+		if err != nil {
+			return u.DSN + "\n" + err.Error()
+		}
+		names := slices.Collect(maps.Keys(cfg.Params)) // They're still encoded.
+		values = slices.AppendSeq([]string{cfg.User, cfg.Passwd, cfg.Addr, cfg.DBName}, maps.Values(cfg.Params))
+		return u.DSN + "\n" + strings.Join(names, "\n") + "\n" + quoteValues(values)
+
+	case drivertype.ClickHouse:
+		opts, err := clickhouse.ParseDSN(text)
+		if err != nil {
+			if strings.Contains(err.Error(), "http_proxy: ") && strings.Contains(err.Error(), ":xxxxx@") {
+				return "" // The library masked the password in http_proxy. The rest is the proxy's host.
+			}
+			return err.Error()
+		}
+		values = append([]string{opts.Auth.Username, opts.Auth.Password, opts.Auth.Database}, opts.Addr...)
+		for name, value := range opts.Settings {
+			values = append(values, name, fmt.Sprint(value))
+		}
+		path := url.URL{Host: "h", Path: opts.HttpUrlPath}
+		return path.String() + "\n" + quoteValues(values)
+
+	case drivertype.Rqlite, drivertype.Cassandra, drivertype.Databricks:
+		u, err := url.Parse(text)
+		if err != nil {
+			return err.Error()
+		}
+		password, _ := u.User.Password()
+		values = []string{u.User.Username(), password, u.Host, u.Path}
+		for param := range strings.SplitSeq(u.RawQuery, "&") { // As the Databricks driver reads it.
+			name, value, _ := strings.Cut(param, "=")
+			for _, v := range []string{name, value} {
+				if decoded, err := url.QueryUnescape(v); err == nil {
+					values = append(values, decoded)
+				}
+			}
+		}
+		u.Fragment, u.RawFragment = "", "" // The drivers don't use it.
+		return u.String() + "\n" + quoteValues(values)
+
+	default:
+		// The library reads the file that "wallet" names, and "connstr" replaces the rest.
+		if u, err := url.Parse(text); err == nil &&
+			(len(paramValues(u.Query(), "WALLET")) > 0 || len(paramValues(u.Query(), "CONNSTR")) > 0) {
+			return ""
+		}
+		cfg, err := configurations.ParseConfig(text)
+		if err != nil {
+			return err.Error()
+		}
+		values = []string{cfg.UserID, cfg.Password, cfg.ServiceName, cfg.SID}
+		for _, server := range cfg.Servers {
+			values = append(values, server.Addr)
+		}
+		return quoteValues(values)
+	}
 }

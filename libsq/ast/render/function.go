@@ -8,11 +8,23 @@ import (
 )
 
 func doFunction(rc *Context, fn *ast.FuncNode) (string, error) {
-	fnName := strings.ToLower(fn.FuncName())
-	if f, ok := rc.Renderer.FunctionOverrides[fnName]; ok {
-		return f(rc, fn)
+	r := rc.Renderer
+	render := RenderFuncDefault
+	if f, ok := r.FunctionOverrides[strings.ToLower(fn.FuncName())]; ok {
+		render = f
 	}
-	return RenderFuncDefault(rc, fn)
+	sql, err := render(rc, fn)
+	if err != nil {
+		return "", err
+	}
+
+	if r.PredicateValue != nil && isMatchFunc(fn) {
+		// It renders as a predicate, such as "a" LIKE '%x%'.
+		if value := predicateValueExpr(fn); value != nil {
+			return r.PredicateValue(value, sql, false, predicateValueDepth(fn))
+		}
+	}
+	return sql, nil
 }
 
 // RenderFuncDefault renders fn using the default function-render logic,

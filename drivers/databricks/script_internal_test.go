@@ -78,6 +78,7 @@ func TestClassifyStmt(t *testing.T) {
 	for _, verb := range []string{"PUT", "GET", "REMOVE"} {
 		_, err := classifyStmt(firstStmt(t, strings.ToLower(verb)+" '/Volumes/a/b/c/d'"))
 		require.EqualError(t, err, verb+" is not supported")
+		require.True(t, sqlsplit.IsClientDataError(err))
 	}
 }
 

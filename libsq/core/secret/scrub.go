@@ -207,6 +207,7 @@ func valueForms(v string) []string {
 	for _, encoded := range []string{
 		url.QueryEscape(v),
 		url.PathEscape(v),
+		(&url.URL{Path: v}).EscapedPath(), // Like PathEscape, but it keeps each "/".
 		strings.TrimPrefix(url.UserPassword("", v).String(), ":"),
 	} {
 		forms = append(forms, encoded, lowerHex(encoded))

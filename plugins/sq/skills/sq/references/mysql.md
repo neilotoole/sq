@@ -51,8 +51,9 @@ sq add 'mysql://user:${env:MYSQL_PASSWORD}@localhost/dbname'
 Run a script with `sq sql --src @my --script schema.sql`. It can be a `mysqldump` or `mariadb-dump`
 file. Put `DELIMITER //` before a statement with semicolons in its body, such as `CREATE PROCEDURE`,
 and `DELIMITER ;` after it. Statements such as `CREATE TABLE` commit the open transaction, so
-`BEGIN;` can't make a script with those all or nothing. If `sq` is interrupted, the server still
-finishes the statement that's running.
+`BEGIN;` can't make a script with those all or nothing. If `sq` is interrupted, it asks the server to
+stop the statement that's running. The changes of the statements before it are kept, unless they're in
+a transaction.
 
 ## Schema
 

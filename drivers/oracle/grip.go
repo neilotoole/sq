@@ -43,33 +43,40 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, false
+}
+
 // QualifyTable implements driver.Grip.
 func (g *grip) QualifyTable(tblName string) tablefq.T {
 	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(
 		g.Source().Handle+"."+tblName+": read schema", "item",
 	)
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	md, err := getObjectMetadata(ctx, g.db, g.src.Schema, tblName)
+	md, err := getObjectMetadata(ctx, g.db, g.src.Schema, tblName, counts)
 	// A query can resolve a synonym that the table and view lookup omits.
 	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.QualifyTable(tblName), err)
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(
 		g.Source().Handle+": read schema", "item",
 	)
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getSourceMetadata(ctx, g.src, g.db, noSchema)
+	return getSourceMetadata(ctx, g.src, g.db, noSchema, counts)
 }
 
 // DBSemver implements driver.Grip.

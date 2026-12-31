@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -63,7 +64,7 @@ func TestDriver_NoDatabase(t *testing.T) {
 			require.Contains(t, names, "sakila")
 
 			for _, noSchema := range []bool{true, false} {
-				md, err := grip.SourceMetadata(th.Context, noSchema)
+				md, err := grip.SourceMetadata(th.Context, noSchema, driver.WithRowCounts)
 				require.NoError(t, err, "noSchema=%v", noSchema)
 				require.Equal(t, "def", md.Catalog, "noSchema=%v", noSchema)
 				require.Empty(t, md.Schema, "noSchema=%v", noSchema)

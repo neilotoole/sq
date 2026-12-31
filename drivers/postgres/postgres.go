@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -31,6 +32,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -50,6 +52,10 @@ type Provider struct {
 	// Scrubber gets the password that pgx connects with, which can be from
 	// outside the location, such as from PGPASSWORD or ~/.pgpass. It can be nil.
 	Scrubber *secret.Scrubber
+
+	// Shutdown gives the driver time to cancel a statement when the user
+	// interrupts sq. It can be nil.
+	Shutdown *shutdown.Grace
 }
 
 // DriverFor implements driver.Provider.
@@ -58,15 +64,19 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber, shutdown: p.Shutdown}, nil
 }
 
-var _ driver.SQLDriver = (*driveri)(nil)
+var (
+	_ driver.SQLDriver          = (*driveri)(nil)
+	_ driver.QueryWriteDetector = (*driveri)(nil)
+)
 
 // driveri is the postgres implementation of driver.Driver.
 type driveri struct {
 	log      *slog.Logger
 	scrubber *secret.Scrubber
+	shutdown *shutdown.Grace
 
 	// schema is the schema override of the source that the driver was opened
 	// for, or empty. The session's search_path has it first, but then has the
@@ -75,6 +85,9 @@ type driveri struct {
 	// statements name the schema: see qualify. It's set only on the driver that a
 	// grip returns, not on the one that Provider returns.
 	schema string
+
+	// cancelLimit overrides defaultCancelLimit, if it's not zero. Only tests set it.
+	cancelLimit time.Duration
 }
 
 // withSchema returns a driver like d, but with schma, which may be empty, as its
@@ -83,7 +96,9 @@ func (d *driveri) withSchema(schma string) *driveri {
 	if schma == d.schema {
 		return d
 	}
-	return &driveri{log: d.log, scrubber: d.scrubber, schema: schma}
+	d2 := *d
+	d2.schema = schma
+	return &d2
 }
 
 // qualify returns tbl with d's schema override, if tbl has no schema and d has
@@ -318,11 +333,13 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 	poolCfg.ConnConfig.ConnectTimeout = driver.OptConnOpenTimeout.Get(src.Options)
 
-	connector := stdlib.GetConnector(*poolCfg.ConnConfig, opts...)
+	poolCfg.ConnConfig.BuildContextWatcherHandler = d.newCancelHandler
+
+	pgxConnector := stdlib.GetConnector(*poolCfg.ConnConfig, opts...)
 	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || src.Location.Ambiguous() {
-		connector = redactingConnector{connector}
+		pgxConnector = redactingConnector{pgxConnector}
 	}
-	db := sql.OpenDB(connector)
+	db := sql.OpenDB(connector{pgxConnector})
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
@@ -733,7 +750,7 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA()) AND table_name = $1`
 
 	var count int64
-	err := db.QueryRowContext(ctx, query, tbl, d.schema).Scan(&count)
+	err := sqlz.ScanRow(ctx, db, query, []any{tbl, d.schema}, &count)
 	if err != nil {
 		return false, errw(err)
 	}
@@ -741,30 +758,33 @@ WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA()) AND table_
 	return count > 0, nil
 }
 
-// ListTableNames implements driver.SQLDriver.
+// ListTableNames implements driver.SQLDriver. Foreign tables are listed as
+// tables, and materialized views as views.
 func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, tables, views bool) ([]string, error) {
-	var tblClause string
-	switch {
-	case tables && views:
-		tblClause = " AND (table_type = 'BASE TABLE' OR table_type = 'VIEW')"
-	case tables:
-		tblClause = " AND table_type = 'BASE TABLE'"
-	case views:
-		tblClause = " AND table_type = 'VIEW'"
-	default:
+	var types []string
+	if tables {
+		types = append(types, "'"+tableTypeBase+"'", "'"+tableTypeForeign+"'", "'"+tableTypeForeignLegacy+"'")
+	}
+	if views {
+		types = append(types, "'"+tableTypeView+"'")
+	}
+	if len(types) == 0 {
 		return []string{}, nil
 	}
 
 	var args []any
-	q := "SELECT table_name FROM information_schema.tables WHERE table_schema = "
-	schma = cmp.Or(schma, d.schema)
-	if schma == "" {
-		q += "current_schema()"
-	} else {
-		q += "$1::name"
+	schemaExpr := "current_schema()"
+	if schma = cmp.Or(schma, d.schema); schma != "" {
+		schemaExpr = "$1::name"
 		args = append(args, schma)
 	}
-	q += tblClause + " ORDER BY table_name"
+
+	q := "SELECT table_name FROM information_schema.tables WHERE table_schema = " + schemaExpr +
+		" AND table_type IN (" + strings.Join(types, ", ") + ")"
+	if views {
+		q += " UNION ALL " + matviewNamesSQL + schemaExpr
+	}
+	q += " ORDER BY table_name"
 
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -893,7 +913,6 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 // returning the names of the table's columns in ordinal order. If schma is empty,
 // it uses the current schema.
 func getTableColumnNames(ctx context.Context, db sqlz.DB, schma, tblName string) ([]string, error) {
-	log := lg.FromContext(ctx)
 	const query = `SELECT column_name FROM information_schema.columns
 	WHERE table_schema = COALESCE(NULLIF($2, '')::name, CURRENT_SCHEMA())
 	AND table_name = $1
@@ -903,31 +922,8 @@ func getTableColumnNames(ctx context.Context, db sqlz.DB, schma, tblName string)
 	if err != nil {
 		return nil, errw(err)
 	}
-
-	var colNames []string
-	var colName string
-
-	for rows.Next() {
-		err = rows.Scan(&colName)
-		if err != nil {
-			sqlz.CloseRows(log, rows)
-			return nil, errw(err)
-		}
-
-		colNames = append(colNames, colName)
-	}
-
-	if err = rows.Err(); err != nil {
-		sqlz.CloseRows(log, rows)
-		return nil, errw(err)
-	}
-
-	err = rows.Close()
-	if err != nil {
-		return nil, errw(err)
-	}
-
-	return colNames, nil
+	colNames, err := sqlz.RowsScanColumn[string](ctx, rows)
+	return colNames, errw(err)
 }
 
 // RecordMeta implements driver.SQLDriver.
@@ -1086,8 +1082,7 @@ func rewriteURL(loc location.Loc, catalog string,
 // To change a URL's database, or to append a param, this parses the URL with dburl,
 // which doesn't read it as pgx does. So some URLs connect with an override that don't
 // without one, such as "postgres://u:a@b@h/d" and
-// "postgres://localhost?user=alice&password=p@ss". This can go once sq rejects both of
-// those, and changes keyword strings in another way.
+// "postgres://localhost?user=alice&password=p@ss".
 func rewriteUnparsed(text, catalog string,
 	edit func(key, value string) (string, bool), add []string,
 ) (string, error) {

@@ -239,7 +239,9 @@ type StmtResult struct {
 }
 
 // ErrStmtClass is the error of ExecStmt for a statement that
-// driver.ScriptSupport.Classify refuses. The statement hasn't run.
+// driver.ScriptSupport.Classify refuses, because it can't run in a script, or because it
+// can't be classified. The statement hasn't run, and could still be valid by itself. If
+// it isn't, the error is from sqlsplit.NewClientDataError, and isn't ErrStmtClass.
 var ErrStmtClass = errors.New("statement can't be classified")
 
 // ExecStmt runs stmt, which was split from its SQL with the Rules of the driver of grip,
@@ -263,6 +265,9 @@ func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
 	support := scripter.ScriptSupport()
 	class, err := support.Classify(stmt)
 	if err != nil {
+		if sqlsplit.IsClientDataError(err) {
+			return res, err
+		}
 		return res, errz.Err(errors.Join(ErrStmtClass, err))
 	}
 	class.Query = class.Query || class.QueryAlone
@@ -322,6 +327,9 @@ func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
 	if class.ChangesRows {
 		return false
 	}
+	if class.Uncounted {
+		return true
+	}
 	switch stmt.Verb {
 	case "", "SELECT", "WITH", "CALL", "EXECUTE", "DECLARE":
 		return true
@@ -333,6 +341,33 @@ func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
 	default:
 		return false
 	}
+}
+
+// QueryResults runs query, which is SQL that couldn't be split into statements, and
+// writes all the results that the database's driver returns, each to a writer from
+// newRecordWriter. See ScriptOpts.NewRecordWriter. It returns the number of results, which
+// is valid even if there's an error. The caller is responsible for closing grip.
+//
+// Compare to QuerySQL, which writes only the first result, and to ExecStmt, which is for
+// one statement.
+func QueryResults(ctx context.Context, grip driver.Grip, query string,
+	newRecordWriter func(n int) (RecordWriter, error),
+) (n int, err error) {
+	var res ScriptResult
+	results := &scriptResults{
+		res:       &res,
+		newWriter: func() (RecordWriter, error) { return newRecordWriter(res.Results + 1) },
+	}
+	recw, err := results.next()
+	if err != nil {
+		return 0, err
+	}
+	err = querySQL(ctx, grip, nil, recw, nil, sqlQuery{text: query, more: results})
+	waitErr := results.wait()
+	if err != nil {
+		return res.Results, PreferWriterErr(err, waitErr)
+	}
+	return res.Results, waitErr
 }
 
 // checkStmt is for stmt, which has completed on db without a script. If its result is
@@ -434,7 +469,7 @@ func (x *scriptExec) execStmt(ctx context.Context, stmt string) (affected int64,
 func (x *scriptExec) copyIn(ctx context.Context, stmt sqlsplit.Stmt) (affected int64, err error) {
 	affected, err = x.support.CopyIn(ctx, x.conn, stmt.Text, x.bar.copyReader(stmt.CopyData))
 	if err != nil && ctx.Err() != nil {
-		return 0, ctx.Err()
+		return 0, ctxDoneErr(ctx, err)
 	}
 	if dataErr := stmt.CopyData.Err(); dataErr != nil {
 		// The database's error only repeats it.
@@ -471,7 +506,7 @@ func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtCl
 	if err != nil {
 		return results.written, PreferWriterErr(err, waitErr)
 	}
-	return results.written, waitErr
+	return results.written, canceledQueryErr(ctx, x.grip, stmt, true, waitErr)
 }
 
 var _ moreResults = (*scriptResults)(nil)

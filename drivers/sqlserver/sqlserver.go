@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -42,6 +44,9 @@ var _ driver.Provider = (*Provider)(nil)
 // Provider is the SQL Server implementation of driver.Provider.
 type Provider struct {
 	Log *slog.Logger
+
+	// Scrubber gets the password that the library reads from a source's location. It can be nil.
+	Scrubber *secret.Scrubber
 }
 
 // DriverFor implements driver.Provider.
@@ -50,14 +55,15 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
 }
 
 var _ driver.SQLDriver = (*driveri)(nil)
 
 // driveri is the SQL Server implementation of driver.Driver.
 type driveri struct {
-	log *slog.Logger
+	log      *slog.Logger
+	scrubber *secret.Scrubber
 
 	// schema is the schema override of the source that the driver was opened
 	// for, or empty. SQL Server can't change a session's default schema, so
@@ -72,7 +78,7 @@ func (d *driveri) withSchema(schma string) *driveri {
 	if schma == d.schema {
 		return d
 	}
-	return &driveri{log: d.log, schema: schma}
+	return &driveri{log: d.log, scrubber: d.scrubber, schema: schma}
 }
 
 // qualify returns tbl with d's schema override, if tbl has no schema and d has
@@ -199,6 +205,8 @@ func (d *driveri) Renderer() *render.Renderer {
 
 	// Custom functions for SQLServer-specific stuff.
 	r.Range = renderRange
+	r.PredicateValue = renderPredicateValue
+	r.ValueCondition = renderValueCondition
 	r.PreRender = append(r.PreRender, preRender)
 
 	r.FunctionNames[ast.FuncNameSchema] = "SCHEMA_NAME"
@@ -267,39 +275,84 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-// connInput returns the connection string that doOpen passes to go-mssqldb.
-func connInput(ctx context.Context, src *source.Source) (string, error) {
-	log := lg.FromContext(ctx)
-	loc := src.Location.Reveal()
-	cfg, err := msdsn.Parse(loc)
+// connInput returns the connection string that doOpen passes to go-mssqldb, and the config that
+// go-mssqldb reads from src's location.
+func connInput(ctx context.Context, src *source.Source) (string, msdsn.Config, error) {
+	connStr, cfg, err := connString(src, src.Location.Reveal())
 	if err != nil {
-		return "", errw(err)
+		return "", cfg, locationError(src, err)
 	}
 	if src.Catalog != "" {
-		cfg.Database = src.Catalog
-		loc = cfg.URL().String()
-
-		log.Debug(
+		lg.FromContext(ctx).Debug(
 			"Using catalog as database in connection string",
 			lga.Src, src,
 			lga.Catalog, src.Catalog,
-			lga.Conn, location.ParseLiteral(drivertype.MSSQL, loc).Display(),
+			lga.Conn, location.ParseLiteral(drivertype.MSSQL, connStr).Display(),
 		)
 	}
+	return connStr, cfg, nil
+}
 
-	cfg.DialTimeout = driver.OptConnOpenTimeout.Get(src.Options)
-	return cfg.URL().String(), nil
+// connString returns the connection string for loc, which is the text of src's location or like it,
+// and the config that go-mssqldb reads from loc. The error can quote loc.
+func connString(src *source.Source, loc string) (connStr string, cfg msdsn.Config, err error) {
+	defer func() {
+		// Config.URL panics for "server=np:db;protocol=tcp".
+		if r := recover(); r != nil {
+			err = errz.Errorf("go-mssqldb: %v", r)
+		}
+	}()
+
+	if cfg, err = msdsn.Parse(loc); err != nil {
+		return "", cfg, errz.Err(err)
+	}
+	connCfg := cfg
+	if src.Catalog != "" {
+		connCfg.Database = src.Catalog
+	}
+	connCfg.DialTimeout = driver.OptConnOpenTimeout.Get(src.Options)
+	return connCfg.URL().String(), cfg, nil
+}
+
+// locationError returns the error for src if go-mssqldb can't parse its location, or the
+// connection string for it. Arg err is go-mssqldb's error.
+func locationError(src *source.Source, err error) error {
+	// msdsn.Parse also reads this envar, and rejects every location if its value is bad.
+	const epaEnvar = "MSSQL_USE_EPA"
+	if os.Getenv(epaEnvar) != "" {
+		if _, epaErr := msdsn.Parse("sqlserver://localhost"); epaErr != nil {
+			return errz.Errorf("invalid value of envar %s", epaEnvar)
+		}
+	}
+
+	accepts := func(text string) bool {
+		connStr, _, parseErr := connString(src, text)
+		if parseErr == nil {
+			_, parseErr = msdsn.Parse(connStr) // As mssql.NewConnector does.
+		}
+		return parseErr == nil
+	}
+	return driver.LocationError(src, err, accepts,
+		"cannot specify both 'certificate' and 'serverCertificate' parameters",
+		"cannot specify both 'serverCertificate' and 'hostnameincertificate' parameters",
+		"database must be specified when ApplicationIntent is ReadOnly",
+		"failed to setup TLS: failed to decode PEM certificate",
+	)
 }
 
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
-	loc, err := connInput(ctx, src)
+	connStr, cfg, err := connInput(ctx, src)
 	if err != nil {
 		return nil, err
 	}
+	d.scrubber.AddExcept(
+		[]string{string(drivertype.MSSQL), cfg.User, cfg.Host, cfg.Instance, cfg.Database, src.Catalog},
+		cfg.Password, cfg.ChangePassword,
+	)
 
-	impl, err := mssql.NewConnector(loc)
+	impl, err := mssql.NewConnector(connStr)
 	if err != nil {
-		return nil, errw(err)
+		return nil, locationError(src, err)
 	}
 
 	db := sql.OpenDB(&connector{Connector: impl})
@@ -337,6 +390,9 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 // delete all rows. Then, if reset is true, the table sequence counter
 // is reset via RESEED.
 //
+// It's an error if tbl is a view, or a synonym for one. SQL Server would delete
+// the rows of the table that the view reads, but can't RESEED through a view.
+//
 //nolint:lll
 func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, reset bool,
 ) (affected int64, err error) {
@@ -360,13 +416,17 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	// another source.
 	tblName := d.withSchema(src.Schema).qualify(tablefq.New(tbl))
 
-	// Look up the table to reseed before deleting, so that nothing is deleted if
-	// the lookup fails.
-	var reseedName string
-	if reset {
-		if reseedName, err = baseTableName(ctx, db, tblName); err != nil {
-			return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
+	// Look up the table before deleting, so that nothing is deleted if the lookup
+	// fails, or if it's a view.
+	baseName, err := baseTableName(ctx, db, tblName)
+	if err != nil {
+		return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
+	}
+	if isView(ctx, db, baseName) {
+		if baseName != tblName.Render(bracketQuote) {
+			return 0, errz.Errorf("truncate: %q is a synonym for a view, not a table", tbl)
 		}
+		return 0, errz.Errorf("truncate: %q is a view, not a table", tbl)
 	}
 
 	affected, err = sqlz.ExecAffected(ctx, db, `DELETE FROM `+tblfmt(tblName))
@@ -380,7 +440,7 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		// quoting as sp_spaceused: bracket-quote so a name with a '.' resolves
 		// as one identifier (matching the DELETE above), then single-quote the
 		// literal. Raw single-quoting diverged from the DELETE for such names.
-		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(reseedName)+`, RESEED, 1)`)
+		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(baseName)+`, RESEED, 1)`)
 		if err != nil {
 			if hasErrCode(err, errNoIdentityColumn) {
 				// The table has no identity column, so we can't reseed.
@@ -515,7 +575,7 @@ WHERE name = @p1 AND schema_id = ` + synonymSchema + `
 ) AS matches`
 
 	var count int64
-	if err := db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+	if err := sqlz.ScanRow(ctx, db, query, args, &count); err != nil {
 		return false, errw(err)
 	}
 
@@ -1021,6 +1081,18 @@ WHERE s.object_id = OBJECT_ID(@p1)`
 	default:
 		return tablefq.T{Catalog: catalog.String, Schema: schma.String, Table: table.String}.Render(bracketQuote), nil
 	}
+}
+
+// isView returns true if name, which must be quoted and can include a database
+// and schema, is a view. It works even if the user isn't allowed to see the
+// view's definition, in which case OBJECT_ID and sys.views don't have the view.
+//
+// With NORESEED, DBCC CHECKIDENT changes nothing. Other errors are ignored: the
+// table may have no identity column, or the user may not have the permission
+// that DBCC CHECKIDENT needs, which SQL Server checks after the object's type.
+func isView(ctx context.Context, db sqlz.DB, name string) bool {
+	_, err := db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(name)+`, NORESEED)`)
+	return hasErrCode(err, errCodeDBCCObjectType)
 }
 
 // setIdentityInsert enables (or disables) "identity insert" for tbl on db. If

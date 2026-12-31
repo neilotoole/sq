@@ -19,6 +19,7 @@ const (
 	ReadDBRows            = "Read DB rows"
 	RemoveFile            = "Remove file"
 	RowsAffected          = "Rows affected"
+	TxCommit              = "Commit DB tx"
 	TxRollback            = "Rollback DB tx"
 	Unexpected            = "Unexpected"
 )

@@ -33,6 +33,7 @@ const (
 	reasonBytesLimit   = "bytesBilledLimitExceeded"
 	reasonStopped      = "stopped"
 	reasonRateLimit    = "rateLimitExceeded"
+	reasonJobRateLimit = "jobRateLimitExceeded"
 	reasonBackend      = "backendError"
 )
 
@@ -123,6 +124,9 @@ func requestErr(err error, urlErr *url.Error) error {
 		// It's from sq, which supplies the body of an upload.
 		return newAPIError(err, "", "request failed: "+urlErr.Err.Error())
 	}
+	if isLoginTimeout(urlErr.Err) {
+		return newAPIError(err, "", "login failed: no answer")
+	}
 	if cause := safeCause(urlErr.Err); cause != nil {
 		return newAPIError(err, "", "request failed: "+cause.Error())
 	}
@@ -207,7 +211,7 @@ func safeCause(err error) error {
 	case errors.Is(err, io.EOF):
 		return io.EOF
 	}
-	if err == nil || !networkErrRe.MatchString(err.Error()) && !isStatusText(err.Error()) {
+	if err == nil || !networkErrRe.MatchString(err.Error()) && statusOfText(err.Error()) == 0 {
 		return nil
 	}
 	if before, _, ok := strings.Cut(err.Error(), "malformed"); ok {
@@ -221,15 +225,15 @@ func safeCause(err error) error {
 // package that have no exported type. A login error starts with another word.
 var networkErrRe = regexp.MustCompile(`^(?:http|http2|net/http|stream error|connection error): `)
 
-// isStatusText returns true if s is the standard text of an HTTP error status.
+// statusOfText returns the HTTP error status whose standard text is s, or 0 if there's none.
 // That's the whole text of net/http's error if a proxy refuses to connect.
-func isStatusText(s string) bool {
+func statusOfText(s string) int {
 	for code := http.StatusBadRequest; code <= http.StatusNetworkAuthenticationRequired; code++ {
 		if s != "" && s == http.StatusText(code) {
-			return true
+			return code
 		}
 	}
-	return false
+	return 0
 }
 
 // authErrText returns the text of err, a login server's refusal.
@@ -338,11 +342,48 @@ func isRetryable(err error) bool {
 			http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
 		}, httpErr.Code)
 	}
-	if errz.IsErrContext(err) || errz.Has[*auth.Error](err) || errz.Has[*fs.PathError](err) {
+	if !isNetworkErr(err) || errz.Has[*tls.CertificateVerificationError](err) {
 		return false
 	}
-	// A dropped connection, or another failure of the network.
-	return safeCause(err) != nil
+	switch code := statusOfText(safeCause(err).Error()); code {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return true
+	default:
+		// If a proxy refuses to connect, such as because it needs a login, it will again.
+		return code/100 != 4
+	}
+}
+
+// isNetworkErr returns true if the request that returned err got no response because of the
+// network, such as a dropped connection. An earlier request may have been answered.
+func isNetworkErr(err error) bool {
+	return httpCode(err) == 0 && !isContextErr(err) && !errz.Has[*auth.Error](err) &&
+		!errz.Has[*fs.PathError](err) && safeCause(err) != nil
+}
+
+// isContextErr returns true if err is a context's error, or wraps one. Unlike errz.IsErrContext,
+// it returns false for the errors that only match context.DeadlineExceeded: that of a connection
+// that timed out, from package net, and that of an http.Client with a time limit.
+func isContextErr(err error) bool {
+	err = rootCause(err)
+	return err == context.Canceled || err == context.DeadlineExceeded //nolint:errorlint // See above.
+}
+
+// isLoginTimeout returns true if err is due to a login server that didn't answer. To sign in,
+// Google's library uses an http.Client with a time limit, whose error has no exported type. The
+// client for BigQuery's own requests has no such limit.
+func isLoginTimeout(err error) bool {
+	return errors.Is(rootCause(err), context.DeadlineExceeded) && !isContextErr(err) && !errz.Has[*net.OpError](err)
+}
+
+// rootCause returns the innermost error that err wraps. Google's client can return a context's
+// error together with that of the last try. It unwraps to the latter, so that's the one that
+// counts.
+func rootCause(err error) error {
+	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
+		err = next
+	}
+	return err
 }
 
 // outcomeError is the error of a job, with what it says about the job's rows.
@@ -354,8 +395,12 @@ type outcomeError struct {
 // Unwrap returns the job's error.
 func (e *outcomeError) Unwrap() error { return e.error }
 
-// newOutcomeError returns err as an outcomeError.
+// newOutcomeError returns err as an outcomeError. If err is a cancellation, and the
+// class is ExecErrUnconfirmed, the error is a driver.CanceledWriteError too.
 func newOutcomeError(class driver.ExecErrClass, err error) error {
+	if class == driver.ExecErrUnconfirmed && errors.Is(err, context.Canceled) {
+		err = driver.NewCanceledWriteError(err)
+	}
 	return errz.Err(&outcomeError{error: errw(err), Class: class}, errz.Skip(1))
 }
 

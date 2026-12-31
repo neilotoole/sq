@@ -49,7 +49,7 @@ An empty result is printed as []. Use --verbose for details in text output.`,
 func validateRemoveArgs(_ *cobra.Command, args []string) error {
 	for _, arg := range args {
 		if !source.IsValidHandle(arg) && !source.IsValidGroup(arg) {
-			return errz.Errorf("invalid arg: %s", arg)
+			return errz.Errorf("invalid arg: %s", source.RedactArg(arg))
 		}
 	}
 	return nil

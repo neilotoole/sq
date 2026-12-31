@@ -28,6 +28,8 @@ import (
 // table isn't found, the not-found error doesn't name it, and its source's
 // table names couldn't be fetched to tell whether the table is absent.
 //
+// An unknown row count is handled as in [ExecSourceDiff].
+//
 // Contrast with [ExecSourceDiff], which diffs two sources.
 func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
 	src2 *source.Source, table2 string,
@@ -38,6 +40,7 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		td1     = source.Table{Handle: src1.Handle, Name: table1}
 		td2     = source.Table{Handle: src2.Handle, Name: table2}
 		differs []*diffdoc.Differ
+		unknown unknownCounts
 	)
 
 	listed := tableListingPair(cfg, src1, table1, src2, table2)
@@ -73,7 +76,7 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	// because a relation can be queryable without table metadata: SQLite's
 	// sqlite_schema, for example.
 	if !elems.Data {
-		r1, r2, mdErr := ru.MDCache.TableMetaPair(ctx, td1, td2)
+		r1, r2, mdErr := ru.MDCache.TableMetaPair(ctx, td1, td2, cfg.rowCounts())
 		if mdErr != nil {
 			return false, mdErr
 		}
@@ -92,16 +95,20 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		}
 	}
 
-	if elems.Schema {
+	if elems.Schema || elems.RowCount {
+		title := "sq diff --schema %s %s"
+		if !elems.Schema {
+			title = "sq diff --counts %s %s"
+		}
 		doc := diffdoc.NewUnifiedDoc(
-			diffdoc.Titlef(cfg.Colors, "sq diff --schema %s %s", td1.String(), td2.String()),
+			diffdoc.Titlef(cfg.Colors, title, td1.String(), td2.String()),
 			getBufFactory(cfg),
 		)
 		differs = append(differs, diffdoc.NewDiffer(doc, func(ctx context.Context, cancel func(error)) {
 			var wg sync.WaitGroup
 			defer wg.Wait()
 			listed.probe.start(ctx, &wg, cancel)
-			diffTableSchema(ctx, cfg, elems.RowCount, td1, td2, listed, doc)
+			diffTableMeta(ctx, cfg, td1, td2, listed, &unknown, doc)
 		}))
 	}
 
@@ -110,7 +117,11 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		differs = append(differs, differ)
 	}
 
-	return diffdoc.Execute(ctx, ru.Out, cfg.Concurrency, differs)
+	hasDiffs, err = diffdoc.Execute(ctx, ru.Out, cfg.Concurrency, differs)
+	if err != nil {
+		return hasDiffs, err
+	}
+	return hasDiffs, unknown.err()
 }
 
 // tableListingPair returns what src1's metadata says about table1, and what

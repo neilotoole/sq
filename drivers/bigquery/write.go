@@ -95,7 +95,7 @@ func readDestCols(ctx context.Context, db sqlz.DB, tbl string, names []string) (
 		if err = requireDataset(c); err != nil {
 			return err
 		}
-		md, err = c.dataset().Table(tbl).Metadata(ctx, bigquery.WithMetadataView(bigquery.BasicMetadataView))
+		md, err = c.tableMD(ctx, c.dataset().Table(tbl), bigquery.WithMetadataView(bigquery.BasicMetadataView))
 		return errw(err)
 	})
 	if err != nil {

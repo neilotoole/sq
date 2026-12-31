@@ -11,33 +11,48 @@
     (slice "Overview" "/docs")
     (slice "Install" "/docs/install")
     (slice "Tutorial" "/docs/tutorial")
+    (slice "Cookbook" "/docs/cookbook")
     (slice "Concepts" "/docs/concepts")
   )
   (slice
     (slice "Sources" "/docs/source")
     (slice "Drivers" "/docs/drivers")
-    (slice "Detect" "/docs/detect")
+    (slice "Secrets" "/docs/secrets")
   )
   (slice
     (slice "Query Guide" "/docs/query")
     (slice "Inspect Guide" "/docs/inspect")
-    (slice "Output" "/docs/output")
-    (slice "JSON Schema" "/docs/jsonschema")
     (slice "Diff" "/docs/diff")
-    (slice "Errors" "/docs/errors")
+    (slice "Output" "/docs/output")
   )
   (slice
     (slice "Config" "/docs/config")
-    (slice "Secrets" "/docs/secrets")
+    (slice "Themes" "/docs/config/themes")
+  )
+  (slice
+    (slice "JSON Schema" "/docs/jsonschema")
+    (slice "Errors" "/docs/errors")
     (slice "Agent Skills" "/docs/agent-skills")
   )
 -}}
+{{- /*
+  Only the most specific link is active: the Themes page is under /docs/config, but highlights
+  Themes and not Config. Every docs page is under /docs, so that link is active only on its own page.
+*/ -}}
+{{ $activeURL := cond (eq $currentPage.RelPermalink "/docs/") "/docs" "" -}}
+{{ range $groups -}}
+  {{ range . -}}
+    {{ $url := index . 1 -}}
+    {{ if and (ne $url "/docs") (in $currentPage.RelPermalink $url) (gt (len $url) (len $activeURL)) -}}
+      {{ $activeURL = $url -}}
+    {{ end -}}
+  {{ end -}}
+{{ end -}}
 {{ range $groups -}}
 <ul class="list-unstyled collapsible-sidebar docs-nav-group">
   {{ range . -}}
   {{ $url := index . 1 -}}
-  {{- /* Every docs page is under /docs, so that link is active only on its own page. */ -}}
-  {{ $active := cond (eq $url "/docs") (eq $currentPage.RelPermalink "/docs/") (in $currentPage.RelPermalink $url) -}}
+  {{ $active := eq $url $activeURL -}}
   <li class="mb-1">
     <a class="docs-link rounded{{ if $active }} active{{ end }}" href="{{ $url }}">{{ index . 0 }}</a>
   </li>
@@ -45,7 +60,7 @@
 </ul>
 {{ end -}}
 <ul class="list-unstyled collapsible-sidebar docs-nav-group">
-  {{ range slice (slice "Commands" "/docs/cmd") (slice "Cookbook" "/docs/cookbook") -}}
+  {{ range slice (slice "Commands" "/docs/cmd") -}}
   {{ $url := index . 1 -}}
   {{ $active := in $currentPage.RelPermalink $url -}}
   <li class="mb-1">

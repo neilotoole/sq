@@ -194,14 +194,20 @@ func (s *session) query(ctx context.Context, c *connector, q *bigquery.Query) (s
 	return newRows(ctx, c, it)
 }
 
+// longPollTime is how long BigQuery can wait for a query to end before it answers a request of
+// connector.longPoll.
+const longPollTime = 10 * time.Second
+
 // longPoll implements waits.longPoll for a query. Many statements are short, and in a script,
-// the pauses would add up.
+// the pauses would add up. If BigQuery doesn't answer, longPoll returns after c.waits.poll.
 func (c *connector) longPoll(ctx context.Context, job *bigquery.Job) {
+	ctx, cancel := context.WithTimeout(ctx, c.waits.poll)
+	defer cancel()
 	// If the job fails, so does the request. The job's status has the error.
 	_, _ = c.rest.Jobs.GetQueryResults(job.ProjectID(), job.ID()).
 		Location(job.Location()).
 		MaxResults(0).
-		TimeoutMs(10_000).
+		TimeoutMs(longPollTime.Milliseconds()).
 		Fields("jobComplete").
 		Context(ctx).
 		Do()
@@ -212,26 +218,29 @@ func (c *connector) longPoll(ctx context.Context, job *bigquery.Job) {
 // read, a warning is logged. Google's client isn't used, for the reason given at
 // connector.findQueryJob.
 func (c *connector) childrenAffected(ctx context.Context, job *bigquery.Job) (affected int64) {
-	err := c.waits.retryRead(ctx, func(ctx context.Context) error {
-		affected = 0
-		return c.rest.Jobs.List(job.ProjectID()).
-			ParentJobId(job.ID()).
-			Projection("full").
-			Fields("nextPageToken", "jobs(statistics/query/numDmlAffectedRows)").
-			Pages(ctx, func(page *bq.JobList) error {
-				for _, child := range page.Jobs {
-					if child.Statistics != nil && child.Statistics.Query != nil {
-						affected += child.Statistics.Query.NumDmlAffectedRows
-					}
-				}
-				return nil
-			})
-	})
-	if err != nil {
-		lg.FromContext(ctx).Warn("Can't tell how many rows BigQuery job changed", logJobID, job.ID(), lga.Err, errw(err))
-		return 0
+	call := c.rest.Jobs.List(job.ProjectID()).
+		ParentJobId(job.ID()).
+		Projection("full").
+		Fields("nextPageToken", "jobs(statistics/query/numDmlAffectedRows)")
+	for {
+		page, err := quickRead(ctx, c.waits, func(ctx context.Context) (*bq.JobList, error) {
+			return call.Context(ctx).Do()
+		})
+		if err != nil {
+			lg.FromContext(ctx).Warn("Can't tell how many rows BigQuery job changed",
+				logJobID, job.ID(), lga.Err, errw(err))
+			return 0
+		}
+		for _, child := range page.Jobs {
+			if child.Statistics != nil && child.Statistics.Query != nil {
+				affected += child.Statistics.Query.NumDmlAffectedRows
+			}
+		}
+		if page.NextPageToken == "" {
+			return affected
+		}
+		call.PageToken(page.NextPageToken)
 	}
-	return affected
 }
 
 // startSession makes every later statement of c run in a new session. The first one

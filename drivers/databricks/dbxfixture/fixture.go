@@ -147,7 +147,7 @@ func (f *Fixture) Ensure(ctx context.Context) (catalog, schema string, err error
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), f.sweepTimeout)
 	defer cancel()
 	if _, serr := f.Sweep(sctx, f.sweepAge, name); serr != nil {
-		f.log.Warn("Sweep fixture run catalogs", "error", serr)
+		f.log.Warn("Sweep fixture run catalogs", "error", RedactForLog(serr))
 	}
 	return name, Schema, nil
 }

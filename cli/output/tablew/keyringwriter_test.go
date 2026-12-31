@@ -34,10 +34,11 @@ func TestKeyringWriter_Migrate_RowFormatting(t *testing.T) {
 		{
 			name: "planned",
 			row: output.KeyringMigrateRow{
-				Handle: "@plan_src",
-				Status: output.KeyringMigrateStatusPlanned,
+				Handle:  "@plan_src",
+				Status:  output.KeyringMigrateStatusPlanned,
+				Preview: "postgres://alice:${keyring:<new-id>}@db/sakila",
 			},
-			contains: []string{"@plan_src", "migrate", "${keyring:<new-id>}"},
+			contains: []string{"@plan_src", "migrate", "postgres://alice:${keyring:<new-id>}@db/sakila"},
 		},
 		{
 			name: "skip",

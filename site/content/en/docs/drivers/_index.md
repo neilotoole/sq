@@ -33,7 +33,7 @@ usually a local file.
 | [BigQuery](/docs/drivers/bigquery)     | No version (hosted)             |
 | [Cassandra](/docs/drivers/cassandra)   | `5.0`, `4.1`                    |
 | [rqlite](/docs/drivers/rqlite)         | `10.11`                         |
-| [SQLite](/docs/drivers/sqlite)         | `3.54.1` (embedded)             |
+| [SQLite](/docs/drivers/sqlite)         | `3.55.0` (embedded)             |
 | [DuckDB](/docs/drivers/duckdb)         | `2.0.1` (embedded)              |
 
 The ClickHouse, Databricks, BigQuery and Cassandra drivers are in beta, and the Oracle driver is

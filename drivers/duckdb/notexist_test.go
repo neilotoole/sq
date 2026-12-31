@@ -50,13 +50,13 @@ CREATE TABLE main.other (id INTEGER)`)
 		th.Add(src)
 
 		grip := openReadOnly(t, th, src)
-		md, err := grip.TableMetadata(th.Context, "orders")
+		md, err := grip.TableMetadata(th.Context, "orders", driver.WithRowCounts)
 		require.NoError(t, err, "override %+v", tc)
 		require.Equal(t, "reporting.orders", md.FQName, "override %+v", tc)
 		require.Len(t, md.Columns, 1, "override %+v", tc)
 
 		// A table that's only in the default schema isn't in the override.
-		_, err = grip.TableMetadata(th.Context, "other")
+		_, err = grip.TableMetadata(th.Context, "other", driver.WithRowCounts)
 		require.True(t, errz.Has[*driver.NotExistError](err), "override %+v: %v", tc, err)
 	}
 }
@@ -94,7 +94,7 @@ DROP TABLE reporting.base`)
 		}
 		th.Add(src)
 
-		_, err = openReadOnly(t, th, src).TableMetadata(th.Context, tc.view)
+		_, err = openReadOnly(t, th, src).TableMetadata(th.Context, tc.view, driver.WithRowCounts)
 		require.Error(t, err, "override %q", tc.override)
 		require.False(t, errz.Has[*driver.NotExistError](err), "override %q: %v", tc.override, err)
 		// The error is the dropped table's, and keeps DuckDB's error.
@@ -132,7 +132,7 @@ func TestTableMetadata_SchemaOverrideIsDefault(t *testing.T) {
 		}
 		th.Add(src)
 
-		_, err = openReadOnly(t, th, src).TableMetadata(th.Context, "does_not_exist")
+		_, err = openReadOnly(t, th, src).TableMetadata(th.Context, "does_not_exist", driver.WithRowCounts)
 		require.True(t, errz.Has[*driver.NotExistError](err), "override %q: %v", override, err)
 	}
 }
@@ -171,7 +171,7 @@ CREATE TABLE main.orders (id INTEGER)`)
 		}
 		th.Add(src)
 
-		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
+		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders", driver.WithRowCounts)
 		require.Error(t, err, "%+v", tc)
 		require.Nil(t, md, "%+v", tc)
 		require.True(t, errz.Has[*driver.NotExistError](err), "%+v: %v", tc, err)
@@ -215,7 +215,7 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 			Schema:   tc.schema,
 		}
 		th.Add(src)
-		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, tc.table)
+		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, tc.table, driver.WithRowCounts)
 		if tc.wantFQ == "" {
 			require.Nil(t, md, "%+v", tc)
 			require.True(t, errz.Has[*driver.NotExistError](err), "%+v: %v", tc, err)
@@ -249,11 +249,11 @@ func TestTableMetadata_CatalogOnly(t *testing.T) {
 		th.Add(src)
 
 		grip := openReadOnly(t, th, src)
-		md, err := grip.TableMetadata(th.Context, "t")
+		md, err := grip.TableMetadata(th.Context, "t", driver.WithRowCounts)
 		require.NoError(t, err, "catalog %q", catalog)
 		require.Equal(t, "main.t", md.FQName, "catalog %q", catalog)
 
-		_, err = grip.TableMetadata(th.Context, "does_not_exist")
+		_, err = grip.TableMetadata(th.Context, "does_not_exist", driver.WithRowCounts)
 		require.True(t, errz.Has[*driver.NotExistError](err), "catalog %q: %v", catalog, err)
 	}
 }

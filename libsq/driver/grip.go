@@ -32,6 +32,15 @@ type Grip interface {
 	// change it: QualifyTable, for one, depends on it.
 	Source() *source.Source
 
+	// BackingSource returns the source of the database that holds the data, and
+	// that queries run against. That's Source, unless Source is a document, such
+	// as a CSV file. Then it's the database that the document was ingested into.
+	//
+	// The readOnly result is true if this Grip has that database open read-only,
+	// so that nothing can be written through it. A driver that ignores the
+	// AccessMode that it's opened with returns false.
+	BackingSource() (src *source.Source, readOnly bool)
+
 	// QualifyTable returns the name that a query uses for a table of this source.
 	// It adds the source's schema and catalog overrides to tblName, other than a
 	// catalog that the database doesn't accept, or doesn't need, in a name. A
@@ -58,10 +67,13 @@ type Grip interface {
 	// SourceMetadata returns metadata about the Grip.
 	// If noSchema is true, schema details are not populated
 	// on the returned metadata.Source. Read settings through SQLDriver.DBProperties.
-	SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error)
+	// The counts arg says whether to get the row count of each table: see RowCounts.
+	// It has no effect if noSchema is true.
+	SourceMetadata(ctx context.Context, noSchema bool, counts RowCounts) (*metadata.Source, error)
 
-	// TableMetadata returns metadata for the specified table in the Grip.
-	TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error)
+	// TableMetadata returns metadata for the specified table in the Grip. The
+	// counts arg says whether to get the table's row count: see RowCounts.
+	TableMetadata(ctx context.Context, tblName string, counts RowCounts) (*metadata.Table, error)
 
 	// DBSemver returns the version sq generates SQL for as a canonical semver
 	// string (e.g. "v8.0.36"). See SQLDriver.DBSemver.
@@ -70,6 +82,26 @@ type Grip interface {
 	// Close is invoked to close and release any underlying resources.
 	Close() error
 }
+
+// RowCounts says whether [Grip.SourceMetadata] and [Grip.TableMetadata] get
+// row counts.
+type RowCounts bool
+
+const (
+	// WithRowCounts gets the row count of each table. Many databases have to
+	// read the whole table, or run the query of a view, to count its rows. A
+	// count that isn't known is -1: see [metadata.Table.RowCount].
+	WithRowCounts RowCounts = true
+
+	// NoRowCounts doesn't count any rows. Each table's RowCount is -1, unknown,
+	// even if the database has the count at hand. All other metadata is the same
+	// as with WithRowCounts. A table or view that can't be counted can still have
+	// metadata, but one that doesn't exist is still a [NotExistError].
+	//
+	// Getting the other metadata can still run the query of a view. SQLite has to,
+	// to find the kind of a column that has no declared type, such as sum(x).
+	NoRowCounts RowCounts = false
+)
 
 // DefaultQualifyTable implements [Grip.QualifyTable] for a source src whose
 // database has the dialect dia, and needs only the overrides in a name.

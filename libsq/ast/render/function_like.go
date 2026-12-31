@@ -120,11 +120,21 @@ func parseLikeColArg(rc *Context, fn *ast.FuncNode) (colSQL string, rhsChild ast
 	if !isColSelector(colNode) {
 		return "", nil, errz.Errorf("%s() first argument must be a column, got: %s", fn.FuncName(), colNode.Text())
 	}
-	colSQL, err = renderSelectorNode(rc, colNode)
+	colSQL, err = renderLikeCol(rc, colNode)
 	if err != nil {
 		return "", nil, errz.Wrapf(err, "%s() first argument", fn.FuncName())
 	}
 	return colSQL, children[1], nil
+}
+
+// renderLikeCol renders the column selector node, an argument of a LIKE-family
+// function. See Renderer.LikeOperand.
+func renderLikeCol(rc *Context, node ast.Node) (string, error) {
+	colSQL, err := renderSelectorNode(rc, node)
+	if err != nil || rc.Renderer == nil || rc.Renderer.LikeOperand == nil {
+		return colSQL, err
+	}
+	return rc.Renderer.LikeOperand(colSQL), nil
 }
 
 // isColSelector reports whether node is a column selector, such as .a or .t.a.
@@ -225,7 +235,7 @@ func ParseLikePatternArgs(rc *Context, fn *ast.FuncNode) (colSQL, rhsSQL string,
 			fn.FuncName(), rhsNode.Text())
 	}
 
-	rhsSQL, err = renderSelectorNode(rc, rhsNode)
+	rhsSQL, err = renderLikeCol(rc, rhsNode)
 	if err != nil {
 		return "", "", errz.Wrapf(err, "%s() second argument", fn.FuncName())
 	}

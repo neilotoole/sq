@@ -13,11 +13,10 @@ import (
 
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 )
 
 func main() {
-	const shutdownTimeout = time.Second * 2
-
 	var err error
 	ctx, cancelFn := context.WithCancel(context.Background())
 	defer func() {
@@ -63,6 +62,7 @@ func main() {
 		shelleditor.Notify(stopCh, syscall.SIGHUP)
 	}
 
+	grace := shutdown.New()
 	go func() {
 		<-stopCh
 
@@ -71,18 +71,25 @@ func main() {
 		cancelFn()
 
 		// But... in theory the main goroutine could be blocked on something.
-		// So, we have some hard shutdown possibilities.
+		// So, we give it only so long, although a driver can use grace to ask
+		// for more. A second interrupt means that the user is really serious
+		// about exiting.
+		stopErr := grace.Wait(stopCh)
+		printed := make(chan struct{})
+		go func() {
+			defer close(printed)
+			cli.PrintError(ctx, nil, stopErr)
+		}()
 		select {
-		case <-time.After(shutdownTimeout):
-			// We've waited long enough for a graceful shutdown.
-			cli.PrintError(ctx, nil, errz.New("hard shutdown (timeout)"))
-		case <-stopCh:
-			// We received a second interrupt from the user: they're really
-			// serious about exiting.
-			cli.PrintError(ctx, nil, errz.New("hard shutdown"))
+		case <-printed:
+		case <-time.After(time.Second):
+			// Nothing is reading stderr. That must not keep sq from exiting.
 		}
 		os.Exit(1)
 	}()
 
-	err = cli.Execute(ctx, os.Stdin, os.Stdout, os.Stderr, os.Args[1:])
+	err = execute(ctx, grace, os.Stdin, os.Stdout, os.Stderr, os.Args[1:])
 }
+
+// execute is cli.Execute, except in a test of the shutdown.
+var execute = cli.Execute

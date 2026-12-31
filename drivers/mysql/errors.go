@@ -63,6 +63,16 @@ const (
 	// returns this (rather than 1146) for a missing information_schema table,
 	// such as CHECK_CONSTRAINTS.
 	errNumUnknownTable = uint16(1109)
+	// errNumQueryInterrupted is ER_QUERY_INTERRUPTED: "Query execution was
+	// interrupted". It's what a statement that was stopped with KILL QUERY returns.
+	errNumQueryInterrupted = uint16(1317)
+	// errNumConnKilled is MariaDB's ER_CONNECTION_KILLED, and errNumSessionKilled
+	// is MySQL's ER_SESSION_WAS_KILLED: "The session was killed".
+	errNumConnKilled    = uint16(1927)
+	errNumSessionKilled = uint16(3169)
+	// errNumClientTimeout is ER_CLIENT_INTERACTION_TIMEOUT: "The client was
+	// disconnected by the server because of inactivity".
+	errNumClientTimeout = uint16(4031)
 )
 
 // isMissingInfoSchemaTable reports whether err indicates that a queried

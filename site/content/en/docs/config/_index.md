@@ -68,7 +68,7 @@ You don't usually need to edit this file yourself. The `sq config` commands chan
 `sq` removes them the next time that it saves the file.
 
 By default, `sq add` saves a password in the file as plain text. To keep it in your keyring instead,
-as in the example, see [Secrets](/docs/secrets#keep-only-the-password-in-the-keyring).
+as in the example, see [Secrets](/docs/secrets#keyring).
 
 The file is in the `.config/sq` directory of your home directory, on every OS. To see where that is,
 use [`sq config location`](/docs/cmd/config-location):
@@ -564,10 +564,10 @@ See [Errors](/docs/errors) and [Logging](#logging) for examples.
 
 See [Secrets](/docs/secrets) for how `sq` stores and hides passwords.
 
-| Option                             | What it does                                         | Default  | Flag       |
-| ---------------------------------- | ---------------------------------------------------- | -------- | ---------- |
-| [`secrets.store`](#secretsstore)   | Where `sq add` stores a location that has a password | `inline` | `--store`  |
-| [`secrets.reveal`](#secretsreveal) | Show passwords in output                             | `false`  | `--reveal` |
+| Option                             | What it does                               | Default  | Flag       |
+| ---------------------------------- | ------------------------------------------ | -------- | ---------- |
+| [`secrets.store`](#secretsstore)   | Where `sq add` stores a location's secrets | `inline` | `--store`  |
+| [`secrets.reveal`](#secretsreveal) | Show passwords in output                   | `false`  | `--reveal` |
 
 #### `secrets.store`
 
