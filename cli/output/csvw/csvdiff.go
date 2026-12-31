@@ -2,6 +2,7 @@ package csvw
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -89,32 +92,22 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 	defer lg.WarnIfCloseError(log, lgm.CloseBuffer, buf1)
 	csv1 := dw.newWriterFn(buf1, dw.pr)
 	if err = csv1.Open(ctx, rm1); err != nil {
-		dest.Seal(nil, err)
 		return
 	}
 	buf2 := dw.pr.NewBufferFn()
 	defer lg.WarnIfCloseError(log, lgm.CloseBuffer, buf2)
 	csv2 := dw.newWriterFn(buf2, dw.pr)
 	if err = csv2.Open(ctx, rm2); err != nil {
-		dest.Seal(nil, err)
 		return
 	}
-
-	// recs is a slice of length 1, which we reuse for writing records.
-	recs := make([]record.Record, 1)
-	// text is a record's CSV. It has more than one line if a value does.
-	var text []byte
 
 	var i int
 	for i = 0; i < len(pairs) && ctx.Err() == nil; i++ {
 		if pairs[i].Equal() {
 			// The record pair is equal, so we just need to print the record once.
-			recs[0] = pairs[i].Rec1()
-			_ = csv1.WriteRecords(ctx, recs)
-			_ = csv1.Flush(ctx)
-			text, _ = io.ReadAll(buf1)
-			_ = diffdoc.WriteLines(dest, dw.contextPrefix, text, dw.contextSuffix)
-			buf1.Reset()
+			if err = writeRecord(ctx, dest, csv1, buf1, pairs[i].Rec1(), dw.contextPrefix, dw.contextSuffix); err != nil {
+				return
+			}
 			continue
 		}
 
@@ -136,15 +129,13 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 		// -38,TOM,MCKELLEN,2006-02-15T04:34:33Z
 		// -39,GOLDIE,BRODY,2006-02-15T04:34:33Z
 		for p := i; ctx.Err() == nil && p < end; p++ {
-			recs[0] = pairs[p].Rec1()
-			if recs[0] == nil {
+			rec := pairs[p].Rec1()
+			if rec == nil {
 				continue
 			}
-			_ = csv1.WriteRecords(ctx, recs)
-			_ = csv1.Flush(ctx)
-			text, _ = io.ReadAll(buf1)
-			_ = diffdoc.WriteLines(dest, dw.deletePrefix, text, dw.deleteSuffix)
-			buf1.Reset()
+			if err = writeRecord(ctx, dest, csv1, buf1, rec, dw.deletePrefix, dw.deleteSuffix); err != nil {
+				return
+			}
 		}
 
 		// Insertion pass: every pair with a right side (added + changed).
@@ -152,15 +143,13 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 		// +38,THOMAS,MCKELLEN,2006-02-15T04:34:33Z
 		// +39,GOLDIE,LOCKS,2006-02-15T04:34:33Z
 		for p := i; ctx.Err() == nil && p < end; p++ {
-			recs[0] = pairs[p].Rec2()
-			if recs[0] == nil {
+			rec := pairs[p].Rec2()
+			if rec == nil {
 				continue
 			}
-			_ = csv2.WriteRecords(ctx, recs)
-			_ = csv2.Flush(ctx)
-			text, _ = io.ReadAll(buf2)
-			_ = diffdoc.WriteLines(dest, dw.insertPrefix, text, dw.insertSuffix)
-			buf2.Reset()
+			if err = writeRecord(ctx, dest, csv2, buf2, rec, dw.insertPrefix, dw.insertSuffix); err != nil {
+				return
+			}
 		}
 
 		// Adjust the main loop index to skip over the differing
@@ -186,4 +175,29 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 	headerText := "@@ -" + diffdoc.HunkRange(offset, leftCount) + " +" + diffdoc.HunkRange(offset, rightCount) + " @@"
 
 	hunkHeader = dw.sectionSeqs.Appendln(hunkHeader, []byte(headerText))
+}
+
+// writeRecord writes rec to dest, with prefix and suffix around each line. The
+// record has more than one line if a value does. Arg w must write to buf, which
+// is empty again when writeRecord returns without an error.
+func writeRecord(ctx context.Context, dest io.Writer, w output.RecordWriter, buf ioz.Buffer,
+	rec record.Record, prefix, suffix []byte,
+) error {
+	if err := w.WriteRecords(ctx, []record.Record{rec}); err != nil {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			// WriteRecords returns the plain context error.
+			return context.Cause(ctx)
+		}
+		return err
+	}
+	if err := w.Flush(ctx); err != nil {
+		return err
+	}
+
+	text, err := io.ReadAll(buf)
+	if err != nil {
+		return errz.Err(err)
+	}
+	buf.Reset()
+	return diffdoc.WriteLines(dest, prefix, text, suffix)
 }
