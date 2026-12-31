@@ -45,10 +45,11 @@ const (
 // mssql.Conn.Close can't be used for that while a statement runs, because it also gives back the
 // buffer that the statement uses.
 type netDialer struct {
+	impl net.Dialer
+
 	// conns has all the network connections. There can be more than one if the server's name has
 	// several addresses, or if the server redirects the client to another one.
 	conns  []net.Conn
-	impl   net.Dialer
 	mu     sync.Mutex // For conns and closed.
 	closed bool
 }
