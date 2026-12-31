@@ -339,8 +339,10 @@ func TestFiles_downloadLockWait_sameSource(t *testing.T) {
 	}
 	require.Equal(t, int32(1), gets.Load(), "the two readers share one download")
 
+	dlDir, _, err := fs.downloadPaths(src)
+	require.NoError(t, err)
 	fs.mu.Lock()
-	_, hasStream := fs.streams[src.Handle]
+	_, hasStream := fs.streams[dlDir]
 	fs.mu.Unlock()
 	require.True(t, hasStream)
 	requireDownloadLockReleased(t, fs, src)
@@ -410,8 +412,10 @@ func TestFiles_downloadLockWait_closeDuringWait_recordPresent(t *testing.T) {
 	waitUntilDownloadLockHook(t, waiting, errX)
 
 	stream := streamcache.New(strings.NewReader("a,b\n1,2\n"))
+	dlDir, _, err := fs.downloadPaths(srcX)
+	require.NoError(t, err)
 	fs.mu.Lock()
-	fs.streams[srcX.Handle] = stream
+	fs.streams[dlDir] = stream
 	fs.mu.Unlock()
 
 	closed := make(chan error, 1)
@@ -428,7 +432,7 @@ func TestFiles_downloadLockWait_closeDuringWait_recordPresent(t *testing.T) {
 
 	release()
 
-	err := recvErr(t, errX)
+	err = recvErr(t, errX)
 	require.ErrorContains(t, err, "files closed")
 	require.Nil(t, reader)
 	requireDownloadLockReleased(t, fs, srcX)

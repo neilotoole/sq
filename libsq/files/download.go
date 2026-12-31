@@ -91,16 +91,21 @@ Contrast with http.request.timeout.`,
 func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, checkFresh bool) (dlFile string,
 	dlStream *streamcache.Stream, err error,
 ) {
-	if err = fs.retireSealedStream(src.Handle); err != nil {
+	dlDir, _, err := fs.downloadPaths(src)
+	if err != nil {
 		return "", nil, err
 	}
-	if _, ok := fs.refetch[src.Handle]; ok {
+
+	if err = fs.retireSealedStream(dlDir, src.Handle); err != nil {
+		return "", nil, err
+	}
+	if _, ok := fs.refetch[dlDir]; ok {
 		// src's download stream was retired: check a download on disk with
 		// the server, as a new sq process does.
 		checkFresh = true
 	}
 
-	if file, stream, ok := fs.downloadOnRecordLocked(src); ok {
+	if file, stream, ok := fs.downloadOnRecordLocked(dlDir); ok {
 		return file, stream, nil
 	}
 
@@ -120,11 +125,11 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 	// While fs.mu was free another goroutine may have sealed and retired
 	// the stream. retireSealedStream is idempotent: once the stream is
 	// gone from fs.streams, a second call returns nil.
-	if err = fs.retireSealedStream(src.Handle); err != nil {
+	if err = fs.retireSealedStream(dlDir, src.Handle); err != nil {
 		unlock()
 		return "", nil, err
 	}
-	if _, ok := fs.refetch[src.Handle]; ok {
+	if _, ok := fs.refetch[dlDir]; ok {
 		// src's download stream was retired: check a download on disk with
 		// the server, as a new sq process does.
 		checkFresh = true
@@ -132,7 +137,7 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 
 	// Another goroutine may have started or finished the download while
 	// fs.mu was free. The download lock does not keep that out.
-	if file, stream, ok := fs.downloadOnRecordLocked(src); ok {
+	if file, stream, ok := fs.downloadOnRecordLocked(dlDir); ok {
 		unlock()
 		return file, stream, nil
 	}
@@ -173,8 +178,8 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 	downloadCtx, cancel := context.WithCancel(ctx)
 	dlFile, dlStream, err = dldr.Get(downloadCtx)
 	if err == nil {
-		delete(fs.refetch, src.Handle)
-		delete(fs.retiredSizes, src.Handle)
+		delete(fs.refetch, dlDir)
+		delete(fs.retiredSizes, dlDir)
 	}
 	switch {
 	case err != nil:
@@ -183,19 +188,19 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 	case dlFile != "":
 		cancel()
 		// The file is already on disk, so we can just return it.
-		fs.downloadedFiles[src.Handle] = dlFile
+		fs.downloadedFiles[dlDir] = dlFile
 		return dlFile, nil, nil
 	default:
 		// A new download stream was created. Append it to Files.streams,
 		// and return the stream.
-		fs.streams[src.Handle] = dlStream
-		fs.interruptRead[src.Handle] = cancel
+		fs.streams[dlDir] = dlStream
+		fs.interruptRead[dlDir] = cancel
 		fs.clnup.Add(cancel)
 		return "", dlStream, nil
 	}
 }
 
-// retireSealedStream retires the download stream registered for handle, if
+// retireSealedStream retires the download stream registered for dlDir, if
 // it's sealed, and has ended: no reader can be created for a sealed stream,
 // so it can't be read again, such as by a second ingest of the source in
 // this process. The next read of the source then gets the download as a new
@@ -207,12 +212,12 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 // the stream's download size is kept, for Files.Filesize. A stream is sealed
 // by its ingesting reader, or when an ingest ends (see Files.EndIngest). A
 // stream that isn't sealed stays registered, so that its readers share the
-// download. retireSealedStream returns an error if the stream is sealed, but
-// hasn't ended: a reader is still reading it.
+// download. retireSealedStream returns an error naming handle if the stream
+// is sealed, but hasn't ended: a reader is still reading it.
 //
 // The caller must hold fs.mu.
-func (fs *Files) retireSealedStream(handle string) error {
-	stream, ok := fs.streams[handle]
+func (fs *Files) retireSealedStream(dlDir, handle string) error {
+	stream, ok := fs.streams[dlDir]
 	if !ok {
 		return nil
 	}
@@ -234,23 +239,23 @@ func (fs *Files) retireSealedStream(handle string) error {
 		}
 	}
 
-	delete(fs.streams, handle)
+	delete(fs.streams, dlDir)
 	delete(fs.sealedStreams, stream)
-	if cancel := fs.interruptRead[handle]; cancel != nil {
+	if cancel := fs.interruptRead[dlDir]; cancel != nil {
 		// The download's request has ended, or isn't read any more.
 		cancel()
 	}
-	delete(fs.interruptRead, handle)
+	delete(fs.interruptRead, dlDir)
 
-	fs.refetch[handle] = struct{}{}
+	fs.refetch[dlDir] = struct{}{}
 	if _, _, onDisk := downloader.CacheChecksumOf(stream); onDisk {
-		delete(fs.retiredSizes, handle)
+		delete(fs.retiredSizes, dlDir)
 		return nil
 	}
 	if filled {
 		// Filled is closed, so Total returns at once.
 		if size, err := stream.Total(context.Background()); err == nil {
-			fs.retiredSizes[handle] = int64(size)
+			fs.retiredSizes[dlDir] = int64(size)
 		}
 	}
 	return nil
@@ -297,13 +302,13 @@ func (fs *Files) acquireDownloadLock(ctx context.Context, src *source.Source) (u
 	return fs.DownloadLockAcquire(ctx, src)
 }
 
-// downloadOnRecordLocked returns src's download record, if fs has one. The
-// caller must hold fs.mu.
-func (fs *Files) downloadOnRecordLocked(src *source.Source) (dlFile string, dlStream *streamcache.Stream, ok bool) {
-	if dlFile, ok = fs.downloadedFiles[src.Handle]; ok {
+// downloadOnRecordLocked returns the download record for dlDir (see
+// Files.downloadPaths), if fs has one. The caller must hold fs.mu.
+func (fs *Files) downloadOnRecordLocked(dlDir string) (dlFile string, dlStream *streamcache.Stream, ok bool) {
+	if dlFile, ok = fs.downloadedFiles[dlDir]; ok {
 		return dlFile, nil, true
 	}
-	if dlStream, ok = fs.streams[src.Handle]; ok {
+	if dlStream, ok = fs.streams[dlDir]; ok {
 		return "", dlStream, true
 	}
 	return "", nil, false
