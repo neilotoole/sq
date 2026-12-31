@@ -22,6 +22,20 @@ a change that can break a script.
 
 <div class="inspect-changelog">
 
+## Unreleased {#unreleased}
+
+### Table output
+
+This change affects `sq inspect @sales.orders` and the `tables` array of `sq inspect @sales`
+([field reference](/docs/inspect/table)).
+
+- ☢️ Postgres: a view or table is now listed if its rows can't be counted because Postgres can't find
+  another table. Examples are a view that calls a function that reads a dropped table, and a foreign
+  table whose table on another Postgres server is gone. Its
+  [`row_count`](/docs/inspect/table#table-row_count) is `-1`, which means unknown, and the source's
+  `table_count` or `view_count` includes it. Before, `sq inspect @sales` left it out, and inspecting it
+  by itself failed. If you add up row counts, skip negative values. ([#2583])
+
 ## v0.61.0 {#v0-61-0}
 
 This release mostly changes ClickHouse row counts, and how Postgres foreign tables and MariaDB
@@ -453,3 +467,4 @@ each revision.
 [#2510]: https://github.com/neilotoole/sq/pull/2510
 [#2533]: https://github.com/neilotoole/sq/pull/2533
 [#2537]: https://github.com/neilotoole/sq/pull/2537
+[#2583]: https://github.com/neilotoole/sq/pull/2583
