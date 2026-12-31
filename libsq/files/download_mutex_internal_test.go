@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 const downloadLockWait = 2 * time.Second
@@ -162,8 +163,8 @@ func requireDownloadLockReleased(t *testing.T, fs *Files, src *source.Source) {
 func TestFiles_downloadLockWait_doesNotStallNewReader(t *testing.T) {
 	srvr, _ := newDownloadCSVServer(t)
 	ctx := downloadLockTestCtx(t)
-	srcX := &source.Source{Handle: "@x", Type: drivertype.CSV, Location: srvr.URL + "/x.csv"}
-	srcY := &source.Source{Handle: "@y", Type: drivertype.CSV, Location: srvr.URL + "/y.csv"}
+	srcX := &source.Source{Handle: "@x", Location: location.Parse(drivertype.CSV, srvr.URL+"/x.csv")}
+	srcY := &source.Source{Handle: "@y", Location: location.Parse(drivertype.CSV, srvr.URL+"/y.csv")}
 
 	fs := newInternalFiles(t)
 	readAllNewReader(t, ctx, fs, srcY)
@@ -203,8 +204,8 @@ func TestFiles_downloadLockWait_doesNotStallNewReader(t *testing.T) {
 func TestFiles_downloadLockWait_doesNotStallCachedBackingSourceFor(t *testing.T) {
 	srvr, _ := newDownloadCSVServer(t)
 	ctx := downloadLockTestCtx(t)
-	srcX := &source.Source{Handle: "@x", Type: drivertype.CSV, Location: srvr.URL + "/x.csv"}
-	srcY := &source.Source{Handle: "@y", Type: drivertype.CSV, Location: srvr.URL + "/y.csv"}
+	srcX := &source.Source{Handle: "@x", Location: location.Parse(drivertype.CSV, srvr.URL+"/x.csv")}
+	srcY := &source.Source{Handle: "@y", Location: location.Parse(drivertype.CSV, srvr.URL+"/y.csv")}
 
 	fs := newInternalFiles(t)
 	readAllNewReader(t, ctx, fs, srcY)
@@ -243,8 +244,8 @@ func TestFiles_downloadLockWait_doesNotStallDetectType(t *testing.T) {
 	srvr, _ := newDownloadCSVServer(t)
 	ctx := downloadLockTestCtx(t)
 	locX := srvr.URL + "/x"
-	srcY := &source.Source{Handle: "@y", Type: drivertype.CSV, Location: srvr.URL + "/y.csv"}
-	srcDetect := &source.Source{Handle: "@x", Location: locX}
+	srcY := &source.Source{Handle: "@y", Location: location.Parse(drivertype.CSV, srvr.URL+"/y.csv")}
+	srcDetect := &source.Source{Handle: "@x", Location: location.Parse(drivertype.None, locX)}
 
 	fs := newInternalFiles(t)
 	fs.AddDriverDetectors(func(ctx context.Context, open NewReaderFunc) (drivertype.Type, float32, error) {
@@ -296,7 +297,7 @@ func TestFiles_downloadLockWait_doesNotStallDetectType(t *testing.T) {
 func TestFiles_downloadLockWait_sameSource(t *testing.T) {
 	srvr, gets := newDownloadCSVServer(t)
 	ctx := downloadLockTestCtx(t)
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL + "/data.csv"}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL+"/data.csv")}
 	fs := newInternalFiles(t)
 
 	const n = 2
@@ -351,7 +352,7 @@ func TestFiles_downloadLockWait_sameSource(t *testing.T) {
 func TestFiles_downloadLockWait_closeDuringWait(t *testing.T) {
 	srvr, _ := newDownloadCSVServer(t)
 	ctx := downloadLockTestCtx(t)
-	srcX := &source.Source{Handle: "@x", Type: drivertype.CSV, Location: srvr.URL + "/x.csv"}
+	srcX := &source.Source{Handle: "@x", Location: location.Parse(drivertype.CSV, srvr.URL+"/x.csv")}
 	fs := newInternalFiles(t)
 	release := holdDownloadLock(t, fs, srcX)
 	waiting := waitForDownloadLockWait(t, fs)
@@ -394,7 +395,7 @@ func TestFiles_downloadLockWait_closeDuringWait(t *testing.T) {
 func TestFiles_downloadLockWait_closeDuringWait_recordPresent(t *testing.T) {
 	srvr, _ := newDownloadCSVServer(t)
 	ctx := downloadLockTestCtx(t)
-	srcX := &source.Source{Handle: "@x", Type: drivertype.CSV, Location: srvr.URL + "/x.csv"}
+	srcX := &source.Source{Handle: "@x", Location: location.Parse(drivertype.CSV, srvr.URL+"/x.csv")}
 	fs := newInternalFiles(t)
 	release := holdDownloadLock(t, fs, srcX)
 	waiting := waitForDownloadLockWait(t, fs)
@@ -438,8 +439,8 @@ func TestFiles_downloadLockWait_closeDuringWait_recordPresent(t *testing.T) {
 func TestFiles_downloadLockWait_timeoutLeavesMutexFree(t *testing.T) {
 	srvr, _ := newDownloadCSVServer(t)
 	ctx := downloadLockTestCtx(t)
-	srcX := &source.Source{Handle: "@x", Type: drivertype.CSV, Location: srvr.URL + "/x.csv"}
-	srcY := &source.Source{Handle: "@y", Type: drivertype.CSV, Location: srvr.URL + "/y.csv"}
+	srcX := &source.Source{Handle: "@x", Location: location.Parse(drivertype.CSV, srvr.URL+"/x.csv")}
+	srcY := &source.Source{Handle: "@y", Location: location.Parse(drivertype.CSV, srvr.URL+"/y.csv")}
 	fs := newInternalFiles(t)
 	holdDownloadLock(t, fs, srcX)
 
@@ -455,8 +456,8 @@ func TestFiles_downloadLockWait_timeoutLeavesMutexFree(t *testing.T) {
 func TestFiles_downloadLockWait_cancelLeavesMutexFree(t *testing.T) {
 	srvr, _ := newDownloadCSVServer(t)
 	ctx := downloadLockTestCtx(t)
-	srcX := &source.Source{Handle: "@x", Type: drivertype.CSV, Location: srvr.URL + "/x.csv"}
-	srcY := &source.Source{Handle: "@y", Type: drivertype.CSV, Location: srvr.URL + "/y.csv"}
+	srcX := &source.Source{Handle: "@x", Location: location.Parse(drivertype.CSV, srvr.URL+"/x.csv")}
+	srcY := &source.Source{Handle: "@y", Location: location.Parse(drivertype.CSV, srvr.URL+"/y.csv")}
 	fs := newInternalFiles(t)
 	holdDownloadLock(t, fs, srcX)
 	waiting := waitForDownloadLockWait(t, fs)
