@@ -48,6 +48,11 @@ type Grace struct {
 	// holds are the current holds, oldest first.
 	holds []*hold
 
+	// interrupted is closed when Wait is called.
+	interrupted chan struct{}
+
+	interruptOnce sync.Once
+
 	mu sync.Mutex
 
 	// notifyMu has notify called for one message at a time.
@@ -62,7 +67,9 @@ type hold struct {
 
 // New returns a new Grace.
 func New() *Grace {
-	return &Grace{changed: make(chan struct{}, 1), shown: map[string]chan struct{}{}}
+	return &Grace{
+		changed: make(chan struct{}, 1), shown: map[string]chan struct{}{}, interrupted: make(chan struct{}),
+	}
 }
 
 // Hold asks for up to HoldLimit, instead of BaseLimit, if sq is interrupted
@@ -96,6 +103,16 @@ func (g *Grace) Hold(msg string) (release func()) {
 	})
 }
 
+// Interrupted returns a channel that's closed when the user interrupts sq. It's for work whose
+// context isn't canceled, and that can be cut short, such as rolling back a transaction. The
+// channel of a nil *Grace is nil, so it blocks forever.
+func (g *Grace) Interrupted() <-chan struct{} {
+	if g == nil {
+		return nil
+	}
+	return g.interrupted
+}
+
 // SetNotify sets the function that shows the message of a hold to the user. It's
 // called for one message at a time, but not by the goroutine that called Hold. The
 // release func of the hold doesn't return while its message is being shown, so the
@@ -115,6 +132,7 @@ func (g *Grace) SetNotify(fn func(msg string)) {
 // force got a value, because the user interrupted sq again. If the command
 // finishes first, sq exits while Wait is still waiting.
 func (g *Grace) Wait(force <-chan os.Signal) error {
+	g.interruptOnce.Do(func() { close(g.interrupted) })
 	start := time.Now()
 	for {
 		pause, ok := g.next(start)

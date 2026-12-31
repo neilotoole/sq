@@ -1,16 +1,20 @@
 package mysql
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	sqldriver "database/sql/driver"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -37,14 +41,12 @@ var _ sqldriver.Connector = (*connector)(nil)
 // kept.
 type connector struct {
 	sqldriver.Connector
+	cfg   *mysql.Config // That of Connector.
 	log   *slog.Logger
 	grace *shutdown.Grace
 
 	// limit is how long to wait for the server's answer. See cancelLimit.
 	limit time.Duration
-
-	// multi is true if a query can have several statements.
-	multi bool
 }
 
 func (c *connector) cancelLimit() time.Duration {
@@ -53,36 +55,111 @@ func (c *connector) cancelLimit() time.Duration {
 
 // Connect implements sqldriver.Connector.
 func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
-	impl, sess, err := c.connect(ctx)
+	return c.connect(ctx)
+}
+
+// connect returns a new connection. Its session is empty if its statements can't be stopped.
+func (c *connector) connect(ctx context.Context) (*cancelConn, error) {
+	// go-sql-driver doesn't give access to the network connection, so each connection has its own
+	// config, with a dial function that keeps it.
+	var netConn *greetedConn
+	cfg := c.cfg.Clone()
+	cfg.Logger = implLogger{log: c.log}
+	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr) // As go-sql-driver does.
+		if err != nil {
+			return nil, err
+		}
+		netConn = &greetedConn{Conn: conn}
+		return netConn, nil
+	}
+	implConnector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &cancelConn{implConn: impl, connector: c, sess: sess}, nil
-}
-
-// connect returns a connection of go-sql-driver. The session is empty if the server
-// doesn't say what it is.
-func (c *connector) connect(ctx context.Context) (implConn, session, error) {
-	conn, err := c.Connector.Connect(ctx)
+	conn, err := implConnector.Connect(ctx)
 	if err != nil {
-		return nil, session{}, err
+		return nil, err
 	}
 	impl, ok := conn.(implConn)
 	if !ok {
 		_ = conn.Close()
-		return nil, session{}, errz.Errorf("unexpected MySQL connection type %T", conn)
+		return nil, errz.Errorf("unexpected MySQL connection type %T", conn)
 	}
 
 	sess, err := readSession(ctx, impl)
 	if err != nil {
 		if _, ok = errors.AsType[*mysql.MySQLError](err); !ok {
 			_ = impl.Close()
-			return nil, session{}, err
+			return nil, err
 		}
 		// The connection is still good. It's only that its statements can't be stopped.
 		c.log.Warn("Failed to get the ID of the MySQL connection", lga.Err, err)
+	} else if uint32(sess.id) != netConn.id { //nolint:gosec // The greeting has the low 32 bits.
+		// A proxy, such as ProxySQL or MaxScale, has IDs of its own, and takes the one in a KILL for
+		// one of those. That can be the connection of another client.
+		c.log.Debug("The statements of this connection can't be stopped: the server is behind a proxy",
+			"greeting_id", netConn.id, "session_id", sess.id)
+		sess = session{mariaDB: sess.mariaDB}
 	}
-	return impl, sess, nil
+	return &cancelConn{implConn: impl, connector: c, sess: sess, netConn: netConn}, nil
+}
+
+// implLogger is a mysql.Logger that writes to log. The default one writes to stderr, for example
+// when sq closes a connection that go-sql-driver is reading from.
+type implLogger struct{ log *slog.Logger }
+
+// Print implements mysql.Logger.
+func (l implLogger) Print(v ...any) { l.log.Debug("go-sql-driver: " + fmt.Sprint(v...)) }
+
+// greetedConn is a network connection to a MySQL server. It gets the ID of the connection from the
+// greeting, which is the first packet that the server sends.
+type greetedConn struct {
+	net.Conn
+
+	// greeting is what the server has sent, until that includes the ID.
+	greeting []byte
+	id       uint32
+	hasID    bool
+}
+
+var _ syscall.Conn = (*greetedConn)(nil)
+
+// SyscallConn implements syscall.Conn. With it, go-sql-driver checks whether the server has closed
+// the connection, before it uses it again.
+func (c *greetedConn) SyscallConn() (syscall.RawConn, error) {
+	conn, ok := c.Conn.(syscall.Conn)
+	if !ok {
+		return nil, errz.Errorf("no access to the socket of a %T", c.Conn)
+	}
+	return conn.SyscallConn()
+}
+
+// Read implements net.Conn.
+func (c *greetedConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if !c.hasID {
+		c.greeting = append(c.greeting, b[:n]...)
+		if c.id, c.hasID = greetingID(c.greeting); c.hasID {
+			c.greeting = nil
+		}
+	}
+	return n, err
+}
+
+// greetingID returns the connection ID in greeting. It returns false if greeting ends before that.
+// The ID follows the packet's header of 4 bytes, the protocol's version, and the server's version,
+// which ends with a zero byte.
+func greetingID(greeting []byte) (uint32, bool) {
+	const versionStart, idLen = 5, 4
+	if len(greeting) < versionStart {
+		return 0, false
+	}
+	_, rest, ok := bytes.Cut(greeting[versionStart:], []byte{0})
+	if !ok || len(rest) < idLen {
+		return 0, false
+	}
+	return binary.LittleEndian.Uint32(rest), true
 }
 
 // session identifies a connection to the server.
@@ -93,6 +170,14 @@ type session struct {
 	server  string
 	id      uint64
 	mariaDB bool
+}
+
+// product returns the name of the server's product.
+func (s session) product() string {
+	if s.mariaDB {
+		return "MariaDB"
+	}
+	return "MySQL"
 }
 
 // readSession returns the session of conn.
@@ -119,6 +204,15 @@ func readSession(ctx context.Context, conn implConn) (sess session, err error) {
 		}
 		strs[i] = fmt.Sprint(val)
 	}
+	// Read to the end here, because rows.Close would do so without regard to ctx. This overwrites
+	// the bytes in vals.
+	switch err = rows.Next(vals); {
+	case err == nil:
+		return sess, errz.New("unexpected second row of the MySQL session")
+	case !errors.Is(err, io.EOF):
+		return sess, err
+	default:
+	}
 	id, err := strconv.ParseUint(strs[0], 10, 64)
 	if err != nil {
 		return sess, errz.Wrap(err, "MySQL connection ID")
@@ -140,12 +234,53 @@ type implConn interface {
 }
 
 // cancelConn is a connection of connector. If a call that isn't overridden is canceled,
-// such as BeginTx, go-sql-driver closes the connection. That's enough, because none of
-// them saves anything.
+// go-sql-driver closes the connection. That's enough, because none of them saves anything.
 type cancelConn struct {
 	implConn
 	connector *connector
+	netConn   *greetedConn
 	sess      session
+}
+
+// BeginTx implements sqldriver.ConnBeginTx.
+func (c *cancelConn) BeginTx(ctx context.Context, opts sqldriver.TxOptions) (sqldriver.Tx, error) {
+	tx, err := c.implConn.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &cancelTx{Tx: tx, conn: c}, nil
+}
+
+// cancelTx is a transaction of a cancelConn.
+type cancelTx struct {
+	sqldriver.Tx
+	conn *cancelConn
+}
+
+// rollbackLimit is how long a rollback can take once the user has interrupted sq. It must be less
+// than shutdown.BaseLimit.
+const rollbackLimit = time.Second
+
+// Rollback implements sqldriver.Tx. It can take as long as the changes did. If the user interrupts
+// sq, Rollback doesn't wait for that, and closes the connection. Then the server rolls back the
+// transaction by itself.
+func (t *cancelTx) Rollback() error {
+	done := make(chan error, 1)
+	go func() { done <- t.Tx.Rollback() }()
+	select {
+	case err := <-done:
+		return err
+	case <-t.conn.connector.grace.Interrupted():
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(rollbackLimit):
+	}
+	_ = t.conn.netConn.Close()
+	<-done
+	_ = t.conn.implConn.Close()
+	return nil
 }
 
 // ExecContext implements sqldriver.ExecerContext.
@@ -242,6 +377,9 @@ type watch struct {
 	// handled is closed when handleCancel is done.
 	handled chan struct{}
 
+	// deadline is when the wait for the server ends. It can be read when handled is closed.
+	deadline time.Time
+
 	// killed is true if the server confirmed the request to stop the statement, and
 	// pending is true if it got the request, but didn't confirm it. They can be read when
 	// handled is closed.
@@ -285,12 +423,23 @@ func (w *watch) finish(err error) {
 	case w.killed && !hasErrCode(err, errNumQueryInterrupted):
 		// The statement may have ended before the server got the request. MySQL 5.6 then
 		// stops the next one, so give it one.
-		ctx, cancel := context.WithTimeout(context.Background(), w.conn.connector.cancelLimit())
+		defer w.hold()()
+		ctx, cancel := context.WithDeadline(context.Background(), w.deadline)
 		defer cancel()
-		_, _ = w.conn.implConn.ExecContext(ctx, "DO 0", nil)
+		if _, err = w.conn.implConn.ExecContext(ctx, "DO 0", nil); err != nil {
+			_ = w.conn.Close()
+		}
 	default:
 	}
 }
+
+// hold asks for more time to exit. See shutdown.Grace.Hold.
+func (w *watch) hold() (release func()) {
+	return w.conn.connector.grace.Hold("Waiting for " + w.conn.sess.product() + " to cancel the statement")
+}
+
+// closingLimit is how long go-sql-driver has to close the rows of a query that was canceled.
+const closingLimit = 100 * time.Millisecond
 
 // handleCancel is called when ctx, the context of the statement, has ended. If it was
 // canceled, handleCancel asks the server to stop the statement, and waits for it to end.
@@ -301,17 +450,13 @@ func (w *watch) handleCancel(ctx context.Context) {
 		return // The deadline passed, and implCtx has the same one.
 	}
 
-	product := "MySQL"
-	if w.conn.sess.mariaDB {
-		product = "MariaDB"
-	}
-	release := w.conn.connector.grace.Hold("Waiting for " + product + " to cancel the statement")
-	defer release()
-	limitCtx, cancel := context.WithTimeout(context.Background(), w.conn.connector.cancelLimit())
+	defer w.hold()()
+	w.deadline = time.Now().Add(w.conn.connector.cancelLimit())
+	limitCtx, cancel := context.WithDeadline(context.Background(), w.deadline)
 	defer cancel()
 
 	if err := w.kill(limitCtx); err != nil {
-		w.conn.connector.log.Warn("Failed to ask "+product+" to cancel the statement", lga.Err, err)
+		w.conn.connector.log.Warn("Failed to ask "+w.conn.sess.product()+" to cancel the statement", lga.Err, err)
 		w.closeImpl()
 		return
 	}
@@ -320,6 +465,14 @@ func (w *watch) handleCancel(ctx context.Context) {
 	case <-w.streaming:
 		// The rest of the rows isn't needed.
 		w.closeImpl()
+		// That has no effect if go-sql-driver is reading the rest already, to close the rows.
+		time.AfterFunc(closingLimit, func() {
+			select {
+			case <-w.finished:
+			default:
+				_ = w.conn.netConn.Close()
+			}
+		})
 	case <-limitCtx.Done():
 		w.closeImpl()
 	}
@@ -330,7 +483,7 @@ func (w *watch) handleCancel(ctx context.Context) {
 func (w *watch) kill(ctx context.Context) error {
 	want := w.conn.sess
 	if want.id == 0 {
-		return errz.New("the ID of the connection isn't known")
+		return errz.New("the server's ID of the connection isn't known")
 	}
 
 	connCtx, cancel := context.WithCancel(ctx)
@@ -343,7 +496,7 @@ func (w *watch) kill(ctx context.Context) error {
 		case <-connected:
 		}
 	}()
-	conn, sess, err := w.conn.connector.connect(connCtx)
+	conn, err := w.conn.connector.connect(connCtx)
 	close(connected)
 	if err == nil {
 		defer func() { _ = conn.Close() }()
@@ -356,12 +509,12 @@ func (w *watch) kill(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if sess.server != want.server {
+	if conn.sess.server != want.server {
 		return errz.Errorf("the connection is to server %q, but the statement is running on %q",
-			sess.server, want.server)
+			conn.sess.server, want.server)
 	}
 
-	_, err = conn.ExecContext(ctx, "KILL QUERY "+strconv.FormatUint(want.id, 10), nil)
+	_, err = conn.implConn.ExecContext(ctx, "KILL QUERY "+strconv.FormatUint(want.id, 10), nil)
 	_, refused := errors.AsType[*mysql.MySQLError](err)
 	w.killed = err == nil
 	w.pending = err != nil && !refused
@@ -440,7 +593,10 @@ func (r *cancelRows) Close() error {
 	if r.ctx.Err() == nil {
 		err := r.implRows.Close()
 		r.watch.finish(err)
-		return r.watch.conn.canceledErr(r.ctx, "", err)
+		if err != nil && r.ctx.Err() != nil {
+			return r.ctx.Err() // The connection was closed meanwhile: see handleCancel.
+		}
+		return err
 	}
 
 	<-r.watch.handled
@@ -457,10 +613,20 @@ func (r *cancelRows) Close() error {
 // empty if it only reads.
 func (c *cancelConn) canceledErr(ctx context.Context, query string, err error) error {
 	if err == nil || !errors.Is(ctx.Err(), context.Canceled) ||
-		errors.Is(err, sqldriver.ErrBadConn) || errors.Is(err, sqldriver.ErrSkip) || errors.Is(err, io.EOF) {
-		// ErrBadConn means that the server didn't get the query, and ErrSkip that
-		// database/sql has to prepare it.
+		errors.Is(err, sqldriver.ErrSkip) || errors.Is(err, io.EOF) {
+		// ErrSkip means that database/sql has to prepare the query.
 		return err
+	}
+
+	toks, tokErr := sqlsplit.Tokens(query, sqlsplit.MySQL())
+	several := tokErr != nil || (c.connector.cfg.MultiStatements && hasSeveral(toks))
+	if errors.Is(err, sqldriver.ErrBadConn) {
+		// The server didn't get the query. But with rejectReadOnly, go-sql-driver also returns
+		// ErrBadConn if the server refuses a write, and an earlier one may have been saved.
+		if !c.connector.cfg.RejectReadOnly || (!several && !commitsPartway(toks)) {
+			return err
+		}
+		return driver.NewCanceledWriteError(errz.Wrap(ctx.Err(), "the server is read-only"))
 	}
 
 	myErr, answered := errors.AsType[*mysql.MySQLError](err)
@@ -470,8 +636,8 @@ func (c *cancelConn) canceledErr(ctx context.Context, query string, err error) e
 	}
 
 	var saved bool
-	switch toks, tokErr := sqlsplit.Tokens(query, sqlsplit.MySQL()); {
-	case tokErr != nil || (c.connector.multi && hasSeveral(toks)):
+	switch {
+	case several:
 		saved = true
 	case answered:
 		saved = commitsPartway(toks)
@@ -545,7 +711,8 @@ func mayWrite(toks []string) bool {
 // commitsPartway returns true if the statement with toks can keep some of its changes
 // although the server stopped it. A procedure and a block of MariaDB can have several
 // statements, and so can what EXECUTE runs. OPTIMIZE and the like commit after each
-// table. DROP does too, except in MySQL 8 and later.
+// table. DROP does too, except in MySQL 8 and later. For the CREATE OR REPLACE of a table,
+// MariaDB drops the old one first.
 func commitsPartway(toks []string) bool {
 	toks = innerStmt(toks)
 	if len(toks) == 0 {
@@ -558,12 +725,19 @@ func commitsPartway(toks []string) bool {
 	case "BEGIN":
 		return len(toks) > 1 // It's a block, as in "BEGIN NOT ATOMIC".
 	case "DROP", "RENAME", "ALTER", "CREATE":
-		if len(toks) < 2 {
+		toks = toks[1:]
+		var replaces bool
+		if len(toks) > 2 && strings.EqualFold(toks[0], "OR") && strings.EqualFold(toks[1], "REPLACE") {
+			toks, replaces = toks[2:], true
+		}
+		if len(toks) == 0 {
 			return false
 		}
-		switch strings.ToUpper(toks[1]) {
+		switch strings.ToUpper(toks[0]) {
 		case "DATABASE", "SCHEMA":
-			return verb != "CREATE"
+			return verb != "CREATE" || replaces
+		case "TABLE", "SEQUENCE":
+			return replaces || ((verb == "DROP" || verb == "RENAME") && slices.Contains(toks, ","))
 		case "USER", "ROLE":
 			return slices.Contains(toks, ",")
 		default:

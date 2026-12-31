@@ -234,3 +234,19 @@ func TestGrace_Nil(_ *testing.T) {
 	release()
 	release()
 }
+
+func TestGrace_Interrupted(t *testing.T) {
+	var none *shutdown.Grace
+	require.Nil(t, none.Interrupted())
+
+	synctest.Test(t, func(t *testing.T) {
+		g := shutdown.New()
+		select {
+		case <-g.Interrupted():
+			require.Fail(t, "not interrupted yet")
+		default:
+		}
+		go func() { <-g.Interrupted() }() // Otherwise, synctest reports a deadlock.
+		require.Error(t, g.Wait(nil))
+	})
+}
