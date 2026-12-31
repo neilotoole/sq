@@ -42,7 +42,7 @@ jobs:
 
       - name: Look up the linked issues and PRs, and publish link-cards.json
         id: cards
-        uses: neilotoole/link-hovercard@a2a292c342e48c07bcf2e8a660b18409537f0523 # v0.0.3
+        uses: neilotoole/link-hovercard@8248ea58955190dfcc3b265f5e048b6b21296787 # v0.0.4
         with:
           paths: |
             site/content
