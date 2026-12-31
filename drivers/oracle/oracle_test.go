@@ -12,6 +12,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/neilotoole/sq/drivers/oracle"
+	"github.com/neilotoole/sq/drivers/oracle/orshared"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -35,16 +36,28 @@ func TestSmoke(t *testing.T) {
 	assert.Equal(t, 1, result)
 }
 
-// TestOracle_DBProperties_BestEffort verifies DBProperties returns core fields
-// even when v$instance is not readable (version may come from v$version).
-func TestOracle_DBProperties_BestEffort(t *testing.T) {
+func TestOracle_DBProperties(t *testing.T) {
 	tu.SkipShort(t, true)
 	th, _, drvr, _, db := testh.NewWith(t, sakila.Ora)
 
 	props, err := drvr.DBProperties(th.Context, db)
 	require.NoError(t, err)
+	var count int
+	accessErr := db.QueryRowContext(th.Context, "SELECT COUNT(*) FROM V$PARAMETER").Scan(&count)
+	if accessErr == nil {
+		require.Len(t, props, count)
+		require.IsType(t, int64(0), props["db_block_size"])
+		require.IsType(t, false, props["resource_limit"])
+		require.NotContains(t, props, "current_schema")
+		require.NotContains(t, props, "version")
+		return
+	}
+	denied := orshared.IsErrTableNotExist(accessErr) ||
+		orshared.HasErrCode(accessErr, orshared.ErrCodeInsufficientPrivileges)
+	require.True(t, denied, "unexpected V$PARAMETER error: %v", accessErr)
 	require.NotEmpty(t, props["db_name"])
 	require.NotEmpty(t, props["current_schema"])
+	require.LessOrEqual(t, len(props), 3)
 	if v, ok := props["version"].(string); ok {
 		require.NotEmpty(t, v)
 	}
@@ -82,7 +95,7 @@ func TestCreateAndDropTable(t *testing.T) {
 	// Safety net: if an assertion below fails, the inline DropTable never
 	// executes and the table must still be reaped (ifExists makes this a
 	// no-op on the happy path).
-	defer func() { _ = drvr.DropTable(ctx, db, tablefq.From(tblName), true) }()
+	defer func() { _ = drvr.DropTable(ctx, db, tablefq.New(tblName), true) }()
 
 	// Verify table exists
 	exists, err := drvr.TableExists(ctx, db, tblName)
@@ -105,7 +118,7 @@ func TestCreateAndDropTable(t *testing.T) {
 	assert.Equal(t, "Test", name.String)
 
 	// Drop the table
-	err = drvr.DropTable(ctx, db, tablefq.From(tblName), false)
+	err = drvr.DropTable(ctx, db, tablefq.New(tblName), false)
 	require.NoError(t, err, "DropTable should succeed")
 
 	// Verify table no longer exists
@@ -138,7 +151,7 @@ func TestTypeMappings(t *testing.T) {
 
 	err := drvr.CreateTable(ctx, db, tblDef)
 	require.NoError(t, err)
-	defer func() { _ = drvr.DropTable(ctx, db, tablefq.From(tblName), true) }()
+	defer func() { _ = drvr.DropTable(ctx, db, tablefq.New(tblName), true) }()
 
 	// Insert test data
 	testTime := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -238,7 +251,7 @@ func TestSakilaCrossDatabase(t *testing.T) {
 		// Safety net: if an assertion below fails, the inline DropTable at
 		// the end of this subtest never executes and the table must still
 		// be reaped (ifExists makes this a no-op on the happy path).
-		defer func() { _ = oraDrvr.DropTable(ctx, oraDB, tablefq.From(testTableName), true) }()
+		defer func() { _ = oraDrvr.DropTable(ctx, oraDB, tablefq.New(testTableName), true) }()
 
 		// Insert data into Oracle (use uppercase table name)
 		insertSQL := fmt.Sprintf(
@@ -291,7 +304,7 @@ func TestSakilaCrossDatabase(t *testing.T) {
 		}
 
 		// Cleanup
-		err = oraDrvr.DropTable(ctx, oraDB, tablefq.From(testTableName), true)
+		err = oraDrvr.DropTable(ctx, oraDB, tablefq.New(testTableName), true)
 		require.NoError(t, err, "Failed to drop Oracle test table")
 	})
 }
@@ -318,7 +331,7 @@ func TestTableMetadata_DispatchByObjectType(t *testing.T) {
 	// Oracle stores unquoted identifiers as upper case and the driver
 	// returns them verbatim, with no case folding on output.
 	t.Run("table", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "actor")
+		md, err := grip.TableMetadata(ctx, "actor", driver.WithRowCounts)
 		require.NoError(t, err, "inspecting a base table must succeed")
 		require.NotNil(t, md)
 		assert.Equal(t, "ACTOR", md.Name)
@@ -335,7 +348,7 @@ func TestTableMetadata_DispatchByObjectType(t *testing.T) {
 	})
 
 	t.Run("view", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "customer_list")
+		md, err := grip.TableMetadata(ctx, "customer_list", driver.WithRowCounts)
 		require.NoError(t, err, "inspecting a view must succeed")
 		require.NotNil(t, md)
 		assert.Equal(t, "CUSTOMER_LIST", md.Name)
@@ -352,7 +365,7 @@ func TestTableMetadata_DispatchByObjectType(t *testing.T) {
 	})
 
 	t.Run("missing object yields clean error", func(t *testing.T) {
-		_, err := grip.TableMetadata(ctx, "this_object_does_not_exist")
+		_, err := grip.TableMetadata(ctx, "this_object_does_not_exist", driver.WithRowCounts)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "does not exist",
 			"missing-object error should be descriptive, got: %v", err)
@@ -365,7 +378,7 @@ func TestGetSourceMetadata_NoSchema(t *testing.T) {
 	tu.SkipShort(t, true)
 	th, src, _, _, db := testh.NewWith(t, sakila.Ora)
 
-	md, err := oracle.GetSourceMetadata(th.Context, src, db, true)
+	md, err := oracle.GetSourceMetadata(th.Context, src, db, true, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md)
 	require.NotEmpty(t, md.Schema)

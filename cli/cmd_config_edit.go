@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func newConfigEditCmd() *cobra.Command {
@@ -46,11 +47,11 @@ in envar $SQ_EDITOR or $EDITOR.`,
   # Edit default options, but show additional help/context.
   $ sq config edit -v
 
-  # Edit config for source @sakila
-  $ sq config edit @sakila
+  # Edit config for source @sakila/pg
+  $ sq config edit @sakila/pg
 
   # Same as above, with additional help/context.
-  $ sq config edit @sakila -v
+  $ sq config edit @sakila/pg -v
 
   # Use a different editor
   $ SQ_EDITOR=nano sq config edit`,
@@ -137,7 +138,7 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 	}
 
 	opts := ru.OptionsRegistry.Opts()
-	opts = filterOptionsForSrc(src.Type, opts...)
+	opts = filterOptionsForSrc(src.Type(), opts...)
 	srcReg := &options.Registry{}
 	srcReg.Add(opts...)
 
@@ -168,14 +169,15 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *options.Registry,
 	verbose bool,
 ) ([]byte, error) {
-	tmpSrc := src.Clone()
-	tmpSrc.Options = nil
+	// The edited text is saved, so it must hold the location as it is.
+	rec := src.Record(location.Loc.Reveal)
+	rec.Options = nil
 
 	// Catalog and Schema are tagged omitempty, so they're not rendered
 	// when empty. Catalog, Schema and Options are the last fields of
-	// source.Source that are written to YAML, so the commented-out lines
+	// source.Record that are written to YAML, so the commented-out lines
 	// for the empty fields go at the end of the header.
-	header, err := ioz.MarshalYAML(tmpSrc)
+	header, err := ioz.MarshalYAML(rec)
 	if err != nil {
 		return nil, err
 	}
@@ -183,10 +185,10 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *op
 	sb := strings.Builder{}
 	sb.WriteString(config.SchemaDirectivePrefix + buildinfo.ConfigSchemaURL() + "#/$defs/Source\n")
 	sb.Write(header)
-	if tmpSrc.Catalog == "" {
+	if rec.Catalog == "" {
 		sb.WriteString("#catalog: \n")
 	}
-	if tmpSrc.Schema == "" {
+	if rec.Schema == "" {
 		sb.WriteString("#schema: \n")
 	}
 	sb.WriteString("options:\n")
@@ -230,10 +232,14 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *op
 // is only whitespace, which DuckDB allows, can't be set this way: an edit
 // clears it. A name with other characters is kept as is, spaces included.
 func parseEditedSource(text []byte) (*source.Source, error) {
-	src := &source.Source{}
-	if err := ioz.UnmarshallYAML(text, src); err != nil {
+	// A decode error names the type, as in "Source.Handle", so decode into a
+	// type that's named Source.
+	type Source source.Record
+	rec := &Source{}
+	if err := ioz.UnmarshallYAML(text, rec); err != nil {
 		return nil, err
 	}
+	src := (*source.Record)(rec).Source()
 
 	if strings.TrimSpace(src.Catalog) == "" {
 		src.Catalog = ""
@@ -357,7 +363,7 @@ func configEditBody(text []byte) []byte {
 func checkEditedSourceOptions(reg *options.Registry, handle string, shown, after *source.Source) error {
 	for _, k := range after.Options.Keys() {
 		opt := reg.Get(k)
-		if opt == nil || (opt.HasTag(options.TagSource) && !isOtherDriverOpt(after.Type, opt)) {
+		if opt == nil || (opt.HasTag(options.TagSource) && !isOtherDriverOpt(after.Type(), opt)) {
 			continue
 		}
 
@@ -368,7 +374,7 @@ func checkEditedSourceOptions(reg *options.Registry, handle string, shown, after
 		if !opt.HasTag(options.TagSource) {
 			return errBaseOnlyOpt(opt)
 		}
-		return errOtherDriverOpt(opt, after.Type, handle)
+		return errOtherDriverOpt(opt, after.Type(), handle)
 	}
 	return nil
 }
@@ -376,7 +382,7 @@ func checkEditedSourceOptions(reg *options.Registry, handle string, shown, after
 func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bool) (string, error) {
 	sb := strings.Builder{}
 	if verbose {
-		for i, opt := range reg.Opts() {
+		for i, opt := range reg.VisibleOpts(o) {
 			if i > 0 {
 				sb.WriteString("\n")
 			}
@@ -399,7 +405,7 @@ func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bo
 	}
 
 	// Not verbose
-	for _, opt := range reg.Opts() {
+	for _, opt := range reg.VisibleOpts(o) {
 		// First we print the opts that have been set
 		if !o.IsSet(opt) {
 			continue
@@ -413,12 +419,12 @@ func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bo
 		sb.Write(b)
 	}
 
-	if len(o) > 0 && len(o) != len(reg.Opts()) {
+	if len(o) > 0 && len(o) != len(reg.VisibleOpts(o)) {
 		sb.WriteRune('\n')
 	}
 
 	// Now we print the unset opts
-	for _, opt := range reg.Opts() {
+	for _, opt := range reg.VisibleOpts(o) {
 		if o.IsSet(opt) {
 			continue
 		}

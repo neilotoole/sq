@@ -15,22 +15,27 @@ The driver implements all optional `sq` driver features.
 
 ## Add source
 
-Use [`sq add`](/docs/cmd/add) to add a source. The location argument is simply the
-filepath to the SQLite DB file. For example:
+Use [`sq add`](/docs/cmd/add) to add a source. The location is the path of the SQLite
+file, either relative or absolute:
 
 ```shell
-# Relative path
-$ sq add ./sakila.db
-
-# Absolute path
-$ sq add /Users/neilotoole/sakila.db
+$ sq add ./sales.db
+@sales  sqlite3  sales.db
 ```
 
-`sq` usually can [detect](/docs/detect#driver-type) that a file is a SQLite datafile, but in the event
+`sq` makes a [handle](/docs/concepts#handle) from the file name. To choose your own, use `--handle`.
+This one is used in a later example:
+
+```shell
+$ sq add ./sakila.db --handle @sakila/sl3
+@sakila/sl3  sqlite3  sakila.db
+```
+
+`sq` usually can [detect](/docs/source/detect#driver-type) that a file is a SQLite datafile, but in the event
 it doesn't, you can explicitly specify the driver type:
 
 ```shell
-$ sq add --driver=sqlite3 ./sakila.db
+$ sq add --driver=sqlite3 ./sakila.db --handle @sakila/sl3
 ```
 
 Use the connection string form with prefix `sqlite3://` to specify
@@ -72,8 +77,8 @@ To make a single [`sq sql`](/docs/cmd/sql) command read-only, use `--readonly` (
 changing the source:
 
 ```shell
-$ sq sql --src @sakila --readonly 'DELETE FROM actor'
-sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a readonly database
+$ sq sql --src @sakila/sl3 --readonly 'DELETE FROM actor'
+sq: SQL stmt against @sakila/sl3 failed: DELETE FROM actor: attempt to write a readonly database
 ```
 
 `--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode` and
@@ -83,8 +88,8 @@ sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a reado
 - `VACUUM INTO`, which writes a copy of the database.
 - SQL that sets the `query_only` or `journal_mode` pragma, or runs `wal_checkpoint`.
 
-With `--insert`, it applies only to the source that's queried. If that's also the destination, it has
-no effect.
+With `--insert`, it applies only to the source that's queried. If that's also the destination, the
+query can't change it, but the results are still inserted.
 
 If the database is in [WAL mode](https://www.sqlite.org/wal.html), a `--readonly` command can leave
 `-wal` and `-shm` files next to it, because a read-only connection can't remove them. Don't delete a
@@ -104,6 +109,8 @@ $ sq add --driver sqlite3 hello.db
 @hello  sqlite3  hello.db
 ```
 
+Then use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to create its tables with a SQL script.
+
 If the file goes missing later, some commands create it again, and others fail:
 
 | Command                                           | If the database file doesn't exist                                                       |
@@ -112,6 +119,20 @@ If the file goes missing later, some commands create it again, and others fail:
 | [`--insert`](/docs/output#insert) into the source | Creates it.                                                                              |
 | [`sq sql`](/docs/cmd/sql)                         | Creates it, except with `--readonly`, `--src.schema`, or `--insert` into another source. |
 | An SLQ query, `sq inspect` or `sq ping`           | Fails with `database file does not exist`.                                               |
+
+## Schema
+
+The tables in a SQLite file are in the schema `main`, which is the default. You rarely need to set
+another with `--src.schema`, or the source's `schema` field. If you do, SLQ queries, `--insert` and the
+`sq tbl` commands use only that schema, and fail if it doesn't exist. `sq tbl` doesn't have the
+`--src.schema` flag, but it uses the `schema` field.
+
+Native SQL doesn't change. SQLite
+[looks for a table name without a schema](https://www.sqlite.org/lang_naming.html) in `temp`, then in
+`main`, and then in any attached databases.
+
+SQLite deletes the tables in its `temp` schema when the connection closes, so `--insert` doesn't create
+a table there.
 
 ## Extensions
 
@@ -143,6 +164,35 @@ SQLite's [JSON functions](https://sqlite.org/json1.html) and the `function_list`
 There is already a [feature request](https://github.com/neilotoole/sq/issues/86) to
 add [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite/index) support.
 {{< /alert >}}
+
+### Unreadable virtual tables
+
+A virtual table can be read only if `sq` has the module and tokenizer that the table uses. For
+example, `sq` can't read a table that uses the SpatiaLite extension, or an FTS4 table that uses the
+`icu` tokenizer.
+
+[`sq inspect`](/docs/inspect) lists such a table with the reason, and prints a warning to `stderr`:
+
+```shell
+$ sq inspect @docs
+SOURCE  DRIVER   NAME     FQ NAME       SIZE   TABLES  VIEWS  LOCATION
+@docs   sqlite3  docs.db  docs.db.main  8.0KB  2       0      sqlite3:///home/alice/docs.db
+
+NAME    TYPE     ROWS  COLS
+page    table    2     id, title
+search  virtual        unknown tokenizer: icu
+sq: warning: failed to read @docs.search: unknown tokenizer: icu
+```
+
+In JSON and YAML, the table has an [`error`](/docs/inspect/table#table-error) field, and a
+[`definition`](/docs/inspect/table#table-definition) field with the statement that declares it. For
+text output, add `--verbose` to see the declaration.
+
+If you inspect the table by name, as in `sq inspect @docs.search`, `sq` prints the same details, but
+the command fails. With `--output`, it doesn't write the file. A query on the table also fails.
+
+[`sq diff`](/docs/diff) compares the declarations and errors of such tables. It fails with `--data`,
+and with `--counts` by itself, because it can't read or count the rows.
 
 ## UUID
 
@@ -202,7 +252,9 @@ functions, and the database file itself.
 
 ### Per-table fields
 
-| Field       | Source                                                 |
-| ----------- | ------------------------------------------------------ |
-| `row_count` | live `SELECT COUNT(*) FROM "tbl"`                      |
-| `size`      | not reported: SQLite does not expose per-table storage |
+| Field        | Source                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `row_count`  | live `SELECT COUNT(*) FROM "tbl"`; `-1` if the table has an `error`                    |
+| `size`       | not reported: SQLite does not expose per-table storage                                 |
+| `error`      | SQLite's error, for a [virtual table](#unreadable-virtual-tables) that can't be opened |
+| `definition` | `sql` from `sqlite_master`, only if the table has an `error`                           |

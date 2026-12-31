@@ -92,15 +92,29 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
-// SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, false
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
+}
+
+// SourceMetadata implements driver.Grip. Row counts are always unknown: see
+// loadTables.
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, _ driver.RowCounts,
+) (*metadata.Source, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+": read schema", "item")
 	defer bar.Stop()
 	return getSourceMetadata(progress.NewBarContext(ctx, bar), g.src, g.db, noSchema)
 }
 
-// TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+// TableMetadata implements driver.Grip. The row count is always unknown: see
+// loadTables.
+func (g *grip) TableMetadata(ctx context.Context, tblName string, _ driver.RowCounts,
+) (*metadata.Table, error) {
 	return getTableMetadata(ctx, g.db, tblName)
 }
 

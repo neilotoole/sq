@@ -56,7 +56,7 @@ mapped to `kind.Text` in `metadata.go`: their scan type is overridden to
 `sqlz.RTypeAny`, and `getNewRecordFunc()` converts the resulting Go slice to a
 comma-separated string (`convertArrayToString()`). This loses structure, so the
 original array cannot be reconstructed. Serialization happens early because
-multi-source joins copy ClickHouse data into a scratch SQLite database. See
+multi-source joins copy ClickHouse data into a scratch database, SQLite by default. See
 [#545](https://github.com/neilotoole/sq/issues/545).
 
 `convertArrayToString()` handles the Go slice types the driver returns for string,

@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -45,12 +46,23 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, false
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
+}
+
 // errTableLookupNoRows is returned inside grip.TableMetadata when its table
 // lookup finds no rows; TableMetadata replaces it with a NotExistError.
 var errTableLookupNoRows = errors.New("sqlserver: table lookup found no rows")
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+"."+tblName+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
@@ -81,12 +93,12 @@ WHERE TABLE_NAME = @p1 AND TABLE_SCHEMA = `
 			return nil, errw(err)
 		}
 
-		return getTableMetadata(ctx, g.db, catalog, schema, tblName, tblType, true)
+		return getTableMetadata(ctx, g.db, catalog, schema, tblName, tblType, true, counts)
 	})
 	if errors.Is(err, errTableLookupNoRows) {
 		// INFORMATION_SCHEMA.TABLES omits synonyms, which a query finds.
 		err = driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
-		return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
+		return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.QualifyTable(tblName), err)
 	}
 	if err != nil {
 		return nil, err
@@ -98,12 +110,13 @@ WHERE TABLE_NAME = @p1 AND TABLE_SCHEMA = `
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getSourceMetadata(ctx, g.src, g.db, noSchema)
+	return getSourceMetadata(ctx, g.src, g.db, noSchema, counts)
 }
 
 // DBSemver implements driver.Grip.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -24,10 +25,10 @@ func TestDriver_NoDatabase(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle).Clone()
-			u, err := url.Parse(src.Location)
+			u, err := url.Parse(src.Location.Reveal())
 			require.NoError(t, err)
 			u.Path = "/"
-			src.Location = u.String()
+			src.Location = src.Location.WithText(u.String())
 			src.Handle += "_nodb"
 			th.Add(src)
 
@@ -44,6 +45,11 @@ func TestDriver_NoDatabase(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "def", cat)
 
+			sink, err := th.QuerySLQ(src.Handle+" | catalog()", nil)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+			require.Equal(t, "def", sink.Recs[0][0])
+
 			cats, err := drvr.ListCatalogs(th.Context, db)
 			require.NoError(t, err)
 			require.Equal(t, []string{"def"}, cats)
@@ -58,7 +64,7 @@ func TestDriver_NoDatabase(t *testing.T) {
 			require.Contains(t, names, "sakila")
 
 			for _, noSchema := range []bool{true, false} {
-				md, err := grip.SourceMetadata(th.Context, noSchema)
+				md, err := grip.SourceMetadata(th.Context, noSchema, driver.WithRowCounts)
 				require.NoError(t, err, "noSchema=%v", noSchema)
 				require.Equal(t, "def", md.Catalog, "noSchema=%v", noSchema)
 				require.Empty(t, md.Schema, "noSchema=%v", noSchema)

@@ -154,7 +154,7 @@ func (m *Model) showForeignKeys() {
 // A REFERENCES clause can use different casing from the catalog. Match
 // the same engines as sq diff, which fold only ASCII letters.
 func (m *Model) fkName(name string) string {
-	typ := m.focusedSrc.Type
+	typ := m.focusedSrc.Type()
 	if typ != drivertype.SQLite && typ != drivertype.Rqlite && typ != drivertype.DuckDB && typ != drivertype.Databricks {
 		return name
 	}
@@ -200,7 +200,7 @@ func (m *Model) followForeignKey() tea.Cmd {
 		name, cols = fk.RefTable, fk.RefColumns
 	} else {
 		fk := keys.Incoming[n.member-len(keys.Outgoing)]
-		if m.focusedSrc.Type == drivertype.Pg {
+		if m.focusedSrc.Type() == drivertype.Pg {
 			target.incoming = fk
 		}
 		name, cols = fk.Table, fk.Columns
@@ -214,7 +214,7 @@ func (m *Model) followForeignKey() tea.Cmd {
 		target.column = cols[0]
 	}
 	// A same-named local table might be unrelated. Keep the origin
-	// selected for preview, copy and quit until we know the key is local.
+	// selected for preview until we know the key is local.
 	if target.incoming != nil && target.table.tableMeta == nil && m.fetcher != nil {
 		tr.pending = &target
 		return m.loadTable(target.table.tableName)

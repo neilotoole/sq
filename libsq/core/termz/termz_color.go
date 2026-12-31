@@ -56,10 +56,10 @@ func colorEnvOverride() (enabled, ok bool) {
 	if v := os.Getenv("FORCE_COLOR"); v != "" {
 		switch strings.ToLower(strings.TrimSpace(v)) {
 		case "0", "false":
-			// FORCE_COLOR=0 (or "false") explicitly disables color, per the
-			// force-color.org convention. The previous implementation treated
-			// any non-empty value (including "0") as "force on", which is the
-			// opposite of the documented behavior.
+			// FORCE_COLOR=0 (or "false") disables color, as in the npm package
+			// supports-color (https://github.com/chalk/supports-color).
+			// force-color.org says that any non-empty value forces color, but
+			// someone who sets FORCE_COLOR=0 means color to be off.
 			return false, true
 		default:
 			return true, true

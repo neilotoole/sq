@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -49,11 +50,12 @@ WHERE catalog_name = current_database()
 AND schema_name NOT IN ('information_schema', 'pg_catalog')
 ORDER BY schema_name`
 
-	// stmtSchemaExists checks whether a named schema exists in the current catalog.
-	stmtSchemaExists = `SELECT COUNT(schema_name)
+	// stmtSchemaExists returns the schemas in the current catalog that may have
+	// the given name: see hasNameFold.
+	stmtSchemaExists = `SELECT schema_name
 FROM information_schema.schemata
 WHERE catalog_name = current_database()
-AND schema_name = ?`
+AND lower(schema_name) = lower(?)`
 
 	// stmtTables lists user tables and views in a given schema. DuckDB
 	// exposes tables and views in separate catalog functions (duckdb_tables
@@ -251,12 +253,13 @@ var reIdxQuotedCol = regexp.MustCompile(`^'"((?:[^"]|"")*)"'$`)
 // getSourceMetadata builds a *metadata.Source for src using db.
 // When noSchema is true, column-level metadata is skipped for each table
 // (used by "sq inspect --overview").
-func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool) (*metadata.Source, error) {
+func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	md := &metadata.Source{
 		Handle:   src.Handle,
 		Location: src.Location,
-		Driver:   src.Type,
-		DBDriver: src.Type,
+		Driver:   src.Type(),
+		DBDriver: src.Type(),
 	}
 
 	// Fetch DuckDB version.
@@ -286,7 +289,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	md.Schema = schema
 	md.FQName = md.Name + "." + schema
 
-	if fp := filePathFromLocation(src.Location); fp != "" {
+	if fp := filePathFromLocation(src.Location.Reveal()); fp != "" {
 		fi, err := os.Stat(fp)
 		if err != nil {
 			return nil, errz.Wrapf(err, "stat duckdb file for %s", src.Handle)
@@ -301,7 +304,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	}
 
 	// Enumerate tables and views in the current schema.
-	tblMetas, err := getSchemaTableMetadata(ctx, db, schema)
+	tblMetas, err := getSchemaTableMetadata(ctx, db, schema, counts)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +357,8 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 }
 
 // getSchemaTableMetadata returns metadata for every table/view in schemaName.
-func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) ([]*metadata.Table, error) {
+func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, counts driver.RowCounts,
+) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
 	rows, err := db.QueryContext(ctx, stmtTables, schemaName, schemaName)
@@ -413,6 +417,13 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 		applyGeneratedColumns(tbl.Columns, generatedCols[tbl.Name])
 	}
 
+	if counts == driver.NoRowCounts {
+		for _, tbl := range tables {
+			tbl.RowCount = -1
+		}
+		return tables, nil
+	}
+
 	rowCounts, err := getTableRowCounts(ctx, db, tables, countNames)
 	if err != nil {
 		return nil, err
@@ -427,8 +438,10 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 // getTableMetadata returns metadata for a single named table in db.
 //
 // countName is the table's name as a query names it, by which its rows are
-// counted, so that the count fails as the query does.
+// counted, so that the count fails as the query does. That's also so if counts
+// is driver.NoRowCounts, although no rows are counted.
 func getTableMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName, countName string,
+	counts driver.RowCounts,
 ) (_ *metadata.Table, err error) {
 	tbl := &metadata.Table{
 		Name:   tblName,
@@ -485,8 +498,15 @@ LIMIT 1`
 	// Fetch row count by the name a query uses, so that it counts the table
 	// the query reads, such as a temp table that shadows the table in
 	// schemaName, and fails if the query does.
-	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+countName).
-		Scan(&tbl.RowCount); err != nil {
+	countQuery := "SELECT COUNT(*) FROM " + countName
+	if counts == driver.NoRowCounts {
+		// This doesn't read the table, or run the query of a view, but DuckDB
+		// still looks up the name. It returns no rows.
+		tbl.RowCount = -1
+		countQuery = "SELECT 1 FROM " + countName + " LIMIT 0"
+	}
+	err = db.QueryRowContext(ctx, countQuery).Scan(&tbl.RowCount)
+	if err != nil && (counts == driver.WithRowCounts || !errors.Is(err, sql.ErrNoRows)) {
 		return nil, errw(err)
 	}
 
@@ -1494,13 +1514,23 @@ func schemaExists(ctx context.Context, db sqlz.DB, schemaName string) (bool, err
 		return false, nil
 	}
 
-	var count int
-	err := db.QueryRowContext(ctx, stmtSchemaExists, schemaName).Scan(&count)
+	return hasNameFold(ctx, db, schemaName, stmtSchemaExists, schemaName)
+}
+
+// hasNameFold reports whether query, which selects one text column, returns a
+// name that identifies the same thing as name: see identEqualFold. SQL lower()
+// isn't the same, because it also changes letters that aren't ASCII. But query
+// can use it to return fewer rows.
+func hasNameFold(ctx context.Context, db sqlz.DB, name, query string, args ...any) (bool, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return false, errw(err)
 	}
-
-	return count > 0, nil
+	names, err := sqlz.RowsScanColumn[string](ctx, rows)
+	if err != nil {
+		return false, errw(err)
+	}
+	return slices.ContainsFunc(names, func(s string) bool { return identEqualFold(s, name) }), nil
 }
 
 // buildTableNamesQuery constructs the SQL query for ListTableNames.
@@ -1619,21 +1649,18 @@ func kindFromDBTypeName(name string) kind.Kind {
 }
 
 // tableExists reports whether a table or view named tblName exists
-// in the current schema.
-func tableExists(ctx context.Context, db sqlz.DB, tblName string) (bool, error) {
-	const q = `SELECT COUNT(*) FROM (
-SELECT table_name FROM duckdb_tables() WHERE schema_name = current_schema() AND table_name = ?
+// in schema schma of the current database. If schma is empty, it looks in the
+// current schema, and also for a temp table or view, because an unqualified name
+// can refer to one. It ignores other attached databases.
+func tableExists(ctx context.Context, db sqlz.DB, schma, tblName string) (bool, error) {
+	const q = `SELECT name FROM (
+SELECT database_name, schema_name, table_name AS name FROM duckdb_tables()
 UNION ALL
-SELECT view_name FROM duckdb_views() WHERE schema_name = current_schema() AND view_name = ?
-) t`
+SELECT database_name, schema_name, view_name AS name FROM duckdb_views()
+) t WHERE schema_name = COALESCE(NULLIF($1, ''), current_schema()) AND lower(name) = lower($2)
+AND (database_name = current_database() OR ($1 = '' AND database_name = 'temp'))`
 
-	var count int
-	err := db.QueryRowContext(ctx, q, tblName, tblName).Scan(&count)
-	if err != nil {
-		return false, errw(err)
-	}
-
-	return count > 0, nil
+	return hasNameFold(ctx, db, tblName, q, schma, tblName)
 }
 
 // semverRx matches a leading dotted-numeric version token (up to three parts).

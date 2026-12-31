@@ -481,7 +481,8 @@ func noPKIndexExpr(tblExpr string) string {
 // mirrors the sqlite3 driver's helper. Virtual-table BaseType
 // recovery via SELECT typeof() is omitted; rqlite users are
 // unlikely to be hitting FTS5/r-tree tables.
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadata.Table, error) {
+func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 	tblMeta := &metadata.Table{Name: tblName}
 
@@ -499,23 +500,29 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	// Resolve the catalog name case-insensitively, like SQLite identifiers,
 	// and use its stored spelling for subsequent metadata lookups (gh1311).
 	const tpl = `SELECT
-(SELECT COUNT(*) FROM %s),
+%s,
 (SELECT name FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type IN ('table','view') LIMIT 1),
 (SELECT type FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type IN ('table','view') LIMIT 1),
 (SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE
- AND type = 'table' AND substr("sql",0,21) == 'CREATE VIRTUAL TABLE') AS is_virtual,
-(SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)`
+ AND type = 'table' AND substr("sql",0,21) == 'CREATE VIRTUAL TABLE') AS is_virtual`
 
-	var schemaName string
+	countExpr := "(SELECT COUNT(*) FROM " + stringz.DoubleQuote(tblMeta.Name) + ")"
+	if counts == driver.NoRowCounts {
+		// The count is never run, but SQLite still looks up the table, so the
+		// query fails in the same way if the table doesn't exist, or if it's a
+		// view of a table that doesn't.
+		countExpr = "CASE WHEN 0 THEN " + countExpr + " ELSE -1 END"
+	}
+
 	var catalogName, dbTableType sql.NullString
 	// is_virtual is read as NullFloat64 because rqlite returns
 	// integer SQL literals as JSON numbers, which can't scan into
 	// sql.NullBool. NULL means not a virtual table; any non-zero
 	// value means virtual.
 	var isVirtualTbl sql.NullFloat64
-	query := fmt.Sprintf(tpl, stringz.DoubleQuote(tblMeta.Name))
+	query := fmt.Sprintf(tpl, countExpr)
 	err := db.QueryRowContext(ctx, query, tblMeta.Name, tblMeta.Name, tblMeta.Name).Scan(
-		&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schemaName,
+		&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl,
 	)
 	if err != nil {
 		return nil, errw(err)
@@ -536,7 +543,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	default:
 	}
 
-	tblMeta.FQName = schemaName + "." + tblMeta.Name
+	tblMeta.FQName = defaultSchema + "." + tblMeta.Name
 
 	// pragma_table_xinfo is used (rather than table_info) because it also
 	// reports generated columns, which table_info omits; its hidden field
@@ -834,7 +841,8 @@ WHERE ` + keyTablesCond
 // including outgoing foreign keys, unique constraints, and indexes.
 // Cross-table linking (FK.Incoming) is handled at the Source level by
 // metadata.LinkForeignKeys.
-func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) ([]*metadata.Table, error) {
+func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, counts driver.RowCounts,
+) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
 	// pragma_table_xinfo (rather than table_info) is joined so generated
@@ -937,25 +945,9 @@ ORDER BY m.name, p.cid
 		return nil, errw(err)
 	}
 
-	rowCounts, err := getTblRowCounts(ctx, db, tblNames)
-	if err != nil {
-		return nil, errw(err)
+	if tblMetas, err = setTblRowCounts(ctx, db, tblMetas, tblNames, counts); err != nil {
+		return nil, err
 	}
-
-	// Assign counts, omitting any table that vanished mid-scan (recorded as -1
-	// by getTblRowCounts): a dropped table must not appear in the results with
-	// a nonsensical count.
-	kept := tblMetas[:0]
-	for i := range rowCounts {
-		if rowCounts[i] < 0 {
-			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting",
-				lga.Table, tblMetas[i].Name)
-			continue
-		}
-		tblMetas[i].RowCount = rowCounts[i]
-		kept = append(kept, tblMetas[i])
-	}
-	tblMetas = kept
 
 	// Fetch the triggers, foreign keys and indexes of all tables in one
 	// round-trip each, rather than per table.
@@ -1000,6 +992,41 @@ ORDER BY m.name, p.cid
 	}
 
 	return tblMetas, nil
+}
+
+// setTblRowCounts sets the row count of each of tblMetas, whose names are
+// tblNames, and returns tblMetas without any table that vanished since its
+// columns were read (recorded as -1 by getTblRowCounts): a dropped table must
+// not appear in the results with a nonsensical count.
+//
+// If counts is driver.NoRowCounts, it sets each count to -1 without a query. A
+// table that vanished isn't noticed then, and is returned as it was read.
+func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, tblNames []string,
+	counts driver.RowCounts,
+) ([]*metadata.Table, error) {
+	if counts == driver.NoRowCounts {
+		for _, tblMeta := range tblMetas {
+			tblMeta.RowCount = -1
+		}
+		return tblMetas, nil
+	}
+
+	rowCounts, err := getTblRowCounts(ctx, db, tblNames)
+	if err != nil {
+		return nil, errw(err)
+	}
+
+	kept := tblMetas[:0]
+	for i := range rowCounts {
+		if rowCounts[i] < 0 {
+			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting",
+				lga.Table, tblMetas[i].Name)
+			continue
+		}
+		tblMetas[i].RowCount = rowCounts[i]
+		kept = append(kept, tblMetas[i])
+	}
+	return kept, nil
 }
 
 // getTblRowCounts returns the row count of each named table in a
@@ -1078,29 +1105,33 @@ func countTblsIndividually(ctx context.Context, db sqlz.DB, names []string, coun
 }
 
 // getSourceMetadata builds the Source-level metadata for grip.
-// Schema/version come from a small composite query; tables come from
+// The schema is always [defaultSchema]; tables come from
 // getAllTableMetadata (or are skipped when noSchema is true).
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool,
+	counts driver.RowCounts,
 ) (*metadata.Source, error) {
 	md := &metadata.Source{
 		Handle:   src.Handle,
 		Driver:   drivertype.Rqlite,
 		DBDriver: dbDrvr,
 		Location: src.Location,
-		Catalog:  "default",
+		Catalog:  defaultCatalog,
+		Schema:   defaultSchema,
 	}
 
-	const q = `SELECT sqlite_version(), (SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)`
-	if err := db.QueryRowContext(ctx, q).Scan(&md.DBVersion, &md.Schema); err != nil {
+	const q = `SELECT sqlite_version()`
+	var sqliteVersion string
+	if err := db.QueryRowContext(ctx, q).Scan(&sqliteVersion); err != nil {
 		return nil, errw(err)
 	}
-	if v, semverErr := parseSemver(md.DBVersion); semverErr != nil {
-		lg.FromContext(ctx).Warn("Cannot derive db_semver from db_version",
-			lga.Err, semverErr, lga.Version, md.DBVersion)
-	} else {
-		md.DBSemver = v
+	serverVersion, err := fetchServerVersion(ctx, src)
+	if cause := context.Cause(ctx); cause != nil {
+		return nil, errz.Err(cause)
 	}
-	md.DBProduct = "rqlite (SQLite " + md.DBVersion + ")"
+	if err != nil {
+		lg.FromContext(ctx).Debug("Cannot read rqlite server version", lga.Src, src.Handle, lga.Err, err)
+	}
+	setSourceVersions(ctx, md, serverVersion, sqliteVersion)
 	md.Name = md.Schema
 	md.FQName = md.Schema
 
@@ -1108,8 +1139,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		return md, nil
 	}
 
-	var err error
-	md.Tables, err = getAllTableMetadata(ctx, db, md.Schema)
+	md.Tables, err = getAllTableMetadata(ctx, db, md.Schema, counts)
 	if err != nil {
 		return nil, err
 	}
@@ -1117,6 +1147,22 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	md.RecomputeTableCounts()
 
 	return md, nil
+}
+
+func setSourceVersions(ctx context.Context, md *metadata.Source, serverVersion, sqliteVersion string) {
+	md.DBProduct = "rqlite"
+	md.DBVersion = serverVersion
+	md.DBSemver = ""
+	if serverVersion != "" {
+		md.DBProduct += " " + serverVersion
+		md.DBSemver, _ = parseSemver(serverVersion)
+	}
+
+	sqliteSemver, err := parseSemver(sqliteVersion)
+	if err != nil {
+		lg.FromContext(ctx).Warn("Cannot derive the SQLite dialect semver", lga.Err, err, lga.Version, sqliteVersion)
+	}
+	md.DBDialect = &metadata.Dialect{Name: "SQLite", Version: sqliteVersion, Semver: sqliteSemver}
 }
 
 // getTableDDL returns the CREATE statement text recorded in

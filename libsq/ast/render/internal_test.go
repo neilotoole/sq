@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
@@ -88,12 +89,14 @@ func TestRenderQuotedEscapedSelectorsAndAliases(t *testing.T) {
 	insp := ast.NewInspector(parsed)
 	tbls := ast.FindNodes[*ast.TblSelectorNode](parsed)
 	require.Len(t, tbls, 1)
+	_, err = rc.Renderer.FromTable(rc, tbls[0])
+	require.ErrorContains(t, err, "table has no name in SQL")
+	rc.TableNames = map[*ast.TblSelectorNode]tablefq.T{tbls[0]: tablefq.New(tbls[0].Table())}
 	fromSQL, err := rc.Renderer.FromTable(rc, tbls[0])
 	require.NoError(t, err)
 	require.Equal(t, `FROM "t""1"`, fromSQL)
 
-	seg, err := insp.FindColExprSegment()
-	require.NoError(t, err)
+	seg := insp.FindColExprSegment()
 	require.NotNil(t, seg)
 	var cols []ast.ResultColumn
 	for _, ch := range seg.Children() {
@@ -237,6 +240,44 @@ func TestRenderComparisonChain(t *testing.T) {
 	})
 }
 
+// TestRenderMatchOperand verifies that contains, like and the similar
+// functions render in parentheses if they're an operand. Here, each renders as a
+// comparison, such as "a" LIKE '%x%'. Flat, true = "a" LIKE '%x%' is grouped
+// from the left by some databases, as (true = "a") LIKE '%x%'.
+func TestRenderMatchOperand(t *testing.T) {
+	const x = `"a" LIKE '%x%' ESCAPE '|'`
+	testRenderWhere(t, []renderWhereCase{
+		{in: `contains(.a, "x")`, want: `WHERE ` + x},
+		{in: `true == contains(.a, "x")`, want: `WHERE true = (` + x + `)`},
+		{in: `contains(.a, "x") != true`, want: `WHERE (` + x + `) != true`},
+		{in: `contains(.a, "x") == contains(.a, "x")`, want: `WHERE (` + x + `) = (` + x + `)`},
+		{in: `null == contains(.a, "x")`, want: `WHERE (` + x + `) IS NULL`},
+		{in: `.b < contains(.a, "x")`, want: `WHERE "b" < (` + x + `)`},
+		{in: `1 + contains(.a, "x") == 2`, want: `WHERE 1+(` + x + `) = 2`},
+		{in: `true == startswith(.a, "x")`, want: `WHERE true = ("a" LIKE 'x%' ESCAPE '|')`},
+		{in: `true == endswith(.a, "x")`, want: `WHERE true = ("a" LIKE '%x' ESCAPE '|')`},
+		{in: `true == icontains(.a, "x")`, want: `WHERE true = (LOWER("a") LIKE LOWER('%x%') ESCAPE '|')`},
+		{in: `true == istartswith(.a, "x")`, want: `WHERE true = (LOWER("a") LIKE LOWER('x%') ESCAPE '|')`},
+		{in: `true == iendswith(.a, "x")`, want: `WHERE true = (LOWER("a") LIKE LOWER('%x') ESCAPE '|')`},
+		{in: `true == like(.a, "x")`, want: `WHERE true = ("a" LIKE 'x')`},
+		{in: `true == ilike(.a, "x")`, want: `WHERE true = (LOWER("a") LIKE LOWER('x'))`},
+		{in: `-contains(.a, "x") == 1`, want: `WHERE -(` + x + `) = 1`},
+		{in: `+contains(.a, "x") == 1`, want: `WHERE +(` + x + `) = 1`},
+		{in: `- -contains(.a, "x") == 1`, want: `WHERE -(-(` + x + `)) = 1`},
+		{in: `~contains(.a, "x") == 1`, want: `WHERE (~(` + x + `)) = 1`},
+		{in: `-~contains(.a, "x") == 1`, want: `WHERE -(~(` + x + `)) = 1`},
+
+		// These need no more parentheses.
+		{in: `-(contains(.a, "x")) == 1`, want: `WHERE -(` + x + `) = 1`},
+		{in: `~(contains(.a, "x")) == 1`, want: `WHERE (~(` + x + `)) = 1`},
+		{in: `true == (contains(.a, "x"))`, want: `WHERE true = (` + x + `)`},
+		{in: `contains(.a, "x") && .b == 1`, want: `WHERE ` + x + ` AND "b" = 1`},
+		{in: `.b == 1 || contains(.a, "x")`, want: `WHERE "b" = 1 OR ` + x},
+		{in: `!contains(.a, "x") == true`, want: `WHERE (NOT (` + x + `)) = true`},
+		{in: `true == _abs(.a)`, want: `WHERE true = abs("a")`},
+	})
+}
+
 // TestRenderBitwiseOperand verifies that an arithmetic or bitwise operand of
 // a bitwise operator, and a bitwise operand of a comparison, render in
 // parentheses, so the SQL keeps the AST's grouping. MySQL and MariaDB bind
@@ -282,6 +323,47 @@ func TestRenderSignedOperand(t *testing.T) {
 		{in: `.a + -1 * 2 == 0`, want: `WHERE "a"+(-1)*2 = 0`},
 		{in: `-.a + 1 == 0`, want: `WHERE -"a"+1 = 0`},
 		{in: `.a == -1`, want: `WHERE "a" = -1`},
+	})
+}
+
+// TestRenderUnaryNot verifies how the unary operators ~ and ! render, and that
+// their operand, or the operator that they're an operand of, is in parentheses
+// where SQL would otherwise group the expression differently. SLQ binds both
+// operators tightest, but Postgres and DuckDB bind ~ looser than +, and SQL
+// binds NOT looser than =. See #1546.
+func TestRenderUnaryNot(t *testing.T) {
+	testRenderWhere(t, []renderWhereCase{
+		{in: `!.a`, want: `WHERE NOT ("a")`},
+		{in: `!(.a)`, want: `WHERE NOT ("a")`},
+		{in: `!true`, want: `WHERE NOT (true)`},
+		{in: `!null`, want: `WHERE NOT (NULL)`},
+		{in: `!(null)`, want: `WHERE NOT (NULL)`},
+		{in: `!(.a == 1)`, want: `WHERE NOT ("a" = 1)`},
+		{in: `!(.a == null)`, want: `WHERE NOT ("a" IS NULL)`},
+		{in: `!(.a == 1 || .b == 2)`, want: `WHERE NOT ("a" = 1 OR "b" = 2)`},
+		{in: `(!(.a == 1))`, want: `WHERE (NOT ("a" = 1))`},
+		{in: `!!.a`, want: `WHERE NOT (NOT ("a"))`},
+		{in: `!.a && .b`, want: `WHERE NOT ("a") AND "b"`},
+		{in: `.a || !.b`, want: `WHERE "a" OR NOT ("b")`},
+		{in: `!.a == .b`, want: `WHERE (NOT ("a")) = "b"`},
+		{in: `.a != !.b`, want: `WHERE "a" != (NOT ("b"))`},
+		{in: `(!.a) == .b`, want: `WHERE (NOT ("a")) = "b"`},
+		{in: `!.a == null`, want: `WHERE (NOT ("a")) IS NULL`},
+		{in: `!contains(.a, "x")`, want: `WHERE NOT ("a" LIKE '%x%' ESCAPE '|')`},
+
+		{in: `~.a == 1`, want: `WHERE (~"a") = 1`},
+		{in: `(~.a) == 1`, want: `WHERE (~"a") = 1`},
+		{in: `1 == ~.a`, want: `WHERE 1 = (~"a")`},
+		{in: `~(.a & 1) == 1`, want: `WHERE (~("a" & 1)) = 1`},
+		{in: `.a & ~.b == 1`, want: `WHERE ("a" & (~"b")) = 1`},
+		{in: `~.a + 1 == 1`, want: `WHERE (~"a")+1 = 1`},
+		{in: `~.a * 2 == 1`, want: `WHERE (~"a")*2 = 1`},
+		{in: `~-.a == 1`, want: `WHERE (~(-"a")) = 1`},
+		{in: `~-1 == .a`, want: `WHERE (~(-1)) = "a"`},
+		{in: `-~.a == 1`, want: `WHERE -(~"a") = 1`},
+		{in: `~~.a == 1`, want: `WHERE (~(~"a")) = 1`},
+		{in: `_abs(~.a) == 1`, want: `WHERE abs(~"a") = 1`},
+		{in: `!(~.a == 1)`, want: `WHERE NOT ((~"a") = 1)`},
 	})
 }
 

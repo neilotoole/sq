@@ -102,7 +102,8 @@ when adding a release.
   - `jsonschema/` - JSON Schema guide and catalog
   - `inspect/` - Inspect command docs
   - `config/` - Configuration docs
-  - `_index.md` (the Overview page, at `/docs`), `install.md` - Key landing pages
+  - `query/` - Query Guide, joins, functions and segment order
+  - `_index.md` (the Overview page, at `/docs`), `install/` - Key landing pages
 
 **Hugo modules:**
 
@@ -157,6 +158,7 @@ Uses Hugo's built-in Chroma (not highlight.js):
 - Themes: Nord (light and dark modes)
 - Generation: `generate-syntax-css.sh` creates SCSS files
 - Output: `assets/scss/components/_syntax.scss` and `_syntax-dark.scss`
+- Overrides: `assets/scss/common/_custom.scss`, because the generator overwrites its output files
 
 ### Link Checking
 
@@ -203,6 +205,9 @@ checksums in `scripts/install-lychee.sh` together. Rust and Cargo are not requir
 - Nightly ([`site-data-nightly.yml`](../.github/workflows/site-data-nightly.yml), 07:00 UTC)
   regenerates `site/data/github.toml`; a push triggers Site CI only (no deploy).
   Requires `SITE_DATA_PUSH_TOKEN` (admin PAT with Contents read/write).
+- Hourly ([`site-gh-cards.yml`](../.github/workflows/site-gh-cards.yml)) updates the data for the
+  [cards on GitHub links](#cards-on-github-links), on the `site-gh-cards` branch. It doesn't deploy
+  the site.
 
 **Third-party scripts and CSP:** when adding scripts in
 [`layouts/partials/head/custom-head.html`](layouts/partials/head/custom-head.html), update
@@ -278,6 +283,53 @@ already matches it.
 
 ## Content Style Guide
 
+### Example handles
+
+Groups are optional, so don't suggest that a handle needs one. Use a single name, such as
+`@sales_db`, in an example that introduces handles or adds a first source, and throughout the
+Overview and Tutorial pages.
+
+Elsewhere, group related sources under one name, with the database after the slash: `@sakila/pg`,
+`@sakila/my`, `@sakila/sl3`. Use a standalone handle such as `@actor` for an independent file. Don't
+add a source called `@sakila`: `sq` then refuses `@sakila/pg`, because a handle and a group can't
+share a name.
+
+The home page and the `sq explore` page still use older handles, to match their recordings and
+screenshots. So does some of `sq`'s help text (`cmd/*.help.txt`), which is generated from the Go
+code: don't edit those files by hand.
+
+When you change a handle on a page, change it in all of the page's commands, output and
+screenshots. The `@sakila_*` handles in the Go tests are separate, and stay as they are.
+
+### Commands and their output
+
+Put a command and its output in one `shell` block, and start each command with `$`. If the output is
+YAML, JSON or a diff, add an `output` label so that it gets its own colors:
+
+````markdown
+```shell {output=yaml}
+$ sq inspect @sakila/pg --overview --yaml
+handle: "@sakila/pg"
+```
+````
+
+Without the label, output is plain text. The label applies to all the output in the block, and can
+name any language that Hugo highlights. `layouts/_default/_markup/render-codeblock-shell.html` does
+the coloring. It works only on `shell` blocks, not `sh`.
+
+A command can continue on the next line after a backslash, `|`, `||` or `&&`, inside quotes, or in a
+heredoc. Any other line below a command is output, until the next `$`. So give every command a `$`,
+and don't show output that has a line starting with `$`.
+
+Start a command with `$` even when the block shows no output, and in a
+`{{< tab codelang="shell" >}}` tab. Leave it out only for text that isn't a command to run, such as
+usage syntax, and for a multi-line script such as an `if`, `while` or `case`, which the hook can't
+treat as one command.
+
+The site's copy button copies only the commands.
+
+In prose, put `stdin`, `stdout` and `stderr` in code format.
+
 ### Right-hand TOC
 
 Every docs page shows the right-hand "On this page" TOC, so the layout is the same from
@@ -287,6 +339,31 @@ command page whose only heading is "Reference". Don't set `toc: false`.
 Section pages (`_index.md`) render through `layouts/docs/list.html`, which shows the TOC only
 when the page sets `toc: true`. Set it on any section page with headings, such as
 `/docs/drivers`.
+
+### Mermaid diagrams
+
+A `mermaid` code block becomes a diagram, as it does on GitHub:
+
+````markdown
+```mermaid
+flowchart LR
+  A[CSV] --> B[(Scratch DB)]
+```
+````
+
+The browser draws it, in the site's light or dark theme. Only a page with a diagram loads
+[Mermaid](https://mermaid.js.org), which adds about 225 KB for a simple flowchart or ER diagram. If
+the block has a syntax error, the build still succeeds, but the page shows the source and logs an
+error to the browser console. So look at each new diagram in the local site.
+
+To show the source instead, nest the block in a `markdown` block, as above.
+
+### Cards on GitHub links
+
+A link to a GitHub issue or PR, in any public repo, shows a preview card when a reader hovers over
+it or tabs to it. Write an ordinary Markdown link. A new link gets its card within about an hour of
+reaching `master`. `assets/js/gh-cards.js` shows the cards. See
+[GitHub link cards](README.md#github-link-cards) for where the data comes from.
 
 ### Asciinema Terminal Recordings
 

@@ -18,10 +18,8 @@ func quoteString(s string) string {
 }
 
 // tblfmt renders a table reference as a backtick-quoted identifier
-// suitable for use in ClickHouse SQL statements. It accepts either
-// a plain string table name or a [tablefq.T] fully-qualified table
-// reference. When the input includes schema or catalog qualifiers,
-// they are preserved in the output (e.g. "`mydb`.`mytable`").
+// suitable for use in ClickHouse SQL statements. Any schema or catalog
+// qualifiers are preserved in the output (e.g. "`mydb`.`mytable`").
 //
 // ClickHouse uses backtick quoting for identifiers, the same
 // convention as MySQL. Unlike MySQL, ClickHouse also reads backslash
@@ -36,11 +34,10 @@ func quoteString(s string) string {
 //
 // Examples:
 //
-//	tblfmt("actors")                              -> "`actors`"
-//	tblfmt(tablefq.T{Table: "actors"})            -> "`actors`"
+//	tblfmt(tablefq.New("actors"))                 -> "`actors`"
 //	tblfmt(tablefq.T{Schema: "db", Table: "t"})   -> "`db`.`t`"
-func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, enquoteClickHouse)
+func tblfmt(tbl tablefq.T) string {
+	return tbl.Render(enquoteClickHouse)
 }
 
 // enquoteClickHouse backtick-quotes the identifier s for ClickHouse,
@@ -66,6 +63,29 @@ func enquoteClickHouse(s string) string {
 	}
 	_ = sb.WriteByte('`')
 	return sb.String()
+}
+
+// settingJoinUseNulls is the ClickHouse setting that makes the columns of an
+// outer join's unmatched rows null.
+const settingJoinUseNulls = "join_use_nulls"
+
+// renderOuterJoinNulls returns a render.Renderer.Render function that calls
+// renderFn, and turns on settingJoinUseNulls for a SELECT that has an outer
+// join. By default, ClickHouse returns the default value of the column's type
+// for an unmatched row, such as 0, which looks like data. See #2384.
+//
+// The setting is part of the SELECT, rather than of the connection, so that it
+// doesn't affect native SQL, and --render-sql shows it.
+func renderOuterJoinNulls(
+	renderFn func(rc *render.Context, f *render.Fragments) (string, error),
+) func(rc *render.Context, f *render.Fragments) (string, error) {
+	return func(rc *render.Context, f *render.Fragments) (string, error) {
+		s, err := renderFn(rc, f)
+		if err != nil || !f.OuterJoin {
+			return s, err
+		}
+		return s + " SETTINGS " + settingJoinUseNulls + " = 1", nil
+	}
 }
 
 // dbTypeNameFromKind maps sq kind.Kind values to ClickHouse type names for use
@@ -371,4 +391,10 @@ func renderFuncIEndsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 // default LOWER(col) LIKE LOWER(pat) shape.
 func renderFuncILike(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	return render.RenderLikeRaw(rc, fn, render.LikeRawOpts{Op: "ILIKE"})
+}
+
+// renderBitwiseNot implements render.Renderer.BitwiseNot. ClickHouse has no ~
+// operator. On an unsigned type, bitNot wraps: bitNot(toUInt8(5)) is 250.
+func renderBitwiseNot(operand string) string {
+	return "bitNot(" + operand + ")"
 }

@@ -8,6 +8,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,6 +35,168 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+func TestCmdInspect_DBPropertiesParity(t *testing.T) {
+	for _, handle := range append(sakila.SQLAll(), sakila.CSVActor) {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+			for _, fm := range []format.Format{format.JSON, format.YAML} {
+				t.Run(fm.String(), func(t *testing.T) {
+					checkInspectPropertiesParity(t, th.Context, src, fm)
+				})
+			}
+		})
+	}
+}
+
+func checkInspectPropertiesParity(t *testing.T, ctx context.Context, src *source.Source, fm format.Format) {
+	t.Helper()
+	base := testrun.New(ctx, t, nil).Hush().Add(*src)
+	inspect := func(flags ...string) map[string]any {
+		t.Helper()
+		tr := testrun.New(ctx, t, base)
+		args := append([]string{"inspect", src.Handle, "--" + fm.String(), "-M"}, flags...)
+		require.NoError(t, tr.Exec(args...))
+		var result map[string]any
+		if fm == format.JSON {
+			dec := json.NewDecoder(bytes.NewReader(tr.Out.Bytes()))
+			dec.UseNumber()
+			require.NoError(t, dec.Decode(&result))
+		} else {
+			require.NoError(t, ioz.UnmarshallYAML(tr.Out.Bytes(), &result))
+		}
+		return result
+	}
+	// Start each comparison with the same existing ingest cache.
+	if src.Handle == sakila.CSVActor {
+		inspect("--overview")
+	}
+	props := inspect("--dbprops")
+	if src.Handle == sakila.BQ {
+		require.Equal(t, map[string]any{}, props)
+	} else {
+		require.NotEmpty(t, props)
+	}
+	for _, mode := range [][]string{nil, {"--overview"}} {
+		require.NotContains(t, inspect(mode...), "db_properties")
+		md := inspect(append(mode, "-v")...)
+		if src.Handle == sakila.BQ {
+			require.NotContains(t, md, "db_properties")
+			continue
+		}
+		require.IsType(t, map[string]any{}, md["db_properties"])
+		requireMatchingProperties(t, src.Handle, props, md["db_properties"].(map[string]any))
+		if src.Handle == sakila.Cass {
+			require.Equal(t, props["cluster_name"], md["catalog"])
+		}
+	}
+}
+
+func requireMatchingProperties(t *testing.T, handle string, want, got map[string]any) {
+	t.Helper()
+	require.Len(t, got, len(want))
+	for name, value := range want {
+		require.Contains(t, got, name)
+		// SHOW VARIABLES includes the current time, connection and
+		// statement IDs, and random seeds. These vary between sessions.
+		if (handle == sakila.My || handle == sakila.Maria) &&
+			slices.Contains([]string{"timestamp", "pseudo_thread_id", "statement_id", "rand_seed1", "rand_seed2"}, name) {
+			continue
+		}
+		if handle == sakila.RQ {
+			// Other packages create and drop tables in the shared rqlite
+			// database between requests. Check the counters' types and
+			// compare the entry for a permanent Sakila table.
+			switch name {
+			case "data_version", "schema_version", "page_count", "freelist_count":
+				require.NotNil(t, value, name)
+				require.IsType(t, value, got[name], name)
+				continue
+			case "table_list":
+				require.Equal(t, actorTableEntry(t, value), actorTableEntry(t, got[name]))
+				continue
+			case "module_list":
+				require.Equal(t, nativeModules(t, value), nativeModules(t, got[name]))
+				continue
+			}
+		}
+		require.True(t, reflect.DeepEqual(value, got[name]), "different setting: %s", name)
+	}
+}
+
+func actorTableEntry(t *testing.T, value any) map[string]any {
+	t.Helper()
+	require.IsType(t, []any{}, value)
+	for _, entry := range value.([]any) {
+		require.IsType(t, map[string]any{}, entry)
+		row := entry.(map[string]any)
+		if row["schema"] == "main" && row["name"] == sakila.TblActor {
+			return row
+		}
+	}
+	t.Fatal("main.actor missing from table_list")
+	return nil
+}
+
+func nativeModules(t *testing.T, value any) []string {
+	t.Helper()
+	// rqlite's SQLite engine registers pragma modules on demand. Other
+	// requests can register them between the two settings snapshots.
+	require.IsType(t, []any{}, value)
+	var names []string
+	for _, entry := range value.([]any) {
+		require.IsType(t, "", entry)
+		if module := entry.(string); !strings.HasPrefix(module, "pragma_") {
+			names = append(names, module)
+		}
+	}
+	return names
+}
+
+func TestCmdInspect_DuckDBRepository(t *testing.T) {
+	path := filepath.Join(tu.TempDir(t), "repo.duckdb")
+	require.NoError(t, ioz.CopyFile(path, proj.Abs("drivers/duckdb/testdata/empty.duckdb"), true))
+	src := testh.MakeDuckDBSource("@repo", path)
+	src.Location = src.Location.WithText(src.Location.Reveal() +
+		"?custom_extension_repository=https%3A%2F%2Fsample%3Asynthetic%40example.invalid%2Frepo")
+	tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+	require.NoError(t, tr.Exec("inspect", src.Handle, "--overview", "-v", "--json", "-M"))
+	require.NotContains(t, tr.OutString(), "synthetic")
+	var md metadata.Source
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &md))
+	require.Equal(t, stringz.Redacted, md.DBProperties["custom_extension_repository"])
+}
+
+func TestCmdInspect_DBPropertiesOnlyWhenRequested(t *testing.T) {
+	th := testh.New(t)
+	src := source.Source{
+		Handle:   "@badprops",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "props.db")),
+	}
+	db := th.OpenDB(&src)
+	_, err := db.ExecContext(th.Context, "CREATE TABLE pragma_pragma_list(name)")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		flags   []string
+		wantErr bool
+	}{
+		{[]string{"--json", "--overview"}, false},
+		{[]string{"-v", "--overview"}, false},
+		{[]string{"-v", "--markdown", "--overview"}, false},
+		{[]string{"-v", "--json", "--overview"}, true},
+		{[]string{"-v", "--yaml", "--overview"}, true},
+		{[]string{"--dbprops"}, true},
+	} {
+		tr := testrun.New(th.Context, t, nil).Hush().Add(src)
+		err = tr.Exec(append([]string{"inspect", src.Handle, "-M"}, tc.flags...)...)
+		if tc.wantErr {
+			require.ErrorContains(t, err, "'pragma_pragma_list' is not a function", "%v", tc.flags)
+		} else {
+			require.NoError(t, err, "%v", tc.flags)
+		}
+	}
+}
+
 // TestCmdInspect_EnrichmentMetadata_JSON confirms that sq inspect surfaces the
 // full enrichment pipeline through the CLI JSON path. It creates a fresh temp
 // SQLite DB (no fixture, no network), populates it with:
@@ -56,8 +220,7 @@ func TestCmdInspect_EnrichmentMetadata_JSON(t *testing.T) {
 	const handle = "@enrich_test"
 	src := source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + dbPath,
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+dbPath),
 	}
 
 	th := testh.New(t)
@@ -269,9 +432,9 @@ func TestCmdInspect_json_yaml(t *testing.T) { //nolint:tparallel
 
 					srcMeta := &metadata.Source{}
 					require.NoError(t, tf.unmarshalFn(tr.Out.Bytes(), srcMeta))
-					require.Equal(t, src.Type, srcMeta.Driver)
+					require.Equal(t, src.Type(), srcMeta.Driver)
 					require.Equal(t, src.Handle, srcMeta.Handle)
-					require.Equal(t, location.Redact(src.Location), srcMeta.Location)
+					require.Equal(t, src.Location.Display(), srcMeta.Location.Reveal())
 
 					gotTableNames := srcMeta.TableNames()
 					gotTableNames = lo.Intersect(gotTableNames, possibleTbls)
@@ -308,7 +471,7 @@ func TestCmdInspect_json_yaml(t *testing.T) { //nolint:tparallel
 
 						srcMeta := &metadata.Source{}
 						require.NoError(t, tf.unmarshalFn(tr2.Out.Bytes(), srcMeta))
-						require.Equal(t, src.Type, srcMeta.Driver)
+						require.Equal(t, src.Type(), srcMeta.Driver)
 						require.Equal(t, src.Handle, srcMeta.Handle)
 						require.Nil(t, srcMeta.Tables)
 						require.Zero(t, srcMeta.TableCount)
@@ -378,9 +541,9 @@ func TestCmdInspect_text(t *testing.T) { //nolint:tparallel
 			require.NoError(t, err)
 
 			output := tr.Out.String()
-			require.Contains(t, output, src.Type)
+			require.Contains(t, output, src.Type())
 			require.Contains(t, output, src.Handle)
-			require.Contains(t, output, location.Redact(src.Location))
+			require.Contains(t, output, src.Location.Display())
 
 			for _, wantTblName := range tc.wantTbls {
 				require.Contains(t, output, wantTblName)
@@ -412,9 +575,9 @@ func TestCmdInspect_text(t *testing.T) { //nolint:tparallel
 				)
 				require.NoError(t, err)
 				output := tr2.Out.String()
-				require.Contains(t, output, src.Type)
+				require.Contains(t, output, src.Type())
 				require.Contains(t, output, src.Handle)
-				require.Contains(t, output, location.Redact(src.Location))
+				require.Contains(t, output, src.Location.Display())
 			})
 
 			t.Run("inspect_dbprops", func(t *testing.T) {
@@ -606,21 +769,16 @@ func TestCmdInspect_pngERD(t *testing.T) {
 	src := th.Source(sakila.SL3)
 	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 
-	outputFile, err := os.CreateTemp("", t.Name()+"*.png")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, outputFile.Close())
-		require.NoError(t, os.Remove(outputFile.Name()))
-	})
+	outputFile := filepath.Join(tu.TempDir(t), "out")
 
 	require.NoError(t, tr.Exec(
-		"inspect", "--format="+format.PNGERD.String(), "-o", outputFile.Name(),
+		"inspect", "--format="+format.PNGERD.String(), "-o", outputFile,
 	))
 
 	// Nothing should have been written to stdout.
 	require.Empty(t, tr.Out.String())
 
-	got, err := os.ReadFile(outputFile.Name())
+	got, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(string(got), "\x89PNG\r\n\x1a\n"),
 		"output file should start with the PNG magic bytes")
@@ -719,21 +877,16 @@ func TestCmdInspect_OutputFlag(t *testing.T) {
 	src := th.Source(sakila.SL3)
 	tr := testrun.New(th.Context, t, nil).Add(*src)
 
-	outputFile, err := os.CreateTemp("", t.Name())
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, outputFile.Close())
-		require.NoError(t, os.Remove(outputFile.Name()))
-	})
+	outputFile := filepath.Join(tu.TempDir(t), "out")
 
 	require.NoError(t, tr.Exec(
-		"inspect", "--"+format.Markdown.String(), "-o", outputFile.Name(),
+		"inspect", "--"+format.Markdown.String(), "-o", outputFile,
 	))
 
 	// Nothing should have been written to stdout.
 	require.Empty(t, tr.Out.String())
 
-	got, err := os.ReadFile(outputFile.Name())
+	got, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 	out := string(got)
 	require.Contains(t, out, "# `"+src.Handle+"`\n")
@@ -759,7 +912,7 @@ func TestCmdInspect_smoke(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
 	require.Equal(t, drivertype.SQLite, md.Driver)
 	require.Equal(t, sakila.SL3, md.Handle)
-	require.Equal(t, src.RedactedLocation(), md.Location)
+	require.Equal(t, src.Location.Display(), md.Location.Reveal())
 	require.Equal(t, sakila.AllTblsViews(), md.TableNames())
 
 	// Try one more source for good measure
@@ -774,7 +927,7 @@ func TestCmdInspect_smoke(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
 	require.Equal(t, drivertype.CSV, md.Driver)
 	require.Equal(t, sakila.CSVActor, md.Handle)
-	require.Equal(t, src.Location, md.Location)
+	require.Equal(t, src.Location.Reveal(), md.Location.Reveal())
 	require.Equal(t, []string{source.MonotableName}, md.TableNames())
 }
 
@@ -840,24 +993,26 @@ func TestCmdInspect_stdin(t *testing.T) {
 			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
 			require.Equal(t, tc.wantType, md.Driver)
 			require.Equal(t, source.StdinHandle, md.Handle)
-			require.True(t, strings.HasPrefix(md.Location, tc.wantLocPrefix),
-				"expected Location to start with %q, got %q", tc.wantLocPrefix, md.Location)
+			require.True(t, strings.HasPrefix(md.Location.Reveal(), tc.wantLocPrefix),
+				"expected Location to start with %q, got %q", tc.wantLocPrefix, md.Location.Reveal())
 			require.Contains(t, md.TableNames(), tc.wantTblContains)
 		})
 	}
 }
 
 // TestCmdInspect_stdin_ingestDriver verifies that --ingest.driver sets the
-// driver inspect uses for piped data. A CSV with only two columns isn't
-// detected, and the flag makes it readable. Comma-separated values in a
-// single TSV column are detected as CSV, and the flag overrides that.
-// Automatic detection samples more rows when CSV and TSV tie.
+// driver inspect uses for piped data. A CSV with only one column isn't
+// detected, and the flag makes it readable. A two-column CSV with three rows
+// is detected. Comma-separated values in a single TSV column are detected as
+// CSV, and the flag overrides that. Automatic detection samples more rows
+// when CSV and TSV tie.
 func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 	t.Parallel()
 
 	const (
-		twoColCSV = "name,score\nalice,90\nbob,85\n"
-		commaTSV  = "street,city,state\n1 Main St,Springfield,IL\n2 Oak Ave,Portland,OR\n"
+		twoColCSV    = "name,score\nalice,90\nbob,85\n"
+		singleColCSV = "name\nalice\nbob\n"
+		commaTSV     = "street,city,state\n1 Main St,Springfield,IL\n2 Oak Ave,Portland,OR\n"
 	)
 
 	testCases := []struct {
@@ -870,14 +1025,21 @@ func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 	}{
 		{
 			name:    "undetected",
-			data:    twoColCSV,
+			data:    singleColCSV,
 			args:    []string{"inspect", "--json"},
 			wantErr: "unable to detect type of stdin",
 		},
 		{
 			name:     "undetected-flag",
-			data:     twoColCSV,
+			data:     singleColCSV,
 			args:     []string{"inspect", "--json", "--ingest.driver", "csv"},
+			wantType: drivertype.CSV,
+			wantCols: 1,
+		},
+		{
+			name:     "two-column",
+			data:     twoColCSV,
+			args:     []string{"inspect", "--json"},
 			wantType: drivertype.CSV,
 			wantCols: 2,
 		},
@@ -946,6 +1108,71 @@ func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 	}
 }
 
+// TestCmdInspect_stdin_ingestFlags verifies that inspect takes the ingest
+// flags the query commands take, so that piped data that needs one is read
+// as a query reads it. Previously each was an unknown flag. See #1709.
+func TestCmdInspect_stdin_ingestFlags(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		data     string
+		args     []string
+		wantCols []string
+	}{
+		{
+			name:     "delim",
+			data:     "a;b\n1;2\n3;4\n",
+			args:     []string{"--driver.csv.delim", "semi"},
+			wantCols: []string{"a", "b"},
+		},
+		{
+			name:     "no_header",
+			data:     "x,y\n1,2\n3,4\n",
+			args:     []string{"--ingest.header=false"},
+			wantCols: []string{"A", "B"},
+		},
+		{
+			name:     "header",
+			data:     "x,y\n1,2\n3,4\n",
+			args:     []string{"--ingest.header"},
+			wantCols: []string{"x", "y"},
+		},
+		{
+			name:     "empty_as_null",
+			data:     "x,y\n1,\n3,4\n",
+			args:     []string{"--driver.csv.empty-as-null"},
+			wantCols: []string{"x", "y"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fpath := filepath.Join(tu.TempDir(t), "stdin.txt")
+			require.NoError(t, os.WriteFile(fpath, []byte(tc.data), 0o600))
+			f, err := os.Open(fpath) // Files.AddStdin takes ownership; Files.Close closes f
+			require.NoError(t, err)
+
+			tr := testrun.New(context.Background(), t, nil)
+			tr.Run.Stdin = f
+
+			args := append([]string{"inspect", "--json", "--ingest.driver", "csv"}, tc.args...)
+			require.NoError(t, tr.Exec(args...))
+
+			md := &metadata.Source{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+			require.Equal(t, []string{source.MonotableName}, md.TableNames())
+			var gotCols []string
+			for _, col := range md.Tables[0].Columns {
+				gotCols = append(gotCols, col.Name)
+			}
+			require.Equal(t, tc.wantCols, gotCols)
+		})
+	}
+}
+
 // TestCmdInspect_stdin_withArg verifies that piped data is the @stdin
 // source, and the active source, when inspect is given an argument, as for
 // the query command. Previously inspect read stdin only without an argument:
@@ -954,9 +1181,9 @@ func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 func TestCmdInspect_stdin_withArg(t *testing.T) {
 	t.Parallel()
 
-	// sq doesn't detect a CSV with two columns, so --ingest.driver is
-	// needed, and shows that it reaches the piped data.
-	const twoColCSV = "name,score\nalice,90\nbob,85\n"
+	// sq doesn't detect a CSV with two columns and only two rows, so
+	// --ingest.driver is needed, and shows that it reaches the piped data.
+	const twoRowCSV = "name,score\nalice,90\n"
 
 	testCases := []struct {
 		name    string
@@ -990,7 +1217,7 @@ func TestCmdInspect_stdin_withArg(t *testing.T) {
 			t.Parallel()
 
 			fpath := filepath.Join(tu.TempDir(t), "stdin.txt")
-			require.NoError(t, os.WriteFile(fpath, []byte(twoColCSV), 0o600))
+			require.NoError(t, os.WriteFile(fpath, []byte(twoRowCSV), 0o600))
 			f, err := os.Open(fpath) // Files.AddStdin takes ownership; Files.Close closes f
 			require.NoError(t, err)
 
@@ -1229,7 +1456,19 @@ func TestCmdInspect_mode_catalogs(t *testing.T) {
 		handle       string
 		wantCatalogs []catalog
 	}{
-		// Note that SQLite doesn't support catalogs
+		// SQLite has no catalogs; sq reports the "default" placeholder.
+		{
+			handle: sakila.SL3,
+			wantCatalogs: []catalog{
+				{Catalog: "default", Active: active},
+			},
+		},
+		{
+			handle: sakila.RQ,
+			wantCatalogs: []catalog{
+				{Catalog: "default", Active: active},
+			},
+		},
 		{
 			handle: sakila.Pg,
 			wantCatalogs: []catalog{
@@ -1312,13 +1551,12 @@ func TestCmdInspect_FlagActiveSchema_Placeholder(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
-	t.Setenv("SQ_TEST_SL3_LOC", src.Location)
+	t.Setenv("SQ_TEST_SL3_LOC", src.Location.Reveal())
 
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(source.Source{
 		Handle:   handle,
-		Type:     drivertype.SQLite,
-		Location: "${env:SQ_TEST_SL3_LOC}",
+		Location: location.Parse(drivertype.SQLite, "${env:SQ_TEST_SL3_LOC}"),
 	})
 
 	err := tr.Exec("inspect", handle, "--src.schema", "main", "--json")
@@ -1562,8 +1800,7 @@ func TestInspect_LocationOverride_NoLeak(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@leak",
-		Type:     drivertype.SQLite,
-		Location: placeholder,
+		Location: location.Parse(drivertype.SQLite, placeholder),
 	}))
 	require.NoError(t, tr.Exec("inspect", "@leak", "--overview", "--yaml"),
 		"inspect without --expand must succeed (driver resolves internally)")
@@ -1581,8 +1818,7 @@ func TestInspect_LocationOverride_NoLeak(t *testing.T) {
 	tr = testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@leak",
-		Type:     drivertype.SQLite,
-		Location: placeholder,
+		Location: location.Parse(drivertype.SQLite, placeholder),
 	}))
 	require.NoError(t, tr.Exec("inspect", "@leak", "--overview", "--yaml", "--expand"),
 		"inspect with --expand must succeed")
@@ -1609,8 +1845,7 @@ func TestInspect_LocationOverride_NoLeak_MissingFile(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil).Hush()
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@leak",
-		Type:     drivertype.SQLite,
-		Location: "${keyring:" + keyringID + "}",
+		Location: location.Parse(drivertype.SQLite, "${keyring:"+keyringID+"}"),
 	}))
 	err := tr.Exec("inspect", "@leak", "--overview", "--yaml")
 	require.Error(t, err)
@@ -1650,7 +1885,7 @@ func TestInspect_DuckDB_DoesNotModifyMtime(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.Duck)
-	path := strings.TrimPrefix(src.Location, "duckdb://")
+	path := strings.TrimPrefix(src.Location.Reveal(), "duckdb://")
 
 	statBefore, err := os.Stat(path)
 	require.NoError(t, err)
@@ -1681,5 +1916,99 @@ func TestCmdInspect_DocumentSource_ReadOnlyCache(t *testing.T) {
 		require.Equal(t, []string{source.MonotableName}, md.TableNames())
 		require.Equal(t, int64(sakila.TblActorCount), md.Tables[0].RowCount)
 		tr = tr.Reset()
+	}
+}
+
+// TestCmdInspect_UnreadableVTab_Source verifies that sq inspect succeeds for a
+// source that has virtual tables that can't be opened, and prints a warning to
+// stderr for each of them.
+// See: https://github.com/neilotoole/sq/issues/1693
+func TestCmdInspect_UnreadableVTab_Source(t *testing.T) {
+	const wantWarnings = "sq: warning: failed to read @vtab.no_module: " + testh.VTabNoModuleErr + "\n" +
+		"sq: warning: failed to read @vtab.no_tokenizer: " + testh.VTabNoTokenizerErr + "\n"
+
+	src := testh.UnreadableVTabSource(t, "@vtab")
+
+	t.Run("json", func(t *testing.T) {
+		tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+		require.NoError(t, tr.Exec("inspect", "@vtab", "--json"))
+		require.Equal(t, wantWarnings, tr.ErrOut.String())
+
+		md := &metadata.Source{}
+		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+		require.Equal(t, []string{"no_module", "no_tokenizer", "plain"}, md.TableNames())
+		require.Equal(t, testh.VTabNoModuleErr, md.Table("no_module").Error)
+		require.Equal(t, testh.VTabNoModuleDDL, md.Table("no_module").Definition)
+		require.Equal(t, int64(2), md.Table("plain").RowCount)
+		require.Equal(t, 2, strings.Count(tr.Out.String(), `"error":`))
+		require.Equal(t, 2, strings.Count(tr.Out.String(), `"definition":`))
+	})
+
+	t.Run("text", func(t *testing.T) {
+		tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+		require.NoError(t, tr.Exec("inspect", "@vtab", "--text"))
+		require.Equal(t, wantWarnings, tr.ErrOut.String())
+		require.Contains(t, tr.Out.String(), testh.VTabNoModuleErr)
+		require.NotContains(t, tr.Out.String(), testh.VTabNoModuleDDL)
+	})
+
+	t.Run("text_verbose", func(t *testing.T) {
+		tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+		require.NoError(t, tr.Exec("inspect", "@vtab", "--text", "--verbose"))
+		require.Contains(t, tr.Out.String(), "\nno_module: "+testh.VTabNoModuleDDL+"\n")
+		require.Contains(t, tr.Out.String(), "\nno_tokenizer: "+testh.VTabNoTokenizerDDL+"\n")
+	})
+
+	t.Run("overview", func(t *testing.T) {
+		// An overview doesn't read the tables.
+		tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+		require.NoError(t, tr.Exec("inspect", "@vtab", "--overview"))
+		require.Empty(t, tr.ErrOut.String())
+	})
+}
+
+// TestCmdInspect_UnreadableVTab_Table verifies that sq inspect prints what's
+// known about a virtual table that can't be opened, and fails.
+func TestCmdInspect_UnreadableVTab_Table(t *testing.T) {
+	src := testh.UnreadableVTabSource(t, "@vtab")
+
+	tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+	err := tr.Exec("inspect", "@vtab.no_module", "--json")
+	require.EqualError(t, err, "failed to read @vtab.no_module: "+testh.VTabNoModuleErr)
+
+	md := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+	require.Equal(t, "no_module", md.Name)
+	require.Equal(t, testh.VTabNoModuleErr, md.Error)
+	require.Equal(t, testh.VTabNoModuleDDL, md.Definition)
+
+	tr = testrun.New(t.Context(), t, nil).Hush().Add(*src)
+	require.NoError(t, tr.Exec("inspect", "@vtab.plain", "--json"))
+	require.Empty(t, tr.ErrOut.String())
+	require.NotContains(t, tr.Out.String(), `"error"`)
+}
+
+// TestCmdInspect_UnreadableVTab_NothingToRender verifies that the reason that a
+// table couldn't be read is still reported if the output format fails because
+// the table has no columns to draw.
+func TestCmdInspect_UnreadableVTab_NothingToRender(t *testing.T) {
+	th := testh.New(t)
+	src := testh.UnreadableVTabSource(t, "@vtab")
+	th.ExecSQL(th.Add(src), "DROP TABLE plain")
+
+	for _, fm := range []string{"mermaid-erd", "svg-erd"} {
+		t.Run(fm, func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+			err := tr.Exec("inspect", "@vtab.no_module", "--format", fm)
+			require.EqualError(t, err, "failed to read @vtab.no_module: "+testh.VTabNoModuleErr)
+
+			tr = testrun.New(t.Context(), t, nil).Hush().Add(*src)
+			err = tr.Exec("inspect", "@vtab", "--format", fm)
+			require.ErrorContains(t, err, "nothing to render")
+			require.Contains(t, tr.ErrOut.String(),
+				"sq: warning: failed to read @vtab.no_module: "+testh.VTabNoModuleErr+"\n")
+			require.Contains(t, tr.ErrOut.String(),
+				"sq: warning: failed to read @vtab.no_tokenizer: "+testh.VTabNoTokenizerErr+"\n")
+		})
 	}
 }

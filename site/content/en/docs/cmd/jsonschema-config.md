@@ -62,16 +62,16 @@ installation. After an upgrade, `sq` refreshes the comment the next time it save
 It leaves the file alone if there's nothing else to save. To see your installation's URL, run
 the following command.
 
-```sh
-sq version --json | jq -r '.jsonschema.global.config'
+```shell
+$ sq version --json | jq -r '.jsonschema.global.config'
 ```
 
 ## Use the JSON Schema offline {#use-the-schema-offline}
 
 Save a copy beside `sq.yml` in your [configuration directory](/docs/cmd/config-location).
 
-```sh
-sq jsonschema config -M > config.schema.json
+```shell
+$ sq jsonschema config -M > config.schema.json
 ```
 
 To use the local copy while editing `sq.yml`, replace the first line's schema comment.

@@ -39,9 +39,9 @@ import (
 //   - Driver/DBDriver: drivertype.ClickHouse
 //   - DBVersion: ClickHouse server version from version()
 //   - DBProduct: "ClickHouse" plus version string
-//   - Schema/Catalog/Name/FQName: The database described: the source's schema
-//     override, or else the current database from currentDatabase().
-//     ClickHouse uses a single "database" concept that maps to both schema
+//   - Schema/Catalog/Name/FQName: The database described: the current database
+//     from currentDatabase(), which is the source's schema override if it has
+//     one. ClickHouse uses a single "database" concept that maps to both schema
 //     and catalog in sq's model.
 //   - User: Current user from currentUser()
 //   - Size: Total size of the described database, from system.tables
@@ -71,34 +71,24 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		md.DBSemver = v
 	}
 	md.DBProduct = "ClickHouse " + version
-	if src.Schema != "" {
-		// The override isn't applied to the connection, so currentDatabase()
-		// doesn't return it.
-		database = src.Schema
-	}
 	md.Schema = database
 	md.Catalog = database
 	md.Name = database
 	md.FQName = database
 	md.User = user
 
-	// Get database size.
+	// Get database size. For a database with no tables, the sum is NULL, or
+	// there's no row if the source sets
+	// empty_result_for_aggregation_by_empty_set. Either way, there's no size.
 	var size sql.NullInt64
 	err = db.QueryRowContext(ctx,
 		"SELECT SUM(total_bytes) FROM system.tables WHERE database = ?",
 		database).Scan(&size)
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, errw(err)
 	}
 	if size.Valid {
 		md.Size = &size.Int64
-	}
-
-	// DBProperties surfaces driver-level session/version values via the
-	// shared SQLDriver helper.
-	md.DBProperties, err = getDBProperties(ctx, db)
-	if err != nil {
-		return nil, err
 	}
 
 	if noSchema {
@@ -149,7 +139,12 @@ type tableRow struct {
 // order of tableRow.dest:
 //   - name: Table name
 //   - engine: ClickHouse engine type (MergeTree, View, MaterializedView, etc.)
-//   - total_rows: Row count (may be approximate for some engines)
+//   - total_rows: Row count. It's null if ClickHouse doesn't know the count
+//     without reading the rows. That depends on the engine: it's null for a
+//     View, Distributed or TinyLog table, for example. For a MaterializedView,
+//     it depends on the table that stores the rows, and it's null if the view
+//     was created with TO. The count of a MergeTree table can include rows that
+//     a DELETE only marked as deleted.
 //   - total_bytes: Storage size in bytes
 //   - sorting_key, partition_key, engine_full: the table's layout (see
 //     buildLayout).
@@ -168,13 +163,20 @@ func (r *tableRow) dest() []any {
 //
 // Views (engine "View" or "MaterializedView") have TableType set to
 // sqlz.TableTypeView. All other engines are considered tables.
+//
+// If total_rows is null, RowCount is -1, unknown. sq doesn't count the rows
+// itself, because that could run an expensive query.
 func (r *tableRow) table(ctx context.Context, db sqlz.DB, dbName string) (*metadata.Table, error) {
 	tbl := &metadata.Table{
 		Name:        r.name,
 		FQName:      dbName + "." + r.name,
 		DBTableType: r.engine,
 		TableType:   tableTypeFromEngine(r.engine),
-		RowCount:    r.totalRows.Int64,
+		RowCount:    -1, // Unknown.
+	}
+
+	if r.totalRows.Valid {
+		tbl.RowCount = r.totalRows.Int64
 	}
 
 	if r.totalBytes.Valid {

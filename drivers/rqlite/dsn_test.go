@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -221,8 +222,7 @@ func TestMalformedLocation_ErrorOmitsPassword(t *testing.T) {
 func TestValidateSource_RejectsContradictions(t *testing.T) {
 	d := &driveri{}
 	src := &source.Source{
-		Type:     drivertype.Rqlite,
-		Location: "rqlite://h:4001?insecure=true",
+		Location: location.Parse(drivertype.Rqlite, "rqlite://h:4001?insecure=true"),
 	}
 	_, err := d.ValidateSource(src)
 	require.Error(t, err)
@@ -236,8 +236,7 @@ func TestValidateSource_RejectsContradictions(t *testing.T) {
 func TestValidateSource_AllowsPlaceholderLocation(t *testing.T) {
 	d := &driveri{}
 	src := &source.Source{
-		Type:     drivertype.Rqlite,
-		Location: "${keyring:abc123}",
+		Location: location.Parse(drivertype.Rqlite, "${keyring:abc123}"),
 	}
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
@@ -271,4 +270,12 @@ func TestConnParams_HasTLSAndInsecure(t *testing.T) {
 	require.ElementsMatch(t, []string{"true", "false"}, params["tls"])
 	require.Contains(t, params, "insecure")
 	require.ElementsMatch(t, []string{"true", "false"}, params["insecure"])
+}
+
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	for key := range (&driveri{}).ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.Rqlite, key), key)
+	}
 }

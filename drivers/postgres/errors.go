@@ -1,9 +1,14 @@
 package postgres
 
 import (
+	"context"
+	sqldriver "database/sql/driver"
 	"errors"
+	"net"
 	"strings"
+	"syscall"
 
+	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -69,13 +74,110 @@ func configParseError(err error) error {
 	return errz.New(fallback)
 }
 
+// checkHosts returns an error if every host in cfg has an '@'. Such a host can't
+// be resolved, and it means that the password has an unescaped '@': pgx ends
+// the password at the first one, so the rest of it becomes part of the host.
+// Connecting would fail with an error that quotes the host. The path of a Unix
+// domain socket can have an '@'.
+//
+// If only some hosts have one, pgx can still connect to another, so that isn't
+// an error. See redactingConnector.
+func checkHosts(cfg *pgx.ConnConfig) error {
+	if n, total := countHostsWithAt(cfg); n < total {
+		return nil
+	}
+	return errz.New("invalid PostgreSQL connection string: host has an '@' in it")
+}
+
+// countHostsWithAt returns the number of hosts in cfg that have an '@', other
+// than socket paths, and the total number of hosts.
+func countHostsWithAt(cfg *pgx.ConnConfig) (n, total int) {
+	hosts := []string{cfg.Host}
+	for _, fallback := range cfg.Fallbacks {
+		hosts = append(hosts, fallback.Host)
+	}
+	for _, host := range hosts {
+		network, _ := pgconn.NetworkAddress(host, cfg.Port)
+		if network != "unix" && strings.Contains(host, "@") {
+			n++
+		}
+	}
+	return n, len(hosts)
+}
+
+// redactingConnector is a connector for a location in which a host, port or
+// database could be part of the password. pgx quotes those when it fails to
+// connect, and so can the server. See redactConnectError.
+type redactingConnector struct {
+	sqldriver.Connector
+}
+
+// Connect implements [sqldriver.Connector].
+func (c redactingConnector) Connect(ctx context.Context) (sqldriver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, redactConnectError(err)
+	}
+	return conn, nil
+}
+
+// redactConnectError returns an error for err, a failure to connect, that has
+// none of err's text, and doesn't wrap err. It keeps what callers check for:
+// the code of a server error, and whether ctx ended. If the cause is an error
+// from the operating system, it has the text for that error's number, which is
+// always the same.
+func redactConnectError(err error) error {
+	const msg = "failed to connect to PostgreSQL"
+	if err == nil {
+		return nil
+	}
+
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return errz.Err(&pgconn.PgError{
+			Severity:            pgErr.Severity,
+			SeverityUnlocalized: pgErr.SeverityUnlocalized,
+			Code:                pgErr.Code,
+			Message:             "failed to connect",
+		})
+	}
+	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, ctxErr) {
+			return errz.Wrap(ctxErr, msg)
+		}
+	}
+
+	// There can be several hosts, each with its own error.
+	var reasons []string
+	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && dnsErr.IsNotFound {
+		reasons = append(reasons, "no such host")
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		reasons = append(reasons, "connection refused")
+	}
+	if len(reasons) == 0 {
+		errno, ok := errors.AsType[syscall.Errno](err)
+		if !ok {
+			return errz.New(msg)
+		}
+		reasons = append(reasons, errno.Error())
+	}
+	return errz.Errorf("%s: %s", msg, strings.Join(reasons, ", "))
+}
+
 const (
 	errCodeRelationNotExist   = "42P01"
 	errCodeTooManyConnections = "53300"
+	errCodeQueryCanceled      = "57014"
 	// errCodeInternalError (XX000) is raised, among other cases, as "could not
 	// open relation with OID ..." when a relation is dropped between OID
 	// resolution and access, i.e. by concurrent DDL.
 	errCodeInternalError = "XX000"
+	// errCodeNotInPrerequisiteState is raised by a query that can't run in the
+	// database's or session's current state. Examples are a query of a
+	// materialized view that isn't filled, because it was created or refreshed
+	// WITH NO DATA, or of a view that reads one, or that calls currval() for a
+	// sequence that the session hasn't used.
+	errCodeNotInPrerequisiteState = "55000"
 )
 
 // isErrTooManyConnections returns true if err is a postgres error
@@ -92,6 +194,14 @@ func isErrTooManyConnections(err error) bool {
 // See: https://www.postgresql.org/docs/14/errcodes-appendix.html
 func isErrRelationNotExist(err error) bool {
 	return hasErrCode(err, errCodeRelationNotExist)
+}
+
+// isErrNotInPrerequisiteState returns true if err is a postgres error
+// with code 55000 (object_not_in_prerequisite_state).
+//
+// See: https://www.postgresql.org/docs/14/errcodes-appendix.html
+func isErrNotInPrerequisiteState(err error) bool {
+	return hasErrCode(err, errCodeNotInPrerequisiteState)
 }
 
 // isErrTableNotFound reports whether err indicates a relation that does not

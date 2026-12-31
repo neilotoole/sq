@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/c2h5oh/datasize"
+	mssql "github.com/microsoft/go-mssqldb"
 	"golang.org/x/mod/semver"
 	"golang.org/x/sync/errgroup"
 
@@ -188,7 +189,8 @@ func canonicalSchemaName(ctx context.Context, db sqlz.DB, schma string) (string,
 // overflow (error 8115).
 const sizeBytesExpr = `SUM(CAST(size AS BIGINT)) * 8192`
 
-func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool) (*metadata.Source, error) {
+func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 	ctx = options.NewContext(ctx, src.Options)
 
@@ -232,10 +234,6 @@ GROUP BY database_id) AS total_size_bytes`
 	md.Catalog = catalog
 	md.Schema = schema
 
-	if md.DBProperties, err = getDBProperties(ctx, db); err != nil {
-		return nil, err
-	}
-
 	if noSchema {
 		return md, nil
 	}
@@ -257,7 +255,7 @@ GROUP BY database_id) AS total_size_bytes`
 			}
 
 			tblMeta, gErr := loadWithRetry(gCtx, func() (*metadata.Table, error) {
-				return getTableMetadata(gCtx, db, catalog, schema, tblNames[i], tblTypes[i], false)
+				return getTableMetadata(gCtx, db, catalog, schema, tblNames[i], tblTypes[i], false, counts)
 			})
 			if gErr != nil {
 				if isObjectVanishedErr(gErr) {
@@ -376,14 +374,14 @@ GROUP BY database_id) AS total_size_bytes`
 //   - Single-table inspect (grip.TableMetadata) passes true so the
 //     standalone [metadata.Table] carries its full metadata directly,
 //     including [FK.Incoming].
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
-	tblSchema, tblName, tblType string, loadConstraints bool,
-) (*metadata.Table, error) {
+func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog, //nolint:revive // argument-limit
+	tblSchema, tblName, tblType string, loadConstraints bool, counts driver.RowCounts,
+) (tblMeta *metadata.Table, err error) {
 	// sp_spaceused parses @objname as a multipart identifier. Quote each
 	// part separately so a dot or bracket in either name stays literal.
 	qualified := tablefq.T{Schema: tblSchema, Table: tblName}.Render(bracketQuote)
 
-	tblMeta := &metadata.Table{Name: tblName, DBTableType: tblType}
+	tblMeta = &metadata.Table{Name: tblName, DBTableType: tblType}
 	tblMeta.FQName = tblCatalog + "." + tblSchema + "." + tblName
 
 	switch tblMeta.DBTableType {
@@ -397,7 +395,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	var spName, rowCount, reserved, data, indexSize, unused sql.NullString
 	row := db.QueryRowContext(ctx, "sp_spaceused", sql.Named("objname", qualified))
 
-	err := row.Scan(&spName, &rowCount, &reserved, &data, &indexSize, &unused)
+	err = row.Scan(&spName, &rowCount, &reserved, &data, &indexSize, &unused)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -413,27 +411,47 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
 
-	if rowCount.Valid {
+	var objectID sql.NullInt64
+	if err = db.QueryRowContext(ctx, `SELECT OBJECT_ID(@p1)`, qualified).Scan(&objectID); err != nil {
+		return nil, errw(err)
+	}
+	if !objectID.Valid {
+		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
+	}
+
+	// Concurrent DDL can drop the table after sp_spaceused and the object ID
+	// lookup. The remaining catalog queries then return no rows, which looks
+	// the same as a table without columns, keys, or indexes. Verify that the
+	// name still resolves to the same object before returning any metadata.
+	defer func() {
+		if err != nil {
+			return
+		}
+		var currentID sql.NullInt64
+		if checkErr := db.QueryRowContext(ctx, `SELECT OBJECT_ID(@p1)`, qualified).
+			Scan(&currentID); checkErr != nil {
+			tblMeta, err = nil, errw(checkErr)
+			return
+		}
+		if !currentID.Valid || currentID.Int64 != objectID.Int64 {
+			tblMeta = nil
+			err = driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
+		}
+	}()
+
+	switch {
+	case counts == driver.NoRowCounts:
+		tblMeta.RowCount = -1
+	case rowCount.Valid:
 		tblMeta.RowCount, err = strconv.ParseInt(strings.TrimSpace(rowCount.String), 10, 64)
 		if err != nil {
 			return nil, errw(err)
 		}
-	} else {
-		// sp_spaceused doesn't report a row count for a view.
-		err = db.QueryRowContext(ctx, `SELECT COUNT_BIG(*) FROM `+qualified).Scan(&tblMeta.RowCount)
-		switch {
-		case err == nil:
-			progress.Incr(ctx, 1)
-			debugz.DebugSleep(ctx)
-		case hasErrCode(err, errCodeViewBindingErr):
-			// Error 4413: the view exists but is unusable because an
-			// underlying object is gone (e.g. its base table was dropped).
-			// Keep the view visible with no row count rather than failing
-			// the scan or omitting the view from the results.
-			lg.FromContext(ctx).Warn("View has binding errors; row count unavailable",
-				lga.Table, tblName, lga.Err, err)
-		default:
-			return nil, errw(err)
+	default:
+		// sp_spaceused doesn't report a row count for a view, unless it's an
+		// indexed view.
+		if tblMeta.RowCount, err = getViewRowCount(ctx, db, tblName, qualified); err != nil {
+			return nil, err
 		}
 	}
 
@@ -541,10 +559,58 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	return tblMeta, nil
 }
 
+// getViewRowCount returns the number of rows in the view tblName, whose quoted
+// and qualified name is qualified, or -1 (unknown) if the view exists but can't
+// be counted. An error is returned if the view is gone, if the caller should
+// retry, or if the connection was lost.
+func getViewRowCount(ctx context.Context, db sqlz.DB, tblName, qualified string) (int64, error) {
+	var count int64
+	err := db.QueryRowContext(ctx, `SELECT COUNT_BIG(*) FROM `+qualified).Scan(&count)
+	switch {
+	case err == nil:
+		progress.Incr(ctx, 1)
+		debugz.DebugSleep(ctx)
+		return count, nil
+	case ctx.Err() != nil:
+		return 0, errw(context.Cause(ctx))
+	case isErrDeadlockVictim(err), hasErrCode(err, errCodeBadObject),
+		!errz.Has[mssql.Error](err), errz.Has[mssql.ServerError](err):
+		// The caller retries a deadlock, and skips an object that's gone.
+		// The other two mean that the connection was lost, which isn't a
+		// problem with the view. go-mssqldb returns ServerError, which
+		// unwraps to mssql.Error, when a fatal error ends the session.
+		return 0, errw(err)
+	case hasErrCode(err, errCodeViewBindingErr):
+		// Error 4413: the view exists but is unusable because an
+		// underlying object is gone (e.g. its base table was dropped).
+		// Keep the view visible with an unknown row count rather than
+		// failing the scan or omitting the view from the results.
+		lg.FromContext(ctx).Warn("View has binding errors; row count unavailable",
+			lga.Table, tblName, lga.Err, err)
+	case isErrReadDenied(err):
+		// The catalog lists the object if the user has any permission on
+		// it, but counting its rows needs SELECT on every column, and
+		// access to whatever a view reads.
+		lg.FromContext(ctx).Warn("Not allowed to read object; row count unavailable",
+			lga.Table, tblName, lga.Err, err)
+	default:
+		// SQL Server can report many reasons a view can't be counted,
+		// such as an offline database or a divide-by-zero. Keep the view
+		// visible with an unknown row count rather than failing the
+		// whole scan.
+		lg.FromContext(ctx).Warn("Count view rows failed; row count unavailable",
+			lga.Table, tblName, lga.Err, err)
+	}
+	return -1, nil
+}
+
 // getMSSQLIndexes returns the physical indexes declared on tables in
 // the given schema, and the UNIQUE constraints. If tblName is empty, those
 // for every table in the schema are returned. Heap (type=0) entries and
-// INCLUDE columns are excluded.
+// INCLUDE columns are excluded. So is the partitioning column that SQL Server
+// adds to an index that is partitioned the same way as its table, if it isn't
+// in the index's key. A key ordinal of zero doesn't identify that column by
+// itself, because the columns of XML and spatial indexes also have it.
 //
 // SQL Server backs each UNIQUE constraint with an index of the same name,
 // which has the same key columns, so one query returns both. That avoids the
@@ -570,6 +636,7 @@ JOIN sys.columns        AS c  ON c.object_id  = ic.object_id AND c.column_id = i
 WHERE s.name = @p1
   AND i.type > 0
   AND ic.is_included_column = 0
+  AND NOT (ic.key_ordinal = 0 AND ic.partition_ordinal > 0)
 `
 	args := []any{tblSchema}
 	if tblName != "" {
@@ -1010,7 +1077,8 @@ type columnMeta struct { //nolint:govet // field alignment
 // the given schema. If tblName is empty, constraints for every table in the
 // schema are returned; otherwise only constraints on tblName are returned.
 // The Clause field holds the engine-formatted expression as stored in
-// sys.check_constraints.definition.
+// sys.check_constraints.definition. That's NULL if the user isn't allowed to
+// view definitions, in which case Clause is empty.
 func getMSSQLCheckConstraints(ctx context.Context, db sqlz.DB, tblSchema, tblName string,
 ) ([]*metadata.CheckConstraint, error) {
 	log := lg.FromContext(ctx)
@@ -1044,9 +1112,11 @@ WHERE s.name = @p1`
 		debugz.DebugSleep(ctx)
 
 		cc := &metadata.CheckConstraint{}
-		if err = rows.Scan(&cc.Table, &cc.Name, &cc.Clause); err != nil {
+		var clause sql.NullString
+		if err = rows.Scan(&cc.Table, &cc.Name, &clause); err != nil {
 			return nil, errw(err)
 		}
+		cc.Clause = clause.String
 		checks = append(checks, cc)
 	}
 	return checks, errw(rows.Err())
@@ -1061,7 +1131,9 @@ WHERE s.name = @p1`
 // SQL Server has no BEFORE trigger timing. Events are built from the
 // ExecIsInsertTrigger / ExecIsUpdateTrigger / ExecIsDeleteTrigger properties
 // in INSERT, UPDATE, DELETE order. Enabled = NOT is_disabled as a *bool.
-// Definition comes from sys.sql_modules.definition (not truncated).
+// Definition comes from sys.sql_modules.definition (not truncated). That's
+// NULL if the trigger was created WITH ENCRYPTION, or the user isn't allowed to
+// view definitions, in which case Definition is empty.
 func getMSSQLTriggers(ctx context.Context, db sqlz.DB, tblSchema, tblName string,
 ) ([]*metadata.Trigger, error) {
 	log := lg.FromContext(ctx)
@@ -1108,7 +1180,7 @@ WHERE tr.parent_class = 1
 			onUpdate   bool
 			onDelete   bool
 			enabled    bool
-			definition string
+			definition sql.NullString
 		)
 		if err = rows.Scan(&tblNameVal, &trigName, &timing,
 			&onInsert, &onUpdate, &onDelete, &enabled, &definition); err != nil {
@@ -1135,7 +1207,7 @@ WHERE tr.parent_class = 1
 			Timing:     timing,
 			Events:     events,
 			Enabled:    &enabledVal,
-			Definition: definition,
+			Definition: definition.String,
 		})
 	}
 	return triggers, errw(rows.Err())

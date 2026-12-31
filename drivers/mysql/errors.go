@@ -51,12 +51,28 @@ const (
 	// exceeded a resource limit, such as its own MAX_USER_CONNECTIONS, or
 	// MAX_QUERIES_PER_HOUR.
 	errNumUserLimitReached = uint16(1226)
+	// errNumTxInProgress is ER_CANT_CHANGE_TX_CHARACTERISTICS: "Transaction
+	// characteristics can't be changed while a transaction is in progress".
+	errNumTxInProgress = uint16(1568)
+	// errNumUnknownSysVar is ER_UNKNOWN_SYSTEM_VARIABLE: "Unknown system variable
+	// 'X'".
+	errNumUnknownSysVar = uint16(1193)
 	// errNumUnknownColumn is ER_BAD_FIELD_ERROR: "Unknown column 'X' in 'field list'".
 	errNumUnknownColumn = uint16(1054)
 	// errNumUnknownTable is ER_UNKNOWN_TABLE: "Unknown table 'X' in Y". MySQL 5.6
 	// returns this (rather than 1146) for a missing information_schema table,
 	// such as CHECK_CONSTRAINTS.
 	errNumUnknownTable = uint16(1109)
+	// errNumQueryInterrupted is ER_QUERY_INTERRUPTED: "Query execution was
+	// interrupted". It's what a statement that was stopped with KILL QUERY returns.
+	errNumQueryInterrupted = uint16(1317)
+	// errNumConnKilled is MariaDB's ER_CONNECTION_KILLED, and errNumSessionKilled
+	// is MySQL's ER_SESSION_WAS_KILLED: "The session was killed".
+	errNumConnKilled    = uint16(1927)
+	errNumSessionKilled = uint16(3169)
+	// errNumClientTimeout is ER_CLIENT_INTERACTION_TIMEOUT: "The client was
+	// disconnected by the server because of inactivity".
+	errNumClientTimeout = uint16(4031)
 )
 
 // isMissingInfoSchemaTable reports whether err indicates that a queried

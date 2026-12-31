@@ -32,7 +32,7 @@ func configFileSchema() (*jsonschema.Schema, error) {
 	reg := &options.Registry{}
 	RegisterDefaultOpts(reg)
 	base := configOptionsSchema("Base options", "Default settings for sq. Sources can override applicable options.")
-	for _, opt := range reg.Opts() {
+	for _, opt := range reg.VisibleOpts(nil) {
 		p := optionSchemaProperty(opt)
 		if p.Type == "" {
 			return nil, errz.Errorf("missing configuration schema type for %s (%T)", opt.Key(), opt)
@@ -53,7 +53,7 @@ func configFileSchema() (*jsonschema.Schema, error) {
 
 	root := configObject("", "", "config.version")
 	root.Definitions = jsonschema.Definitions{"Options": base}
-	root.Definitions["Source"] = configSourceSchema(root.Definitions, reg.Opts())
+	root.Definitions["Source"] = configSourceSchema(root.Definitions, reg.VisibleOpts(nil))
 	root.Properties.Set("config.version", &jsonschema.Schema{
 		Description: "Configuration format version. sq manages this value automatically. Do not change it manually.",
 		Type:        "string", Pattern: configVersionPattern,
@@ -79,7 +79,7 @@ func configOptionsSchema(title, description string) *jsonschema.Schema {
 }
 
 func configCollectionSchema() *jsonschema.Schema {
-	coll := configObject("Source collection", "Configured sources and the current source, group and scratch database.")
+	coll := configObject("Source collection", "Configured sources and the current source and group.")
 	coll.Properties.Set("active.source", &jsonschema.Schema{
 		Type: "string", Pattern: `^(@` + configPathPattern + `)?$`,
 		Description: "Handle of the active source, or an empty string when none is active.",
@@ -89,8 +89,8 @@ func configCollectionSchema() *jsonschema.Schema {
 		Description: "Selected group path. An empty string or / selects the root group.",
 	})
 	coll.Properties.Set("scratch", &jsonschema.Schema{
-		Type: "string", Pattern: `^(@` + configPathPattern + `)?$`,
-		Description: "Scratch database handle, or an empty string to use the default.",
+		Type: "string", Deprecated: true,
+		Description: "Ignored. Older versions of sq used it to choose the scratch database.",
 	})
 	coll.Properties.Set("sources", &jsonschema.Schema{
 		Type: "array", Items: &jsonschema.Schema{Ref: "#/$defs/Source"},
@@ -127,6 +127,7 @@ func configSourceSchema(defs jsonschema.Definitions, opts []options.Opt) *jsonsc
 		name    string
 		drivers []drivertype.Type
 	}{
+		{"BigQueryOptions", []drivertype.Type{drivertype.BigQuery}},
 		{"CSVOptions", []drivertype.Type{drivertype.CSV, drivertype.TSV}},
 		{"CassandraOptions", []drivertype.Type{drivertype.Cassandra}},
 		{"DatabricksOptions", []drivertype.Type{drivertype.Databricks}},

@@ -1,6 +1,7 @@
 package sqlserver_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -57,6 +58,19 @@ func TestDriver_TableExists_MSSQL(t *testing.T) {
 	exists, err = drvr.TableExists(th.Context, db, stringz.UniqTableName("no_exist"))
 	require.NoError(t, err)
 	require.False(t, exists)
+
+	// A synonym is not in information_schema.tables, but it's a valid table
+	// target for INSERT and other table operations (gh2360).
+	synName := stringz.UniqTableName("actor_syn")
+	_, err = db.ExecContext(th.Context, "CREATE SYNONYM "+synName+" FOR dbo."+sakila.TblActor)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "DROP SYNONYM "+synName)
+	})
+
+	exists, err = drvr.TableExists(th.Context, db, synName)
+	require.NoError(t, err)
+	require.True(t, exists)
 }
 
 func TestDriver_CurrentSchemaAndCatalog_MSSQL(t *testing.T) {
@@ -185,7 +199,7 @@ func TestDriver_AlterTableAddColumn_MSSQL(t *testing.T) {
 
 	th, src, drvr, _, db := testh.NewWith(t, sakila.MS)
 
-	tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, false)
+	tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, false)
 
 	require.NoError(t, drvr.AlterTableAddColumn(th.Context, db, tbl, "col_extra", kind.Decimal))
 
@@ -200,11 +214,11 @@ func TestDriver_AlterTableRename_MSSQL(t *testing.T) {
 
 	th, src, drvr, _, db := testh.NewWith(t, sakila.MS)
 
-	tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, false)
+	tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, false)
 
 	newName := stringz.UniqTableName("actor_renamed")
 	require.NoError(t, drvr.AlterTableRename(th.Context, db, tbl, newName))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(newName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(newName)) })
 
 	exists, err := drvr.TableExists(th.Context, db, newName)
 	require.NoError(t, err)
@@ -217,7 +231,7 @@ func TestDriver_AlterTableRenameColumn_MSSQL(t *testing.T) {
 
 	th, src, drvr, _, db := testh.NewWith(t, sakila.MS)
 
-	tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, false)
+	tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, false)
 
 	require.NoError(t, drvr.AlterTableRenameColumn(th.Context, db, tbl, "first_name", "given_name"))
 
@@ -233,13 +247,13 @@ func TestDriver_Truncate_MSSQL(t *testing.T) {
 	th, src, drvr, _, _ := testh.NewWith(t, sakila.MS)
 
 	// Truncate without reseed.
-	tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+	tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 	affected, err := drvr.Truncate(th.Context, src, tbl, false)
 	require.NoError(t, err)
 	require.Equal(t, int64(sakila.TblActorCount), affected)
 
 	// Truncate with reseed on a table that has an identity column.
-	tbl2 := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+	tbl2 := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 	affected, err = drvr.Truncate(th.Context, src, tbl2, true)
 	require.NoError(t, err)
 	require.Equal(t, int64(sakila.TblActorCount), affected)
@@ -261,7 +275,7 @@ func TestDriver_Truncate_NoIdentity_MSSQL(t *testing.T) {
 		[]kind.Kind{kind.Text, kind.Int},
 	)
 	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	th.Insert(src, tblName, []string{"name", "val"}, []any{"a", int64(1)}, []any{"b", int64(2)})
 
@@ -286,7 +300,7 @@ func TestDriver_QuotedView_RowCount_MSSQL(t *testing.T) {
 	baseTbl := stringz.UniqTableName(`ba"se`)
 	tblDef := schema.NewTable(baseTbl, []string{"id", "val"}, []kind.Kind{kind.Int, kind.Text})
 	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(baseTbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(baseTbl)) })
 	th.Insert(src, baseTbl, []string{"id", "val"}, []any{int64(1), "a"}, []any{int64(2), "b"})
 
 	viewName := stringz.UniqTableName(`vi"ew`)
@@ -298,7 +312,7 @@ func TestDriver_QuotedView_RowCount_MSSQL(t *testing.T) {
 		_, _ = db.ExecContext(th.Context, `DROP VIEW IF EXISTS `+qView)
 	})
 
-	md, err := grip.TableMetadata(th.Context, viewName)
+	md, err := grip.TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err, "view metadata must load for a quoted view name")
 	require.Equal(t, viewName, md.Name)
 	require.Equal(t, int64(2), md.RowCount, "row count must load via the COUNT_BIG(*) fallback")
@@ -313,7 +327,7 @@ func TestDriver_QuotedView_RowCount_MSSQL(t *testing.T) {
 // Previously only error 15009 was tolerated, so either failed the whole scan;
 // this was the cause of TestDBSemver flakes under parallel test load (issue
 // #1027). A broken view exists in the catalog, so it stays visible in the
-// results, with no row count; an object that is gone (15009/208) is omitted.
+// results, with an unknown row count; an object that is gone (15009/208) is omitted.
 // The dangling view used here reproduces the 4413 shape deterministically,
 // with no race; 208 is pinned by Test_isObjectVanishedErr.
 func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
@@ -325,7 +339,7 @@ func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
 	baseTbl := stringz.UniqTableName("vanish_base")
 	tblDef := schema.NewTable(baseTbl, []string{"id", "val"}, []kind.Kind{kind.Int, kind.Text})
 	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(baseTbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(baseTbl)) })
 
 	viewName := stringz.UniqTableName("vanish_view")
 	qView := stringz.DoubleQuote(viewName)
@@ -338,11 +352,11 @@ func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
 
 	// Drop the base table out from under the view: the view remains
 	// enumerable, but its COUNT_BIG(*) now raises error 4413 (binding errors).
-	require.NoError(t, drvr.DropTable(th.Context, db, tablefq.From(baseTbl), false))
+	require.NoError(t, drvr.DropTable(th.Context, db, tablefq.New(baseTbl), false))
 
 	// Source-wide path: the scan succeeds, and the broken view stays visible
-	// with no row count.
-	md, err := grip.SourceMetadata(th.Context, false)
+	// with an unknown row count.
+	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err,
 		"source scan must tolerate a view with binding errors (error 4413)")
 
@@ -354,14 +368,14 @@ func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
 		}
 	}
 	require.NotNil(t, foundView, "the broken view stays visible in the results")
-	require.Equal(t, int64(0), foundView.RowCount, "no row count for a broken view")
+	require.Equal(t, int64(-1), foundView.RowCount, "unknown row count for a broken view")
 
 	// Per-table path: same behavior.
-	tblMd, err := grip.TableMetadata(th.Context, viewName)
+	tblMd, err := grip.TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err,
 		"per-table metadata must tolerate a view with binding errors (error 4413)")
 	require.Equal(t, viewName, tblMd.Name)
-	require.Equal(t, int64(0), tblMd.RowCount, "no row count for a broken view")
+	require.Equal(t, int64(-1), tblMd.RowCount, "unknown row count for a broken view")
 }
 
 // TestDriver_Truncate_QuotedIdentity_MSSQL exercises Truncate's reseed path
@@ -381,12 +395,45 @@ func TestDriver_Truncate_QuotedIdentity_MSSQL(t *testing.T) {
 	_, err := db.ExecContext(th.Context,
 		`CREATE TABLE `+stringz.DoubleQuote(tblName)+` (id INT IDENTITY(1,1) PRIMARY KEY, val NVARCHAR(20))`)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 	th.Insert(src, tblName, []string{"val"}, []any{"a"}, []any{"b"})
 
 	affected, err := drvr.Truncate(th.Context, src, tblName, true)
 	require.NoError(t, err, "Truncate+reset must handle a quoted identity table name")
 	require.Equal(t, int64(2), affected)
+}
+
+// TestDriver_Truncate_View_MSSQL verifies that Truncate refuses a view, and
+// deletes nothing. SQL Server accepts DELETE FROM a view, and deletes the rows
+// of the view's table.
+func TestDriver_Truncate_View_MSSQL(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.MS)
+
+	tblName := stringz.UniqTableName("trunc_tbl")
+	viewName := stringz.UniqTableName(`trunc"].vw`)
+	_, err := db.ExecContext(th.Context,
+		`CREATE TABLE `+stringz.DoubleQuote(tblName)+` (id INT IDENTITY(1,1) PRIMARY KEY, val NVARCHAR(20))`)
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
+	th.Insert(src, tblName, []string{"val"}, []any{"a"}, []any{"b"})
+
+	_, err = db.ExecContext(th.Context,
+		`CREATE VIEW `+stringz.DoubleQuote(viewName)+` AS SELECT * FROM `+stringz.DoubleQuote(tblName))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := db.ExecContext(context.WithoutCancel(th.Context), `DROP VIEW `+stringz.DoubleQuote(viewName))
+		assert.NoError(t, err)
+	})
+
+	for _, reset := range []bool{true, false} {
+		affected, err := drvr.Truncate(th.Context, src, viewName, reset)
+		require.ErrorContains(t, err, "is a view, not a table")
+		require.Zero(t, affected)
+		require.Equal(t, int64(2), th.RowCount(src, tblName))
+	}
 }
 
 // TestDriver_AlterTable_QuotedIdentifier_MSSQL exercises the ALTER-family DDL
@@ -403,7 +450,7 @@ func TestDriver_AlterTable_QuotedIdentifier_MSSQL(t *testing.T) {
 	tblName := stringz.UniqTableName(`al"ter`)
 	tblDef := schema.NewTable(tblName, []string{`c"1`, "id"}, []kind.Kind{kind.Text, kind.Int})
 	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	require.NoError(t, drvr.AlterTableAddColumn(th.Context, db, tblName, `c"2`, kind.Int),
 		"AlterTableAddColumn must escape quoted table/column names")
@@ -413,23 +460,21 @@ func TestDriver_AlterTable_QuotedIdentifier_MSSQL(t *testing.T) {
 	newName := stringz.UniqTableName(`al"ter2`)
 	require.NoError(t, drvr.AlterTableRename(th.Context, db, tblName, newName),
 		"AlterTableRename must escape quoted names")
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(newName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(newName)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, newName)
+	md, err := th.Open(src).TableMetadata(th.Context, newName, driver.WithRowCounts)
 	require.NoError(t, err, "renamed quoted table must load")
 	require.Equal(t, newName, md.Name)
 	require.Len(t, md.Columns, 3, "expected c\"1b, id, c\"2 after the alters")
 }
 
 // TestDriver_DropSchema_QuotedIdentifier_MSSQL exercises DropSchema and
-// genDropSchemaObjectsStmt against a schema whose name contains a single quote
-// (#1027). DropSchema first enumerates and drops the schema's objects (the
-// generated script assigns @SchemaName from a string literal, so the name must
-// be single-quoted with the ' doubled), then drops the schema itself
-// (identifier-quoted). A single quote is the char that breaks the generated
-// script's string literal; a name containing a ] can still fail server-side
-// because the generated script bracket-builds object names without doubling ]
-// (a deeper pre-existing limit, out of scope here).
+// genDropSchemaObjectsStmt against a schema whose name, and the names of its
+// objects, need escaping (#1027, #2168). A single quote in the schema's name
+// would end the string literal that the generated script assigns to
+// @SchemaName, and a ] in any name would end the bracket-quoted identifier in
+// the statements that the script builds. The schema has one of each kind of
+// object that the script drops.
 func TestDriver_DropSchema_QuotedIdentifier_MSSQL(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
@@ -437,7 +482,7 @@ func TestDriver_DropSchema_QuotedIdentifier_MSSQL(t *testing.T) {
 	th, _, drvr, _, db := testh.NewWith(t, sakila.MS)
 	ctx := th.Context
 
-	schemaName := `s'ch_` + stringz.Uniq8()
+	schemaName := `s'c]h_` + stringz.Uniq8()
 	require.NoError(t, drvr.CreateSchema(ctx, db, schemaName),
 		"CreateSchema must escape a quoted schema name")
 	dropped := false
@@ -447,15 +492,28 @@ func TestDriver_DropSchema_QuotedIdentifier_MSSQL(t *testing.T) {
 		}
 	})
 
-	// Put a table in the schema so genDropSchemaObjectsStmt has an object to
-	// drop before DROP SCHEMA (it enumerates sys.tables for the schema).
-	_, err := db.ExecContext(ctx,
-		`CREATE TABLE `+stringz.DoubleQuote(schemaName)+`.`+stringz.DoubleQuote(`t"1`)+` (id INT)`)
-	require.NoError(t, err)
+	name := func(s string) string {
+		return stringz.DoubleQuote(schemaName) + "." + stringz.DoubleQuote(s)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE ` + name(`t"]1`) + ` (id INT PRIMARY KEY, CONSTRAINT "ck]1" CHECK (id > 0))`,
+		`CREATE TABLE ` + name(`t"]2`) + ` (id INT CONSTRAINT "fk]1" REFERENCES ` + name(`t"]1`) + `)`,
+		`CREATE VIEW ` + name(`v]1`) + ` AS SELECT id FROM ` + name(`t"]1`),
+		`CREATE PROCEDURE ` + name(`p]1`) + ` AS SELECT 1`,
+		`CREATE FUNCTION ` + name(`f]1`) + ` () RETURNS INT AS BEGIN RETURN 1 END`,
+		`CREATE TYPE ` + name(`y]1`) + ` FROM INT`,
+	} {
+		_, err := db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
 
 	require.NoError(t, drvr.DropSchema(ctx, db, schemaName),
 		"DropSchema must escape a quoted schema name and its objects")
 	dropped = true
+
+	exists, err := drvr.SchemaExists(ctx, db, schemaName)
+	require.NoError(t, err)
+	require.False(t, exists)
 }
 
 func TestDriver_PrepareUpdateStmt_MSSQL(t *testing.T) {
@@ -464,7 +522,7 @@ func TestDriver_PrepareUpdateStmt_MSSQL(t *testing.T) {
 
 	th, src, drvr, _, db := testh.NewWith(t, sakila.MS)
 
-	tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+	tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 	destCols := []string{"first_name", "last_name"}
 	wantVals := []any{"Kubla", "Khan"}
@@ -490,7 +548,7 @@ func TestDriver_PrepareInsertStmt_IdentityInsert_MSSQL(t *testing.T) {
 	th, src, drvr, _, db := testh.NewWith(t, sakila.MS)
 
 	// SELECT * INTO preserves the identity property of actor_id.
-	tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+	tbl := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
 	destCols := []string{"actor_id", "first_name", "last_name", "last_update"}
 	const explicitID int64 = 99999
@@ -538,7 +596,7 @@ func TestDriver_ErrorPaths_ClosedDB_MSSQL(t *testing.T) {
 	require.NoError(t, grip.Close())
 
 	const bogusTbl = "no_such_table_xyz"
-	fqTbl := tablefq.From(bogusTbl)
+	fqTbl := tablefq.New(bogusTbl)
 
 	_, err = drvr.DBProperties(ctx, db)
 	assert.Error(t, err)
@@ -568,7 +626,7 @@ func TestDriver_ErrorPaths_ClosedDB_MSSQL(t *testing.T) {
 	assert.Error(t, drvr.AlterTableAddColumn(ctx, db, bogusTbl, "c", kind.Int))
 	assert.Error(t, drvr.AlterTableRename(ctx, db, bogusTbl, "c"))
 	assert.Error(t, drvr.AlterTableRenameColumn(ctx, db, bogusTbl, "c", "d"))
-	_, err = drvr.CopyTable(ctx, db, fqTbl, tablefq.From("dst"), true)
+	_, err = drvr.CopyTable(ctx, db, fqTbl, tablefq.New("dst"), true)
 	assert.Error(t, err)
 	assert.Error(t, drvr.DropTable(ctx, db, fqTbl, false))
 	_, err = drvr.PrepareInsertStmt(ctx, db, bogusTbl, []string{"c"}, 1)
@@ -594,7 +652,7 @@ func TestDriver_Open_BadLocation_MSSQL(t *testing.T) {
 	th, src, drvr, _, _ := testh.NewWith(t, sakila.MS)
 
 	bad := src.Clone()
-	bad.Location = "sqlserver://sq:wrongpw@localhost:1433?database=sakila"
+	bad.Location = bad.Location.WithText("sqlserver://sq:wrongpw@localhost:1433?database=sakila")
 	_, err := drvr.Open(th.Context, bad, driver.ModeReadWrite)
 	require.Error(t, err)
 }

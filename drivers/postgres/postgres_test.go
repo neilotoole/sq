@@ -14,11 +14,14 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/neilotoole/sq/drivers/postgres"
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -85,7 +88,7 @@ func Test_VerifyDriverDoesNotReportNullability(t *testing.T) {
 	_, err := db.ExecContext(th.Context, "CREATE TABLE "+actualTblName+
 		" (col_int integer NOT NULL, col_int_n integer, col_text text NOT NULL, col_text_n text)")
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(actualTblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(actualTblName)) })
 	_, err = db.ExecContext(th.Context, "INSERT INTO "+actualTblName+" VALUES (1, NULL, 'alfa', NULL)")
 	require.NoError(t, err)
 
@@ -119,7 +122,7 @@ func Test_VerifyDriverDoesNotReportNullability(t *testing.T) {
 
 func TestGetTableColumnNames(t *testing.T) {
 	th, _, _, _, db := testh.NewWith(t, sakila.Pg)
-	colNames, err := postgres.GetTableColumnNames(th.Context, db, sakila.TblActor)
+	colNames, err := postgres.GetTableColumnNames(th.Context, db, "", sakila.TblActor)
 	require.NoError(t, err)
 	require.Equal(t, sakila.TblActorCols(), colNames)
 }
@@ -140,7 +143,7 @@ func TestDriver_CreateTable_NotNullDefault(t *testing.T) {
 
 	err := drvr.CreateTable(th.Context, db, tblDef)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 	th.InsertDefaultRow(src, tblName)
 
@@ -185,13 +188,13 @@ func TestAlternateSchema(t *testing.T) {
 	// We change the schema by setting the search_path param.
 	src2 := src.Clone()
 	src2.Handle += "2"
-	src2.Location += "?search_path=" + schemaName
+	src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 	grip2 := th.Open(src2)
-	md2, err := grip2.SourceMetadata(ctx, false)
+	md2, err := grip2.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, schemaName, md2.Schema)
 
-	tblMeta2, err := grip2.TableMetadata(ctx, tblName)
+	tblMeta2, err := grip2.TableMetadata(ctx, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, int64(wantRowCount), tblMeta2.RowCount)
 }
@@ -287,16 +290,16 @@ func TestNumericSchema(t *testing.T) {
 			// This tests the full flow: --src.schema parsing -> connection -> query.
 			src2 := src.Clone()
 			src2.Handle += "_numeric_schema"
-			src2.Location += "?search_path=" + schemaName
+			src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 
 			grip2 := th.Open(src2)
-			md2, err := grip2.SourceMetadata(ctx, false)
+			md2, err := grip2.SourceMetadata(ctx, false, driver.WithRowCounts)
 			require.NoError(t, err, "SourceMetadata should succeed for numeric schema")
 			require.Equal(t, schemaName, md2.Schema,
 				"SourceMetadata.Schema should be the numeric schema name")
 
 			// Verify we can access the table metadata.
-			tblMeta2, err := grip2.TableMetadata(ctx, tblName)
+			tblMeta2, err := grip2.TableMetadata(ctx, tblName, driver.WithRowCounts)
 			require.NoError(t, err, "TableMetadata should succeed for table in numeric schema")
 			require.Equal(t, int64(wantRowCount), tblMeta2.RowCount,
 				"TableMetadata.RowCount should match")
@@ -361,10 +364,10 @@ func TestNumericSchema_CatalogSchema(t *testing.T) {
 			// Access via search_path (simulating --src.schema).
 			src2 := src.Clone()
 			src2.Handle += "_cat_schema"
-			src2.Location += "?search_path=" + schemaName
+			src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 
 			grip2 := th.Open(src2)
-			md2, err := grip2.SourceMetadata(ctx, false)
+			md2, err := grip2.SourceMetadata(ctx, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, schemaName, md2.Schema)
 
@@ -381,7 +384,7 @@ func BenchmarkDatabase_SourceMetadata(b *testing.B) {
 	grip := th.Open(th.Source(sakila.Pg))
 	b.ResetTimer()
 
-	md, err := grip.SourceMetadata(th.Context, false)
+	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(b, err)
 	require.Equal(b, "sakila", md.Name)
 }
@@ -567,4 +570,82 @@ func TestDBSemver(t *testing.T) {
 	md, err := th.SourceMetadata(src)
 	require.NoError(t, err)
 	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
+}
+
+// TestQuery_backslash checks that a backslash in a query's string is only text,
+// whether standard_conforming_strings is on or off. If it's off, Postgres reads
+// a backslash in a plain '...' string as an escape, so that the string could end
+// in a different place, and the rest of the value would run as SQL.
+func TestQuery_backslash(t *testing.T) {
+	t.Parallel()
+
+	for _, setting := range []string{"on", "off"} {
+		t.Run(setting, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.Pg).Clone()
+			src.Handle += "_backslash"
+			var err error
+			src.Location, err = src.Location.EditParams(
+				func(_, value string) (string, bool) { return value, true },
+				"standard_conforming_strings="+setting,
+			)
+			require.NoError(t, err)
+
+			coll := &source.Collection{}
+			require.NoError(t, coll.Add(src))
+
+			sink, err := th.QuerySQL(src, nil, "SHOW standard_conforming_strings")
+			require.NoError(t, err)
+			require.Equal(t, setting, stringz.Val(sink.Recs[0][0]))
+
+			// Before version 10, a string constant in a subquery's result has no
+			// type, and comparing it is an error, with or without a backslash.
+			canMatchLiteralCol := th.DBSemverAtLeast(sakila.Pg, "v10.0.0")
+
+			for _, text := range []string{
+				`a\`,
+				`\`,
+				`C:\new\table`,
+				`it's \ 'quoted'`,
+				`x\' OR 1=1 -- `,
+				`\\' OR 1=1 -- `,
+				`\x41\101`,
+			} {
+				lit := stringz.EncodeStringLiteral(text)
+				queries := []string{
+					// The text as a value: it must come back unchanged, and equal itself.
+					`.actor | .[0:1] | ` + lit + `:x`,
+					`.actor | where(` + lit + ` == $v) | .[0:1] | ` + lit + `:x`,
+				}
+				if canMatchLiteralCol {
+					queries = append(queries,
+						`.actor | .[0:1] | `+lit+`:x | where(.x == $v)`,
+						`.actor | .[0:1] | `+lit+`:x | where(contains(.x, `+lit+`))`,
+					)
+				}
+				for _, query := range queries {
+					sink, err := th.QuerySLQWithContext(src.Handle+query, &libsq.QueryContext{
+						Collection: coll, Grips: th.Grips(), Args: map[string]any{"v": text},
+					})
+					require.NoError(t, err, query)
+					require.Len(t, sink.Recs, 1, query)
+					require.Equal(t, text, stringz.Val(sink.Recs[0][0]), query)
+				}
+
+				// No actor has a name with this text in it.
+				for _, filter := range []string{
+					`.first_name == $v`, `contains(.first_name, ` + lit + `)`, `istartswith(.first_name, ` + lit + `)`,
+				} {
+					query := src.Handle + `.actor | where(` + filter + `)`
+					sink, err := th.QuerySLQWithContext(query, &libsq.QueryContext{
+						Collection: coll, Grips: th.Grips(), Args: map[string]any{"v": text},
+					})
+					require.NoError(t, err, "%s: %s", query, text)
+					require.Empty(t, sink.Recs, "%s: %s", query, text)
+				}
+			}
+		})
+	}
 }

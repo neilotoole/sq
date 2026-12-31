@@ -15,10 +15,13 @@ import (
 
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/config"
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/jsonw"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -58,7 +61,7 @@ func TestJSONSchema(t *testing.T) {
 		} {
 			var stdout, stderr bytes.Buffer
 			args = append([]string{"-M", "--error.format=json"}, args...)
-			require.Error(t, cli.Execute(t.Context(), nil, &stdout, &stderr, args))
+			require.Error(t, cli.Execute(t.Context(), nil, nil, &stdout, &stderr, args))
 			require.Empty(t, stdout.String())
 			v.validate(t, "error", stderr.Bytes())
 		}
@@ -87,7 +90,8 @@ func TestJSONSchema(t *testing.T) {
 				v.validate(t, tc.schema, tr.Out.Bytes())
 				if tc.schema == "src/src" || tc.schema == "group/group" || tc.args[0] == "ls" {
 					tr = testrun.New(t.Context(), t, nil).Hush().Add(source.Source{
-						Handle: "@a/b/c", Type: drivertype.SQLite, Location: "sqlite3:///tmp/example.db",
+						Handle:   "@a/b/c",
+						Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/example.db"),
 					})
 					require.NoError(t, tr.Exec(args...))
 					v.validate(t, tc.schema, tr.Out.Bytes())
@@ -145,11 +149,6 @@ func TestJSONSchema(t *testing.T) {
 					}
 					tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 					err := tr.Exec(args...)
-					withoutCatalogs := []string{sakila.SL3, sakila.RQ, sakila.CSVActor, sakila.TSVActor, sakila.XLSX}
-					if mode == "catalogs" && slices.Contains(withoutCatalogs, h) {
-						require.ErrorContains(t, err, "catalog")
-						return
-					}
 					require.NoError(t, err)
 					v.validate(t, "inspect/inspect--"+mode, tr.Out.Bytes())
 					if mode == "overview" || mode == "source" {
@@ -169,7 +168,10 @@ func TestJSONSchema(t *testing.T) {
 	}
 	t.Run("empty-source", func(t *testing.T) {
 		th := testh.New(t)
-		src := source.Source{Handle: "@empty", Type: drivertype.SQLite, Location: "sqlite3://" + tu.TempFile(t, "empty.db")}
+		src := source.Source{
+			Handle:   "@empty",
+			Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "empty.db")),
+		}
 		_, err := th.OpenDB(&src).ExecContext(th.Context, "CREATE TABLE empty(x); DROP TABLE empty")
 		require.NoError(t, err)
 		tr := testrun.New(th.Context, t, nil).Hush().Add(src)
@@ -180,14 +182,13 @@ func TestJSONSchema(t *testing.T) {
 		v.validate(t, "inspect/inspect--source", tr.Out.Bytes())
 	})
 	t.Run("empty-properties", func(t *testing.T) {
-		th := testh.New(t)
-		src := source.Source{Handle: "@empty", Type: drivertype.SQLite, Location: "sqlite3://" + tu.TempFile(t, "empty.db")}
-		_, err := th.OpenDB(&src).ExecContext(th.Context, "CREATE TABLE pragma_pragma_list(name)")
-		require.NoError(t, err)
-		tr := testrun.New(th.Context, t, nil).Hush().Add(src)
-		require.NoError(t, tr.Exec("inspect", src.Handle, "--dbprops", "-jM"))
-		require.JSONEq(t, "{}", tr.Out.String())
-		v.validate(t, "inspect/inspect--dbprops", tr.Out.Bytes())
+		var buf bytes.Buffer
+		pr := output.NewPrinting()
+		pr.EnableColor(false)
+		w := jsonw.NewMetadataWriter(&buf, pr)
+		require.NoError(t, w.DBProperties(map[string]any{}))
+		require.JSONEq(t, "{}", buf.String())
+		v.validate(t, "inspect/inspect--dbprops", buf.Bytes())
 	})
 	t.Run("zero-columns", func(t *testing.T) { checkZeroColumns(t, v) })
 }

@@ -4,9 +4,9 @@ description: >-
   Use when the user mentions sq, SLQ, an @handle data source, or wants to
   query, inspect, convert, diff or copy data in SQL databases (Postgres,
   MySQL, SQL Server, SQLite, DuckDB, ClickHouse, Oracle, rqlite,
-  Databricks, Cassandra) or files (CSV, TSV, JSON, Excel) from the command line,
-  including joins across sources and writing query results to another
-  database.
+  Databricks, BigQuery, Cassandra) or files (CSV, TSV, JSON, Excel) from the
+  command line, including joins across sources and writing query results to
+  another database.
 license: MIT
 compatibility: Requires the sq CLI on PATH; install from https://sq.io/docs/install/
 metadata:
@@ -35,6 +35,8 @@ sq src @pg                                                 # set the active sour
 sq ping @pg
 sq rm @pg; sq mv @pg @prod/pg                              # remove; rename (groups: @group/name)
 ```
+
+New handles and groups must be lowercase: `@sales_db`, not `@Sales_DB`.
 
 `sq add` connects to the source before saving it, and fails if it can't reach
 it. `--skip-verify` saves the source without connecting.
@@ -98,6 +100,17 @@ sq sql --src @pg 'SELECT COUNT(*) AS n FROM film'
 sq sql --src @pg --insert @local.recent 'SELECT * FROM rental WHERE rental_date > now() - interval '"'"'7 days'"'"''
 ```
 
+The argument can have several statements. They run as a script does, and every result is printed.
+With `--insert`, it must be a single query. In v0.59.0 and earlier, pass exactly one
+statement. To run a SQL script, use `--script`, which all of the SQL databases support:
+
+```shell
+sq sql --src @local --script schema.sql
+sq sql --src @local --script - < schema.sql  # without --script -, stdin is a data source
+```
+
+It stops at the first error, whose message has the line number, and adds no transaction of its own.
+
 ## Output
 
 Default output is a text table. Format flags: `-j` JSON, `-J` JSON Lines, `-A`
@@ -117,13 +130,34 @@ To write into a new local database, add an empty SQLite file first:
 ## JSON output and schemas
 
 For programmatic use, prefer `-j`, and put `--error.format json` right after `sq`:
-`sq --error.format json inspect @h`. A failing command exits non-zero and writes an object with an
-`error` field to stderr. A flag error before `--error.format json` is still plain text, so check the
-exit status before you parse stderr. If `FORCE_COLOR` is set, add `-M` to keep color codes out of
-the JSON.
+`sq --error.format json inspect @h`. If `FORCE_COLOR` is set, add `-M` to keep color codes out of the
+JSON.
+
+Check the exit code before you use the output:
+
+| Code  | Meaning                                                                              |
+| ----- | ------------------------------------------------------------------------------------ |
+| `0`   | Success, including a query that finds no rows                                        |
+| `1`   | Error. Also, a failed `sq ping`, or a difference found by `sq diff`                  |
+| `2`   | Any error in `sq diff`                                                               |
+| `141` | Harmless: the reader closed the pipe early, as in `sq ... \| head`                   |
+| Any   | If `sq` runs a program that fails, such as an editor or `op`, the program's own code |
+
+- An error is an object with an `error` field on stderr. It's still plain text if `sq` fails early,
+  for example on a bad flag or an unreadable config. If `sq` runs another program, such as an
+  editor, that program's messages come before the JSON.
+- A failed `sq ping` and an `sq diff` difference are results, so they go to stdout, with no error
+  message on stderr.
+- If a query fails partway, stdout can have valid JSON that's missing rows, so don't use it.
+- A failed write or `--script` can already have changed the database. Check before you retry.
+
+See [Errors](https://sq.io/docs/errors/).
 
 Query results with `-j` are an array of row objects keyed by column name. `--insert` and
-statements run with `sq sql` print an object with `target` and `rows_affected` instead.
+a single statement run with `sq sql` print an object with `target` and `rows_affected` (-1 if it's
+not known) instead. A script, or an argument with several statements, prints an object with
+`target`, `statements` and `rows_affected`. If it has queries, stdout has one array for each, and
+that object goes to stderr.
 
 From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,
 `ls`, `src`, `add`, `mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`,
@@ -151,14 +185,18 @@ use `sq <command> --help` instead. See [JSON Schema](https://sq.io/docs/jsonsche
 
 `sq` reads a file from stdin and queries it as `.data` (by sheet for Excel, and by table for a
 SQLite or DuckDB file).
-Detection fails on a CSV or TSV with only one or two columns, and can pick CSV for a TSV whose
-values contain commas; name the driver with `--ingest.driver`. `sq` detects a header row only when
-a first-row value is a different type from the values below and doesn't fit them (UUIDs count as
-text), so for a CSV or TSV, add `--ingest.header` when the file has a header row whose values fit
-the columns below, such as when every column is text:
+Detection fails on a CSV or TSV with only one column, or with two columns and fewer than three
+rows, and can pick CSV for a TSV whose values contain commas; name the driver with
+`--ingest.driver`. `sq` detects a header row when
+a first-row value is a different type from the values below and doesn't fit them. If every column is
+text (UUIDs count as text), it assumes a header unless a first-row value looks like data: blank,
+`NULL`, a number, date, email or URL, or repeated in its column. When you know the answer, say so
+with `--ingest.header` or `--ingest.header=false`. Without the latter, headerless all-text data can
+lose its first row to the column names:
 
 ```shell
-cat people.csv | sq --ingest.driver=csv --ingest.header '.data | .name, .email'
+cat people.csv | sq --ingest.driver=csv '.data | .name, .email'
+cat no_header.csv | sq --ingest.driver=csv --ingest.header=false '.data | .A, .B'
 cat data.xlsx | sq '.sheet1 | .[0:10]'
 ```
 
@@ -170,7 +208,7 @@ names another. In a join, a table without a handle comes from the leftmost table
 cat actor.csv | sq '@db.film_actor | join(@stdin.data, .actor_id)'
 ```
 
-## Inspect, diff, tables, databases
+## Inspect, diff, tables
 
 | Command                             | Purpose                                                                              |
 | ----------------------------------- | ------------------------------------------------------------------------------------ |
@@ -178,7 +216,6 @@ cat actor.csv | sq '@db.film_actor | join(@stdin.data, .actor_id)'
 | `sq inspect @h -f mermaid-erd`      | Entity-relationship diagram; also `--markdown`, `--html`, `-f svg-erd`, `-f png-erd` |
 | `sq diff @a @b` (BETA)              | Compare metadata or row data of sources or tables. [Docs](https://sq.io/docs/diff/)  |
 | `sq tbl copy` / `truncate` / `drop` | Table operations. [Copy](https://sq.io/docs/cmd/tbl-copy/)                           |
-| `sq db exec` / `dump` / `restore`   | Run a SQL script; dump or restore a database with the engine's own tools             |
 | `sq driver ls`                      | Drivers in this build                                                                |
 | `sq config ls` / `get` / `set`      | Options. [Config](https://sq.io/docs/config/)                                        |
 | `sq cache clear @h`                 | Drop cached ingest data for a file source (stale results after a file change)        |
@@ -199,6 +236,7 @@ caveats), open its reference file:
 | `oracle`                | [references/oracle.md](references/oracle.md)         |
 | `rqlite`                | [references/rqlite.md](references/rqlite.md)         |
 | `databricks`            | [references/databricks.md](references/databricks.md) |
+| `bigquery`              | [references/bigquery.md](references/bigquery.md)     |
 | `cassandra`             | [references/cassandra.md](references/cassandra.md)   |
 | `csv`                   | [references/csv.md](references/csv.md)               |
 | `tsv`                   | [references/tsv.md](references/tsv.md)               |

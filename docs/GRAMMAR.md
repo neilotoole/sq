@@ -143,12 +143,22 @@ stateDiagram-v2
 These rules are enforced after parsing, so a grammatically valid query can still fail there.
 Grep `libsq/ast` for `verify*` and `narrow*` when a query parses but fails downstream:
 
-- **`having` requires `group_by`**: checked when the AST is built (`VisitHaving` in
-  `libsq/ast/groupby.go`) and again when the query model is built (`libsq/query_model.go`), not
-  by the grammar.
+- **`having()` must be directly after `group_by()`**: checked when the AST is built
+  (`verifySegments` in `libsq/ast/segment.go`), not by the grammar. The query model
+  (`libsq/query_model.go`) also checks that there is a `group_by()`.
 - **At most one `rowRange`** per query (`verifyRowRange`).
-- The first segment's selector is interpreted as a table selector, not a
-  column selector (`narrowTblSel`).
+- A selector in the first segment or just after a bare handle names a table
+  (`narrowTblSel`). Use one name for the table and put columns in a later segment:
+  `@q | .a | .a.v`, not `@q | .a.v`. Each additional table in a table segment
+  must be the target of a subsequent join, as in `.a, .b | join(.b, .v)`. The join check needs
+  to know the sources, so it's in `libsq` (`checkListedTables`), not `libsq/ast`.
+- **A comma separates only tables or columns** (`verifySegments`). Any other element, such as
+  `where(...)`, `order_by(...)` or a row range, must be its segment's only one: `.a | unique`, not
+  `.a, unique`.
+- **A source or table is named only at the start, or in a join** (`verifySegments`): `.a | @other.b`
+  is an error. If tables follow a bare handle, one of them, or a join's table, must be from
+  that source, so `@q | @other.b` is an error too. That check is in `libsq` (`checkStartSource`),
+  because two handles can name the same source, as in `@active | @q.a`.
 
 ## Element catalog
 
@@ -166,7 +176,8 @@ optional alias. Role (table vs. column vs. table-column) is decided by
 position via the narrowing passes.
 
 **`join`**: `join(.film, .actor.id == .film.id)`. Maps to `JOIN ... ON
-...`. Seven join types, each with a short alias (`left_join` / `ljoin`),
+...`. If the condition is only a column, such as `.film_id` or `.film.film_id`, the column is
+compared in two tables: `expandJoinCol` rewrites the form with a table name. Seven join types, each with a short alias (`left_join` / `ljoin`),
 including `cross_join`; `NATURAL JOIN` is excluded by design.
 
 **`where`**: `where(.id > 10)`. Maps to `WHERE`. Also spelled
@@ -233,12 +244,17 @@ that some "obvious" errors are caught at AST-build time, not parse time.
 | `.[10:15]`           | rows 10 to 14  | `LIMIT 5 OFFSET 10` |
 | `.[0:15]` / `.[:15]` | first 15 rows  | `LIMIT 15 OFFSET 0` |
 | `.[10:]`             | from row 10 on | `OFFSET 10`[^1]     |
+| `.[5:2]`             | no rows        | `LIMIT 0 OFFSET 5`  |
 
 [^1]: Rendered with `LIMIT 9223372036854775807` before the `OFFSET`, because MySQL requires a
-    `LIMIT` with an `OFFSET`.
+    `LIMIT` with an `OFFSET`. Databricks rejects a `LIMIT` that large, so it gets only the `OFFSET`.
 
-The grammar admits all five forms in a single rule; the conversion to
-`{offset, limit}` happens in [`VisitRowRange`](../libsq/ast/range.go).
+The grammar admits all of these forms in a single rule; the conversion to
+`{offset, limit}` happens in [`RowRangeNode`](../libsq/ast/range.go).
+
+Any number in a range can be a variable, as in `.[0:$n]`. The query plan depends on the offset and
+limit, so [`parseQuery`](../libsq/parse.go) sets them from the variables' values (see
+`RowRangeNode.Resolve`) before planning. The planner and the renderers see only numbers.
 
 ## Lexical layer
 
@@ -363,7 +379,7 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 ```text
 (expr)                     -- parens (tightest)
 selector / literal / arg / func(...)
-unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
+unary  -x  +x  ~x  !x      -- ~ is bitwise not, ! is logical not (see below)
 *  /  %
 +  -
 <<  >>  &                   -- bitwise
@@ -410,6 +426,11 @@ chain such as `"a" = 1 < 2` differently or rejected it
   renders as `"a" % (-100)*10`, and `-.a * 2` as `(-"a")*2`. SQL Server reads
   the flat `"a" % -100*10` as `"a" % -(100*10)`, a different value, and
   `-"a"*2` as `-("a"*2)`, which can overflow where `(-"a")*2` doesn't.
+
+- A `~x` or `!x` that is an operand of any operator other than `&&` and `||`:
+  `~.a + 1` renders as `(~"a")+1`, and `!.a == .b` as `(NOT ("a")) = "b"`.
+  SLQ binds both operators tightest, but Postgres and DuckDB bind `~` looser
+  than `+`, and SQL binds `NOT` looser than `=`.
 
 Operands the user parenthesized get no more. When a new operator or pairing could group
 differently in some database, add parentheses. ClickHouse and Oracle have no bitwise operators at
@@ -501,16 +522,27 @@ Things that have bitten contributors, beyond those covered above:
 - **Rendering adjacent minus signs.** The renderer joins an expression's parts without whitespace,
   so `.v - -1` would render `"v"--1`, and `--` starts a SQL comment. `libsq/ast/render` separates
   them ([#1530](https://github.com/neilotoole/sq/issues/1530)).
-- **Unary operators.** `-x` and `+x` work on any expression. `~x` and `!x`
-  parse, but `libsq/ast` rejects them ("unsupported operator"), since
-  ClickHouse and Oracle have no `~` operator, and only some databases have
-  `!` (MySQL does, as a synonym for `NOT`; Postgres doesn't). The renderer
-  parenthesizes a unary operand that starts with a sign (`- -x` renders
-  `-(-x)`), because Oracle rejects consecutive signs.
+- **Unary operators.** `-x`, `+x`, `~x` and `!x` work on any expression.
+  `!x` renders as `NOT (x)`, since only some databases have `!` (MySQL does,
+  as a synonym for `NOT`; Postgres doesn't). SQL Server, and Oracle before
+  23ai, apply `NOT` only to a predicate, so `!.bit_col` renders as
+  `("bit_col") = 0` on both (`Renderer.LogicalNot`). Similarly, SQL Server
+  accepts only a predicate as a condition, so `.bit_col && .a > 1` renders as
+  `"bit_col" <> 0 AND "a" > 1` there (`Renderer.ValueCondition`). ClickHouse and Oracle have
+  no `~` operator, so `~x` renders as `bitNot(x)` and `-(x)-1` there
+  (`Renderer.BitwiseNot`). MySQL's `~` returns an unsigned integer, so `~x`
+  renders as `CAST(~(x) AS SIGNED)`, to match the other databases. The
+  renderer parenthesizes a unary operand that starts with a sign (`- -x`
+  renders `-(-x)`), because Oracle rejects consecutive signs, and `~-x` and
+  `-~x` render as `~(-x)` and `-(~x)`, because Postgres reads `~-` and `-~`
+  as single operators.
 - **Number tokens are unsigned.** `NUMBER` must not absorb a leading `-`,
   or `rownum()-1` lexes as `rownum()` followed by the literal `-1`. A
   negative literal is parsed as unary minus, and `libsq/ast` folds it back
   into a literal.
+- **An arg reference means the same as a literal.** The renderer treats `$x` as the literal that's
+  equivalent to its value: a string for `--arg`, or a number, a boolean, `null` or a string for
+  `--argjson`. So `.a == $x` renders as `IS NULL` if `$x` is null.
 - **Arg references aren't aliases.** `:$x` is grammatically accepted (the
   `alias` rule's `ARG` branch) but rejected at AST-build time; an argument
   reference is a value placeholder, not a name. Use a plain or quoted alias

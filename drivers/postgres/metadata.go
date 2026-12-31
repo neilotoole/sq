@@ -197,15 +197,16 @@ func loadWithRetry[T any](ctx context.Context, load func() (T, error)) (T, error
 	return result, err
 }
 
-func getSourceMetadata(ctx context.Context, src *source.Source, db txDB, noSchema bool) (*metadata.Source, error) {
+func getSourceMetadata(ctx context.Context, src *source.Source, db txDB, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 	ctx = options.NewContext(ctx, src.Options)
 
 	md := &metadata.Source{
 		Handle:   src.Handle,
 		Location: src.Location,
-		Driver:   src.Type,
-		DBDriver: src.Type,
+		Driver:   src.Type(),
+		DBDriver: src.Type(),
 	}
 
 	var schema sql.NullString
@@ -239,11 +240,6 @@ current_setting('server_version'), version(), "current_user"()`
 	md.Schema = schema.String
 	md.FQName = md.Name + "." + schema.String
 
-	md.DBProperties, err = getPgSettings(ctx, db)
-	if err != nil {
-		return nil, err
-	}
-
 	if noSchema {
 		return md, nil
 	}
@@ -265,7 +261,7 @@ current_setting('server_version'), version(), "current_user"()`
 			}
 
 			tblMeta, mdErr := loadWithRetry(gCtx, func() (*metadata.Table, error) {
-				return getTableMetadata(gCtx, db, tblNames[i])
+				return getTableMetadata(gCtx, db, tblNames[i], counts)
 			})
 
 			if mdErr != nil {
@@ -425,22 +421,38 @@ func getPgSettings(ctx context.Context, db sqlz.DB) (map[string]any, error) {
 	return m, nil
 }
 
-// getAllTable names returns all table (or view) names in the current
+// Values of information_schema.tables.table_type.
+const (
+	tableTypeBase    = "BASE TABLE"
+	tableTypeView    = "VIEW"
+	tableTypeForeign = "FOREIGN"
+
+	// tableTypeForeignLegacy is what older Postgres versions, such as 9.6, use
+	// instead of tableTypeForeign.
+	tableTypeForeignLegacy = "FOREIGN TABLE"
+)
+
+// matviewNamesSQL selects, as table_name, the names of the materialized views
+// in a schema. The caller must append an expression for the schema's name.
+//
+// Matviews live only in pg_catalog (pg_class.relkind='m'), so a query for a
+// schema's relations must combine this with information_schema.tables. That
+// view leaves out a relation that the user has no access to, and so does this:
+// otherwise, one matview that the user can't read would fail the scan of the
+// whole source. Access to one column is enough to count the rows.
+const matviewNamesSQL = `SELECT c.relname AS table_name
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind = 'm' AND has_any_column_privilege(c.oid, 'SELECT') AND n.nspname = `
+
+// getAllTableNames returns all table (or view) names in the current
 // catalog & schema.
 func getAllTableNames(ctx context.Context, db sqlz.DB) ([]string, error) {
 	log := lg.FromContext(ctx)
 
-	// Matviews live only in pg_catalog (pg_class.relkind='m'), not in
-	// information_schema.tables, so they are UNIONed in explicitly.
-	const tblNamesQuery = `SELECT table_name FROM (
-  SELECT table_name FROM information_schema.tables
-  WHERE table_catalog = current_catalog AND table_schema = current_schema()
-  UNION
-  SELECT c.relname AS table_name
-  FROM pg_catalog.pg_class c
-  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-  WHERE c.relkind = 'm' AND n.nspname = current_schema()
-) AS t
+	const tblNamesQuery = `SELECT table_name FROM information_schema.tables
+WHERE table_catalog = current_catalog AND table_schema = current_schema()
+UNION ALL ` + matviewNamesSQL + `current_schema()
 ORDER BY table_name`
 
 	rows, err := db.QueryContext(ctx, tblNamesQuery)
@@ -469,7 +481,8 @@ ORDER BY table_name`
 	return tblNames, nil
 }
 
-func getTableMetadata(ctx context.Context, db txDB, tblName string) (*metadata.Table, error) {
+func getTableMetadata(ctx context.Context, db txDB, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
 	// Step A: resolve the relation from the catalogs on the bound name ($1).
@@ -501,7 +514,7 @@ AND t.table_name = $1`
 		// query above returns no rows. Fall back to the pg_catalog path,
 		// which also returns the canonical not-found error if tblName is
 		// not a matview either.
-		return getMatviewMetadata(ctx, db, tblName)
+		return getMatviewMetadata(ctx, db, tblName, counts)
 	}
 	if err != nil {
 		return nil, errw(err)
@@ -518,10 +531,8 @@ AND t.table_name = $1`
 	// the steps, the COUNT fails with 42P01, which errw maps to
 	// driver.NotExistError, and the source-wide scan tolerates it like any
 	// other mid-scan drop.
-	countQuery := `SELECT COUNT(*) FROM ` +
-		stringz.DoubleQuote(pgTbl.tableSchema) + `.` + stringz.DoubleQuote(pgTbl.tableName)
-	if err = db.QueryRowContext(ctx, countQuery).Scan(&pgTbl.rowCount); err != nil {
-		return nil, errw(err)
+	if pgTbl.rowCount, err = getRowCount(ctx, db, pgTbl.tableSchema, pgTbl.tableName, counts); err != nil {
+		return nil, err
 	}
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
@@ -563,31 +574,64 @@ AND t.table_name = $1`
 	return tblMeta, nil
 }
 
+// getRowCount returns the number of rows in the table or view tblName, or -1
+// (unknown) if the database isn't in a state in which it can read them (see
+// errCodeNotInPrerequisiteState). Failing instead would fail the scan of the
+// whole source because of one relation. The caller must have confirmed that
+// tblName exists in schma.
+//
+// If counts is driver.NoRowCounts, it returns -1 without a query. So a table
+// that can't be counted, such as a foreign table whose server isn't available,
+// still has metadata.
+func getRowCount(ctx context.Context, db sqlz.DB, schma, tblName string, counts driver.RowCounts,
+) (int64, error) {
+	if counts == driver.NoRowCounts {
+		return -1, nil
+	}
+
+	var count int64
+	query := `SELECT COUNT(*) FROM ` + stringz.DoubleQuote(schma) + `.` + stringz.DoubleQuote(tblName)
+	err := db.QueryRowContext(ctx, query).Scan(&count)
+	switch {
+	case err == nil:
+		return count, nil
+	case isErrNotInPrerequisiteState(err):
+		lg.FromContext(ctx).Warn("Row count is unknown", lga.Table, tblName, lga.Err, err)
+		return -1, nil
+	default:
+		return 0, errw(err)
+	}
+}
+
 // getMatviewMetadata builds a *metadata.Table for a materialized view from
 // pg_catalog. Matviews are absent from information_schema, so this is the
-// fallback path from getTableMetadata. It is a two-step operation: first
-// confirm that name actually is a matview (returning the canonical not-found
-// error otherwise) and resolve its OID on the bound name, and only then run
-// the detail query against that OID. Passing the OID (rather than a
+// fallback path from getTableMetadata. It first confirms that name actually is
+// a matview (returning the canonical not-found error otherwise) and resolves
+// its OID on the bound name, and only then runs the detail query against that
+// OID, and counts the rows. Passing the OID (rather than a
 // quote_ident($1)::regclass text lookup) pins the relation resolved in Step A
 // regardless of search_path, mirroring getTableMetadata's pg_class JOIN. Only
-// the COUNT(*) FROM identifier is interpolated, as a schema-qualified,
-// double-quoted (escaped) identifier, and only after Step A confirms name is
-// a real matview.
-func getMatviewMetadata(ctx context.Context, db txDB, name string) (*metadata.Table, error) {
+// the row count's FROM identifier is interpolated (see getRowCount), and only
+// after Step A confirms name is a real matview.
+func getMatviewMetadata(ctx context.Context, db txDB, name string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	// Step A: confirm name is a matview in the current schema, resolving its
-	// OID, and get the catalog & schema for the FQ name.
+	// OID, and get the catalog & schema for the FQ name. A matview that the user
+	// can't read isn't found, as in matviewNamesSQL. It must not be another
+	// error: "sq diff" gets a table's metadata from both sources if either one
+	// lists it, and treats only a not-found error as a missing table.
 	const confirmQuery = `SELECT current_database(), current_schema(), c.oid
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'`
+WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'
+  AND has_any_column_privilege(c.oid, 'SELECT')`
 	var (
 		catalog, schema string
 		oid             int64
 	)
 	err := db.QueryRowContext(ctx, confirmQuery, name).Scan(&catalog, &schema, &oid)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Not a matview (nor any other relation found in info-schema). The
+		// Not a readable matview (nor any other relation found in info-schema). The
 		// canonical not-found error is typed driver.NotExistError so that the
 		// source-wide scan in getSourceMetadata can tolerate a relation
 		// dropped mid-scan, the same as a 42P01 wrapped by errw (#945).
@@ -600,27 +644,30 @@ WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'`
 	debugz.DebugSleep(ctx)
 
 	// Step B: name is confirmed a matview; the size/comment/viewdef functions
-	// take its OID directly. Only the COUNT(*) FROM identifier must be
-	// interpolated: a relation name cannot be a bind parameter in a FROM
-	// clause. DoubleQuote escapes it, and it is qualified with the schema
-	// resolved in Step A: an unqualified name resolves via the search path,
-	// where a same-named pg_temp relation would shadow the matview and supply
-	// a row count belonging to a different relation than the OID describes.
-	detailQuery := `SELECT
-  (SELECT COUNT(*) FROM ` + stringz.DoubleQuote(schema) + `.` + stringz.DoubleQuote(name) + `) AS row_count,
+	// take its OID directly.
+	const detailQuery = `SELECT
   pg_total_relation_size($1::oid) AS mv_size,
   obj_description($1::oid, 'pg_class') AS mv_comment,
   pg_get_viewdef($1::oid, true) AS view_def`
 
 	var (
-		rowCount int64
-		mvSize   sql.NullInt64
-		comment  sql.NullString
-		viewDef  sql.NullString
+		mvSize  sql.NullInt64
+		comment sql.NullString
+		viewDef sql.NullString
 	)
-	err = db.QueryRowContext(ctx, detailQuery, oid).Scan(&rowCount, &mvSize, &comment, &viewDef)
+	err = db.QueryRowContext(ctx, detailQuery, oid).Scan(&mvSize, &comment, &viewDef)
 	if err != nil {
 		return nil, errw(err)
+	}
+	progress.Incr(ctx, 1)
+	debugz.DebugSleep(ctx)
+
+	// Step C: the row count. As in getTableMetadata, the name is qualified with
+	// the schema resolved in Step A, so that a same-named pg_temp relation
+	// can't shadow the matview.
+	rowCount, err := getRowCount(ctx, db, schema, name, counts)
+	if err != nil {
+		return nil, err
 	}
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
@@ -801,9 +848,9 @@ func tblMetaFromPgTable(pgt *pgTable) *metadata.Table {
 	}
 
 	switch md.DBTableType {
-	case "BASE TABLE":
+	case tableTypeBase, tableTypeForeign, tableTypeForeignLegacy:
 		md.TableType = sqlz.TableTypeTable
-	case "VIEW":
+	case tableTypeView:
 		md.TableType = sqlz.TableTypeView
 	default:
 	}

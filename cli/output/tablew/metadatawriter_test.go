@@ -3,6 +3,7 @@ package tablew
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -10,8 +11,18 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
+
+func TestMetadataWriter_DBPropertiesUint64(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	var buf bytes.Buffer
+	w := NewMetadataWriter(&buf, pr)
+	require.NoError(t, w.DBProperties(map[string]any{"limit": uint64(math.MaxUint64)}))
+	require.Contains(t, buf.String(), pr.NumberInt.Sprint("18446744073709551615"))
+}
 
 func TestMetadataWriter_CatalogColorReset(t *testing.T) {
 	pr := output.NewPrinting()
@@ -32,7 +43,7 @@ func TestMetadataWriter_CatalogColorReset(t *testing.T) {
 func TestSourceMetadata_nilSize(t *testing.T) {
 	src := &metadata.Source{
 		Handle: "@test", Driver: drivertype.SQLite, Name: "testdb",
-		FQName: "testdb", Location: "sqlite3:///tmp/testdb.db",
+		FQName: "testdb", Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/testdb.db"),
 		// Size left nil to simulate a driver that doesn't report it.
 	}
 
@@ -653,7 +664,7 @@ func TestTableWriter_UnknownRowCount(t *testing.T) {
 			buf.Reset()
 			src := &metadata.Source{
 				Handle: "@test", Driver: drivertype.SQLite, Name: "testdb", FQName: "testdb",
-				Location: "sqlite3:///tmp/testdb.db", TableCount: 3, Tables: newTables(),
+				Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/testdb.db"), TableCount: 3, Tables: newTables(),
 			}
 			require.NoError(t, NewMetadataWriter(buf, pr).SourceMetadata(src, true))
 			out := buf.String()
@@ -671,6 +682,48 @@ func TestTableWriter_UnknownRowCount(t *testing.T) {
 
 			got = fieldsOf(t, out, "empty_tbl")
 			require.NotContains(t, got, "-1")
+		})
+	}
+}
+
+// TestMetadataWriter_TableError verifies that a table that couldn't be read
+// shows the reason in its COLS cell, and that verbose output also shows the
+// table's declaration.
+func TestMetadataWriter_TableError(t *testing.T) {
+	const (
+		errText = "no such module: sq_missing"
+		ddl     = "CREATE VIRTUAL TABLE bad USING sq_missing(a)"
+	)
+	bad := &metadata.Table{
+		Name: "bad", TableType: "virtual", RowCount: -1, Error: errText,
+		Definition: strings.ReplaceAll(ddl, " USING", "\x1b USING"),
+	}
+	good := &metadata.Table{
+		Name: "good", TableType: "table", RowCount: 2,
+		Columns: []*metadata.Column{{Name: "id", ColumnType: "INTEGER"}},
+	}
+	src := &metadata.Source{Handle: "@test", Tables: []*metadata.Table{bad, good}}
+
+	for _, verbose := range []bool{false, true} {
+		t.Run(fmt.Sprintf("verbose=%v", verbose), func(t *testing.T) {
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			pr.Verbose = verbose
+
+			for name, write := range map[string]func(output.MetadataWriter) error{
+				"table":  func(w output.MetadataWriter) error { return w.TableMetadata(bad) },
+				"source": func(w output.MetadataWriter) error { return w.SourceMetadata(src, true) },
+			} {
+				buf := &bytes.Buffer{}
+				require.NoError(t, write(NewMetadataWriter(buf, pr)), name)
+				require.Regexp(t, `(?m)^bad +virtual +`+errText, buf.String(), name)
+				require.Equal(t, 1, strings.Count(buf.String(), errText), name)
+
+				// Control characters in the declaration don't reach the terminal.
+				wantDDL := "\nbad: " + strings.ReplaceAll(ddl, " USING", "· USING") + "\n"
+				require.Equal(t, verbose, strings.Contains(buf.String(), wantDDL), name)
+				require.NotContains(t, buf.String(), "\ngood: ", name)
+			}
 		})
 	}
 }

@@ -178,7 +178,14 @@ func WriteToFile(ctx context.Context, fp string, r io.Reader) (written int64, er
 	return written, errz.Err(err)
 }
 
-// WriteFileAtomic writes data to fp atomically, but not on Windows.
+// WriteFileAtomic writes data to fp atomically, but not on Windows. If fp exists, it keeps
+// its permissions, and mode is ignored. See also [WriteFilePrivate].
 func WriteFileAtomic(fp string, data []byte, mode os.FileMode) error {
 	return errz.Err(maybe.WriteFile(fp, data, mode))
+}
+
+// WriteFilePrivate is like [WriteFileAtomic], but the file's permissions are always
+// [RWPerms], even if it exists with others. Windows ignores them.
+func WriteFilePrivate(fp string, data []byte) error {
+	return errz.Err(writeFilePrivate(fp, data))
 }

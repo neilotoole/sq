@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -20,6 +21,13 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
+
+// batchOptions returns the options of the native connection that NewBatchInsert
+// opens for src.
+func batchOptions(src *source.Source) (*chv2.Options, error) {
+	_, opts, _, err := connLocation(src)
+	return opts, err
+}
 
 // NewBatchInsert implements driver.SQLDriver. It uses clickhouse-go's native
 // Batch API (PrepareBatch/Append/Send) instead of the standard multi-row
@@ -48,16 +56,9 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 		return nil, err
 	}
 
-	// Apply default port if not specified.
-	loc, _, err := locationWithDefaultPort(src.Location)
+	opts, err := batchOptions(src)
 	if err != nil {
 		return nil, err
-	}
-
-	// Parse the DSN to get native connection options.
-	opts, err := chv2.ParseDSN(loc)
-	if err != nil {
-		return nil, errz.Wrapf(err, "parse clickhouse DSN for batch insert")
 	}
 
 	// Open a native clickhouse connection for the batch API.
@@ -100,10 +101,7 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 	}
 
 	go func() {
-		defer lg.WarnIfCloseError(log, "Close clickhouse native conn", conn)
-		defer close(errCh)
-
-		r := batchRun{
+		r := &batchRun{
 			newBatch:    newBatch,
 			recCh:       recCh,
 			written:     written,
@@ -113,9 +111,11 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 			numCols:     len(destColNames),
 			batchSize:   batchSize,
 		}
-		if err := runBatches(ctx, r); err != nil {
-			errCh <- err
-		}
+		driver.RunBatchInsert(log, errCh, func() error { return runBatches(ctx, r) }, r.abort)
+
+		// The writer may have finished by now, so this can only be logged.
+		const closeMsg = "Close clickhouse native conn"
+		lg.WarnIfError(log, closeMsg, errz.Guard(log, closeMsg, conn.Close))
 	}()
 
 	return driver.NewBatchInsert(recCh, errCh, written, mungeFn).WithUnconfirmed(unconfirmed), nil
@@ -135,6 +135,9 @@ type batchRun struct {
 	// unconfirmed is the row count of a batch whose outcome is unknown.
 	unconfirmed *atomic.Int64
 
+	// pending is the current batch, if it has been neither sent nor aborted.
+	pending chdriver.Batch
+
 	// msg is the progress bar message, and target names the destination
 	// in the log.
 	msg, target string
@@ -144,22 +147,42 @@ type batchRun struct {
 	numCols, batchSize int
 }
 
+// abort aborts r.pending, if any, which releases its connection. It's the cleanup
+// for runBatches, however that ends.
+func (r *batchRun) abort() error {
+	if r.pending == nil {
+		return nil
+	}
+	batch := r.pending
+	r.pending = nil
+	return errz.Wrap(batch.Abort(), "abort clickhouse batch")
+}
+
 // runBatches appends the records received on r.recCh to native batches from
 // r.newBatch, sending each batch when it holds r.batchSize rows, and the
 // final short batch when r.recCh is closed. It adds the rows of each sent
 // batch to r.written. If a batch's Send fails, its rows may already have
 // gone out, so runBatches stores the batch's row count in r.unconfirmed,
 // unless the error is a clickhouse.Exception: the server rejected the
-// batch, so none of its rows were written. It returns the first error, or
-// ctx's error when ctx is done.
-func runBatches(ctx context.Context, r batchRun) error {
-	newBatch, recCh, numCols, batchSize := r.newBatch, r.recCh, r.numCols, r.batchSize
+// batch, so none of its rows were written. It does the same if Send panics.
+// If anything else panics, so does runBatches, but none of the current
+// batch's rows were written. It returns the first error, or ctx's error when
+// ctx is done. The caller must call r.abort afterward, even after a panic.
+func runBatches(ctx context.Context, r *batchRun) error {
+	recCh, numCols, batchSize := r.recCh, r.numCols, r.batchSize
 	written, unconfirmed := r.written, r.unconfirmed
 	log := lg.FromContext(ctx)
 	pbar := progress.FromContext(ctx).NewUnitCounter(r.msg, "rec")
 	defer pbar.Stop()
 
-	batch, err := newBatch()
+	var batch chdriver.Batch
+	newBatch := func() (err error) {
+		if batch, err = r.newBatch(); err == nil {
+			r.pending = batch
+		}
+		return err
+	}
+	err := newBatch()
 	if err != nil {
 		return err
 	}
@@ -168,7 +191,8 @@ func runBatches(ctx context.Context, r batchRun) error {
 
 	// send sends batch, and records the outcome.
 	send := func(final bool) error {
-		if sendErr := batch.Send(); sendErr != nil {
+		r.pending = nil // Send releases the connection, even if it fails.
+		if sendErr := errz.Guard(log, "clickhouse batch send", batch.Send); sendErr != nil {
 			if _, rejected := errors.AsType[*chv2.Exception](sendErr); !rejected {
 				unconfirmed.Store(int64(rowCount))
 			}
@@ -186,7 +210,6 @@ func runBatches(ctx context.Context, r batchRun) error {
 	for {
 		select {
 		case <-ctx.Done():
-			lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
 			return ctx.Err()
 
 		case rec, ok := <-recCh:
@@ -204,13 +227,11 @@ func runBatches(ctx context.Context, r batchRun) error {
 			}
 
 			if len(rec) != numCols {
-				lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
 				return errz.Errorf("clickhouse batch insert: record should have %d values but found %d",
 					numCols, len(rec))
 			}
 
 			if err = batch.Append(rec...); err != nil {
-				lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
 				return errz.Wrapf(err, "clickhouse batch append")
 			}
 			rowCount++
@@ -220,7 +241,7 @@ func runBatches(ctx context.Context, r batchRun) error {
 					return err
 				}
 
-				if batch, err = newBatch(); err != nil {
+				if err = newBatch(); err != nil {
 					return err
 				}
 			}
@@ -245,7 +266,8 @@ func runBatches(ctx context.Context, r batchRun) error {
 //   - Any other name can't be spelled so that both agree.
 //
 // Even when every name can be spelled, clickhouse-go can't find the list if
-// the parentheses in the names don't suit its parsing (see parenListBreak).
+// the parentheses in the names don't suit its parsing (see parenListBreak)
+// or a name looks like a SETTINGS clause (see settingsListBreak).
 //
 // If the list can't be used, the statement omits it, which is possible only
 // when cols are all of tbl's insertable columns (see
@@ -272,6 +294,9 @@ func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string
 		bad = parenListBreak(quotedCols)
 	}
 	if bad < 0 {
+		bad = settingsListBreak(tblQuoted, quotedCols)
+	}
+	if bad < 0 {
 		return fmt.Sprintf("INSERT INTO %s (%s)", tblQuoted, strings.Join(quotedCols, ", ")), nil
 	}
 
@@ -288,6 +313,34 @@ func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string
 			" column list for a batch insert",
 		tbl, cols[bad],
 	)
+}
+
+// clickhouse-go v2.52.0 looks for a trailing SETTINGS clause before
+// extracting the column list. The closing backtick supplies the required
+// text after '=', even when the name ends there.
+var insertSettings = regexp.MustCompile(`(?i)\bSETTINGS\s+\w+\s*=`)
+
+// settingsListBreak returns the index of the column that clickhouse-go
+// would mistake for a SETTINGS clause, or -1. It checks only the first
+// match in the statement, even if that match fails its keyword boundary
+// check. A match in the table name therefore masks all column matches.
+func settingsListBreak(quotedTable string, quotedCols []string) int {
+	if insertSettings.MatchString(quotedTable) {
+		return -1
+	}
+	for i, col := range quotedCols {
+		if loc := insertSettings.FindStringIndex(col); loc != nil {
+			// The opening backtick guarantees a byte before SETTINGS.
+			start := loc[0]
+			const keyword = "SETTINGS"
+			if strings.IndexByte(" \t\r\n\v\f;)", col[start-1]) >= 0 &&
+				strings.EqualFold(col[start:start+len(keyword)], keyword) {
+				return i
+			}
+			return -1
+		}
+	}
+	return -1
 }
 
 // parenListBreak returns -1 if clickhouse-go (v2.51.0) finds the column list
@@ -402,18 +455,6 @@ func getInsertableColumnNames(ctx context.Context, db sqlz.DB, tbl string) ([]st
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
-
-	var names []string
-	for rows.Next() {
-		var name string
-		if err = rows.Scan(&name); err != nil {
-			return nil, errw(err)
-		}
-		names = append(names, name)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
-	return names, nil
+	names, err := sqlz.RowsScanColumn[string](ctx, rows)
+	return names, errw(err)
 }

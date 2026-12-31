@@ -16,7 +16,18 @@ what is compared:
 | `--overview` | source metadata, without schema       | `overview.go`  |
 | `--dbprops`  | database/server properties            | `dbprops.go`   |
 | `--schema`   | table structure, optionally row count | `schema.go`    |
+| `--counts`   | row count of each table               | `schema.go`    |
 | `--data`     | row values                            | `tabledata.go` |
+
+With `--schema`, `--counts` adds the row count to the structure, and an unknown count is left out.
+Without `--schema`, the counts have their own diff, and an unknown count is an error. That error is
+returned after the other differs finish, so that it doesn't cancel them (see `unknownCounts`). The
+data differs, for example, can run at the same time, with `--counts --data`.
+
+Rows are counted only if the diff compares the counts, because counting can be slow, or fail. Every
+differ that reads a table's metadata asks for it with `Config.rowCounts`, even if it doesn't use the
+count, so that they share the cached metadata, and each table is counted once at most. The overview
+never needs the counts.
 
 The metadata modes render each side to YAML (`render.go`) and diff the text. `--data` is
 different: it streams rows from both tables and compares them record by record. Most of the
@@ -286,15 +297,20 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   `max_rows_to_sort` or `max_memory_usage`, or a column's type can't be ordered, such as a type
   added in a later release that `Unsortable` doesn't know. Reading the table unordered instead
   would pair unrelated rows, and the diff would report differences between identical tables.
+- **BigQuery**, which also returns a table's rows in no fixed order, orders the query by the table's
+  columns, in column order: it has no `StableRead.StoredOrder`. `JSON`, `GEOGRAPHY`, `ARRAY` and
+  `STRUCT` columns are left out of the sort. Otherwise it works as for ClickHouse. The sort is free,
+  and so is the read for no rows. BigQuery sorts the final result in a single worker, so the sort of
+  a very large table can fail.
 - Every other driver reads the table as is. SQLite, DuckDB, MySQL and SQL Server returned the
   same order on every repeated read tested, and MySQL and SQL Server also during concurrent scans
   of the same table.
 
-On every driver but ClickHouse, the order is stable, but it is still the order in which each
-table is stored, so two tables that hold the same rows in a different order still don't line up.
-For example, PostgreSQL writes an updated row's new version elsewhere in the table, and SQL Server
-writes a parallel `SELECT ... INTO` copy in a different order. The fallback note says so. Matching
-keyless tables on the whole row, instead of by position, would fix that (see
+On every driver but ClickHouse and BigQuery, the order is stable, but it is still the order in which
+each table is stored, so two tables that hold the same rows in a different order still don't line
+up. For example, PostgreSQL writes an updated row's new version elsewhere in the table, and SQL
+Server writes a parallel `SELECT ... INTO` copy in a different order. The fallback note says so.
+Matching keyless tables on the whole row, instead of by position, would fix that (see
 [Prior art](#prior-art)).
 
 ClickHouse sorts the rows, so two ClickHouse tables whose columns sort alike, position by position,
@@ -495,8 +511,8 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
   when compared with another database.
 - ClickHouse doesn't report a primary key, so its tables always fall back.
 - Positional matching pairs rows in each table's stored order, so two tables that hold the same rows
-  in a different order show as different, except two ClickHouse tables whose columns sort alike,
-  which are sorted first (see [Stable reads](#stable-reads)).
+  in a different order show as different, except two ClickHouse tables, or two BigQuery tables,
+  whose columns sort alike, which are sorted first (see [Stable reads](#stable-reads)).
 - The left start line in `@@` headers drifts after the first hunk once the two sides have
   different row counts. The diff body is correct, but `patch` applies such a diff without
   complaint and puts the later hunks' rows in the wrong place.

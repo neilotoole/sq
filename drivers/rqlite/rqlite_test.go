@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -37,7 +38,7 @@ func TestSmoke(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.RQ)
-	require.Equal(t, drivertype.Rqlite, src.Type)
+	require.Equal(t, drivertype.Rqlite, src.Type())
 
 	sink, err := th.QuerySQL(src, nil, "SELECT * FROM "+sakila.TblActor)
 	require.NoError(t, err)
@@ -55,12 +56,16 @@ func TestSourceMetadata(t *testing.T) {
 	src := th.Source(sakila.RQ)
 	grip := th.Open(src)
 
-	md, err := grip.SourceMetadata(th.Context, false)
+	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, drivertype.Rqlite, md.Driver)
 	require.Equal(t, "main", md.Schema)
 	require.Equal(t, "default", md.Catalog)
-	require.NotEmpty(t, md.DBVersion, "expected SQLite version from rqlite")
+	require.True(t, semver.IsValid(md.DBSemver))
+	require.Equal(t, "rqlite "+md.DBVersion, md.DBProduct)
+	require.NotNil(t, md.DBDialect)
+	require.Equal(t, "SQLite", md.DBDialect.Name)
+	require.Equal(t, "v3", semver.Major(md.DBDialect.Semver))
 	// The strict baseline is 16 tables and 7 views; parallel write-path
 	// tests create extra transient tables and views (e.g. the inspect
 	// DDL-metadata test) that may still be live when the metadata query
@@ -93,7 +98,7 @@ func TestSourceMetadata_VirtualTableCounted(t *testing.T) {
 		_, _ = db.ExecContext(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %q", tblName))
 	})
 
-	md, err := grip.SourceMetadata(ctx, false)
+	md, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	tblMd := md.Table(tblName)
 	require.NotNil(t, tblMd)
@@ -152,7 +157,7 @@ func TestInspect_DDLMetadata(t *testing.T) {
 		_ = grip.SQLDriver().DropTable(ctx, db, tablefq.T{Table: tblName}, true)
 	})
 
-	md, err := grip.TableMetadata(ctx, tblName)
+	md, err := grip.TableMetadata(ctx, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	colByName := make(map[string]*metadata.Column, len(md.Columns))
@@ -191,7 +196,7 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	require.NotEmpty(t, trg.Definition)
 	require.Nil(t, trg.Enabled)
 
-	viewMd, err := grip.TableMetadata(ctx, viewName)
+	viewMd, err := grip.TableMetadata(ctx, viewName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, sqlz.TableTypeView, viewMd.TableType)
 	require.Len(t, viewMd.Columns, 4)
@@ -206,7 +211,7 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	require.NotEmpty(t, viewMd.ViewDefinition)
 	require.Contains(t, viewMd.ViewDefinition, "SELECT")
 
-	srcMd, err := grip.SourceMetadata(ctx, false)
+	srcMd, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, md.Columns, srcMd.Table(tblName).Columns)
 	require.Equal(t, viewMd.Columns, srcMd.Table(viewName).Columns)
@@ -231,7 +236,7 @@ func TestInspect_DefaultReplay(t *testing.T) {
 
 	_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %q (a DEFAULT (7 -- comment\n))", tblName))
 	require.NoError(t, err)
-	md, err := grip.TableMetadata(ctx, tblName)
+	md, err := grip.TableMetadata(ctx, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	got := md.Columns[0].DefaultValue
 	require.Equal(t, "(7 -- comment\n)", got)
@@ -243,11 +248,11 @@ func TestInspect_DefaultReplay(t *testing.T) {
 	var value int
 	require.NoError(t, db.QueryRowContext(ctx, fmt.Sprintf("SELECT a FROM %q", replayName)).Scan(&value))
 	require.Equal(t, 7, value)
-	md, err = grip.TableMetadata(ctx, replayName)
+	md, err = grip.TableMetadata(ctx, replayName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, got, md.Columns[0].DefaultValue)
 
-	srcMD, err := grip.SourceMetadata(ctx, false)
+	srcMD, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, got, srcMD.Table(tblName).Columns[0].DefaultValue)
 	require.Equal(t, got, srcMD.Table(replayName).Columns[0].DefaultValue)
@@ -293,7 +298,7 @@ func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	md, err := grip.TableMetadata(ctx, strings.ToUpper(tblName))
+	md, err := grip.TableMetadata(ctx, strings.ToUpper(tblName), driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, tblName, md.Name)
 	require.True(t, strings.HasSuffix(md.FQName, "."+tblName), md.FQName)
@@ -302,23 +307,23 @@ func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
 	require.Len(t, md.Columns, 1)
 	require.Equal(t, "id", md.Columns[0].Name)
 
-	md, err = grip.TableMetadata(ctx, strings.ToUpper(viewName))
+	md, err = grip.TableMetadata(ctx, strings.ToUpper(viewName), driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, viewName, md.Name)
 	require.Equal(t, sqlz.TableTypeView, md.TableType)
 	require.NotEmpty(t, md.ViewDefinition)
 
-	md, err = grip.TableMetadata(ctx, strings.ToUpper(vtName))
+	md, err = grip.TableMetadata(ctx, strings.ToUpper(vtName), driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, vtName, md.Name)
 	require.Equal(t, sqlz.TableTypeVirtual, md.TableType)
 
-	md, err = grip.TableMetadata(ctx, tblName)
+	md, err = grip.TableMetadata(ctx, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, tblName, md.Name)
 	require.Equal(t, int64(1), md.RowCount)
 
-	_, err = grip.TableMetadata(ctx, "missing_"+suffix)
+	_, err = grip.TableMetadata(ctx, "missing_"+suffix, driver.WithRowCounts)
 	require.Error(t, err)
 	require.True(t, errz.Has[*driver.NotExistError](err))
 }
@@ -375,12 +380,12 @@ func TestTableTriggers_CaseInsensitiveTableName(t *testing.T) {
 	}
 
 	for _, name := range []string{tblName, strings.ToUpper(tblName)} {
-		md, err := grip.TableMetadata(ctx, name)
+		md, err := grip.TableMetadata(ctx, name, driver.WithRowCounts)
 		require.NoError(t, err)
 		assertTriggers(t, md)
 	}
 
-	srcMd, err := grip.SourceMetadata(ctx, false)
+	srcMd, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	assertTriggers(t, srcMd.Table(tblName))
 }
@@ -419,7 +424,7 @@ func TestTableMetadata_ForeignKeys_CaseInsensitive(t *testing.T) {
 	}
 
 	for _, name := range []string{childName, strings.ToUpper(childName)} {
-		md, err := grip.TableMetadata(ctx, name)
+		md, err := grip.TableMetadata(ctx, name, driver.WithRowCounts)
 		require.NoError(t, err)
 		require.NotNil(t, md.FK)
 		require.Len(t, md.FK.Outgoing, 1)
@@ -495,7 +500,7 @@ func TestAlterTruncate_CaseInsensitiveName(t *testing.T) {
 	// The table keeps its stored name, and its AUTOINCREMENT counter.
 	err = drvr.AlterTableColumnKinds(ctx, db, upperName, []string{"n"}, []kind.Kind{kind.Text})
 	require.NoError(t, err)
-	md, err := grip.TableMetadata(ctx, upperName)
+	md, err := grip.TableMetadata(ctx, upperName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, tblName, md.Name)
 	require.Equal(t, kind.Text, md.Column("n").Kind)
@@ -517,7 +522,7 @@ func TestTableMetadata_Actor(t *testing.T) {
 	src := th.Source(sakila.RQ)
 	grip := th.Open(src)
 
-	tbl, err := grip.TableMetadata(th.Context, sakila.TblActor)
+	tbl, err := grip.TableMetadata(th.Context, sakila.TblActor, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, sakila.TblActor, tbl.Name)
 	require.Equal(t, int64(sakila.TblActorCount), tbl.RowCount)
@@ -559,7 +564,7 @@ func TestCreateTable(t *testing.T) {
 
 	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
 
-	got, err := grip.TableMetadata(th.Context, tblName)
+	got, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, tblName, got.Name)
 	require.Len(t, got.Columns, 3)
@@ -622,7 +627,7 @@ func TestAlterTableAddColumn(t *testing.T) {
 	require.NoError(t, drvr.AlterTableAddColumn(th.Context, db, tblName, "name", kind.Text))
 	require.NoError(t, drvr.AlterTableAddColumn(th.Context, db, tblName, "ts", kind.Datetime))
 
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.Columns, 3)
 	require.Equal(t, "name", md.Columns[1].Name)
@@ -652,7 +657,7 @@ func TestAlterTableRenameColumn(t *testing.T) {
 
 	require.NoError(t, drvr.AlterTableRenameColumn(th.Context, db, tblName, "first_name", "given_name"))
 
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	colNames := make([]string, len(md.Columns))
 	for i, c := range md.Columns {
@@ -773,7 +778,7 @@ func TestAlterTruncate_EmbeddedQuoteIdentifier(t *testing.T) {
 	const renamedCol = `re"named`
 	require.NoError(t, drvr.AlterTableRenameColumn(th.Context, db, tblName, colName, renamedCol))
 
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.Columns, 2)
 	require.Equal(t, renamedCol, md.Columns[1].Name)
@@ -817,13 +822,13 @@ func TestCopyTable_StructureOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(0), affected)
 
-	md, err := grip.TableMetadata(th.Context, dstName)
+	md, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, dstName, md.Name)
 	require.Equal(t, int64(0), md.RowCount)
 
 	src2 := th.Source(sakila.RQ)
-	srcMd, err := th.Open(src2).TableMetadata(th.Context, sakila.TblActor)
+	srcMd, err := th.Open(src2).TableMetadata(th.Context, sakila.TblActor, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.Columns, len(srcMd.Columns))
 }
@@ -849,7 +854,7 @@ func TestCopyTable_WithData(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(sakila.TblActorCount), affected)
 
-	md, err := grip.TableMetadata(th.Context, dstName)
+	md, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, int64(sakila.TblActorCount), md.RowCount)
 }
@@ -1137,7 +1142,7 @@ func TestCopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
 	require.NoError(t, err)
 
 	// The copy's FK still references the Kelvin table, not the copy itself.
-	md, err := grip.TableMetadata(ctx, dstName)
+	md, err := grip.TableMetadata(ctx, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 1)
@@ -1183,7 +1188,7 @@ func TestAlterTableColumnKinds(t *testing.T) {
 	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
 		[]string{"a", "b"}, []kind.Kind{kind.Text, kind.Int}))
 
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, tblName, md.Name)
 	require.Equal(t, kind.Text, md.Columns[0].Kind)
@@ -1255,6 +1260,96 @@ func TestAlterTableColumnKinds_PreservesAutoincrementSeq(t *testing.T) {
 		"AUTOINCREMENT must continue from the preserved sequence (seq+1), not MAX(rowid)+1")
 }
 
+// TestSchemaOverride verifies that the methods that change a table use the
+// source's schema override, and so fail if the schema doesn't have the table, or
+// doesn't exist (gh2378).
+func TestSchemaOverride(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	db := th.OpenDB(src)
+	tbl := "gh2378_" + stringz.Uniq8()
+	t.Cleanup(func() {
+		th.DropTable(src, tablefq.New(tbl))
+		th.DropTable(src, tablefq.New(tbl+"_new"))
+	})
+	for _, stmt := range []string{
+		"CREATE TABLE %s (id INTEGER PRIMARY KEY AUTOINCREMENT, val INTEGER)",
+		"INSERT INTO %s VALUES (1, 1), (10, 2)",
+		"DELETE FROM %s WHERE id = 10",
+	} {
+		_, err := db.ExecContext(th.Context, fmt.Sprintf(stmt, tbl))
+		require.NoError(t, err)
+	}
+	open := func(schma string) (*source.Source, driver.SQLDriver) {
+		src := src.Clone()
+		src.Handle += "_" + schma
+		src.Schema = schma
+		return src, th.Open(src).SQLDriver()
+	}
+	vals, text := []string{"val"}, []kind.Kind{kind.Text}
+
+	for _, schma := range []string{"nope", "temp"} {
+		src, drvr := open(schma)
+		exists, err := drvr.TableExists(th.Context, db, tbl)
+		require.NoError(t, err)
+		require.False(t, exists)
+		_, err = drvr.Truncate(th.Context, src, tbl, true)
+		require.ErrorContains(t, err, "no such table: "+schma+"."+tbl)
+		require.Error(t, drvr.AlterTableColumnKinds(th.Context, db, tbl, vals, text))
+		require.Error(t, drvr.AlterTableAddColumn(th.Context, db, tbl, "c", kind.Text))
+		require.Error(t, drvr.AlterTableRenameColumn(th.Context, db, tbl, "val", "c"))
+		require.Error(t, drvr.AlterTableRename(th.Context, db, tbl, tbl+"_new"))
+		_, err = drvr.PrepareUpdateStmt(th.Context, db, tbl, vals, "")
+		require.Error(t, err)
+		require.Error(t, drvr.CreateTable(th.Context, db, schema.NewTable(tbl+"_new", vals, text)))
+	}
+
+	mainSrc, drvr := open("main")
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tbl, vals, text))
+	var seq int
+	const seqQuery = "SELECT seq FROM sqlite_sequence WHERE name = ?"
+	require.NoError(t, db.QueryRowContext(th.Context, seqQuery, tbl).Scan(&seq))
+	require.Equal(t, 10, seq)
+	require.NoError(t, drvr.AlterTableAddColumn(th.Context, db, tbl, "c", kind.Text))
+	require.NoError(t, drvr.AlterTableRenameColumn(th.Context, db, tbl, "c", "d"))
+	affected, err := drvr.Truncate(th.Context, mainSrc, tbl, true)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), affected)
+	require.NoError(t, db.QueryRowContext(th.Context, seqQuery, tbl).Scan(&seq))
+	require.Zero(t, seq)
+	require.NoError(t, drvr.AlterTableRename(th.Context, db, tbl, tbl+"_new"))
+}
+
+// TestInsert_RejectedWritesNothing verifies that if the server reports that an
+// INSERT failed, none of its rows are written, and that the driver's classifier says
+// so. By itself, SQLite would keep the rows before the one that fails.
+func TestInsert_RejectedWritesNothing(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	drvr, db := th.Open(src).SQLDriver(), th.OpenDB(src)
+	tbl := "gh2378_" + stringz.Uniq8()
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
+	_, err := db.ExecContext(th.Context, fmt.Sprintf("CREATE TABLE %s (id INTEGER UNIQUE ON CONFLICT FAIL)", tbl))
+	require.NoError(t, err)
+
+	execer, err := drvr.PrepareInsertStmt(th.Context, db, tbl, []string{"id"}, 3)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, execer.Close()) })
+	_, err = execer.Exec(th.Context, 1, 2, 1)
+	require.ErrorContains(t, err, "UNIQUE constraint failed")
+	require.Equal(t, driver.ExecErrRejected, driver.ExecErrClassifierFor(drvr)(err, true))
+
+	var count int
+	require.NoError(t, db.QueryRowContext(th.Context, "SELECT count(*) FROM "+tbl).Scan(&count))
+	require.Zero(t, count)
+}
+
 // TestAlterTableColumnKinds_QuotedIdentifier reproduces gh752: a column
 // declared with any of SQLite's four legal identifier-quoting styles
 // (double-quote, single-quote, backtick, square brackets) used to fail the
@@ -1298,7 +1393,7 @@ func TestAlterTableColumnKinds_QuotedIdentifier(t *testing.T) {
 				[]string{"age"}, []kind.Kind{kind.Text})
 			require.NoError(t, err)
 
-			md, err := grip.TableMetadata(th.Context, tblName)
+			md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, kind.Text, md.Column("age").Kind)
 		})
@@ -1362,7 +1457,7 @@ func TestAlterTableColumnKinds_ColumnNamePrefixesType(t *testing.T) {
 				[]string{tc.colName}, []kind.Kind{kind.Int})
 			require.NoError(t, err)
 
-			md, err := grip.TableMetadata(th.Context, tblName)
+			md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Len(t, md.Columns, 1, "the column should still exist after alter")
 			require.Equal(t, tc.colName, md.Columns[0].Name,
@@ -1589,7 +1684,7 @@ func TestConsistencyLevels_Smoke(t *testing.T) {
 		t.Run(level, func(t *testing.T) {
 			t.Parallel()
 
-			u, err := url.Parse(base.Location)
+			u, err := url.Parse(base.Location.Reveal())
 			require.NoError(t, err)
 			q := u.Query()
 			q.Set("level", level)
@@ -1597,8 +1692,7 @@ func TestConsistencyLevels_Smoke(t *testing.T) {
 
 			src := &source.Source{
 				Handle:   base.Handle + "_" + level,
-				Type:     base.Type,
-				Location: u.String(),
+				Location: location.Parse(base.Type(), u.String()),
 				Options:  base.Options,
 			}
 
@@ -1657,7 +1751,7 @@ func TestOpen_DefaultsPort(t *testing.T) {
 	th := testh.New(t)
 	base := th.Source(sakila.RQ)
 
-	u, err := url.Parse(base.Location)
+	u, err := url.Parse(base.Location.Reveal())
 	require.NoError(t, err)
 	// Strip the port: rebuild Host without the ":4001" suffix.
 	u.Host = u.Hostname()
@@ -1667,8 +1761,7 @@ func TestOpen_DefaultsPort(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   base.Handle + "_noport",
-		Type:     base.Type,
-		Location: noPortLoc,
+		Location: location.Parse(base.Type(), noPortLoc),
 		Options:  base.Options,
 	}
 
@@ -1885,9 +1978,9 @@ func TestCopyTable_PreservesFKs(t *testing.T) {
 		tablefq.T{Table: sakila.TblFilmActor}, tablefq.T{Table: dstName}, false)
 	require.NoError(t, err)
 
-	srcMd, err := grip.TableMetadata(th.Context, sakila.TblFilmActor)
+	srcMd, err := grip.TableMetadata(th.Context, sakila.TblFilmActor, driver.WithRowCounts)
 	require.NoError(t, err)
-	dstMd, err := grip.TableMetadata(th.Context, dstName)
+	dstMd, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	require.NotNil(t, srcMd.FK, "sanity: source film_actor should carry FKs")
@@ -1973,7 +2066,7 @@ func TestCopyTable_RewritesSelfFK(t *testing.T) {
 				tablefq.T{Table: srcName}, tablefq.T{Table: dstName}, false)
 			require.NoError(t, err)
 
-			md, err := grip.TableMetadata(th.Context, dstName)
+			md, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotNil(t, md.FK, "destination should carry an FK after CopyTable")
 			require.Len(t, md.FK.Outgoing, 1, "destination should have exactly one outgoing FK")
@@ -2040,7 +2133,7 @@ func TestCopyTable_LeavesCrossFKsAlone(t *testing.T) {
 		tablefq.T{Table: srcName}, tablefq.T{Table: dstName}, false)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(th.Context, dstName)
+	md, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 2, "destination should have two outgoing FKs")
@@ -2092,7 +2185,7 @@ func TestCopyTable_MultipleSelfFKs(t *testing.T) {
 		tablefq.T{Table: srcName}, tablefq.T{Table: dstName}, false)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(th.Context, dstName)
+	md, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 2, "destination should have two outgoing FKs")
@@ -2137,7 +2230,7 @@ func TestCopyTable_CompositeSelfFK(t *testing.T) {
 		tablefq.T{Table: srcName}, tablefq.T{Table: dstName}, false)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(th.Context, dstName)
+	md, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 1)
@@ -2181,7 +2274,7 @@ func TestCopyTable_CaseMismatchSelfFK(t *testing.T) {
 		tablefq.T{Table: srcName}, tablefq.T{Table: dstName}, false)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(th.Context, dstName)
+	md, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 1)
@@ -2235,7 +2328,7 @@ func TestCopyTable_SchemaQualifiedDest(t *testing.T) {
 			"the runtime rejects \"main\".\"%s\" as a REFERENCES target",
 		dstName)
 
-	md, err := grip.TableMetadata(th.Context, dstName)
+	md, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 1)
@@ -2283,7 +2376,7 @@ func TestAlterTableColumnKinds_PreservesFKs(t *testing.T) {
 		[]string{"payload"}, []kind.Kind{kind.Int})
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(th.Context, childName)
+	md, err := grip.TableMetadata(th.Context, childName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK, "child should still carry FK after AlterTableColumnKinds")
 	require.Len(t, md.FK.Outgoing, 1,
@@ -2543,7 +2636,7 @@ func TestCopyTable_PreservesCompositePK(t *testing.T) {
 		tablefq.T{Table: sakila.TblFilmActor}, tablefq.T{Table: dstName}, false)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(th.Context, dstName)
+	md, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	var pkCols []string
@@ -2722,7 +2815,7 @@ func TestTableMetadata_ProblematicTableNames(t *testing.T) {
 
 	for _, tblName := range tblNames {
 		t.Run(tu.Name(tblName), func(t *testing.T) {
-			md, err := grip.TableMetadata(th.Context, tblName)
+			md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, tblName, md.Name)
 			require.Equal(t, int64(2), md.RowCount)
@@ -2808,7 +2901,7 @@ func TestAlterTableColumnKinds_ForeignKeyEnforcement(t *testing.T) {
 		[]string{"val"}, []kind.Kind{kind.Text}))
 
 	// Kind changed, and data in both tables survived the rebuild.
-	md, err := grip.TableMetadata(th.Context, parentTbl)
+	md, err := grip.TableMetadata(th.Context, parentTbl, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, kind.Text, md.Column("val").Kind)
 
@@ -2968,7 +3061,9 @@ func TestDBSemver(t *testing.T) {
 
 	md, err := th.SourceMetadata(src)
 	require.NoError(t, err)
-	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
+	require.NotNil(t, md.DBDialect)
+	require.Equal(t, v, md.DBDialect.Semver)
+	require.NotEqual(t, v, md.DBSemver)
 }
 
 // TestAlterTableColumnKinds_UUID verifies the UUID cases of the table
@@ -3023,7 +3118,7 @@ func TestAlterTableColumnKinds_UUID(t *testing.T) {
 	ddl := readDDL()
 	require.Contains(t, ddl, `"u" UUID TEXT COLLATE NOCASE`)
 	require.Contains(t, ddl, `"v" UUID TEXT COLLATE NOCASE`)
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, kind.UUID, md.Column("u").Kind)
 	require.Equal(t, 1, countWhere("u"))
@@ -3040,7 +3135,7 @@ func TestAlterTableColumnKinds_UUID(t *testing.T) {
 	require.Contains(t, ddl, `"v" TEXT`)
 	require.NotContains(t, ddl, `"v" TEXT COLLATE`)
 	require.Equal(t, 0, countWhere("v"))
-	md, err = grip.TableMetadata(th.Context, tblName)
+	md, err = grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, kind.UUID, md.Column("u").Kind)
 	require.Equal(t, kind.Text, md.Column("v").Kind)
@@ -3121,7 +3216,7 @@ func TestKindUUID_TextAffinity(t *testing.T) {
 	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
 		[]string{"altered"}, []kind.Kind{kind.UUID}))
 
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	for _, col := range []string{"created", "altered", "added"} {
 		require.Equal(t, kind.UUID, md.Column(col).Kind, col)
@@ -3185,7 +3280,7 @@ func TestAlterTableColumnKinds_UUIDReplacesCollate(t *testing.T) {
 	require.Contains(t, ddl, "u UUID TEXT COLLATE NOCASE NOT NULL")
 	require.Contains(t, ddl, "w UUID TEXT COLLATE NOCASE NOT NULL")
 
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, kind.UUID, md.Column("u").Kind)
 	require.Equal(t, kind.UUID, md.Column("w").Kind)
@@ -3245,11 +3340,11 @@ func TestColumnNullable_RowidAlias(t *testing.T) {
 		})
 	}
 
-	srcMeta, err := grip.SourceMetadata(ctx, false)
+	srcMeta, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	for _, tc := range testCases {
-		tblMeta, err := grip.TableMetadata(ctx, tc.tbl)
+		tblMeta, err := grip.TableMetadata(ctx, tc.tbl, driver.WithRowCounts)
 		require.NoError(t, err)
 
 		srcTblMeta := srcMeta.Table(tc.tbl)
@@ -3279,9 +3374,9 @@ func TestMetadata_KeysMatchSQLite(t *testing.T) {
 	rqGrip := th.Open(th.Source(sakila.RQ))
 	slGrip := th.Open(th.Source(sakila.SL3))
 
-	rqMd, err := rqGrip.SourceMetadata(th.Context, false)
+	rqMd, err := rqGrip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
-	slMd, err := slGrip.SourceMetadata(th.Context, false)
+	slMd, err := slGrip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	type keys struct {
@@ -3335,9 +3430,9 @@ func TestMetadata_KeysMatchSQLite(t *testing.T) {
 	for _, slTbl := range slMd.Tables {
 		requireSameKeys(slTbl, rqMd.Table(slTbl.Name))
 
-		slSingle, err := slGrip.TableMetadata(th.Context, slTbl.Name)
+		slSingle, err := slGrip.TableMetadata(th.Context, slTbl.Name, driver.WithRowCounts)
 		require.NoError(t, err)
-		rqSingle, err := rqGrip.TableMetadata(th.Context, slTbl.Name)
+		rqSingle, err := rqGrip.TableMetadata(th.Context, slTbl.Name, driver.WithRowCounts)
 		require.NoError(t, err)
 		requireSameKeys(slSingle, rqSingle)
 	}

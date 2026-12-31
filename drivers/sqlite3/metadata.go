@@ -2,12 +2,14 @@ package sqlite3
 
 import "C"
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -317,7 +319,8 @@ func noPKIndexExpr(tblExpr string) string {
 }
 
 // getTableMetadata returns metadata for tblName in db.
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadata.Table, error) {
+func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 	tblMeta := &metadata.Table{Name: tblName}
 	// Note that there's no easy way of getting the physical size of
@@ -338,20 +341,39 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	// Resolve the catalog name case-insensitively, like SQLite identifiers,
 	// and use its stored spelling for subsequent metadata lookups.
 	const tpl = `SELECT
-(SELECT COUNT(*) FROM %s),
+%s,
 (SELECT name FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type IN ('table','view') LIMIT 1),
 (SELECT type FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type IN ('table','view') LIMIT 1),
 (SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE
  AND type = 'table' AND substr("sql",0,21) == 'CREATE VIRTUAL TABLE') AS is_virtual,
 (SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)`
 
+	countExpr := "(SELECT COUNT(*) FROM " + stringz.DoubleQuote(tblMeta.Name) + ")"
+	if counts == driver.NoRowCounts {
+		// The count is never run, but SQLite still looks up the table, so the
+		// query fails in the same way if the table doesn't exist, if it's a view
+		// of a table that doesn't, or if it's a virtual table that can't be
+		// opened.
+		countExpr = "CASE WHEN 0 THEN " + countExpr + " ELSE -1 END"
+	}
+
 	var schema string
 	var catalogName, dbTableType sql.NullString
 	var isVirtualTbl sql.NullBool
-	query := fmt.Sprintf(tpl, stringz.DoubleQuote(tblMeta.Name))
+	query := fmt.Sprintf(tpl, countExpr)
 	err := db.QueryRowContext(ctx, query, tblMeta.Name, tblMeta.Name, tblMeta.Name).
 		Scan(&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schema)
 	if err != nil {
+		if isVTabOpenError(err) {
+			// The table may be a virtual table that can't be opened.
+			unreadable, vtabErr := getUnreadableVTab(ctx, db, tblName)
+			if vtabErr != nil {
+				return nil, vtabErr
+			}
+			if unreadable != nil {
+				return unreadable, nil
+			}
+		}
 		return nil, errw(err)
 	}
 	if !catalogName.Valid || !dbTableType.Valid {
@@ -612,8 +634,15 @@ func getIndexColumns(ctx context.Context, db sqlz.DB, idxName string) ([]string,
 // The expression then looks up the primary key column at the same key position:
 // fkl.seq counts from 0, and pk from 1. It yields an empty string if there's no
 // such column, for example because the parent table doesn't exist.
+//
+// A virtual parent is skipped, and so also yields an empty string:
+// pragma_table_info opens the table, and if SQLite can't open it, the whole
+// query fails (gh1693).
 const fkTargetColExpr = `COALESCE(fkl."to",
-  (SELECT ti.name FROM pragma_table_info(fkl."table") AS ti WHERE ti.pk = fkl.seq + 1),
+  (SELECT ti.name FROM pragma_table_info((
+    SELECT name FROM sqlite_master
+    WHERE name = fkl."table" COLLATE NOCASE AND type = 'table' AND NOT (` + isVTabClause + `)
+  )) AS ti WHERE ti.pk = fkl.seq + 1),
   '')`
 
 // getTableForeignKeys returns the outgoing foreign-key constraints
@@ -755,7 +784,37 @@ ORDER BY m.name, fkl.id, fkl.seq`
 // set Table.FQName; it is not used to select which schema
 // to introspect.
 // The supplied incr func should be invoked for each row read from the DB.
-func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) ([]*metadata.Table, error) {
+//
+// A virtual table that can't be opened is included, with
+// [metadata.Table.Error] set.
+func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, counts driver.RowCounts,
+) ([]*metadata.Table, error) {
+	unreadable, err := getAllUnreadableVTabs(ctx, db, schemaName)
+	if err != nil {
+		return nil, err
+	}
+
+	excluded, err := tableNamesJSON(unreadable)
+	if err != nil {
+		return nil, err
+	}
+	tblMetas, err := getReadableTableMetadata(ctx, db, schemaName, excluded, counts)
+	if err != nil || len(unreadable) == 0 {
+		return tblMetas, err
+	}
+
+	tblMetas = append(tblMetas, unreadable...)
+	slices.SortFunc(tblMetas, func(a, b *metadata.Table) int { return cmp.Compare(a.Name, b.Name) })
+	return tblMetas, nil
+}
+
+// getReadableTableMetadata implements [getAllTableMetadata] for the tables
+// that can be opened. Arg excluded is a JSON array of the names of the others.
+// They're left out because any one of them would fail the query that reads the
+// columns of all tables.
+func getReadableTableMetadata(ctx context.Context, db sqlz.DB, schemaName, excluded string,
+	counts driver.RowCounts,
+) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 	// This query returns a row for each column of each table,
 	// order by table name then col id (ordinal).
@@ -785,6 +844,7 @@ SELECT m.name as table_name, m.type, p.cid, p.name, p.type, p.'notnull' as 'notn
 COALESCE(m.sql, '') AS table_ddl,
 ` + noPKIndexExpr("m.name") + ` AS no_pk_index
 FROM sqlite_master AS m JOIN pragma_table_xinfo(m.name) AS p
+WHERE m.name NOT IN (SELECT value FROM json_each(?))
 ORDER BY m.name, p.cid
 `
 
@@ -799,7 +859,7 @@ ORDER BY m.name, p.cid
 		curTblMeta      *metadata.Table
 	)
 
-	rows, err := db.QueryContext(ctx, query)
+	rows, err := db.QueryContext(ctx, query, excluded)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -896,28 +956,9 @@ ORDER BY m.name, p.cid
 		return nil, errw(err)
 	}
 
-	// Separately, we need to get the row counts for the tables
-	var rowCounts []int64
-	rowCounts, err = getTblRowCounts(ctx, db, tblNames)
-	if err != nil {
-		return nil, errw(err)
+	if tblMetas, err = setTblRowCounts(ctx, db, tblMetas, tblNames, counts); err != nil {
+		return nil, err
 	}
-
-	// Assign counts, omitting any table that vanished mid-scan (recorded as -1
-	// by getTblRowCounts): a dropped table must not appear in the results with
-	// a nonsensical count, and the per-table FK/index queries below would be
-	// querying a relation that no longer exists.
-	kept := tblMetas[:0]
-	for i := range rowCounts {
-		if rowCounts[i] < 0 {
-			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting",
-				lga.Table, tblMetas[i].Name)
-			continue
-		}
-		tblMetas[i].RowCount = rowCounts[i]
-		kept = append(kept, tblMetas[i])
-	}
-	tblMetas = kept
 
 	// Batch-fetch all triggers in a single round-trip (replaces N per-table
 	// getTableTriggers calls).
@@ -929,7 +970,7 @@ ORDER BY m.name, p.cid
 	// Populate untyped columns, DDL-derived metadata, outgoing foreign keys,
 	// unique constraints, and indexes per table. Cross-table linking
 	// (FK.Incoming) is handled at the Source level by metadata.LinkForeignKeys.
-	kept = tblMetas[:0]
+	kept := tblMetas[:0]
 	for _, tblMeta := range tblMetas {
 		if err = populateUntypedColumns(ctx, db, tblMeta); err != nil {
 			if !isNotExistFor(err, tblMeta.Name) {
@@ -987,6 +1028,42 @@ ORDER BY m.name, p.cid
 func isNotExistFor(err error, tblName string) bool {
 	nfe, ok := errz.As[*driver.NotExistError](err)
 	return ok && nfe.Name != "" && nfe.Name == tblName
+}
+
+// setTblRowCounts sets the row count of each of tblMetas, whose names are
+// tblNames, and returns tblMetas without any table that vanished since its
+// columns were read (recorded as -1 by getTblRowCounts): a dropped table must
+// not appear in the results with a nonsensical count, and the caller's per-table
+// FK/index queries would be querying a relation that no longer exists.
+//
+// If counts is driver.NoRowCounts, it sets each count to -1 without a query. A
+// table that vanished isn't noticed then, and is returned as it was read.
+func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, tblNames []string,
+	counts driver.RowCounts,
+) ([]*metadata.Table, error) {
+	if counts == driver.NoRowCounts {
+		for _, tblMeta := range tblMetas {
+			tblMeta.RowCount = -1
+		}
+		return tblMetas, nil
+	}
+
+	rowCounts, err := getTblRowCounts(ctx, db, tblNames)
+	if err != nil {
+		return nil, errw(err)
+	}
+
+	kept := tblMetas[:0]
+	for i := range rowCounts {
+		if rowCounts[i] < 0 {
+			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting",
+				lga.Table, tblMetas[i].Name)
+			continue
+		}
+		tblMetas[i].RowCount = rowCounts[i]
+		kept = append(kept, tblMetas[i])
+	}
+	return kept, nil
 }
 
 // getTblRowCounts returns the number of rows in each table. If a table named

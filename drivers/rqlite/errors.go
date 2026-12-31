@@ -13,12 +13,37 @@ import (
 
 	"github.com/rqlite/gorqlite"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
+
+var _ driver.ExecErrClassifierProvider = (*driveri)(nil)
+
+// ExecErrClassifier implements driver.ExecErrClassifierProvider.
+func (d *driveri) ExecErrClassifier() driver.ExecErrClassifier {
+	return classifyExecErr
+}
+
+// classifyExecErr implements driver.ExecErrClassifier. If the server reports that a
+// statement failed, it wrote nothing: gorqlite sends each write as a transaction,
+// so rqlite rolls back even an INSERT that SQLite would leave partly done, such as
+// one that fails on a constraint with ON CONFLICT FAIL.
+func classifyExecErr(err error, submitted bool) driver.ExecErrClass {
+	if !submitted || errors.Is(err, sl3shared.ErrTempTable) {
+		return driver.ExecErrLocal
+	}
+	if isUnconfirmedWrite(err) {
+		return driver.ExecErrUnconfirmed
+	}
+	if _, ok := errors.AsType[gorqlite.StatementErrors](err); ok {
+		return driver.ExecErrRejected
+	}
+	return driver.ExecErrUnconfirmed
+}
 
 // errw wraps any error from the db. It should be called at every
 // interaction with the db. If err is nil, nil is returned. Certain errors
@@ -51,6 +76,14 @@ func errwStatement(err error) error {
 		return driver.NewNotExistError(err, name)
 	}
 	return errw(err)
+}
+
+// isNotAuthorized reports whether err is SQLite's error for a statement that the
+// server's authorizer refuses, such as a PRAGMA that rqlite doesn't allow.
+func isNotAuthorized(err error) bool {
+	const sqliteAuth = 23 // SQLITE_AUTH
+	stmtErr, ok := errors.AsType[*gorqlite.StatementError](err)
+	return ok && stmtErr.SQLite != nil && stmtErr.SQLite.Code == sqliteAuth
 }
 
 // noSuchTable reports whether err, a statement error, is SQLite's error for
@@ -211,7 +244,7 @@ func rewritePeerDiscoveryError(err error, src *source.Source) error {
 	if err == nil {
 		return nil
 	}
-	u, parseErr := url.Parse(src.Location)
+	u, parseErr := url.Parse(src.Location.Reveal())
 	if parseErr != nil {
 		// Defensive: doOpen validates this URL earlier, but if we
 		// somehow can't parse it here, pass the error through rather
@@ -393,7 +426,7 @@ func rewriteAuthError(err error, src *source.Source) error {
 	// carries secret placeholders in userinfo, which net/url rejects),
 	// userinfo is present, so treat creds as supplied.
 	hasCreds := true
-	if u, parseErr := url.Parse(src.Location); parseErr == nil {
+	if u, parseErr := url.Parse(src.Location.Reveal()); parseErr == nil {
 		hasCreds = u.User != nil && u.User.String() != ""
 	}
 	return errz.Err(&AuthError{
@@ -404,15 +437,15 @@ func rewriteAuthError(err error, src *source.Source) error {
 }
 
 // suggestLocWithParams builds a hint URL by merging the given query
-// params into src.RedactedLocation(). Use this for error-enrichment
+// params into src.Location.Display(). Use this for error-enrichment
 // hints that show the user "retry with this URL." Existing query
 // params survive; the new params override any existing key.
 //
 // Falls back to a best-effort string concat if the redacted location
 // can't be parsed (which should never happen in practice, since
-// RedactedLocation produces a valid URL).
+// Display produces a valid URL).
 func suggestLocWithParams(src *source.Source, params url.Values) string {
-	loc := src.RedactedLocation()
+	loc := src.Location.Display()
 	u, err := url.Parse(loc)
 	if err != nil {
 		// Defensive fallback.
@@ -450,7 +483,7 @@ func rewriteTLSSignalError(err error, src *source.Source) error {
 	// If the user already set ?tls=true, the TLS signal is not a
 	// wrong-scheme hint; surfacing "retry with ?tls=true" would
 	// mislead them. Let the raw error through.
-	if locHasTLSTrue(src.Location) {
+	if locHasTLSTrue(src.Location.Reveal()) {
 		return err
 	}
 	hint := suggestLocWithParams(src, url.Values{"tls": {"true"}})
@@ -487,7 +520,7 @@ func rewritePlainHTTPSignalError(err error, src *source.Source) error {
 	// Only rewrite when the source actually opts into TLS: that's the
 	// setting the message blames. (Without tls=true, sq doesn't speak
 	// HTTPS on this path, so the signal would be something else.)
-	if !locHasTLSTrue(src.Location) {
+	if !locHasTLSTrue(src.Location.Reveal()) {
 		return err
 	}
 	// No URL hint in the long form: the remedy is removing params
@@ -587,9 +620,12 @@ func rewriteCertVerificationError(err error, src *source.Source) error {
 // (401), then the two TLS-mismatch signals (HTTP→HTTPS and
 // HTTPS→HTTP, mutually exclusive via the tls=true gate), then cert
 // verification (HTTPS with bad cert).
+//
+// An unconfirmed write is returned as is. The node got the request, so it isn't
+// a problem with connecting, and the user needs to know about the write.
 func enrichConnError(err error, src *source.Source) error {
-	if err == nil {
-		return nil
+	if err == nil || isUnconfirmedWrite(err) {
+		return err
 	}
 	for _, rewrite := range []func(error, *source.Source) error{
 		rewritePeerDiscoveryError,

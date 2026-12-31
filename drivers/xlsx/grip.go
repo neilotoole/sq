@@ -7,11 +7,11 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -39,9 +39,20 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.dbGrip.BackingSource()
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return g.dbGrip.QualifyTable(tblName)
+}
+
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
-	md, err := g.dbGrip.SourceMetadata(ctx, noSchema)
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
+	md, err := g.dbGrip.SourceMetadata(ctx, noSchema, counts)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +60,7 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	md.Handle = g.src.Handle
 	md.Driver = drivertype.XLSX
 	md.Location = g.src.Location
-	if md.Name, err = location.Filename(g.src.Location); err != nil {
+	if md.Name, err = g.src.Location.Filename(); err != nil {
 		return nil, err
 	}
 	md.FQName = md.Name
@@ -69,8 +80,9 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
-	return g.dbGrip.TableMetadata(ctx, tblName)
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
+	return g.dbGrip.TableMetadata(ctx, tblName, counts)
 }
 
 // Close implements driver.Grip.

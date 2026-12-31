@@ -137,7 +137,7 @@ func TestGripTableMetadata_RetryDeadlock(t *testing.T) {
 				failErr: mssql.Error{Number: errCodeDeadlockVictim},
 			}
 			g := &grip{db: fake.open(t), src: &source.Source{Handle: "@ms"}, drvr: &driveri{}}
-			_, err := g.TableMetadata(context.Background(), "actor")
+			_, err := g.TableMetadata(context.Background(), "actor", sqdriver.WithRowCounts)
 			require.Error(t, err)
 			require.False(t, isErrDeadlockVictim(err))
 			require.ErrorContains(t, err, "no rows for query: sp_spaceused")
@@ -161,7 +161,7 @@ func TestGripTableMetadata_NotFoundNotRetried(t *testing.T) {
 		failErr: mssql.Error{Number: errCodeBadObject},
 	}
 	g := &grip{db: fake.open(t), src: &source.Source{Handle: "@ms"}, drvr: &driveri{}}
-	_, err := g.TableMetadata(context.Background(), "actor")
+	_, err := g.TableMetadata(context.Background(), "actor", sqdriver.WithRowCounts)
 	require.Error(t, err)
 	require.True(t, errz.Has[*sqdriver.NotExistError](err))
 	require.ErrorContains(t, err, "table {actor} not found", "the lookup's error, not the query's")
@@ -177,7 +177,7 @@ func TestGripTableMetadata_Schema(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeCatalogDB{}
 			g := &grip{db: fake.open(t), src: &source.Source{Handle: "@ms", Schema: tc.schema}, drvr: &driveri{}}
-			_, err := g.TableMetadata(t.Context(), "actor")
+			_, err := g.TableMetadata(t.Context(), "actor", sqdriver.WithRowCounts)
 			// The fake stops at the first per-table query.
 			require.ErrorContains(t, err, "no rows for query: sp_spaceused")
 			require.Len(t, fake.log, 2)
@@ -213,16 +213,20 @@ func TestDoRetryDeadlock_ContextErrStack(t *testing.T) {
 // noRowsFor always returns no rows. failedAt records the query number of the
 // last injected failure. log and args record all queries and their arguments.
 type fakeCatalogDB struct {
-	failErr   error
-	failOn    string
-	noRowsFor string
-	log       []string
-	args      [][]driver.NamedValue
-	mu        sync.Mutex
-	fails     int
-	queries   int
-	failedAt  int
-	atNext    bool
+	failErr        error
+	failOn         string
+	noRowsFor      string
+	log            []string
+	args           [][]driver.NamedValue
+	objectIDs      []sql.NullInt64
+	objectIDIdx    int
+	tableName      string
+	cannedMetadata bool
+	mu             sync.Mutex
+	fails          int
+	queries        int
+	failedAt       int
+	atNext         bool
 }
 
 // fakeLookupKey identifies grip.TableMetadata's table lookup.
@@ -301,6 +305,42 @@ func (c *fakeCatalogConn) QueryContext(_ context.Context, query string, args []d
 		failErr = f.failErr
 		if !f.atNext {
 			return nil, failErr
+		}
+	}
+
+	if f.cannedMetadata {
+		switch {
+		case query == "sp_spaceused":
+			name := f.tableName
+			if name == "" {
+				name = "actor"
+			}
+			rows := [][]driver.Value{{name, "1", "16 KB", "8 KB", "8 KB", "0 KB"}}
+			return &fakeCatalogResult{rows: rows, failErr: failErr}, nil
+		case strings.Contains(query, "SELECT OBJECT_ID(@p1)"):
+			if f.objectIDIdx >= len(f.objectIDs) {
+				return nil, errors.New("fakeCatalogConn: unexpected OBJECT_ID query")
+			}
+			id := f.objectIDs[f.objectIDIdx]
+			f.objectIDIdx++
+			var value driver.Value
+			if id.Valid {
+				value = id.Int64
+			}
+			return &fakeCatalogResult{rows: [][]driver.Value{{value}}, failErr: failErr}, nil
+		case strings.Contains(query, "c.TABLE_CATALOG"):
+			name := f.tableName
+			if name == "" {
+				name = "actor"
+			}
+			row := []driver.Value{
+				"sakila", "dbo", name, "id", int64(1), nil, true, "int",
+				nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+				false, false, nil,
+			}
+			return &fakeCatalogResult{rows: [][]driver.Value{row}, failErr: failErr}, nil
+		case strings.Contains(query, "FROM sys.indexes"):
+			return &fakeCatalogResult{cols: 1, failErr: failErr}, nil
 		}
 	}
 

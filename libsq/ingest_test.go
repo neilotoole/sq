@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -165,6 +166,76 @@ func TestIngestWriter_NoTx(t *testing.T) {
 	}
 }
 
+// boolIngestDriver is a SQLDriver whose ConvertIngestBools records the columns
+// that it's called with, calls conv, and then returns fail if it's set.
+type boolIngestDriver struct {
+	driver.SQLDriver
+	conv  driver.IngestBoolConverter
+	fail  error
+	calls [][]string
+}
+
+func (d *boolIngestDriver) ConvertIngestBools(ctx context.Context, db sqlz.DB, tbl string, cols []string) error {
+	d.calls = append(d.calls, cols)
+	if err := d.conv.ConvertIngestBools(ctx, db, tbl, cols); err != nil {
+		return err
+	}
+	return d.fail
+}
+
+// TestIngestWriter_ConvertBools verifies that the writer converts only the
+// columns that are still boolean at the end, and that hold a string. If that
+// fails, a transaction rolls back the rows, and without one they stay.
+func TestIngestWriter_ConvertBools(t *testing.T) {
+	errFail := errz.New("failed to convert")
+	rows := func() []record.Record {
+		return []record.Record{
+			{"yes", true, "TRUE", int64(1)},
+			{"F", false, "maybe", int64(0)},
+			{nil, nil, nil, nil},
+		}
+	}
+	tbl := schema.NewTable("data", []string{"str", "native", "late text", "num"},
+		[]kind.Kind{kind.Bool, kind.Bool, kind.Bool, kind.Int})
+	const q = "SELECT group_concat(typeof(str) || ' ' || ifnull(str, '')) FROM (SELECT * FROM data ORDER BY rowid)"
+
+	for _, tx := range []bool{true, false} {
+		for _, wantErr := range []error{nil, errFail} {
+			t.Run(tu.Name("tx", tx, "fail", wantErr != nil), func(t *testing.T) {
+				ctx, sqlDrvr, db := newIngestDB(t)
+				d := &boolIngestDriver{SQLDriver: sqlDrvr, conv: sqlDrvr.(driver.IngestBoolConverter), fail: wantErr}
+				if !tx {
+					noTxGrip, noTxDrvr, _ := newNoTxGrip(t, 3)
+					db, d.SQLDriver = noTxGrip.db, noTxDrvr
+				}
+				require.NoError(t, d.CreateTable(ctx, db, tbl))
+
+				n, err := writeIngestRows(t, ctx, &stubGrip{db: db, sqlDriver: d}, tbl, rows())
+				require.Equal(t, [][]string{{"str"}}, d.calls)
+				require.Zero(t, db.Stats().InUse)
+				var count int
+				require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM data").Scan(&count))
+				if wantErr != nil {
+					require.ErrorIs(t, err, wantErr)
+					require.Zero(t, n)
+					if tx {
+						require.Zero(t, count)
+					} else {
+						require.Equal(t, 3, count)
+					}
+					return
+				}
+
+				require.NoError(t, err)
+				require.Equal(t, int64(3), n)
+				var got string
+				require.NoError(t, db.QueryRowContext(ctx, q).Scan(&got))
+				require.Equal(t, "integer 1,integer 0,null ", got)
+			})
+		}
+	}
+}
+
 // An ALTER can fail after a previous batch has already been replaced.
 // The partial write must include the rows acknowledged by both batches.
 func TestIngestWriter_NoTxPartialWrite(t *testing.T) {
@@ -231,6 +302,56 @@ func TestIngestWriter_NoTxReadError(t *testing.T) {
 	var n int64
 	require.NoError(t, grip.db.QueryRowContext(ctx, "SELECT count(*) FROM data").Scan(&n))
 	require.Equal(t, partial.Written, n)
+}
+
+// TestIngestWriter_PanicCounts verifies the counts if the writer panics while the
+// first batch after an ALTER is executing, and that batch doesn't end in time. Only
+// its row is unconfirmed, and not that of the batch before the ALTER.
+func TestIngestWriter_PanicCounts(t *testing.T) {
+	ctx := t.Context()
+	grip, drvr, _ := newNoTxGrip(t, 1) // Batches of 1 row.
+	tbl := schema.NewTable("data", []string{"a"}, []kind.Kind{kind.Int})
+	require.NoError(t, drvr.CreateTable(ctx, grip.db, tbl))
+	entered, release := make(chan struct{}), make(chan struct{})
+	drvr.execScript = func(n int64, run func() (int64, error)) (int64, error) {
+		if n == 2 {
+			close(entered)
+			<-release
+		}
+		return run()
+	}
+	drvr.mungeFailAt = 3
+	drvr.mungePanic = func() {
+		<-entered
+		panic("bug")
+	}
+
+	altering := &ingestDriver{SQLDriver: drvr}
+	grip.sqlDriver = altering
+	detector := kind.NewDetector()
+	detector.Sample("1")
+	w := libsq.NewIngestWriter(libsq.MsgIngestRecords, grip, tbl, libsq.IngestOptions{
+		Detectors: []*kind.Detector{detector},
+	})
+	w.SetPanicWait(stuckWait)
+	read := func(_ context.Context, send func(record.Record) error) error {
+		for _, v := range []string{"1", "word", "x"} {
+			if err := send(record.Record{v}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	_, err := libsq.WriteIngestRecords(ctx, w, tbl, nil, read)
+	close(release)
+	require.Equal(t, []int{1}, altering.counts)
+	require.ErrorContains(t, err, "write records: panic: bug")
+	require.ErrorContains(t, err, "stop batch insert: did not return within")
+	partial, ok := errz.As[*libsq.PartialWriteError](err)
+	require.True(t, ok, "got: %v", err)
+	require.EqualValues(t, 1, partial.Written)
+	require.EqualValues(t, 1, partial.Unconfirmed)
+	require.Eventually(t, func() bool { return grip.db.Stats().InUse == 0 }, 10*time.Second, time.Millisecond)
 }
 
 // TestIngestWriter_FlushError checks that a failed batch stops the ALTER.
@@ -315,7 +436,7 @@ func TestIngestWriter_Interrupted(t *testing.T) {
 // scratchIngester lets a document driver ingest into the test's scratch DB.
 type scratchIngester struct{ driver.Grip }
 
-func (s scratchIngester) OpenIngest(ctx context.Context, _ *source.Source, _ driver.AccessMode, _ bool,
+func (s scratchIngester) OpenIngest(ctx context.Context, _ *source.Source, _ bool,
 	ingest func(context.Context, driver.Grip) error,
 ) (driver.Grip, error) {
 	return s.Grip, ingest(ctx, s.Grip)
@@ -375,7 +496,7 @@ func openBlockedStdin(t *testing.T, th *testh.Helper, grip driver.Grip, typ driv
 	doc, err := provider.DriverFor(typ)
 	require.NoError(t, err)
 	src := &source.Source{
-		Handle: source.StdinHandle, Location: source.StdinHandle, Type: typ,
+		Handle: source.StdinHandle, Location: location.Parse(typ, source.StdinHandle),
 		Options: options.Options{driver.OptIngestSampleSize.Key(): 1, driver.OptIngestHeader.Key(): false},
 	}
 
@@ -486,7 +607,7 @@ func TestIngestDecimalRanges(t *testing.T) {
 		{drivertype.ClickHouse, []string{"12345678901234.12345"}, kind.Text},
 		{drivertype.ClickHouse, []string{"123456789012345", "12345678901234.1234"}, kind.Text},
 	} {
-		d := th.SQLDriverFor(&source.Source{Type: tc.typ}).Dialect()
+		d := th.SQLDriverFor(&source.Source{Location: location.Parse(tc.typ, "")}).Dialect()
 		det := kind.NewDetectorWithDecimal(d.IngestDecimal)
 		for _, v := range tc.values {
 			det.Sample(v)
@@ -517,7 +638,7 @@ func TestIngest_JSONBatch(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "values.json")
 	data := `[{"a":1},{"b":{"x":2}},{"b":{"x":4},"a":3}]`
 	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
-	src := &source.Source{Handle: "@values", Location: path, Type: drivertype.JSON}
+	src := &source.Source{Handle: "@values", Location: location.Parse(drivertype.JSON, path)}
 	_, err = doc.Open(th.Context, src, driver.ModeReadOnly)
 	require.NoError(t, err)
 	require.Zero(t, begins.Load())
@@ -614,7 +735,7 @@ func TestIngest_ScratchDecimal(t *testing.T) {
 			path := filepath.Join(tu.TempDir(t), "values."+tc.typ.String())
 			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
 			src := &source.Source{
-				Handle: "@values", Location: path, Type: tc.typ,
+				Handle: "@values", Location: location.Parse(tc.typ, path),
 				Options: options.Options{driver.OptIngestSampleSize.Key(): 1, driver.OptIngestHeader.Key(): true},
 			}
 			_, err = doc.Open(ctx, src, driver.ModeReadOnly)
@@ -631,6 +752,33 @@ func TestIngest_ScratchDecimal(t *testing.T) {
 			}
 			require.NoError(t, rows.Err())
 			require.ElementsMatch(t, []string{tc.first, tc.second}, got)
+		})
+	}
+}
+
+// TestWriteIngestRecords_ReadPanics verifies that a panic while reading the input
+// is reported as an error, and that the writer rolls back. It crashed sq.
+func TestWriteIngestRecords_ReadPanics(t *testing.T) {
+	for _, txSupport := range []dialect.TxSupport{dialect.TxFull, dialect.TxNone} {
+		t.Run(txSupport.String(), func(t *testing.T) {
+			grip, sdb, _ := newScripted(t, txSupport)
+			tbl := schema.NewTable(noTxTbl, []string{"a"}, []kind.Kind{kind.Int})
+			w := libsq.NewIngestWriter(libsq.MsgIngestRecords, grip, tbl, libsq.IngestOptions{
+				MungeFuncs: []kind.MungeFunc{nil},
+			})
+			var interrupted bool
+			_, err := libsq.WriteIngestRecords(t.Context(), w, tbl, func() { interrupted = true },
+				func(_ context.Context, send func(record.Record) error) error {
+					if err := send(record.Record{int64(1)}); err != nil {
+						return err
+					}
+					panic("bug")
+				})
+			require.True(t, errz.Has[*errz.PanicError](err), "got: %v", err)
+			require.ErrorContains(t, err, "ingest: read records: panic: bug")
+			require.False(t, interrupted, "the reader had already stopped")
+			require.Zero(t, sdb.commits.Load())
+			require.Zero(t, grip.db.Stats().InUse)
 		})
 	}
 }

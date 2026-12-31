@@ -1,6 +1,7 @@
 package libsq
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"reflect"
@@ -38,6 +39,12 @@ type queryModel struct {
 	// rowNumOrderAliases maps an ambiguous group key to the result column
 	// that supplies its ordering, if the input has no column of that name.
 	rowNumOrderAliases map[string]int
+
+	// askedCols holds what the database answered about a name in the group_by
+	// or having that a result column has too: the column of that name that the
+	// query reads, or nil if there's none. The key is the name in lower case.
+	// See resolveTakenNames.
+	askedCols map[string]*inputCol
 
 	// orderCols holds the columns of the subquery that the query sorts on,
 	// if orderFromInner or orderOutOfInner is true.
@@ -86,6 +93,11 @@ type queryModel struct {
 	// havingBeforeProj is true if the having precedes the projection in the
 	// pipeline: as for groupBeforeProj.
 	havingBeforeProj bool
+
+	// resultColsFirst is true if the database that executes the query binds a
+	// name in a GROUP BY or HAVING to a result column first: see
+	// render.Renderer.ResultColsFirst.
+	resultColsFirst bool
 }
 
 type hiddenOrderCol struct {
@@ -148,7 +160,7 @@ func (qm *queryModel) sourceAlias() string {
 	if tbl == nil {
 		return subqueryAlias
 	}
-	return tbl.TblAliasOrName().Table
+	return tbl.TblAliasOrName()
 }
 
 // tableNames returns the names and aliases of the tables that qm, and its
@@ -168,7 +180,7 @@ func (qm *queryModel) tableNames() []string {
 	}
 
 	for _, tbl := range tbls {
-		names = append(names, tbl.Table().Table)
+		names = append(names, tbl.Table())
 		if tbl.Alias() != "" {
 			names = append(names, tbl.Alias())
 		}
@@ -912,6 +924,9 @@ func (p *pipeline) buildQueryModel(ctx context.Context, a *ast.AST) (*queryModel
 		if err != nil {
 			return nil, err
 		}
+		if err = outer.resolveTakenNames(ctx, p); err != nil {
+			return nil, err
+		}
 		if err = outer.resolveMovedOrder(ctx, p); err != nil {
 			return nil, err
 		}
@@ -1012,31 +1027,58 @@ func (qm *queryModel) resolveRowNumGroupOrder(ctx context.Context, p *pipeline,
 // rowNumGroupKeyIsAlias checks a name only when the input columns are
 // unknown. The input is a table or a SELECT * over a table or join.
 func (qm *queryModel) rowNumGroupKeyIsAlias(ctx context.Context, p *pipeline, name string) (bool, error) {
-	tbl := qm.sourceTable()
-	if tbl == nil || qm.isCrossSource() {
-		return false, nil
-	}
-	if p.checkOnly {
-		return false, errNeedsMetadata
-	}
-	if p.isStaged(tbl.Handle()) {
-		return false, nil
-	}
-	from, grip, err := p.prepareFromTable(ctx, tbl)
-	if err != nil {
+	from, grip, err := qm.openInput(ctx, p)
+	if err != nil || grip == nil || !p.rc.Renderer.RowNumGroupKey {
 		return false, err
 	}
-	isAlias := p.rc.Renderer.RowNumGroupKeyIsAlias
-	if isAlias == nil {
-		return false, nil
+	has, err := qm.inputHasCol(ctx, p, grip, from, name)
+	return err == nil && !has, err
+}
+
+// openInput opens the source of the table that qm reads from, directly or
+// through its subqueries, to ask it about the table's columns. It returns the
+// table's FROM clause, and sets p.rc. The returned grip is nil if qm isn't
+// executed on that source, or has none.
+func (qm *queryModel) openInput(ctx context.Context, p *pipeline) (from string, grip driver.Grip, err error) {
+	tbl := qm.sourceTable()
+	if tbl == nil || qm.isCrossSource() {
+		return "", nil, nil
 	}
+	if p.checkOnly {
+		return "", nil, errNeedsMetadata
+	}
+	if p.isStaged(tbl.Handle()) {
+		return "", nil, nil
+	}
+	if from, grip, err = p.prepareFromTable(ctx, tbl); err != nil {
+		return "", nil, err
+	}
+	for m := qm; m != nil; m = m.Inner {
+		for _, join := range m.Joins {
+			if err = p.nameTables(grip, join.Table()); err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	return from, grip, nil
+}
+
+// inputHasCol asks the database whether qm's input has a column of the name:
+// see render.Renderer.InputHasCol. The from and grip args are those that
+// openInput returned. If qm reads from a subquery, the subquery must select all
+// the columns of its input. If the table doesn't exist, and can still be created
+// before the query is executed, the input is assumed to have the column.
+func (qm *queryModel) inputHasCol(ctx context.Context, p *pipeline, grip driver.Grip, from, name string,
+) (has bool, err error) {
+	hasCol := p.rc.Renderer.InputHasCol
 	if qm.Inner != nil {
 		if joins := qm.Inner.colsLevel().Joins; len(joins) > 0 {
-			if from, err = p.rc.Renderer.Join(p.rc, tbl, joins); err != nil {
+			if from, err = p.rc.Renderer.Join(p.rc, qm.sourceTable(), joins); err != nil {
 				return false, err
 			}
 		}
 		// SELECT * omits invisible columns that the table itself exposes.
+		defer func(subquery string) { p.rc.Subquery = subquery }(p.rc.Subquery)
 		p.rc.Subquery = "SELECT * " + from
 		from = render.FromSubquery(p.rc, subqueryAlias)
 	}
@@ -1047,19 +1089,235 @@ func (qm *queryModel) rowNumGroupKeyIsAlias(ctx context.Context, p *pipeline, na
 		if err = p.session.setup(ctx, grip, p.qc, true); err != nil {
 			return false, err
 		}
-		return isAlias(ctx, p.session.conn, from, name)
+		return hasCol(ctx, p.session.conn, from, name)
 	}
 	db, err := grip.DB(ctx)
 	if err != nil {
 		return false, err
 	}
-	alias, err := isAlias(ctx, db, from, name)
+	has, err = hasCol(ctx, db, from, name)
 	if p.session == nil && errz.Has[*driver.NotExistError](err) {
 		// SLQ2SQL never runs setup. If the table doesn't exist yet,
 		// retain the input binding until ExecSLQ can resolve it.
-		return false, nil
+		return true, nil
 	}
-	return alias, err
+	return has, err
+}
+
+// resolveTakenNames finds out what the names in qm's group_by and having mean
+// that a result column has too, if the query doesn't show it: see
+// resolver.unknownNames. It asks the database, and records the answers in
+// qm.askedCols. Only a database that binds such a name to the result column
+// needs that, in GROUP BY and HAVING (see render.Renderer.ResultColsFirst), or
+// only in the arguments of a HAVING's functions (see
+// render.Renderer.HavingArgsPreferResult). It's an error if more than one of the
+// tables that qm joins has a column of the name.
+func (qm *queryModel) resolveTakenNames(ctx context.Context, p *pipeline) error {
+	if qm.GroupBy == nil && qm.Having == nil {
+		return nil
+	}
+	rndr, err := p.nameRenderer(ctx, qm)
+	if err != nil || rndr == nil {
+		return err
+	}
+	qm.resultColsFirst = rndr.ResultColsFirst
+	if !qm.resultColsFirst && !rndr.HavingArgsPreferResult {
+		return nil
+	}
+	if err = qm.askTakenNames(ctx, p); err != nil {
+		return err
+	}
+	if name, tbls := qm.resolver().ambiguousKeys(); name != "" {
+		return errAmbiguousName(name, tbls[0], tbls[1])
+	}
+	return nil
+}
+
+// errAmbiguousName returns the error for a name in a group_by or having that a
+// result column has, and that a column of each of the two tables has too.
+func errAmbiguousName(name, tbl1, tbl2 string) error {
+	return errz.Errorf("invalid query: column {.%s} is ambiguous: a result column has that name, "+
+		"and so does a column of both {%s} and {%s}", name, tbl1, tbl2)
+}
+
+// askTakenNames implements resolveTakenNames: it sets qm.askedCols.
+func (qm *queryModel) askTakenNames(ctx context.Context, p *pipeline) error {
+	r := qm.resolver()
+	names := r.unknownNames()
+	if len(names) == 0 {
+		return nil
+	}
+	qm.askedCols = map[string]*inputCol{}
+	if r.inputsKnown() {
+		// The query shows the names of the subquery's columns. Such a name is
+		// one of them if it differs only in case.
+		for _, name := range names {
+			for _, col := range r.sc.Cols {
+				if strings.EqualFold(col, name) {
+					qm.askedCols[strings.ToLower(name)] = &inputCol{name: col}
+				}
+			}
+		}
+		return nil
+	}
+	if p.runsOnScratch(qm) {
+		return qm.askSources(ctx, p, names)
+	}
+
+	from, grip, err := qm.openInput(ctx, p)
+	if err != nil || grip == nil {
+		return err
+	}
+	for _, name := range names {
+		// The query reads from one table, or from a subquery.
+		inputs := []inputCol{{name: name}}
+		froms := []string{from}
+		if qm.Inner == nil {
+			inputs[0].tbl = qm.Table.TblAliasOrName()
+		}
+		for _, join := range qm.Joins {
+			tbl := join.Table()
+			joinFrom, err := p.rc.Renderer.FromTable(p.rc, tbl)
+			if err != nil {
+				return err
+			}
+			inputs = append(inputs, inputCol{tbl: tbl.TblAliasOrName(), name: name})
+			froms = append(froms, joinFrom)
+		}
+
+		var found *inputCol
+		for i := range inputs {
+			has, err := qm.inputHasCol(ctx, p, grip, froms[i], name)
+			switch {
+			case err != nil:
+				return err
+			case !has:
+			case found != nil:
+				return errAmbiguousName(name, found.tbl, inputs[i].tbl)
+			default:
+				found = &inputs[i]
+			}
+		}
+		qm.askedCols[strings.ToLower(name)] = found
+	}
+	return nil
+}
+
+// askSources implements askTakenNames for a query that the scratch database
+// executes. The tables aren't there yet, so it asks their sources.
+func (qm *queryModel) askSources(ctx context.Context, p *pipeline, names []string) error {
+	// A column is named with the name that its table gets.
+	if err := qm.disambiguateLevels(ctx); err != nil {
+		return err
+	}
+	inputs, err := qm.sourceInputs(ctx, p)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		var found *inputCol
+		for _, in := range inputs {
+			i := slices.IndexFunc(in.cols, func(col string) bool { return strings.EqualFold(col, name) })
+			switch {
+			case i < 0:
+			case found != nil:
+				return errAmbiguousName(name, found.tbl, in.tbl)
+			default:
+				found = &inputCol{tbl: in.tbl, name: in.cols[i]}
+			}
+		}
+		qm.askedCols[strings.ToLower(name)] = found
+	}
+	return nil
+}
+
+// sourceInput is a table that a query reads, or the subquery that it reads from.
+type sourceInput struct {
+	// tbl is the table's name in the query, or empty for the subquery.
+	tbl  string
+	cols []string
+}
+
+// sourceInputs returns the tables that qm reads and joins, with the names of the
+// columns that they have in their sources. If qm reads from a subquery, that's
+// the first input.
+func (qm *queryModel) sourceInputs(ctx context.Context, p *pipeline) ([]sourceInput, error) {
+	var inputs []sourceInput
+	if qm.Inner != nil {
+		var subquery sourceInput
+		if lvl := qm.Inner.colsLevel(); len(lvl.Cols) > 0 {
+			subquery.cols = lvl.resultNames()
+		} else {
+			// The subquery selects all the columns of its own inputs.
+			nested, err := lvl.sourceInputs(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			for _, in := range nested {
+				subquery.cols = append(subquery.cols, in.cols...)
+			}
+		}
+		inputs = append(inputs, subquery)
+	}
+	for _, tbl := range qm.levelTables() {
+		cols, err := p.sourceColNames(ctx, tbl)
+		if err != nil {
+			return nil, err
+		}
+		inputs = append(inputs, sourceInput{tbl: tbl.TblAliasOrName(), cols: cols})
+	}
+	return inputs, nil
+}
+
+// runsOnScratch returns true if the scratch database executes qm, because qm
+// joins tables of several sources, or because its source can't execute it.
+func (p *pipeline) runsOnScratch(qm *queryModel) bool {
+	tbl := qm.sourceTable()
+	return tbl != nil && (qm.isCrossSource() || p.isStaged(tbl.Handle()))
+}
+
+// nameRenderer returns the renderer of the database that executes qm, to tell how
+// it binds the names in qm's group_by and having. It returns nil if there's none,
+// or if qm has no name that needs it.
+//
+// It doesn't open a SQL source. What executes a query on a document is only known
+// once the document is ingested, so that's only done for a having with a name that
+// the query doesn't settle.
+func (p *pipeline) nameRenderer(ctx context.Context, qm *queryModel) (*render.Renderer, error) {
+	tbl := qm.sourceTable()
+	if tbl == nil || p.qc.Grips == nil {
+		return nil, nil //nolint:nilnil
+	}
+	src, err := p.qc.Collection.Get(cmp.Or(tbl.Handle(), p.qc.Collection.ActiveHandle()))
+	if err != nil {
+		return nil, nil //nolint:nilerr,nilnil // Rendering reports it.
+	}
+	drvr, err := p.qc.Grips.DriverOf(src, p.qc.openModeFor(src))
+	if err != nil {
+		return nil, nil //nolint:nilerr,nilnil // Rendering reports it.
+	}
+
+	onScratch := p.runsOnScratch(qm)
+	if sqlDrvr, ok := drvr.(driver.SQLDriver); ok && !onScratch {
+		return sqlDrvr.Renderer(), nil
+	}
+	if len(qm.resolver().unknownNames()) == 0 {
+		return nil, nil //nolint:nilnil
+	}
+	if p.checkOnly {
+		return nil, errNeedsMetadata
+	}
+	if onScratch {
+		if err = p.setJoinTarget(ctx); err != nil {
+			return nil, err
+		}
+		return p.target.sqlDriver().Renderer(), nil
+	}
+	grip, err := p.openHandle(ctx, src.Handle)
+	if err != nil {
+		return nil, err
+	}
+	return grip.SQLDriver().Renderer(), nil
 }
 
 // discardUnusedOrderCols removes keys that were carried toward an outer query
@@ -1106,12 +1364,17 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 	)
 
 	qm.Table = insp.FindFirstTableSelector()
-	if err = specifyTableFully(qc, qm.Table); err != nil {
-		return nil, err
-	}
+	setTableHandle(qc, qm.Table)
 
 	if qm.Joins, err = insp.FindJoins(); err != nil {
 		return nil, err
+	}
+	if inner != nil {
+		for _, join := range qm.Joins {
+			if err = join.BindSharedName(); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if len(qm.Joins) > 0 && qm.Table == nil && qm.Inner == nil {
 		return nil, errz.New(msgJoinWithoutTable)
@@ -1126,20 +1389,14 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 			// table's source, not the active source.
 			join.Table().SetHandle(leftTbl.Handle())
 		}
-		if err = specifyTableFully(qc, join.Table()); err != nil {
-			return nil, err
-		}
+		setTableHandle(qc, join.Table())
 	}
 
 	if qm.Range, err = insp.FindRowRangeNode(); err != nil {
 		return nil, err
 	}
 
-	seg, err := insp.FindColExprSegment()
-	if err != nil {
-		return nil, err
-	}
-
+	seg := insp.FindColExprSegment()
 	if seg != nil {
 		var colExprs []ast.ResultColumn
 		if colExprs, ok = langz.TypedSlice[ast.ResultColumn](seg.Children()...); !ok {
@@ -1203,53 +1460,10 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 	return qm, nil
 }
 
-// specifyTableFully sets the handle, catalog and schema for tbl, if
-// possible. If tbl is nil, this is a no-op.
-func specifyTableFully(qc *QueryContext, tbl *ast.TblSelectorNode) error {
-	if tbl == nil {
-		return nil
-	}
-
-	if tbl.Handle() == "" {
-		// It's possible that there's no active source: this
-		// is effectively a no-op in that case.
+// setTableHandle sets tbl's handle to the active source's, if tbl has none and
+// there's an active source. If tbl is nil, this is a no-op.
+func setTableHandle(qc *QueryContext, tbl *ast.TblSelectorNode) {
+	if tbl != nil && tbl.Handle() == "" {
 		tbl.SetHandle(qc.Collection.ActiveHandle())
 	}
-
-	if tbl.Handle() != "" {
-		// Check if the source has catalog and schema overrides set,
-		// and if so, update tbl with those values.
-		src, err := qc.Collection.Get(tbl.Handle())
-		if err != nil {
-			return err
-		}
-
-		tfq := tbl.Table()
-		if src.Catalog != "" {
-			// Only some drivers (e.g. Postgres) can qualify a table name
-			// with a catalog. On the others (e.g. MySQL, Oracle) the
-			// catalog would render as part of the name, and the query
-			// would fail or read the wrong table, so it's dropped.
-			drvr, err := qc.Grips.DriverFor(src.Type)
-			if err != nil {
-				return err
-			}
-			// With a catalog-only override (--src.schema=CATALOG.), let
-			// drivers connected to that catalog resolve the unqualified
-			// name using the connection's default schema lookup. They
-			// would read catalog.table as schema.table. See sq#1840.
-			if sqlDrvr, ok := drvr.(driver.SQLDriver); ok {
-				dia := sqlDrvr.Dialect()
-				if dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
-					tfq.Catalog = src.Catalog
-				}
-			}
-		}
-		if src.Schema != "" {
-			tfq.Schema = src.Schema
-		}
-		tbl.SetTable(tfq)
-	}
-
-	return nil
 }

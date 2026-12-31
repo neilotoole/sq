@@ -52,6 +52,12 @@ func markCommandGroup(cmd *cobra.Command) {
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error { return errz.Err(cmd.Help()) }
 }
 
+// isCommandGroup returns true if cmd was marked by markCommandGroup, and so
+// only prints its help.
+func isCommandGroup(cmd *cobra.Command) bool {
+	return cmd.Annotations["sq.group"] == "true"
+}
+
 // Record argument semantics that cannot be reliably inferred from Cobra usage
 // strings. Command-specific selectors such as inspect declare their own forms.
 func (s commandRegistry) commandArguments(cmd *cobra.Command) []helpArgument {
@@ -69,7 +75,7 @@ func (s commandRegistry) commandArguments(cmd *cobra.Command) []helpArgument {
 			Required: true, Repeated: true,
 		}}
 	case "sql":
-		args = []helpArgument{arg("query", "SQL query or statement.", true)}
+		args = []helpArgument{arg("query", "SQL query or statement. Required unless --script is used.", false)}
 	case "skill":
 		args = []helpArgument{arg("file", "Topic or file path from 'sq skill ls -v' (default overview).", false)}
 	case "add":

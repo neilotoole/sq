@@ -12,6 +12,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
@@ -142,7 +143,11 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	tbl, err := d.qualify(tablefq.New(destTbl))
+	if err != nil {
+		return nil, err
+	}
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tbl, destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +166,11 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	query, err := buildUpdateStmt(destTbl, destColNames, where)
+	tbl, err := d.qualify(tablefq.New(destTbl))
+	if err != nil {
+		return nil, err
+	}
+	query, err := buildUpdateStmt(tbl, destColNames, where)
 	if err != nil {
 		return nil, err
 	}

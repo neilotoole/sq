@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -27,6 +28,7 @@ type grip struct {
 	src      *source.Source
 	drvr     *driveri
 	semver   driver.SemverCache
+	readOnly bool
 
 	// closeOnce and closeErr are used to ensure that Close is only called once.
 	// This is particularly relevant to sqlite, as calling Close multiple times
@@ -49,8 +51,19 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, g.readOnly
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
+}
+
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	db, err := g.DB(ctx)
 	if err != nil {
 		return nil, err
@@ -60,11 +73,12 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getTableMetadata(ctx, db, tblName)
+	return getTableMetadata(ctx, db, tblName, counts)
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	// https://stackoverflow.com/questions/9646353/how-to-find-sqlite-database-file-version
 
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+": read schema", "item")
@@ -72,7 +86,7 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	ctx = progress.NewBarContext(ctx, bar)
 
 	start := time.Now()
-	md, err := g.getSourceMetadata(ctx, noSchema)
+	md, err := g.getSourceMetadata(ctx, noSchema, counts)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +101,8 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
+func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	// https://stackoverflow.com/questions/9646353/how-to-find-sqlite-database-file-version
 
 	md := &metadata.Source{Handle: g.src.Handle, Driver: drivertype.SQLite, DBDriver: dbDrvr}
@@ -126,19 +141,14 @@ func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool) (*metadata.
 	md.Name = filepath.Base(fp)
 	md.FQName = md.Name + "." + md.Schema
 	// SQLite doesn't support catalog, but we conventionally set it to "default"
-	md.Catalog = "default"
+	md.Catalog = defaultCatalog
 	md.Location = g.src.Location
-
-	md.DBProperties, err = getDBProperties(ctx, g.db)
-	if err != nil {
-		return nil, err
-	}
 
 	if noSchema {
 		return md, nil
 	}
 
-	md.Tables, err = getAllTableMetadata(ctx, g.db, md.Schema)
+	md.Tables, err = getAllTableMetadata(ctx, g.db, md.Schema, counts)
 	if err != nil {
 		return nil, err
 	}

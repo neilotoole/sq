@@ -59,6 +59,7 @@ func inspectTableModel() schemagen.Model {
 
 func inspectContracts() []schemagen.Contract {
 	table := inspectTableModel()
+	dialect := schemagen.ModelOf[metadata.Dialect]("Dialect", "The SQL dialect executed by the source.")
 	sourceProperties := exampleSourceProperties()
 	catalogs := schemagen.RootOf[[]jsonw.CatalogEntry](
 		schemagen.ModelOf[jsonw.CatalogEntry]("Catalog", "A database catalog available on the source."),
@@ -74,9 +75,11 @@ func inspectContracts() []schemagen.Contract {
 			Root:        catalogs,
 		},
 		{
-			Mode:        flag.InspectDBProps,
-			Title:       "sq inspect @src --dbprops --json",
-			Description: "Driver-specific database properties.",
+			Mode:  flag.InspectDBProps,
+			Title: "sq inspect @src --dbprops --json",
+			Description: "Driver-specific database properties, keyed by name. The keys and value types vary by driver " +
+				"and database version. Values may be scalars, objects, arrays or null. Some drivers mask " +
+				"recognized credentials.",
 			Root: schemagen.RootOf[map[string]any]().
 				WithExamples(metadataExample(exampleDBProperties), map[string]any{}),
 		},
@@ -85,7 +88,7 @@ func inspectContracts() []schemagen.Contract {
 			Title:       "sq inspect @src --overview --json",
 			Description: "Source metadata without the table listing, table count or view count.",
 			Omit:        []string{"tables", "table_count", "view_count"},
-			Root: schemagen.RootOf[metadata.Source]().
+			Root: schemagen.RootOf[metadata.Source](dialect).
 				WithConstraints(schemagen.Minimum("size", 0)).
 				WithPropertyExamples(sourceProperties).
 				WithExamples(metadataExample(exampleOverview)),
@@ -100,7 +103,7 @@ func inspectContracts() []schemagen.Contract {
 			Mode:        inspectSource,
 			Title:       "sq inspect @src --json",
 			Description: "Source metadata including tables and views.",
-			Root: schemagen.RootOf[metadata.Source](table).
+			Root: schemagen.RootOf[metadata.Source](table, dialect).
 				WithConstraints(schemagen.Minimum("size", 0), schemagen.Minimum("table_count", 0),
 					schemagen.Minimum("view_count", 0)).
 				WithPropertyExamples(sourceProperties).

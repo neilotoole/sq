@@ -16,7 +16,7 @@ Usage:
 
 Examples:
   # Rotate the value at an sq-generated id
-  $ sq config keyring update j2k7m3pxtz 'postgres://alice:newpw@db/sakila'
+  $ sq config keyring update j2k7m3pxtz 'new_password'
 
   # Pipe a value from stdin to keep it out of shell history
   $ sq config keyring update j2k7m3pxtz -p < secret.txt
@@ -36,7 +36,7 @@ Output flags:
 
 Global flags:
       --help                 Show help
-      --config PATH          Load config from here
+      --config DIR           Use the config in this directory
       --debug.pprof MODE     pprof profiling mode (default "off")
       --error.format FORMAT  Error output format (default "text")
   -E, --error.stack          Print error stack trace to stderr

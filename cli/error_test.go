@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -202,6 +203,22 @@ func TestHumanizeError_ContextPrecedence(t *testing.T) {
 	require.Equal(t, "canceled", cli.HumanizeError(err).Error())
 }
 
+// TestHumanizeError_CanceledWrite verifies that a canceled statement doesn't print
+// as merely canceled if its changes may have been saved. In a script, and for an
+// --insert, the message already says what was done.
+func TestHumanizeError_CanceledWrite(t *testing.T) {
+	err := driver.NewCanceledWriteError(errz.Err(context.Canceled))
+	require.ErrorIs(t, err, context.Canceled)
+	require.EqualError(t, err, "context canceled")
+	require.EqualError(t, cli.HumanizeError(errz.Wrap(err, "failed tbl copy @a.b --> @a.c")),
+		"canceled: the write may have been saved")
+
+	require.EqualError(t, cli.HumanizeError(&libsq.ScriptError{Cause: err, Name: "x.sql", Line: 7, Stmt: 3}),
+		"sql: x.sql:7: statement 3 interrupted (2 completed)")
+	require.EqualError(t, cli.HumanizeError(&libsq.PartialWriteError{Cause: err, Table: "t", Unconfirmed: 2}),
+		"insert into t: 0 rows written; 2 rows in an unconfirmed batch: context canceled")
+}
+
 func TestIsStdoutBrokenPipe(t *testing.T) {
 	stdoutEPIPE := &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.EPIPE}
 
@@ -264,7 +281,7 @@ func (w failWriter) Write([]byte) (int, error) {
 func TestDiscoveryErrors(t *testing.T) {
 	t.Run("diff", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		err := cli.Execute(t.Context(), nil, &stdout, &stderr, []string{"diff", "@a", "@b", "--jsonschema"})
+		err := cli.Execute(t.Context(), nil, nil, &stdout, &stderr, []string{"diff", "@a", "@b", "--jsonschema"})
 		require.ErrorContains(t, err, "unknown flag")
 		require.Equal(t, 2, errz.ExitCode(err))
 		require.Empty(t, stdout.String())
@@ -272,7 +289,7 @@ func TestDiscoveryErrors(t *testing.T) {
 
 	t.Run("invalid_error_format", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		err := cli.Execute(t.Context(), nil, &stdout, &stderr, []string{"help", "--json", "--error.format=invalid"})
+		err := cli.Execute(t.Context(), nil, nil, &stdout, &stderr, []string{"help", "--json", "--error.format=invalid"})
 		require.Error(t, err)
 		require.Empty(t, stdout.String())
 		require.NotEmpty(t, stderr.String())
@@ -287,13 +304,13 @@ func TestDiscoveryErrors(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			var stderr bytes.Buffer
-			err := cli.Execute(t.Context(), nil, failWriter{err: syscall.ENOSPC}, &stderr, args)
+			err := cli.Execute(t.Context(), nil, nil, failWriter{err: syscall.ENOSPC}, &stderr, args)
 			require.ErrorIs(t, err, syscall.ENOSPC)
 			require.NotEmpty(t, stderr.String())
 
 			stderr.Reset()
 			pipe := &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.EPIPE}
-			err = cli.Execute(t.Context(), nil, failWriter{err: pipe}, &stderr, args)
+			err = cli.Execute(t.Context(), nil, nil, failWriter{err: pipe}, &stderr, args)
 			require.True(t, cli.IsStdoutBrokenPipe(err))
 			require.Empty(t, stderr.String())
 		})
@@ -418,6 +435,45 @@ func TestHumanizeError_CanceledPartialWrite(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, cli.HumanizeError(tc.err).Error())
+		})
+	}
+}
+
+// TestHumanizeError_PartialWriteHumanCause verifies that a failed --insert
+// that wasn't canceled keeps the report of what it wrote when its cause has a
+// human-readable message, which used to replace the report. See #2168.
+func TestHumanizeError_PartialWriteHumanCause(t *testing.T) {
+	const human = "@rq: no node answered (see docs)"
+	cause := errz.WithHuman(errz.New("tried all peers unsuccessfully: dial tcp: refused"), human)
+
+	testCases := []struct {
+		name string
+		pwe  libsq.PartialWriteError
+		want string
+	}{
+		{
+			name: "rows_written",
+			pwe:  libsq.PartialWriteError{Written: 3, Unconfirmed: 2},
+			want: "insert into actor: 3 rows written; 2 rows in an unconfirmed batch: " + human,
+		},
+		{
+			name: "may_have_created",
+			pwe:  libsq.PartialWriteError{MayHaveCreated: true},
+			want: "insert into actor: 0 rows written; " +
+				"the table may have been created by this command: " + human,
+		},
+		{
+			name: "nothing_written",
+			want: "insert into actor: 0 rows written: " + human,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.pwe.Table = "actor"
+			tc.pwe.Cause = cause
+			err := errz.Wrap(errz.Err(&tc.pwe), "insert @rq.actor failed")
+			require.Equal(t, tc.want, cli.HumanizeError(err).Error())
 		})
 	}
 }

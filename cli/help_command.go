@@ -134,12 +134,14 @@ func shortExamples(cmd *cobra.Command) string {
   $ sq add postgres://user@localhost/sakila -p`
 	case "inspect":
 		return `  $ sq inspect
+  $ sq inspect @pg1 --overview -v --yaml
   $ sq inspect @pg1.actor
   $ sq inspect --html @pg1 -o schema.html`
 	case "sql":
 		return `  $ sq sql 'SELECT * FROM actor LIMIT 5'
   $ sq sql --src=@pg1 'SELECT count(*) FROM actor'
-  $ sq sql -C 'SELECT * FROM actor' -o actor.csv`
+  $ sq sql -C 'SELECT * FROM actor' -o actor.csv
+  $ sq sql --script schema.sql`
 	case "diff":
 		return `  $ sq diff @prod @staging
   $ sq diff @prod.actor @staging.actor
@@ -150,13 +152,13 @@ func shortExamples(cmd *cobra.Command) string {
   $ sq config set format json`
 	case "config set":
 		return `  $ sq config set format json
-  $ sq config set --src @sakila conn.max-open 50
+  $ sq config set --src @sakila/pg conn.max-open 50
   $ sq config set conn.max-open --help`
 	case "config keyring create", "config keyring update":
 		return "  $ " + cmd.CommandPath() + " my_db_pw -p"
 	case "config keyring migrate":
 		return `  $ sq config keyring migrate --all --dry-run
-  $ sq config keyring migrate @sakila`
+  $ sq config keyring migrate @sakila/pg`
 	case "config export":
 		return "  $ sq config export -o sq.bak.yml"
 	case "tbl copy":

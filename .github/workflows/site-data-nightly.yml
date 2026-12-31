@@ -5,13 +5,12 @@
 # (build, no production deploy). Production publishes happen via
 # site-publish-dispatch.yml (manual) or site-publish-release.yml (stable release).
 #
-# Prerequisite: master uses classic branch protection (required PR reviews,
-# enforce_admins=false), which has no per-app bypass — the built-in GITHUB_TOKEN
-# (github-actions[bot]) is not an admin and cannot push directly. So the push
-# uses the SITE_DATA_PUSH_TOKEN secret: a personal access token from a repo admin
-# (fine-grained, Contents: read and write on neilotoole/sq). An admin's push
-# bypasses the PR requirement because enforce_admins is false. Without the secret,
-# the workflow succeeds through the build and fails only at `git push`.
+# Prerequisite: the master ruleset requires a PR, and only repo admins can bypass
+# it to push directly. The built-in GITHUB_TOKEN (github-actions[bot]) isn't an
+# admin, so the push uses the SITE_DATA_PUSH_TOKEN secret: a personal access token
+# from a repo admin (fine-grained, Contents: read and write on neilotoole/sq).
+# Without the secret, the workflow succeeds through the build and fails only at
+# `git push`.
 #
 # Note: a push authenticated with a PAT (unlike the built-in GITHUB_TOKEN) does
 # re-trigger workflows, so the resulting master push will run Site CI (build, no
@@ -41,7 +40,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Persist the admin PAT so the later `git push` authenticates as its
-          # owner and bypasses master's PR requirement (enforce_admins=false).
+          # owner, an admin, who can bypass the master ruleset's PR requirement.
           token: ${{ secrets.SITE_DATA_PUSH_TOKEN }}
 
       - name: Set up Bun

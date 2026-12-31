@@ -8,7 +8,6 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
-	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
 // VisitSelectorElement implements slq.SLQVisitor.
@@ -122,7 +121,8 @@ var _ Node = (*TblSelectorNode)(nil)
 // TblSelectorNode is a selector for a table, such as ".my_table"
 // or "@my_src.my_table".
 type TblSelectorNode struct {
-	tbl tablefq.T
+	// tbl is the table's name: see [TblSelectorNode.Table].
+	tbl string
 
 	handle string
 	SelectorNode
@@ -132,19 +132,22 @@ type TblSelectorNode struct {
 func newTblSelector(selNode *SelectorNode) (*TblSelectorNode, error) { //nolint:unparam
 	n := &TblSelectorNode{
 		SelectorNode: *selNode,
-		tbl:          tablefq.From(selNode.name0),
+		tbl:          selNode.name0,
 	}
 
 	return n, nil
 }
 
-// SetTable sets the table value.
-func (n *TblSelectorNode) SetTable(tbl tablefq.T) {
+// SetTable sets the table name.
+func (n *TblSelectorNode) SetTable(tbl string) {
 	n.tbl = tbl
 }
 
-// Table returns the table name. This is the raw value without punctuation.
-func (n *TblSelectorNode) Table() tablefq.T {
+// Table returns the table's name, unquoted and unqualified. It's the name that the
+// user gave, or that of the table's copy in a scratch database. It isn't ready
+// for SQL. For a source's own table, driver.Grip.QualifyTable returns the name
+// that a query uses. A copy's name is a tablefq.T with no schema or catalog.
+func (n *TblSelectorNode) Table() string {
 	return n.tbl
 }
 
@@ -152,19 +155,16 @@ func (n *TblSelectorNode) Table() tablefq.T {
 // if the alias is non-empty, and then sets the alias to empty.
 func (n *TblSelectorNode) SyncTblNameAlias() {
 	if n.alias != "" {
-		n.tbl = tablefq.From(n.alias)
+		n.tbl = n.alias
 		n.alias = ""
 	}
 }
 
 // TblAliasOrName returns the table alias if set; if not, it
-// returns the table name. An alias is returned without the table's
-// catalog and schema, because SQL doesn't allow an alias to be qualified:
-// given "sales"."actor" AS "a", the table is referred to as "a", and
-// "sales"."a" is an error.
-func (n *TblSelectorNode) TblAliasOrName() tablefq.T {
+// returns the table name.
+func (n *TblSelectorNode) TblAliasOrName() string {
 	if n.alias != "" {
-		return tablefq.New(n.alias)
+		return n.alias
 	}
 
 	return n.tbl
@@ -193,7 +193,7 @@ func (n *TblSelectorNode) SetHandle(h string) {
 // SelValue returns the table name.
 // TODO: Can we get rid of this method SelValue?
 func (n *TblSelectorNode) SelValue() (string, error) {
-	return n.tbl.Table, nil
+	return n.tbl, nil
 }
 
 // String returns a log/debug-friendly representation.
@@ -216,6 +216,10 @@ var (
 // TblColSelectorNode models the TABLE.COLUMN selector, e.g. actor.first_name.
 type TblColSelectorNode struct {
 	*SelectorNode
+
+	// joinTbl, if set, is the joined table that has the column. It's set only
+	// for a selector that expandJoinCol adds. See JoinTable.
+	joinTbl *TblSelectorNode
 	tblName string
 	colName string
 }
@@ -254,7 +258,18 @@ func newTblColSelectorNode(selNode *SelectorNode) (*TblColSelectorNode, error) {
 
 // TblName returns the table name, e.g. actor.
 func (n *TblColSelectorNode) TblName() string {
+	if n.joinTbl != nil {
+		return n.joinTbl.TblAliasOrName()
+	}
 	return n.tblName
+}
+
+// JoinTable returns the joined table that has the column, or nil if the
+// selector only names its table, as every selector in the query text does. The
+// table is known even if another table has the same name, or if it's given an
+// alias after the query is parsed, as in a cross-source join.
+func (n *TblColSelectorNode) JoinTable() *TblSelectorNode {
+	return n.joinTbl
 }
 
 // ColName returns the column name, e.g. first_name.

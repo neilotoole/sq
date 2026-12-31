@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -507,7 +508,7 @@ CREATE VIEW "" AS SELECT x + 0 AS z FROM base;`
 
 	t.Run("dropped_table_omitted", func(t *testing.T) {
 		db := &dropBeforeTypeofDB{DB: openDB(t), tblName: "gone", dropStmt: `DROP TABLE gone`}
-		tbls, err := getAllTableMetadata(callCtx(t), db, "main")
+		tbls, err := getAllTableMetadata(callCtx(t), db, "main", driver.WithRowCounts)
 		require.True(t, db.dropped)
 		require.NoError(t, db.dropErr)
 		require.NoError(t, err)
@@ -526,7 +527,7 @@ CREATE VIEW "" AS SELECT x + 0 AS z FROM base;`
 	for _, viewName := range []string{"vb", ""} {
 		t.Run("view_of_dropped_table_fails/"+viewName, func(t *testing.T) {
 			db := &dropBeforeTypeofDB{DB: openDB(t), tblName: viewName, dropStmt: `DROP TABLE base`}
-			_, err := getAllTableMetadata(callCtx(t), db, "main")
+			_, err := getAllTableMetadata(callCtx(t), db, "main", driver.WithRowCounts)
 			require.True(t, db.dropped)
 			require.NoError(t, db.dropErr)
 			require.Error(t, err)
@@ -544,8 +545,7 @@ func TestGetDBProperties_ExplicitReadOnly(t *testing.T) {
 	ctx := context.Background()
 	src := &source.Source{
 		Handle:   "@props",
-		Type:     drivertype.SQLite,
-		Location: Prefix + filepath.ToSlash(filepath.Join(tu.TempDir(t), "props.db")),
+		Location: location.Parse(drivertype.SQLite, Prefix+filepath.ToSlash(filepath.Join(tu.TempDir(t), "props.db"))),
 	}
 	drvr := &driveri{log: lgt.New(t)}
 
@@ -610,7 +610,7 @@ func TestCanReopenReadOnly(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.loc, func(t *testing.T) {
-			require.Equal(t, tc.want, (&driveri{}).CanReopenReadOnly(tc.loc))
+			require.Equal(t, tc.want, (&driveri{}).CanReopenReadOnly(location.Parse(drivertype.SQLite, tc.loc)))
 		})
 	}
 }
@@ -640,7 +640,7 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 		require.NoError(t, err, stmt)
 	}
 
-	allTables, err := getAllTableMetadata(ctx, db, "main")
+	allTables, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
 	require.NoError(t, err)
 	metadata.LinkForeignKeys(lgt.New(t), &metadata.Source{Tables: allTables})
 	bulk := map[string]*metadata.Table{}
@@ -657,7 +657,7 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 		{"orphan", "", []string{"missing_id"}, []string{""}},
 	}
 	for _, tc := range testCases {
-		single, err := getTableMetadata(ctx, db, tc.child)
+		single, err := getTableMetadata(ctx, db, tc.child, driver.WithRowCounts)
 		require.NoError(t, err)
 		for _, tbl := range []*metadata.Table{single, bulk[tc.child]} {
 			require.NotNil(t, tbl.FK)
@@ -669,7 +669,7 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 		if tc.parent == "" {
 			continue
 		}
-		single, err = getTableMetadata(ctx, db, tc.parent)
+		single, err = getTableMetadata(ctx, db, tc.parent, driver.WithRowCounts)
 		require.NoError(t, err)
 		for _, tbl := range []*metadata.Table{single, bulk[tc.parent]} {
 			require.NotNil(t, tbl.FK)

@@ -68,7 +68,7 @@ echo "$out" | jq -e '[.[].tag] == ["9"]' >/dev/null
 
 # newest: the first entry in the engine's tags, a pinned tag, not :latest
 out=$(build '{"clickhouse":["newest"]}')
-echo "$out" | jq -e '[.[].tag] == ["26.11"]' >/dev/null
+echo "$out" | jq -e '[.[].tag] == ["26.12"]' >/dev/null
 
 # bookends: newest then oldest, in that order. Both are pinned tags, so a
 # bookends run doesn't change when the floating :latest image moves.
@@ -77,7 +77,7 @@ echo "$out" | jq -e '[.[].tag] == ["18","9"]' >/dev/null
 
 # bookends on a single-tag engine is that one tag
 out=$(build '{"rqlite":["bookends"]}')
-echo "$out" | jq -e '[.[].tag] == ["10"]' >/dev/null
+echo "$out" | jq -e '[.[].tag] == ["10.11"]' >/dev/null
 
 # all: every entry in the engine's tags, in list order
 out=$(build '{"mysql":["all"]}')

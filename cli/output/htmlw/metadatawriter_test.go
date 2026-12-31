@@ -160,6 +160,7 @@ func TestMetadataWriter_DBSemver(t *testing.T) {
 	src := newTestSource()
 	src.DBVersion = "3.45.1"
 	src.DBSemver = "v3.45.1"
+	src.DBDialect = &metadata.Dialect{Name: "SQLite"}
 
 	buf := &bytes.Buffer{}
 	w := htmlw.NewMetadataWriter(buf, output.NewPrinting(), false)
@@ -167,13 +168,16 @@ func TestMetadataWriter_DBSemver(t *testing.T) {
 	got := buf.String()
 	require.Contains(t, got, "DB semver")
 	require.Contains(t, got, "v3.45.1")
+	require.Contains(t, got, "<td>DB dialect</td><td><code>SQLite</code></td>")
 
 	src.DBSemver = ""
+	src.DBDialect = nil
 	buf2 := &bytes.Buffer{}
 	w2 := htmlw.NewMetadataWriter(buf2, output.NewPrinting(), false)
 	require.NoError(t, w2.SourceMetadata(src, true))
 	got2 := buf2.String()
 	require.NotContains(t, got2, "DB semver")
+	require.NotContains(t, got2, "DB dialect")
 }
 
 // TestMetadataWriter_indexesAndUniqueConstraints checks that indexes and
@@ -406,4 +410,29 @@ func TestHTMLERD_UnknownRowCount(t *testing.T) {
 	tbl.Size, tbl.RowCount = nil, 0
 	require.NoError(t, w.TableMetadata(tbl))
 	require.Contains(t, buf.String(), `<p class="summary">table · 0 rows</p>`)
+}
+
+// TestMetadataWriter_tableError verifies that a table with an Error shows
+// the error under its heading, in both source and single-table output.
+func TestMetadataWriter_tableError(t *testing.T) {
+	bad := &metadata.Table{Name: "bad", TableType: "virtual", RowCount: -1, Error: "no such module: <sq_missing>"}
+	ok := &metadata.Table{
+		Name: "ok", TableType: "table",
+		Columns: []*metadata.Column{{Name: "id", ColumnType: "INTEGER"}},
+	}
+	const want = `<p class="error"><strong>Error:</strong> no such module: &lt;sq_missing&gt;</p>`
+
+	buf := &bytes.Buffer{}
+	w := htmlw.NewMetadataWriter(buf, output.NewPrinting(), false)
+	require.NoError(t, w.TableMetadata(bad))
+	require.Contains(t, buf.String(), want)
+
+	buf.Reset()
+	src := &metadata.Source{
+		Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
+		Tables: []*metadata.Table{bad, ok},
+	}
+	require.NoError(t, w.SourceMetadata(src, true))
+	require.Contains(t, buf.String(), want)
+	require.Equal(t, 1, bytes.Count(buf.Bytes(), []byte(`<p class="error">`)))
 }
