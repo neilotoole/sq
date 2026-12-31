@@ -90,7 +90,17 @@ func MarshalYAML(v any) ([]byte, error) {
 // config file they can include a source's password. The library's error isn't
 // in the returned error's chain, because its text has the excerpt too.
 func UnmarshallYAML(data []byte, v any) error {
-	err := yaml.Unmarshal(data, v)
+	return unmarshalYAML(data, v)
+}
+
+// UnmarshalYAMLStrict is like UnmarshallYAML, but it returns an error if data
+// has a field that the struct it's decoded into doesn't have.
+func UnmarshalYAMLStrict(data []byte, v any) error {
+	return unmarshalYAML(data, v, yaml.Strict())
+}
+
+func unmarshalYAML(data []byte, v any, opts ...yaml.DecodeOption) error {
+	err := yaml.UnmarshalWithOptions(data, v, opts...)
 	yamlErr, ok := errors.AsType[yaml.Error](err)
 	if !ok {
 		return errz.Err(err)

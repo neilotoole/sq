@@ -261,9 +261,9 @@ func TestCheckEditedSourceOptions(t *testing.T) {
 }
 
 // TestApplySourceEdit verifies the steps sq config edit takes after the
-// editor exits, with a config store on disk: a valid edit is saved, and an
-// edit that adds an option that doesn't apply to the source is rejected,
-// leaving the config file unchanged. See #2150.
+// editor exits, with a config store on disk: a valid edit is applied, and an
+// invalid one, such as one that adds an option that doesn't apply to the
+// source, is rejected, leaving the config unchanged. See #2150.
 func TestApplySourceEdit(t *testing.T) {
 	ctx := context.Background()
 	reg := &options.Registry{}
@@ -308,6 +308,35 @@ func TestApplySourceEdit(t *testing.T) {
 			},
 			wantErr: `new name "Data" must be lowercase`,
 		},
+		{
+			name: "unknown_option",
+			edit: func(text string) string {
+				return strings.Replace(text, "options:\n", "options:\n  ingest.sample-sise: 100\n", 1)
+			},
+			wantErr: "invalid config key: ingest.sample-sise",
+		},
+		{
+			name: "unknown_field",
+			edit: func(text string) string {
+				return strings.Replace(text, "#catalog: ", "catalgo: x", 1)
+			},
+			wantErr: `unknown field "catalgo"`,
+		},
+		{
+			name: "option_not_indented",
+			edit: func(text string) string {
+				return strings.Replace(text, "options:\n", "ingest.sample-size: 100\noptions:\n", 1)
+			},
+			wantErr: `unknown field "ingest.sample-size"`,
+		},
+		{
+			name: "rename_with_bad_value",
+			edit: func(text string) string {
+				text = strings.Replace(text, "@data", "@data2", 1)
+				return strings.Replace(text, "options:\n", "options:\n  ingest.sample-size: many\n", 1)
+			},
+			wantErr: "ingest.sample-size",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -337,12 +366,14 @@ func TestApplySourceEdit(t *testing.T) {
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				require.Contains(t, err.Error(), tc.wantErr)
+				require.NoError(t, store.Save(ctx, cfg))
 				got, err := os.ReadFile(cfgPath)
 				require.NoError(t, err)
-				require.Equal(t, string(saved), string(got), "the config file is unchanged")
+				require.Equal(t, string(saved), string(got), "the config is unchanged")
 				return
 			}
 			require.NoError(t, err)
+			require.NoError(t, store.Save(ctx, cfg))
 
 			cfg2, err := store.Load(ctx)
 			require.NoError(t, err)
@@ -381,6 +412,7 @@ func TestApplySourceEdit_UppercaseHandle(t *testing.T) {
 
 	ru := &run.Run{Config: cfg, ConfigStore: store, OptionsRegistry: reg}
 	require.NoError(t, applySourceEdit(ctx, ru, src, before, []byte(after)))
+	require.NoError(t, store.Save(ctx, cfg))
 
 	cfg2, err := store.Load(ctx)
 	require.NoError(t, err)
