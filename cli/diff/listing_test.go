@@ -273,7 +273,7 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 				Colors:      diffdoc.NewColors(),
 				Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(ctx)),
 			}
-			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 			diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
 				if handle == tc.failFor {
@@ -356,7 +356,7 @@ func TestExecTableDiff_HealthyFetchesNoTableNames(t *testing.T) {
 				Colors:      diffdoc.NewColors(),
 				Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(ctx)),
 			}
-			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 			var fetches atomic.Int32
 			diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
@@ -442,7 +442,7 @@ func testExecTableDiffInterruptedListing(t *testing.T, leftTable string, rightMa
 		Colors:      diffdoc.NewColors(),
 		Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(ctx)),
 	}
-	cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+	cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 	diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
 		if handle == srcA.Handle {
@@ -510,7 +510,7 @@ func TestExecTableDiff_ConnMaxOpenOne_ProbeLookup(t *testing.T) {
 			Modes:            &diff.Modes{Data: true},
 			Lines:            3,
 			HunkMaxSize:      1,
-			RecordHunkWriter: diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, 3),
+			RecordHunkWriter: diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, 3, false),
 			Colors:           pr.Diff,
 			Concurrency:      tuning.OptErrgroupLimit.Default(),
 		}, out
@@ -626,7 +626,7 @@ func TestExecTableDiff_StopQueryErrorNotDelayed(t *testing.T) {
 				Colors:      diffdoc.NewColors(),
 				Concurrency: 1,
 			}
-			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 			diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
 				if handle == srcA.Handle {

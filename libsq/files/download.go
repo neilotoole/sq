@@ -80,39 +80,63 @@ Contrast with http.request.timeout.`,
 //     download lock is held until the download completes (see
 //     unlockWhenFilled).
 //
+// The caller must hold fs.mu. maybeStartDownload releases fs.mu while it
+// waits for the download lock, so that wait does not hold up other work in
+// this process, and takes fs.mu again before it returns. The download lock
+// is a process-level lock, so once it is held maybeStartDownload consults
+// the download record again: another goroutine may have started the
+// download while fs.mu was free.
+//
 // REVISIT: look into use of checkFresh?
 func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, checkFresh bool) (dlFile string,
 	dlStream *streamcache.Stream, err error,
 ) {
-	var ok bool
-
 	if err = fs.retireSealedStream(src.Handle); err != nil {
 		return "", nil, err
 	}
-	if _, ok = fs.refetch[src.Handle]; ok {
+	if _, ok := fs.refetch[src.Handle]; ok {
 		// src's download stream was retired: check a download on disk with
 		// the server, as a new sq process does.
 		checkFresh = true
 	}
 
-	// If the file has just been downloaded, just return it. It doesn't
-	// matter about checkFresh.
-	if dlFile, ok = fs.downloadedFiles[src.Handle]; ok {
-		return dlFile, nil, nil
+	if file, stream, ok := fs.downloadOnRecordLocked(src); ok {
+		return file, stream, nil
 	}
 
-	// If there's already a download in progress, then we can just return
-	// that stream.
-	if dlStream, ok = fs.streams[src.Handle]; ok {
-		// A download stream is always fresh, so we
-		// can ignore checkFresh here.
-		return "", dlStream, nil
-	}
-
-	unlock, err := fs.DownloadLockAcquire(ctx, src)
+	unlock, err := fs.acquireDownloadLock(ctx, src)
 	if err != nil {
 		return "", nil, err
 	}
+
+	// Close can run while this wait holds no mutex. It closes stream
+	// sources and sweeps the cache without clearing the download maps, so
+	// a record found now may already be unusable.
+	if fs.closedLocked() {
+		unlock()
+		return "", nil, errz.New("files closed")
+	}
+
+	// While fs.mu was free another goroutine may have sealed and retired
+	// the stream. retireSealedStream is idempotent: once the stream is
+	// gone from fs.streams, a second call returns nil.
+	if err = fs.retireSealedStream(src.Handle); err != nil {
+		unlock()
+		return "", nil, err
+	}
+	if _, ok := fs.refetch[src.Handle]; ok {
+		// src's download stream was retired: check a download on disk with
+		// the server, as a new sq process does.
+		checkFresh = true
+	}
+
+	// Another goroutine may have started or finished the download while
+	// fs.mu was free. The download lock does not keep that out.
+	if file, stream, ok := fs.downloadOnRecordLocked(src); ok {
+		unlock()
+		return file, stream, nil
+	}
+
 	defer func() {
 		if dlStream != nil {
 			fs.unlockWhenFilled(dlStream, unlock)
@@ -263,6 +287,38 @@ func (fs *Files) DownloadLockAcquire(ctx context.Context, src *source.Source) (u
 // the lock, and to check that a caller doesn't take the lock; it is always
 // nil otherwise.
 var downloadLockHook func()
+
+// acquireDownloadLock waits for src's download lock without holding fs.mu.
+// The caller must hold fs.mu. When this returns, fs.mu is held again, even
+// if DownloadLockAcquire panics.
+func (fs *Files) acquireDownloadLock(ctx context.Context, src *source.Source) (unlock func(), err error) {
+	fs.mu.Unlock()
+	defer fs.mu.Lock()
+	return fs.DownloadLockAcquire(ctx, src)
+}
+
+// downloadOnRecordLocked returns src's download record, if fs has one. The
+// caller must hold fs.mu.
+func (fs *Files) downloadOnRecordLocked(src *source.Source) (dlFile string, dlStream *streamcache.Stream, ok bool) {
+	if dlFile, ok = fs.downloadedFiles[src.Handle]; ok {
+		return dlFile, nil, true
+	}
+	if dlStream, ok = fs.streams[src.Handle]; ok {
+		return "", dlStream, true
+	}
+	return "", nil, false
+}
+
+// closedLocked reports whether Close has been invoked. The caller must hold
+// fs.mu.
+func (fs *Files) closedLocked() bool {
+	select {
+	case <-fs.closed:
+		return true
+	default:
+		return false
+	}
+}
 
 // unlockWhenFilled invokes unlock, which releases the download lock (see
 // DownloadLockAcquire), once stream's download completes or fails, or its

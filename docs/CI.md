@@ -52,7 +52,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Site Publish (release)      | `site-publish-release.yml`  | stable release published                                                          | Auto-publish sq.io                                                                           | n/a                                                |
 | Site Publish to Netlify     | `site-publish-netlify.yml`  | `workflow_call`                                                                   | Shared build, upload, post-deploy smoke                                                      | n/a                                                |
 | Site data (nightly)         | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                                         | Refresh `site/data/github.toml`                                                              | n/a                                                |
-| Site GitHub cards (hourly)  | `site-gh-cards.yml`         | hourly at :17, dispatch                                                           | Publish `gh-cards.json` to the `site-gh-cards` branch, for the cards on sq.io's GitHub links | n/a                                                |
+| Site link cards (hourly)    | `site-link-cards.yml`       | hourly at :17, dispatch                                                           | Publish the card data to the `site-link-hovercard` branch, for cards on sq.io's GitHub links | n/a                                                |
 | Site Links (nightly)        | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                                         | External link crawl                                                                          | n/a                                                |
 
 "Gates" means a `needs:` edge that stops a later job on the release path. On a PR the only
@@ -120,7 +120,7 @@ All times UTC.
 
 | Time                      | Workflow                   | What                                                                                     |
 | ------------------------- | -------------------------- | ---------------------------------------------------------------------------------------- |
-| :17 every hour            | Site GitHub cards (hourly) | look up the GitHub issues and PRs that sq.io links to, and publish the card data         |
+| :17 every hour            | Site link cards (hourly)   | look up the GitHub issues and PRs that sq.io links to, and publish the card data         |
 | 02:41 Sunday              | Fuzz                       | each `libsq` fuzz target for five minutes                                                |
 | 04:00 daily except Monday | DB integration (scheduled) | full-suite coverage plus DB coverage at the version bookends                             |
 | 05:00 Monday              | DB integration (scheduled) | full-suite coverage plus DB coverage at every version, and Databricks and BigQuery tests |
@@ -171,18 +171,18 @@ flowchart LR
 
 ### Manual dispatch
 
-| Workflow                                 | Inputs                                                       | Use it to                                                                              |
-| ---------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Main Pipeline                            | none                                                         | run the full suite against a branch                                                    |
-| DB integration (scheduled)               | `mode: bookends \| all`                                      | run both coverage suites, with DB legs at bookends or every supported version          |
-| DB integration                           | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
-| CodeQL, Test Install                     | none                                                         | on demand                                                                              |
-| Test install.sh                          | none                                                         | test a branch's `install.sh`                                                           |
-| Docker Smoke                             | none                                                         | build and smoke-test a branch's Docker images                                          |
-| Repology check                           | none                                                         | check downstream packages, e.g. a few days after a release                             |
-| SLQ parse corpus                         | none                                                         | refresh the corpus from `master` on demand                                             |
-| Site Publish (dispatch)                  | `confirm: DEPLOY`, optional message                          | publish sq.io from `master` between releases                                           |
-| Site data, Site GitHub cards, Site Links | none                                                         | on demand                                                                              |
+| Workflow                               | Inputs                                                       | Use it to                                                                              |
+| -------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Main Pipeline                          | none                                                         | run the full suite against a branch                                                    |
+| DB integration (scheduled)             | `mode: bookends \| all`                                      | run both coverage suites, with DB legs at bookends or every supported version          |
+| DB integration                         | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
+| CodeQL, Test Install                   | none                                                         | on demand                                                                              |
+| Test install.sh                        | none                                                         | test a branch's `install.sh`                                                           |
+| Docker Smoke                           | none                                                         | build and smoke-test a branch's Docker images                                          |
+| Repology check                         | none                                                         | check downstream packages, e.g. a few days after a release                             |
+| SLQ parse corpus                       | none                                                         | refresh the corpus from `master` on demand                                             |
+| Site Publish (dispatch)                | `confirm: DEPLOY`, optional message                          | publish sq.io from `master` between releases                                           |
+| Site data, Site link cards, Site Links | none                                                         | on demand                                                                              |
 
 Dispatch from the Actions tab or `gh workflow run <file> --ref <branch> -f key=value`. Every job
 in `test-install.yml` requires a `refs/tags/v*` ref, so dispatch it against a release tag;

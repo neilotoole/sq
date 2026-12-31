@@ -53,13 +53,13 @@ func TestHunkDoc_ReadRoundTrip(t *testing.T) {
 	)
 	newDoc := func() *diffdoc.HunkDoc {
 		doc := diffdoc.NewHunkDoc(diffdoc.Title(title), []byte(hdr))
-		h1, err := doc.NewHunk(1)
+		h1, err := doc.NewHunk(1, 1, 1)
 		require.NoError(t, err)
 		_, err = h1.Write([]byte(" ctx\n-old\n+new\n"))
 		require.NoError(t, err)
 		h1.Seal([]byte("@@ -1,2 +1,2 @@\n"), nil)
 
-		h2, err := doc.NewHunk(10)
+		h2, err := doc.NewHunk(10, 10, 10)
 		require.NoError(t, err)
 		_, err = h2.Write([]byte(" more\n"))
 		require.NoError(t, err)
@@ -90,7 +90,7 @@ func TestHunkDoc_ReadRoundTrip(t *testing.T) {
 // poisoned the doc with an "unexpected zero read" error.
 func TestHunkDoc_ZeroLengthRead(t *testing.T) {
 	doc := diffdoc.NewHunkDoc(diffdoc.Title("T\n"), []byte("H\n"))
-	h, err := doc.NewHunk(1)
+	h, err := doc.NewHunk(1, 1, 1)
 	require.NoError(t, err)
 	_, err = h.Write([]byte("body\n"))
 	require.NoError(t, err)
@@ -136,13 +136,13 @@ func TestHunkDoc_DoubleSealPanics(t *testing.T) {
 func TestHunkDoc_NewHunkAfterSeal(t *testing.T) {
 	doc := diffdoc.NewHunkDoc(nil, nil)
 	doc.Seal(nil)
-	_, err := doc.NewHunk(1)
+	_, err := doc.NewHunk(1, 1, 1)
 	require.Error(t, err)
 }
 
 func TestHunk_DoubleSealPanics(t *testing.T) {
 	doc := diffdoc.NewHunkDoc(nil, nil)
-	h, err := doc.NewHunk(1)
+	h, err := doc.NewHunk(1, 1, 1)
 	require.NoError(t, err)
 	h.Seal(nil, nil)
 	require.Panics(t, func() { h.Seal(nil, nil) })
