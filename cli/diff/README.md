@@ -80,6 +80,12 @@ header also gives the table rows ([#1855](https://github.com/neilotoole/sq/issue
   row of which the hunk shows only the closing `},`. `addHunkRows` works this out from where each
   record starts and ends in the rendered text, which the adapter gets by flushing the record writer
   after each record.
+- **A line that's added or removed inside a row doesn't make the row one-sided.** With
+  `--unified 0`, such a hunk only has lines from one table: for example, XML leaves out an element
+  whose value is now NULL. The row is still in both tables, so the header gives both, as in
+  `row 12`. This only covers a hunk that shows a part of one row. If adjacent changed rows have the
+  same values, the text diff can match a line with another row's, and then a hunk can still give one
+  side for a row that's in both tables.
 - **Rows are numbered from 1 in each table**, in the order that the diff reads them, which is key
   order for key-aware matching. The two sides are counted separately, so the numbers stay right
   after an added or removed row, unlike the start lines before them.
@@ -484,11 +490,12 @@ Changes to this package must preserve these:
   including the start line of an empty range. `TestDiff_Data_HunkHeaderCounts` checks single-hunk
   headers against GNU diff output. Later hunks don't yet have a correct left start line (see
   [Known limitations](#known-limitations)).
-- **A diff with context applies as a patch.** The counts in a hunk header are always lines, never rows, because
-  tools such as `patch` use them to find the end of the hunk. Every text hunk needs its own header,
-  including when one group of rows renders to several: without it, the lines that the diff skips
-  look like they aren't there. `TestDiff_Data_ApplyPatch` applies diffs in each format that goes
-  through the adapter. The rows go after the second `@@` instead (see
+- **A diff with context applies as a patch**, apart from the cases in
+  [Known limitations](#known-limitations). The counts in a hunk header are always lines, never rows,
+  because tools such as `patch` use them to find the end of the hunk. Every text hunk needs its own
+  header, including when one group of rows renders to several: without it, the lines that the diff
+  skips look like they aren't there. `TestDiff_Data_ApplyPatch` applies diffs in each format that
+  goes through the adapter. The rows go after the second `@@` instead (see
   [Rows in hunk headers](#rows-in-hunk-headers)).
 - **Errors seal the document.** On error, the collation sets the cause before closing
   `recPairsCh`, so the consumer can't seal the diff document with a nil error while the real
@@ -555,9 +562,15 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
 - The left start line in `@@` headers drifts after the first hunk once the two sides have
   different row counts. The diff body is correct, but `patch` applies such a diff without
   complaint and puts the later hunks' rows in the wrong place.
-- With `--unified 0`, a diff in a format that goes through the adapter may not apply as a patch. If a
-  text hunk only adds or only removes lines, go-udiff leaves out the other side's count of `0`
-  (`@@ -16 +16 @@`, not `@@ -16 +15,0 @@`), which `patch` rejects.
+- A diff in a format that goes through the adapter may not apply as a patch to the table's output in
+  that format:
+  - With `--unified 0`, if a text hunk only adds or only removes lines, go-udiff leaves out the
+    other side's count of `0` (`@@ -16 +16 @@`, not `@@ -16 +15,0 @@`), which `patch` rejects.
+  - If a group of rows reaches `diff.max-hunk-size`, the next group starts right after it. Each is
+    rendered as a document of its own, so a hunk can show the start or end of a document, such as a
+    Markdown header, in the middle of the table.
+  - A changed row that renders the same in both tables is printed as a whole document per side.
+  - `sq diff` shows fractions of a second, but `sq` leaves them out of a table's output by default.
 - Formats that go through the adapter (json, yaml, markdown) re-diff rendered text, so
   pretty-printed multi-line rows can still cascade.
 - MySQL `BIGINT UNSIGNED` values of 2⁶³ or more are compared incorrectly.

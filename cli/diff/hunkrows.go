@@ -121,6 +121,32 @@ func (rl rowLines) rows(line, count int) rowRange {
 	return rowRange{first: rl.offset + first + 1, count: end - first}
 }
 
+// rowInBoth handles a hunk that only adds or only removes lines, with no
+// context, so that only one side has lines in it. Arg rl is that side, and line
+// and count are its lines. Arg other is the side without lines, and otherLine
+// is the line that follows the hunk there. If the hunk's lines are only a part
+// of one row, that row isn't added or removed: a line in it changed, such as
+// an XML element that's left out because its value is NULL. Then rowInBoth
+// returns the row of other that the hunk is in. Otherwise, it returns an empty
+// range.
+func (rl rowLines) rowInBoth(line, count int, other rowLines, otherLine int) rowRange {
+	row := rl.rows(line, count)
+	if row.count != 1 {
+		return rowRange{}
+	}
+
+	// The lines next to the hunk are the same on both sides. So if one is in
+	// the hunk's row, the same line of other is in the row to return.
+	switch row {
+	case rl.rows(line-1, 1):
+		return other.rows(otherLine-1, 1)
+	case rl.rows(line+count, 1):
+		return other.rows(otherLine, 1)
+	default:
+		return rowRange{}
+	}
+}
+
 // all returns all the rows in the document.
 func (rl rowLines) all() rowRange {
 	if len(rl.starts) < 2 {
@@ -135,10 +161,11 @@ func (rl rowLines) all() rowRange {
 // of unified, including the numbers in the hunk headers, isn't changed.
 //
 // A hunk shows a row if it has at least one line of it, as a changed line or
-// as context. If a hunk has no line of any row, because it's all in the
-// document's header, such as the column names of a Markdown table, or because
-// the whole document is on one line, as in compact JSON, its rows are all the
-// rows in the documents.
+// as context. If it only has lines from one side, and they're a part of one
+// row, it shows that row on both sides (see rowLines.rowInBoth). If a hunk has
+// no line of any row, because it's all in the document's header, such as the
+// column names of a Markdown table, or because the whole document is on one
+// line, as in compact JSON, its rows are all the rows in the documents.
 func addHunkRows(unified string, left, right rowLines) (string, error) {
 	sb := &strings.Builder{}
 	sb.Grow(len(unified) + len(unified)/8)
@@ -176,6 +203,13 @@ func addHunkRows(unified string, left, right rowLines) (string, error) {
 		end1, end2 = start1+count1, start2+count2
 
 		rows1, rows2 := left.rows(start1, count1), right.rows(start2, count2)
+		switch {
+		case count1 == 0:
+			rows1 = right.rowInBoth(start2, count2, left, start1)
+		case count2 == 0:
+			rows2 = left.rowInBoth(start1, count1, right, start2)
+		default:
+		}
 		if rows1.count == 0 && rows2.count == 0 {
 			rows1, rows2 = left.all(), right.all()
 		}

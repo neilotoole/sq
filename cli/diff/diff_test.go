@@ -2762,6 +2762,23 @@ func TestDiff_Data_HunkHeaderRows(t *testing.T) {
 			want:        []string{"@@ -2,3 +1,0 @@ row 2 left", "@@ -8 +8 @@ row 6 left, 5 right"},
 		},
 		{
+			// XML leaves out a NULL value, so only the left side has a line in
+			// the hunk, but row 2 is in both tables.
+			name:        "value_to_null",
+			format:      "xml",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,NULL),(3,'c')`,
+			want:        []string{"@@ -6 +6 @@ row 2"},
+		},
+		{
+			// The value of row 2 has another line.
+			name:        "line_added_to_value",
+			format:      "yaml",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'||char(10)||'c'),(3,'d')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b'||char(10)||'c'||char(10)||'d'),(3,'d')`,
+			want:        []string{"@@ -6 +6 @@ row 2"},
+		},
+		{
 			name:       "right_empty",
 			format:     "html",
 			leftInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b')`,

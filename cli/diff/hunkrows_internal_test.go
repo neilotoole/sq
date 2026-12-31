@@ -112,6 +112,30 @@ func TestAddHunkRows(t *testing.T) {
 			in:   "@@ -2 +2 @@\n-@@ -1 +1 @@\n+@@ -2 +2 @@\n",
 			want: "@@ -2 +2 @@ row 21 left, 11 right\n-@@ -1 +1 @@\n+@@ -2 +2 @@\n",
 		},
+		{
+			// Only the right side has a line, but it's inside a row that both
+			// sides have.
+			name: "line_added_in_row",
+			in:   "@@ -5 +5 @@\n+a\n",
+			want: "@@ -5 +5 @@ row 22 left, 12 right\n+a\n",
+		},
+		{
+			name: "line_removed_in_row",
+			in:   "@@ -5 +5 @@\n-a\n",
+			want: "@@ -5 +5 @@ row 22 left, 12 right\n-a\n",
+		},
+		{
+			name: "row_added",
+			in:   "@@ -4 +4,2 @@\n+a\n+b\n",
+			want: "@@ -4 +4,2 @@ row 12 right\n+a\n+b\n",
+		},
+		{
+			// The diff can match the first line of an added row with that of
+			// the row after it. The added lines are then in two rows.
+			name: "row_added_shifted",
+			in:   "@@ -5 +5,2 @@\n+b\n+a\n",
+			want: "@@ -5 +5,2 @@ rows 12-13 right\n+b\n+a\n",
+		},
 		{name: "not_a_header", in: "abc\n", wantErr: true},
 		{name: "no_newline", in: "@@ -2 +2 @@", wantErr: true},
 	}
