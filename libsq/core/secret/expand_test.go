@@ -314,8 +314,8 @@ func TestExpand_UserinfoDetectedByPosition(t *testing.T) {
 		},
 		{
 			name:     "at sign after placeholder in path",
-			template: "postgres://alice:${keyring:pw}@host/${keyring:pw}@b",
-			want:     "postgres://alice:p%40ss@host/p@ss@b",
+			template: "postgres://alice:${keyring:pw}@host/${keyring:pw}@b?c",
+			want:     "postgres://alice:p%40ss@host/p@ss@b?c",
 		},
 		{
 			name:     "at sign after placeholder in query",
