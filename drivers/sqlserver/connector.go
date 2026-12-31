@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 	"unicode"
 
 	"github.com/golang-sql/sqlexp"
@@ -17,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
@@ -36,30 +39,30 @@ var (
 	_ sqldriver.RowsNextResultSet = (*batchRows)(nil)
 )
 
-// connector is a sqldriver.Connector whose connections can run a batch. See
-// batchResult.
+// connector is a sqldriver.Connector whose connections can run a batch, and wait no longer than sq
+// can for the server's answer to a statement that was canceled. See batchResult, and connector.Connect.
 type connector struct {
 	*mssql.Connector
-}
+	log       *slog.Logger
+	grace     *shutdown.Grace
+	keepAlive time.Duration // That of the source's location, or zero.
 
-// Connect implements sqldriver.Connector.
-func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
-	impl, err := c.Connector.Connect(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if mc, ok := impl.(*mssql.Conn); ok {
-		return &conn{Conn: mc}, nil
-	}
-	return impl, nil
+	// cancelLimit overrides defaultCancelLimit, if it's not zero.
+	cancelLimit time.Duration
 }
 
 // conn is a connection of connector.
 type conn struct {
 	*mssql.Conn
+	connector *connector
+	dialer    *netDialer
 
 	// batch is that of the next query, if it has one.
 	batch *batchResult
+
+	// inTx is true from BeginTx until the end of that transaction. It's not for one that a
+	// statement begins.
+	inTx atomic.Bool
 }
 
 // batchResult is an argument for QueryContext that isn't sent to the server. It
@@ -90,6 +93,22 @@ func (c *conn) QueryContext(ctx context.Context, query string, _ []sqldriver.Nam
 		return nil, sqldriver.ErrSkip
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	w := c.watch(ctx, query)
+	r, err := c.queryBatch(ctx, query, batch)
+	if err != nil {
+		defer w.finish()
+		return nil, c.canceledErr(ctx, query, err)
+	}
+	r.conn, r.watch = c, w
+	return r, nil
+}
+
+// queryBatch runs query, which is a batch.
+func (c *conn) queryBatch(ctx context.Context, query string, batch *batchResult) (*batchRows, error) {
 	batch.affected = 0
 	messages := &sqlexp.ReturnMessage{}
 	// It's for the next query of c.Conn.
@@ -97,13 +116,13 @@ func (c *conn) QueryContext(ctx context.Context, query string, _ []sqldriver.Nam
 	if !errors.Is(err, sqldriver.ErrRemoveArgument) {
 		return nil, errz.Errorf("SQL Server driver: unexpected result for argument: %v", err)
 	}
-	stmt, err := c.PrepareContext(ctx, asBatch(query))
+	prepared, err := c.Conn.PrepareContext(ctx, asBatch(query))
 	if err != nil {
 		return nil, err
 	}
-	queryer, ok := stmt.(sqldriver.StmtQueryContext)
+	queryer, ok := prepared.(sqldriver.StmtQueryContext)
 	if !ok {
-		return nil, errz.Errorf("SQL Server driver: unexpected statement type: %T", stmt)
+		return nil, errz.Errorf("SQL Server driver: unexpected statement type: %T", prepared)
 	}
 	impl, err := queryer.QueryContext(ctx, nil)
 	if err != nil {
@@ -117,7 +136,7 @@ func (c *conn) QueryContext(ctx context.Context, query string, _ []sqldriver.Nam
 
 	r := &batchRows{Rowsq: rowsq, ctx: ctx, query: query, batch: batch, isFirst: true}
 	r.messages.start(ctx, messages)
-	if err = r.NextResultSet(); err != nil && !isEnd(err) {
+	if err = r.nextResultSet(); err != nil && !isEnd(err) {
 		_ = r.Close()
 		return nil, err
 	}
@@ -148,6 +167,10 @@ type batchRows struct {
 	ctx   context.Context //nolint:containedctx // Some methods have no ctx parameter.
 	batch *batchResult
 	query string
+
+	// conn and watch are set once the batch has started to return its results.
+	conn  *conn
+	watch *watch
 
 	messages batchMessages
 
@@ -199,7 +222,8 @@ func (r *batchRows) Next(dest []sqldriver.Value) error {
 	}
 	err := r.Rowsq.Next(dest)
 	if err != nil && !isEnd(err) {
-		return r.fatalErr(err)
+		// If the batch can write, see driveri.QueryMayWrite.
+		return r.conn.rowsErr(r.ctx, r.fatalErr(err))
 	}
 	return err
 }
@@ -207,16 +231,26 @@ func (r *batchRows) Next(dest []sqldriver.Value) error {
 // Close implements sqldriver.Rows.
 func (r *batchRows) Close() error {
 	r.messages.stop()
-	return r.Rowsq.Close()
+	err := r.Rowsq.Close()
+	if r.watch == nil {
+		return err
+	}
+	defer r.watch.finish()
+	return r.conn.rowsErr(r.ctx, err)
 }
 
-// NextResultSet implements sqldriver.RowsNextResultSet. It skips the statements
+// NextResultSet implements sqldriver.RowsNextResultSet.
+func (r *batchRows) NextResultSet() error {
+	return r.conn.rowsErr(r.ctx, r.nextResultSet())
+}
+
+// nextResultSet goes to the next result, or returns io.EOF. It skips the statements
 // that don't have a result. The batch's errors come after its last result.
 //
 // Rowsq.NextResultSet goes to where the next result starts, or to where the next
 // statement without one ends. Only the messages say which of these it is. The rows of
 // the previous result have all been read, so its remaining messages come first.
-func (r *batchRows) NextResultSet() error {
+func (r *batchRows) nextResultSet() error {
 	if r.hasCols {
 		if _, err := r.completeStmt(); err != nil {
 			return err

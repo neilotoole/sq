@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/microsoft/go-mssqldb/msdsn"
@@ -27,6 +28,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -47,6 +49,10 @@ type Provider struct {
 
 	// Scrubber gets the password that the library reads from a source's location. It can be nil.
 	Scrubber *secret.Scrubber
+
+	// Shutdown gives the driver time to wait for the outcome of a write that was canceled. It can
+	// be nil.
+	Shutdown *shutdown.Grace
 }
 
 // DriverFor implements driver.Provider.
@@ -55,7 +61,7 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber, shutdown: p.Shutdown}, nil
 }
 
 var _ driver.SQLDriver = (*driveri)(nil)
@@ -64,6 +70,10 @@ var _ driver.SQLDriver = (*driveri)(nil)
 type driveri struct {
 	log      *slog.Logger
 	scrubber *secret.Scrubber
+	shutdown *shutdown.Grace
+
+	// cancelLimit overrides defaultCancelLimit, if it's not zero. Only tests set it.
+	cancelLimit time.Duration
 
 	// schema is the schema override of the source that the driver was opened
 	// for, or empty. SQL Server can't change a session's default schema, so
@@ -78,7 +88,9 @@ func (d *driveri) withSchema(schma string) *driveri {
 	if schma == d.schema {
 		return d
 	}
-	return &driveri{log: d.log, scrubber: d.scrubber, schema: schma}
+	d2 := *d
+	d2.schema = schma
+	return &d2
 }
 
 // qualify returns tbl with d's schema override, if tbl has no schema and d has
@@ -355,7 +367,13 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		return nil, locationError(src, err)
 	}
 
-	db := sql.OpenDB(&connector{Connector: impl})
+	db := sql.OpenDB(&connector{
+		Connector:   impl,
+		log:         d.log,
+		grace:       d.shutdown,
+		keepAlive:   cfg.KeepAlive,
+		cancelLimit: d.cancelLimit,
+	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
@@ -440,7 +458,11 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		// quoting as sp_spaceused: bracket-quote so a name with a '.' resolves
 		// as one identifier (matching the DELETE above), then single-quote the
 		// literal. Raw single-quoting diverged from the DELETE for such names.
-		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(baseName)+`, RESEED, 1)`)
+		//
+		// The rows are gone, so finish the job, even if ctx is canceled meanwhile.
+		resetCtx, stop := d.shutdown.Extend(ctx, resetCancelLimit, "Waiting for SQL Server to reset the identity column")
+		_, err = db.ExecContext(resetCtx, `DBCC CHECKIDENT (`+nstring(baseName)+`, RESEED, 1)`)
+		stop()
 		if err != nil {
 			if hasErrCode(err, errNoIdentityColumn) {
 				// The table has no identity column, so we can't reseed.
@@ -454,6 +476,11 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 
 	return affected, nil
 }
+
+// resetCancelLimit is how long Truncate has to reset the table's identity column after it was
+// canceled. It comes on top of defaultCancelLimit, and the two together must be less than
+// shutdown.HoldLimit.
+const resetCancelLimit = time.Second
 
 // TableColumnTypes implements driver.SQLDriver.
 func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName string,
