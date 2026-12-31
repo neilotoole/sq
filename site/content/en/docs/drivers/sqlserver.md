@@ -94,6 +94,9 @@ sq: sql: more.sql:2: statement 1 failed (0 completed): ERROR 2627: mssql: Violat
   can still be wrong if a trigger runs SQL in a string.
 - If the connection is lost while a batch runs, that batch counts as failed, but the server may have
   completed it. This includes a `COMMIT`.
+- If you stop `sq` with `Ctrl-C`, it asks the server to stop the batch that's running, and the rest of
+  the script doesn't run. The changes of the statements before it are kept, unless they're in a
+  transaction. See [Interrupted writes](#interrupted-writes).
 - After `SET NOEXEC ON`, the server doesn't run the batches that follow, but `sq` counts them as
   executed. If the `COMMIT` of a transaction is one of them, the script fails with "transaction not
   committed". The same goes for `PARSEONLY`, `FMTONLY` and the `SHOWPLAN` settings.
@@ -105,6 +108,39 @@ sq: sql: more.sql:2: statement 1 failed (0 completed): ERROR 2627: mssql: Violat
   an error.
 - The server compiles a whole batch before it runs any of it. With tens of thousands of `INSERT`
   statements, this takes minutes. Put a `GO` after every thousand or so.
+
+## Interrupted writes
+
+If you stop a write with `Ctrl-C`, `sq` asks SQL Server to stop the statement, and waits for up to 8
+seconds for that to happen. It can take that long if the server has to undo many changes. Press
+`Ctrl-C` again to exit without waiting.
+
+```shell
+$ sq sql --src @sakila/ms 'INSERT INTO account SELECT * FROM big_table'
+^CWaiting for SQL Server to cancel the statement
+sq: canceled: the write may have been saved
+```
+
+Usually, SQL Server confirms that it got the request. But that doesn't tell `sq` whether the statement
+was stopped, or had just finished. So check the table if you see this message. Usually, a statement
+that was still running has changed nothing: the server undoes what it did.
+
+What `sq` prints depends on what you stop:
+
+- **A write:** usually `canceled: the write may have been saved`, as above. This includes a transaction
+  that's all in one argument to `sq sql`. If `sq` knows that nothing was saved, because the server didn't
+  get the statement, it prints only `canceled`. If the write finished before `sq` could stop it, the
+  output can be the same as if you hadn't.
+- **[`--insert`](/docs/output#insert):** `canceled`. It uses a transaction, so no rows are saved. There
+  are two cases in which `sq` says that the write may have been saved. If you stop it while the server
+  commits that transaction, `sq` waits for the outcome, but the server may not answer in time. And if
+  you stop it while a trigger runs, the trigger can have rolled back the transaction itself. What it
+  writes after that is saved, although the rows aren't.
+- **A [script](#sql-scripts):** the statement that was interrupted, as in `script.sql:4: statement 2
+  interrupted (1 completed)`. The changes of statement 2 may have been saved. If a transaction is still
+  open at that point, the server undoes everything since that began.
+- **A query:** `canceled`. `sq` can't tell if a function, or an `OPENQUERY`, writes something, and treats
+  it as a query.
 
 ## Notes
 
