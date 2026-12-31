@@ -116,11 +116,11 @@ func newEdges(fks []*metadata.ForeignKey, byName map[string]*metadata.Table) []e
 // the names in a schema can contain any character.
 type node struct {
 	// arrows holds the kinds of arrowhead that edges have at each column, by
-	// index in cols.
+	// index in cols. For a table that's just a name, the index is -1.
 	arrows map[int][]string
 
 	id   string
-	cols []*metadata.Column
+	cols []*metadata.Column // Empty if the table is just a name.
 }
 
 // tablePort is the port of a whole table. An edge ends there if its column
@@ -149,7 +149,7 @@ func (n *node) column(name string) int {
 // addArrow records that an edge has the given arrowhead at column col.
 func (n *node) addArrow(col, arrow string) {
 	i := n.column(col)
-	if i < 0 || slices.Contains(n.arrows[i], arrow) {
+	if i < 0 && len(n.cols) > 0 || slices.Contains(n.arrows[i], arrow) {
 		return
 	}
 	if n.arrows == nil {
@@ -160,11 +160,16 @@ func (n *node) addArrow(col, arrow string) {
 }
 
 // port returns the name of the port at the i'th column for an edge with the
-// given arrowhead. If the edges at a column have different arrowheads, each
-// kind has its own port. Otherwise, they'd be drawn on top of each other, and
-// "exactly one" would look like "zero or one".
+// given arrowhead. If i is -1, it's the port of the whole table.
+//
+// If the edges at a column have different arrowheads, each kind has its own
+// port. Otherwise, they'd be drawn on top of each other, and "exactly one" would
+// look like "zero or one".
 func (n *node) port(i int, arrow string) string {
-	port := fmt.Sprintf("c%d", i+1)
+	port := tablePort
+	if i >= 0 {
+		port = fmt.Sprintf("c%d", i+1)
+	}
 	if len(n.arrows[i]) > 1 {
 		port += "_" + arrow
 	}
@@ -177,10 +182,7 @@ func (n *node) port(i int, arrow string) string {
 // that faces the other table. Without a port, zuzu aims the edge at the center
 // of the table, and it can then cut through the table above or below.
 func (n *node) end(col, arrow string) string {
-	if i := n.column(col); i >= 0 {
-		return n.id + ":" + n.port(i, arrow)
-	}
-	return n.id + ":" + tablePort
+	return n.id + ":" + n.port(n.column(col), arrow)
 }
 
 // The colors of a diagram. They're for a white background, and each text color
@@ -283,17 +285,18 @@ func writeEntity(buf *strings.Builder, n *node, t *metadata.Table) {
 		colorHeader, colorText, escapeLabel(t.Name))
 	for i, col := range t.Columns {
 		typ := typeLabel(col.ColumnType, erdmodel.KeyMarker(col, fkCols))
-		fmt.Fprintf(buf, "            <tr>%s<td align=\"left\">%s</td></tr>\n", nameCell(n, i), typ)
+		fmt.Fprintf(buf, "            <tr>%s<td align=\"left\">%s</td></tr>\n", nameCell(n, i, col.Name), typ)
 	}
 	buf.WriteString("        </table>\n")
 	buf.WriteString("    >];\n")
 }
 
-// nameCell returns the cell with the name of the i'th column of n. The cell is
-// also the column's port. If the column has several ports, they're empty cells
-// one above the other, beside the name.
-func nameCell(n *node, i int) string {
-	name, arrows := escapeLabel(n.cols[i].Name), n.arrows[i]
+// nameCell returns the cell with the name of the i'th column of n, or of the
+// table itself if i is -1. The cell is also the port. If there are several ports,
+// they're empty cells one above the other, beside the name.
+func nameCell(n *node, i int, name string) string {
+	name = escapeLabel(name)
+	arrows := n.arrows[i]
 	if len(arrows) < 2 {
 		return fmt.Sprintf(`<td port="%s" align="left">%s</td>`, n.port(i, ""), name)
 	}
@@ -332,8 +335,8 @@ var markerReplacer = strings.NewReplacer(
 
 // writeName writes a table that's shown as just its name, and whose node is n.
 func writeName(buf *strings.Builder, n *node, name string) {
-	fmt.Fprintf(buf, "    %s [label=<<table port=\"%s\" border=\"0\" cellborder=\"0\" cellspacing=\"0\" "+
-		"cellpadding=\"0\"><tr><td>%s</td></tr></table>>];\n", n.id, tablePort, escapeLabel(name))
+	fmt.Fprintf(buf, "    %s [label=<<table border=\"0\" cellborder=\"0\" cellspacing=\"0\" "+
+		"cellpadding=\"0\"><tr>%s</tr></table>>];\n", n.id, nameCell(n, -1, name))
 }
 
 // writeEdge writes a single foreign-key relationship as a DOT edge from the

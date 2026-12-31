@@ -51,8 +51,8 @@ const (
 	typePKFK = typePK + `<font color="#5f6f84">,</font><b><font color="#1d5fbf">FK</font></b>`
 
 	// nameLabel is the label of the actor table when it's just a name.
-	nameLabel = `<table port="t" border="0" cellborder="0" cellspacing="0" cellpadding="0">` +
-		`<tr><td>actor</td></tr></table>`
+	nameLabel = `<table border="0" cellborder="0" cellspacing="0" cellpadding="0">` +
+		`<tr><td port="t" align="left">actor</td></tr></table>`
 )
 
 func TestSourceDiagram(t *testing.T) {

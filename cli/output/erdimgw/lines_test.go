@@ -82,16 +82,24 @@ func TestSVG_mixedCardinality(t *testing.T) {
 		},
 	}}
 
-	buf := &bytes.Buffer{}
-	w := erdimgw.NewSVGMetadataWriter(buf, io.Discard, output.NewPrinting())
-	require.NoError(t, w.SourceMetadata(src, true))
+	check := func(t *testing.T, draw func(w output.MetadataWriter) error) {
+		t.Helper()
+		buf := &bytes.Buffer{}
+		require.NoError(t, draw(erdimgw.NewSVGMetadataWriter(buf, io.Discard, output.NewPrinting())))
 
-	lines := svgLines(t, buf.String())
-	require.Len(t, lines, 2)
-	start0, start1 := lines[0][0], lines[1][0]
-	require.InDelta(t, start0.x, start1.x, 1)
-	const arrowheadHeight = 8.8
-	require.Greater(t, math.Abs(start0.y-start1.y), arrowheadHeight)
+		lines := svgLines(t, buf.String())
+		require.Len(t, lines, 2)
+		start0, start1 := lines[0][0], lines[1][0]
+		require.InDelta(t, start0.x, start1.x, 1)
+		const arrowheadHeight = 8.8
+		require.Greater(t, math.Abs(start0.y-start1.y), arrowheadHeight)
+	}
+	t.Run("source", func(t *testing.T) {
+		check(t, func(w output.MetadataWriter) error { return w.SourceMetadata(src, true) })
+	})
+	t.Run("table", func(t *testing.T) { // Here, language is just a name.
+		check(t, func(w output.MetadataWriter) error { return w.TableMetadata(src.Table("film")) })
+	})
 }
 
 type point struct{ x, y float64 }
