@@ -224,12 +224,55 @@ func TestSVG_textLength(t *testing.T) {
 		SourceMetadata(src, true))
 	require.Empty(t, errOut.String())
 
+	texts := svgTexts(t, out)
+	require.Contains(t, texts, `enum('a','<b>&"c"')`)
+	require.Contains(t, texts, "INTEGER PK,FK")
+	require.Contains(t, texts, "fk_film_actor_actor")
+}
+
+// TestSVG_names verifies that a diagram shows names as they are, whatever
+// characters they have.
+func TestSVG_names(t *testing.T) {
+	for _, name := range []string{
+		`a\`, `a\b`, `\N`, `"q"`, `it's`, `<b>x</b>`, `&amp;`, `&#65;`, `]]>`, `{a|b}`, `a:b`, `node`, `-1.5`, `//c`, `#c`, `$x^2$`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			parent := namedTable(name)
+			child := &metadata.Table{
+				Name: "child", TableType: "table",
+				Columns: []*metadata.Column{{Name: name, Position: 1, ColumnType: name, Kind: kind.Int}},
+				FK: &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{{
+					Name: "fk" + name, Table: "child", Columns: []string{name}, RefTable: name, RefColumns: []string{"id"},
+				}}},
+			}
+			src := &metadata.Source{Handle: "@test", Tables: []*metadata.Table{parent, child}}
+			metadata.LinkForeignKeys(nil, src)
+
+			out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+			w := erdimgw.NewSVGMetadataWriter(out, errOut, output.NewPrinting())
+			require.NoError(t, w.SourceMetadata(src, true))
+			require.ElementsMatch(t, []string{name, "id", "INTEGER PK", "child", name, name + " FK", "fk" + name},
+				svgTexts(t, out))
+
+			// The parent is just a name here.
+			out.Reset()
+			require.NoError(t, w.TableMetadata(child))
+			require.ElementsMatch(t, []string{name, "child", name, name + " FK", "fk" + name}, svgTexts(t, out))
+			require.Empty(t, errOut.String())
+		})
+	}
+}
+
+// svgTexts returns the content of each text element in svg. It requires each to
+// have a textLength.
+func svgTexts(t *testing.T, svg io.Reader) []string {
+	t.Helper()
 	var texts []string
-	dec := xml.NewDecoder(out)
+	dec := xml.NewDecoder(svg)
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
-			break
+			return texts
 		}
 		require.NoError(t, err)
 		el, ok := tok.(xml.StartElement)
@@ -246,7 +289,4 @@ func TestSVG_textLength(t *testing.T) {
 		require.Equal(t, "spacingAndGlyphs", text.Adjust)
 		texts = append(texts, text.Text)
 	}
-	require.Contains(t, texts, `enum('a','<b>&"c"')`)
-	require.Contains(t, texts, "INTEGER PK,FK")
-	require.Contains(t, texts, "fk_film_actor_actor")
 }

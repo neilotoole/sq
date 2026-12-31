@@ -45,21 +45,21 @@ func TestSourceDiagram(t *testing.T) {
     rankdir=LR;
     node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", margin="0.11,0.055"];
     edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];
-    "actor" [label=<
+    t1 [label=<
         <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
             <tr><td bgcolor="#e8e8e8" colspan="2"><b>actor</b></td></tr>
             <tr><td align="left">actor_id</td><td align="left">INTEGER PK</td></tr>
             <tr><td align="left">first_name</td><td align="left">TEXT</td></tr>
         </table>
     >];
-    "film_actor" [label=<
+    t2 [label=<
         <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
             <tr><td bgcolor="#e8e8e8" colspan="2"><b>film_actor</b></td></tr>
             <tr><td align="left">actor_id</td><td align="left">INTEGER PK,FK</td></tr>
             <tr><td align="left">film_id</td><td align="left">INTEGER PK</td></tr>
         </table>
     >];
-    "actor" -> "film_actor" [dir=both, arrowtail=tee, arrowhead=crowodot, label="fk_film_actor_actor"];
+    t1 -> t2 [dir=both, arrowtail=tee, arrowhead=crowodot, label=<fk_film_actor_actor>];
 }
 `, got)
 }
@@ -71,14 +71,15 @@ func TestTableDiagram_focused(t *testing.T) {
     rankdir=LR;
     node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", margin="0.11,0.055"];
     edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];
-    "film_actor" [label=<
+    t1 [label=<
         <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
             <tr><td bgcolor="#e8e8e8" colspan="2"><b>film_actor</b></td></tr>
             <tr><td align="left">actor_id</td><td align="left">INTEGER PK,FK</td></tr>
             <tr><td align="left">film_id</td><td align="left">INTEGER PK</td></tr>
         </table>
     >];
-    "actor" -> "film_actor" [dir=both, arrowtail=tee, arrowhead=crowodot, label="fk_film_actor_actor"];
+    t2 [label=<actor>];
+    t2 -> t1 [dir=both, arrowtail=tee, arrowhead=crowodot, label=<fk_film_actor_actor>];
 }
 `, got)
 }
@@ -92,11 +93,11 @@ func TestSourceDiagram_empty(t *testing.T) {
 }
 
 // TestSourceDiagram_escaping verifies that table/column names with spaces or
-// XML metacharacters are emitted safely: node IDs and edge endpoints are
-// double-quoted (DOT-escaped), and HTML-like label text is XML-escaped.
+// XML metacharacters are XML-escaped, and that a backslash, which isn't
+// special in an HTML-like label, is left as it is.
 func TestSourceDiagram_escaping(t *testing.T) {
 	tables := []*metadata.Table{{
-		Name: `weird"table`, TableType: "table",
+		Name: `weird"table\`, TableType: "table",
 		Columns: []*metadata.Column{
 			{Name: "zip code", Position: 1, PrimaryKey: true, ColumnType: "TEXT", Kind: kind.Text},
 			{Name: `a<b>&c`, Position: 2, ColumnType: "TEXT", Kind: kind.Text},
@@ -104,8 +105,7 @@ func TestSourceDiagram_escaping(t *testing.T) {
 	}}
 	got := erddot.SourceDiagram(tables)
 
-	// Node ID is double-quoted, with the embedded quote DOT-escaped.
-	require.Contains(t, got, `"weird\"table" [label=<`)
+	require.Contains(t, got, `<b>weird&#34;table\</b>`)
 	// Spaces in label text need no escaping.
 	require.Contains(t, got, `<td align="left">zip code</td>`)
 	// XML metacharacters in label text are escaped.
@@ -113,14 +113,14 @@ func TestSourceDiagram_escaping(t *testing.T) {
 	require.NotContains(t, got, "a<b>&c")
 }
 
-// TestSourceDiagram_neutralizesControlChars verifies that a newline or tab in
-// a name is replaced with a space, so the emitted DOT stays one statement per
-// line.
+// TestSourceDiagram_neutralizesControlChars verifies that a control character
+// in a name is replaced with a space, so the emitted DOT stays one statement per
+// line, and its labels are valid XML.
 func TestSourceDiagram_neutralizesControlChars(t *testing.T) {
 	parent := &metadata.Table{
 		Name: "parent", TableType: "table",
 		Columns: []*metadata.Column{
-			{Name: "id", Position: 1, PrimaryKey: true, ColumnType: "INTEGER", Kind: kind.Int},
+			{Name: "i\x01d", Position: 1, PrimaryKey: true, ColumnType: "INTEGER", Kind: kind.Int},
 		},
 	}
 	child := &metadata.Table{
@@ -131,17 +131,18 @@ func TestSourceDiagram_neutralizesControlChars(t *testing.T) {
 		},
 		FK: &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{{
 			Name: "fk\tparent", Table: "ch\nild", Columns: []string{"parent_id"},
-			RefTable: "parent", RefColumns: []string{"id"},
+			RefTable: "parent", RefColumns: []string{"i\x01d"},
 		}}},
 	}
 	src := &metadata.Source{Handle: "@q", Tables: []*metadata.Table{parent, child}}
 	metadata.LinkForeignKeys(nil, src)
 	got := erddot.SourceDiagram(src.Tables)
 
-	require.Contains(t, got, `"ch ild" [label=<`)
-	require.Contains(t, got, `label="fk parent"`)
+	require.Contains(t, got, `<b>ch ild</b>`)
+	require.Contains(t, got, `label=<fk parent>`)
 	require.NotContains(t, got, "ch\nild", "raw newline must not leak into the diagram")
 	require.NotContains(t, got, "fk\tparent", "raw tab must not leak into the diagram")
+	require.Contains(t, got, `<td align="left">i d</td>`)
 }
 
 // TestSourceDiagram_multipleFKsSamePair pins the real-schema case where one
@@ -180,9 +181,9 @@ func TestSourceDiagram_multipleFKsSamePair(t *testing.T) {
 	got := erddot.SourceDiagram(src.Tables)
 
 	require.Contains(t, got,
-		`"language" -> "film" [dir=both, arrowtail=tee, arrowhead=crowodot, label="fk_film_language"]`)
+		`t1 -> t2 [dir=both, arrowtail=tee, arrowhead=crowodot, label=<fk_film_language>]`)
 	require.Contains(t, got,
-		`"language" -> "film" [dir=both, arrowtail=teeodot, arrowhead=crowodot, label="fk_film_language_original"]`)
+		`t1 -> t2 [dir=both, arrowtail=teeodot, arrowhead=crowodot, label=<fk_film_language_original>]`)
 }
 
 // TestCardinalityParity verifies that the DOT renderer and the Mermaid
@@ -243,7 +244,7 @@ func TestCardinalityParity(t *testing.T) {
 
 			gotDOT := erddot.SourceDiagram(src.Tables)
 			require.Contains(t, gotDOT,
-				`"parent" -> "child" [dir=both, arrowtail=`+tc.wantTail+`, arrowhead=`+tc.wantHead+`,`,
+				`t1 -> t2 [dir=both, arrowtail=`+tc.wantTail+`, arrowhead=`+tc.wantHead+`,`,
 				"DOT arrowheads must match the Mermaid cardinality")
 		})
 	}

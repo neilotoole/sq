@@ -17,6 +17,7 @@ import (
 	"html"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/neilotoole/sq/cli/output/internal/erdmodel"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -74,7 +75,9 @@ func Index(tables []*metadata.Table) map[string]*metadata.Table {
 }
 
 // render builds the DOT source: an entity node per table in entities that
-// has columns, followed by edges. Returns "" when there is neither an entity
+// has columns, then a node with just a name for each other table that an edge
+// refers to, followed by edges. The node IDs are generated: a table's name is
+// only ever a label, so there's just one way that names are escaped. Returns "" when there is neither an entity
 // node nor an edge to draw.
 func render(entities []*metadata.Table, edges []erdmodel.Edge) string {
 	var withCols []*metadata.Table
@@ -95,24 +98,41 @@ func render(entities []*metadata.Table, edges []erdmodel.Edge) string {
 	buf.WriteString(`    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", ` +
 		`margin="0.11,0.055"];` + "\n")
 	buf.WriteString(`    edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];` + "\n")
+
+	var nodes int
+	ids := make(map[string]string, len(withCols))
+	newID := func(table string) string {
+		nodes++
+		id := fmt.Sprintf("t%d", nodes)
+		ids[table] = id
+		return id
+	}
 	for _, t := range withCols {
-		writeEntity(buf, t)
+		writeEntity(buf, newID(t.Name), t)
 	}
 	for _, e := range edges {
-		writeEdge(buf, e)
+		// A related table that's not in entities is just a name.
+		for _, name := range []string{e.Parent, e.Child} {
+			if _, ok := ids[name]; !ok {
+				fmt.Fprintf(buf, "    %s [label=<%s>];\n", newID(name), escapeLabel(name))
+			}
+		}
+	}
+	for _, e := range edges {
+		writeEdge(buf, ids, e)
 	}
 	buf.WriteString("}\n")
 	return buf.String()
 }
 
-// writeEntity writes a single table as a Graphviz HTML-like table label: a
+// writeEntity writes a single table, whose node ID is id, as a Graphviz HTML-like table label: a
 // header row with the table name, then one row per column showing the column
 // name and its type with any PK/FK marker. The label is emitted across
 // multiple lines (Graphviz ignores whitespace between HTML-like elements) so
 // the generated DOT stays readable.
-func writeEntity(buf *strings.Builder, t *metadata.Table) {
+func writeEntity(buf *strings.Builder, id string, t *metadata.Table) {
 	fkCols := erdmodel.FKColumnSet(t)
-	fmt.Fprintf(buf, "    %s [label=<\n", quoteID(t.Name))
+	fmt.Fprintf(buf, "    %s [label=<\n", id)
 	buf.WriteString("        <table color=\"black\" border=\"0\" cellborder=\"1\" cellspacing=\"0\" cellpadding=\"4\">\n")
 	fmt.Fprintf(buf,
 		"            <tr><td bgcolor=\"#e8e8e8\" colspan=\"2\"><b>%s</b></td></tr>\n",
@@ -133,13 +153,13 @@ func writeEntity(buf *strings.Builder, t *metadata.Table) {
 // writeEdge writes a single foreign-key relationship as a DOT edge from the
 // parent (referenced/PK) table to the child (referencing/FK) table, with
 // crow's-foot arrowheads encoding the cardinality and the constraint name
-// as the edge label.
-func writeEdge(buf *strings.Builder, e erdmodel.Edge) {
+// as the edge label. ids maps each table's name to its node ID.
+func writeEdge(buf *strings.Builder, ids map[string]string, e erdmodel.Edge) {
 	tail, head := arrowTokens(e.Card)
 	fmt.Fprintf(buf, "    %s -> %s [dir=both, arrowtail=%s, arrowhead=%s",
-		quoteID(e.Parent), quoteID(e.Child), tail, head)
+		ids[e.Parent], ids[e.Child], tail, head)
 	if e.Label != "" {
-		fmt.Fprintf(buf, ", label=%s", quoteID(e.Label))
+		fmt.Fprintf(buf, ", label=<%s>", escapeLabel(e.Label))
 	}
 	buf.WriteString("];\n")
 }
@@ -191,27 +211,20 @@ func boolRank(b bool) int {
 	return 0
 }
 
-// ctrlSafe neutralizes control characters that would split a DOT statement
-// or HTML-like label across lines (newline, carriage return, tab → space).
-// It is applied before both quoteID and escapeLabel so a column name used as
-// an HTML-like label cell and a quoted edge endpoint stays consistent.
-var ctrlSafe = strings.NewReplacer("\n", " ", "\r", " ", "\t", " ")
-
-// dotIDEscape escapes the characters that are special inside a DOT
-// double-quoted ID: a backslash (the escape character) and a double quote
-// (which would terminate the string).
-var dotIDEscape = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
-
-// quoteID renders s as a DOT double-quoted identifier, used for node IDs and
-// edge endpoints. Quoting unconditionally lets any table name (spaces,
-// punctuation) be emitted safely.
-func quoteID(s string) string {
-	return `"` + dotIDEscape.Replace(ctrlSafe.Replace(s)) + `"`
-}
-
 // escapeLabel renders s as text inside a Graphviz HTML-like label, escaping
 // the XML metacharacters (&, <, >, ", '). Graphviz unescapes these when it
-// parses the label, so the displayed text matches the original.
+// parses the label, so the displayed text matches the original. A control
+// character, which could split the label or be invalid in XML, becomes a
+// space.
 func escapeLabel(s string) string {
-	return html.EscapeString(ctrlSafe.Replace(s))
+	return html.EscapeString(strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsControl(r):
+			return ' '
+		case r == '\uFFFE', r == '\uFFFF': // Not valid in XML.
+			return unicode.ReplacementChar
+		default:
+			return r
+		}
+	}, s))
 }
