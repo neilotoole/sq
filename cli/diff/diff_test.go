@@ -17,8 +17,10 @@ import (
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/colorz"
+	"github.com/neilotoole/sq/libsq/core/datasize"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
@@ -762,6 +764,134 @@ func runSQLiteDiffOpts(t *testing.T, opts map[string]any,
 	got := tr.Out.String()
 	t.Log("diff output:\n" + got)
 	return got, err
+}
+
+// TestDiff_Data_TextMultilineValue verifies that the text format prints every
+// line of a row that has a value with newlines, each with the row's prefix, and
+// that the rows after it are still the right ones.
+func TestDiff_Data_TextMultilineValue(t *testing.T) {
+	const (
+		ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT, w TEXT)`
+		// The column has another name, so each table's rows are rendered on
+		// their own, with their own column widths.
+		ddlRenamed = `CREATE TABLE t (id INTEGER PRIMARY KEY, v2 TEXT, w TEXT)`
+		l123       = `'l1'||char(10)||'l2'||char(10)||'l3'`
+		insertLeft = `INSERT INTO t VALUES (1,'a','x'),(2,` + l123 + `,'x'),(3,'c','x'),(4,'d','x'),(5,'e','x')`
+	)
+
+	testCases := []struct {
+		name        string
+		insertRight string
+		want        []string
+	}{
+		{
+			name:        "multiline_context",
+			insertRight: `INSERT INTO t VALUES (1,'a','x'),(2,` + l123 + `,'x'),(3,'c','x'),(4,'D','x'),(5,'e','x')`,
+			want: []string{
+				"@@ -1,5 +1,5 @@",
+				" 1  a       x",
+				" 2  l1      x",
+				"    l2",
+				"    l3",
+				" 3  c       x",
+				"-4  d       x",
+				"+4  D       x",
+				" 5  e       x",
+			},
+		},
+		{
+			// The value has a different number of lines in each table, and one
+			// of the lines is empty. Rows are also removed and added.
+			name: "multiline_change",
+			insertRight: `INSERT INTO t VALUES (1,'a','x'),(2,'l1'||char(10)||char(10)||'l3'||char(10)||'l4','x'),` +
+				`(4,'d','x'),(5,'e','x'),(6,'m'||char(10)||'n','x')`,
+			want: []string{
+				"@@ -1,5 +1,5 @@",
+				" 1  a       x",
+				"-2  l1      x",
+				"-   l2",
+				"-   l3",
+				"-3  c       x",
+				"+2  l1      x",
+				"+",
+				"+   l3",
+				"+   l4",
+				" 4  d       x",
+				" 5  e       x",
+				"+6  m       x",
+				"+   n",
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		for name, ddlRight := range map[string]string{"same_columns": ddl, "renamed_column": ddlRenamed} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				got, err := runSQLiteDiff(t, ddl, ddlRight, insertLeft, tc.insertRight, "--format", "text")
+				require.Error(t, err)
+				require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+				lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+				require.Greater(t, len(lines), 2)
+				require.Equal(t, tc.want, lines[2:])
+			})
+		}
+	}
+}
+
+// TestDiff_Data_TextColumnWidths verifies that the text format gives both sides
+// the same column widths if the tables have the same columns, so that a changed
+// value is easy to compare. If the columns differ, each side has its own widths.
+func TestDiff_Data_TextColumnWidths(t *testing.T) {
+	const (
+		ddl         = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT, w TEXT)`
+		ddlRenamed  = `CREATE TABLE t (id INTEGER PRIMARY KEY, v2 TEXT, w TEXT)`
+		insertLeft  = `INSERT INTO t VALUES (1,'a','x'),(2,'b','x')`
+		insertRight = `INSERT INTO t VALUES (1,'a','x'),(2,'wider','x')`
+	)
+
+	testCases := []struct {
+		name     string
+		ddlRight string
+		want     []string
+	}{
+		{
+			name:     "same_columns",
+			ddlRight: ddl,
+			want:     []string{" 1  a      x", "-2  b      x", "+2  wider  x"},
+		},
+		{
+			name:     "renamed_column",
+			ddlRight: ddlRenamed,
+			want:     []string{" 1  a  x", "-2  b  x", "+2  wider  x"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiff(t, ddl, tc.ddlRight, insertLeft, insertRight, "--format", "text")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+			lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+			require.Greater(t, len(lines), 3)
+			require.Equal(t, tc.want, lines[3:])
+		})
+	}
+}
+
+// TestDiff_Data_TextLongValue verifies that the text format prints a row that's
+// longer than the scan buffer limit, and the rows after it. The writer used to
+// read the rendered rows with a scanner, which stopped at such a row.
+func TestDiff_Data_TextLongValue(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`
+	long := strings.Repeat("z", 9000)
+	got, err := runSQLiteDiffOpts(t,
+		map[string]any{scannerz.OptScanBufLimit.Key(): datasize.MustParseString("8KB")}, ddl, ddl,
+		`INSERT INTO t VALUES (1,'a'),(2,'`+long+`'),(3,'c')`,
+		`INSERT INTO t VALUES (1,'a'),(2,'`+long+`'),(3,'C')`,
+		"--format", "text")
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+	require.Contains(t, got, "\n 1  a\n 2  "+long+"\n-3  c\n+3  C\n")
 }
 
 // TestDiff_Data_NoColorFragments verifies that a data diff larger than
