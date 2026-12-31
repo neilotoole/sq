@@ -1,7 +1,7 @@
 {{- /*
   What sq works with: one query, a row of logos for the databases and formats that it runs on, and an example
-  of each one. The query's source rolls from one logo to the next (roll.js), and pointing at a logo, or
-  choosing it, shows its example (tabs.js). The query, logos and examples are in data/formats.toml. The text
+  of each one. The query's source rolls from one logo to the next, and now and then the whole query rolls to a
+  join (roll.js). Pointing at a logo, or choosing it, shows its example (tabs.js). The query, logos and examples are in data/formats.toml. The text
   above them is the Markdown inside the shortcode.
 */ -}}
 {{ $query := site.Data.formats.query -}}
@@ -9,13 +9,25 @@
 {{ $first := index $items 0 -}}
 <section class="sq-formats sq-tabs">
   <div class="sq-query-head">{{ .Inner | .Page.RenderString (dict "display" "block") }}</div>
-  <ol class="sq-query" aria-label="The query, step by step">
-    <li><code><b>@<span data-roll="handle">{{ $first.handle }}</span></b>.<span data-roll="table">{{ $first.table | default "film" }}</span></code><span>{{ $query.source }}</span></li>
-    {{ range $query.steps -}}
-    <li><code><b>|</b> {{ .code }}</code><span>{{ .text }}</span></li>
+  <div class="sq-query">
+    <ol aria-label="The query, step by step">
+      <li><code>sq '<b>@<span data-roll="handle">{{ $first.handle }}</span></b>.<span data-roll="table">{{ $first.table | default "film" }}</span></code><span>{{ $query.source }}</span></li>
+      {{ range $i, $step := $query.steps -}}
+      <li><code><b>|</b> {{ .code }}{{ if eq (add $i 1) (len $query.steps) }}'{{ end }}</code><span>{{ .text }}</span></li>
+      {{ end -}}
+      <li class="sq-query-option" aria-hidden="true"><code><span data-roll="option">{{ $first.option }}</span></code><span data-roll="format"></span></li>
+    </ol>
+    {{ $join := site.Data.formats.join -}}
+    {{ range $join.pairs -}}
+    <ol aria-label="A join across two sources, step by step" data-after="{{ .after }}" data-handles="{{ .left }} {{ .right }}" hidden>
+      <li><code>sq '<b>@{{ .left }}</b>.customer</code><span>{{ $join.source }}</span></li>
+      <li><code><b>|</b> join(<b>@{{ .right }}</b>.{{ .table }}, .customer_id)</code><span>{{ $join.text }}</span></li>
+      {{ range $i, $step := $join.steps -}}
+      <li><code><b>|</b> {{ .code }}{{ if eq (add $i 1) (len $join.steps) }}'{{ end }}</code><span>{{ .text }}</span></li>
+      {{ end -}}
+    </ol>
     {{ end -}}
-    <li class="sq-query-option" aria-hidden="true"><code><span data-roll="option">{{ $first.option }}</span></code><span data-roll="format"></span></li>
-  </ol>
+  </div>
   <div class="sq-logos" role="tablist" aria-label="Databases and formats" data-hover>
     {{ range $i, $item := $items -}}
     {{ $table := .table | default "film" -}}

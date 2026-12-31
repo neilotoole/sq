@@ -12,6 +12,22 @@ steps = [
   { code = ".[0:3]", text = "First three" },
 ]
 
+# A join across two sources, which the page rolls to now and then. Each pair comes after a logo, and both of its
+# sources are handles of items below. The steps are the ones after the join. These ran too, on Sakila.
+[join]
+source = "Customers"
+text = "Their payments"
+steps = [
+  { code = "order_by(.amount-)", text = "Biggest first" },
+  { code = ".first_name, .amount", text = "Name and amount" },
+  { code = ".[0:3]", text = "First three" },
+]
+pairs = [
+  { after = "MySQL", left = "postgres", right = "excel", table = "payment" },
+  { after = "DuckDB", left = "mysql", right = "csv", table = "data" },
+  { after = "Excel", left = "duckdb", right = "sqlite", table = "payment" },
+]
+
 # logo is a file in assets/images/logos/. It has one color, currentColor.
 #
 # handle and table say where the query gets its data: @handle.table. The table is film if there isn't one here.

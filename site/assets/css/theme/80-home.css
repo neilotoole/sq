@@ -46,6 +46,22 @@
   line-height: 1.55;
 }
 
+/* A command that doesn't fit wraps, so that none of it is hidden. Its next lines start under sq, not under $. */
+.sq-hero-text pre.chroma > code {
+  mask-image: none;
+}
+
+.sq-hero-text pre.chroma :is(.transcript, .line) {
+  width: auto;
+}
+
+.sq-hero-text pre.chroma .cl {
+  padding-left: 2ch;
+  text-indent: -2ch;
+  white-space: pre-wrap;
+  text-wrap-style: balance;
+}
+
 .sq-hero-text h2 {
   margin-top: 36px;
   font-size: var(--sq-text-h3);
@@ -129,26 +145,44 @@
 
 /*
  * One query, with a few words under each step. Its source rolls (roll.js), in a space that fits the longest
- * one, so that nothing after it moves. The last step is an option that only some formats need.
+ * one, so that nothing after it moves. The last step is an option that only some formats need. A join is a
+ * second line that takes the first one's place. The type is as large as the longest join allows.
  */
 .sq-query {
-  --sq-query-size: clamp(0.875rem, 1.44cqw, 1.125rem);
-  display: flex;
-  gap: clamp(1rem, 2.6cqw, 2rem);
+  --sq-query-size: clamp(0.75rem, 1.35cqw, 1.0625rem);
+  --sq-query-ch: calc(0.6 * var(--sq-query-size));
+  display: grid;
   margin: 22px 0 26px;
-  padding: 22px 26px;
+  padding: 22px 2.1cqw;
   border-radius: var(--sq-r-box);
   background: var(--sq-tint);
+  overflow: clip;
+}
+
+.sq-query ol {
+  display: flex;
+  grid-area: 1 / 1;
+  gap: 2.5cqw;
+  margin: 0;
+  padding: 0;
   list-style: none;
+}
+
+.sq-query ol[data-after] {
+  gap: 1.6cqw;
+}
+
+.sq-query ol[hidden] {
+  display: none;
 }
 
 .sq-query li {
   margin: 0;
 }
 
-.sq-query li:first-child {
-  /* @databricks.film */
-  min-width: calc(16 * 0.6 * var(--sq-query-size));
+.sq-query ol:not([data-after]) li:first-child {
+  /* sq '@databricks.film */
+  min-width: calc(20 * var(--sq-query-ch));
 }
 
 .sq-query code {
@@ -167,17 +201,23 @@
   font-weight: inherit;
 }
 
+/* Under the step, not under its pipe, or under sq. */
 .sq-query li > span {
   display: block;
   margin-top: 5px;
+  padding-left: calc(2 * var(--sq-query-ch));
   color: var(--sq-muted);
   font-size: var(--sq-text-small);
   line-height: 1.5;
+  white-space: nowrap;
 }
 
-/* Under the step, not under its pipe. */
-.sq-query li:not(:first-child, .sq-query-option) > span {
-  padding-left: calc(2 * 0.6 * var(--sq-query-size));
+.sq-query li:first-child > span {
+  padding-left: calc(4 * var(--sq-query-ch));
+}
+
+.sq-query .sq-query-option > span {
+  padding-left: 0;
 }
 
 /* A window that text rolls through. */
@@ -188,7 +228,7 @@
   overflow-clip-margin: 1px;
   vertical-align: bottom;
   white-space: pre;
-  transition: width 600ms cubic-bezier(0.45, 0, 0.15, 1);
+  transition: width 650ms cubic-bezier(0.45, 0, 0.15, 1);
 }
 
 .sq-query [data-roll] > span {
@@ -238,7 +278,7 @@
   /* A thin logo is drawn larger, past the edges of its box. */
   overflow: visible;
   color: var(--sq-ink);
-  transition: color var(--sq-dur-fast) var(--sq-ease), transform var(--sq-dur) var(--sq-ease);
+  transition: color var(--sq-dur) var(--sq-ease);
 }
 
 .sq-logos button[aria-selected="true"] {
@@ -254,7 +294,6 @@
 .sq-logos button[data-live] svg,
 .sq-logos:not(:has([data-live])) button[aria-selected="true"] svg {
   color: var(--sq-accent);
-  transform: translateY(-3px);
 }
 
 /* The terminal stays the same size for every example, so nothing moves when it changes. */
@@ -300,11 +339,16 @@
 /* On a narrow page, the query is a list. The option goes on the end of the last step. */
 @container (max-width: 860px) {
   .sq-query {
-    --sq-query-size: 0.875rem;
+    /* The longest join step has 37 characters. */
+    --sq-query-size: min(0.875rem, calc((100cqw - 36px) / 22.4));
+    padding: 8px 18px;
+  }
+
+  .sq-query ol,
+  .sq-query ol[data-after] {
     position: relative;
     flex-direction: column;
     gap: 0;
-    padding: 8px 18px;
   }
 
   .sq-query li:not(.sq-query-option) {
@@ -319,7 +363,7 @@
     border-top: 1px solid var(--sq-edge);
   }
 
-  .sq-query li:not(.sq-query-option) > span {
+  .sq-query li > span:not([data-roll]) {
     margin: 0;
     padding: 0;
     font-size: 0.8125rem;
@@ -328,8 +372,8 @@
 
   .sq-query-option {
     position: absolute;
-    bottom: 17px;
-    left: calc(18px + 9 * 0.6 * var(--sq-query-size));
+    bottom: 9px;
+    left: calc(10 * var(--sq-query-ch));
   }
 
   .sq-query-option > [data-roll] {
@@ -337,10 +381,31 @@
   }
 }
 
-/* With less room, the logos scroll sideways, to the edge of the page. */
+/* A join step fills the line on a phone. */
+@container (max-width: 480px) {
+  .sq-query li:not(.sq-query-option) {
+    gap: 6px;
+  }
+
+  .sq-query ol[data-after] li:nth-child(2) > span {
+    display: none;
+  }
+}
+
+/* With less room, the logos go on two lines. On a phone, they scroll sideways, to the edge of the page. */
 @media (max-width: 1260px) {
   .sq-logos {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    row-gap: 6px;
+  }
+}
+
+@media (max-width: 760px) {
+  .sq-logos {
     grid-auto-columns: 5.25rem;
+    grid-auto-flow: column;
+    grid-template-columns: none;
     margin-inline: calc(-1 * var(--sq-gutter));
     padding-inline: var(--sq-gutter);
   }
