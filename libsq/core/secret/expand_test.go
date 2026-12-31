@@ -334,8 +334,8 @@ func TestExpand_UserinfoDetectedByPosition(t *testing.T) {
 		},
 		{
 			name:     "no password",
-			template: "postgres://${keyring:user}@host/sakila",
-			want:     "postgres://al%40ice@host/sakila",
+			template: "postgres://${keyring:user}@host",
+			want:     "postgres://al%40ice@host",
 		},
 		{
 			name:     "no host",
