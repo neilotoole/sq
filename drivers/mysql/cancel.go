@@ -272,7 +272,8 @@ type cancelTx struct {
 func (t *cancelTx) Commit() error {
 	ctx, cancel := context.WithCancel(t.ctx)
 	defer cancel()
-	defer t.conn.connector.grace.OnInterrupt(cancel)()
+	stop := t.conn.connector.grace.OnInterrupt(cancel)
+	defer stop()
 	t.conn.committing = true
 	defer func() { t.conn.committing = false }()
 

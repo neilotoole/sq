@@ -225,7 +225,8 @@ func (t *tx) Commit() error {
 	custom := t.conn.Conn().PgConn().CustomData()
 	custom[committingKey] = true
 	defer delete(custom, committingKey)
-	defer t.conn.grace.OnInterrupt(t.cancel)()
+	stop := t.conn.grace.OnInterrupt(t.cancel)
+	defer stop()
 
 	query := "COMMIT"
 	if t.readOnly {
