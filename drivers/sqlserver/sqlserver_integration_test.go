@@ -403,6 +403,39 @@ func TestDriver_Truncate_QuotedIdentity_MSSQL(t *testing.T) {
 	require.Equal(t, int64(2), affected)
 }
 
+// TestDriver_Truncate_View_MSSQL verifies that Truncate refuses a view, and
+// deletes nothing. SQL Server accepts DELETE FROM a view, and deletes the rows
+// of the view's table.
+func TestDriver_Truncate_View_MSSQL(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.MS)
+
+	tblName := stringz.UniqTableName("trunc_tbl")
+	viewName := stringz.UniqTableName(`trunc"].vw`)
+	_, err := db.ExecContext(th.Context,
+		`CREATE TABLE `+stringz.DoubleQuote(tblName)+` (id INT IDENTITY(1,1) PRIMARY KEY, val NVARCHAR(20))`)
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
+	th.Insert(src, tblName, []string{"val"}, []any{"a"}, []any{"b"})
+
+	_, err = db.ExecContext(th.Context,
+		`CREATE VIEW `+stringz.DoubleQuote(viewName)+` AS SELECT * FROM `+stringz.DoubleQuote(tblName))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := db.ExecContext(context.WithoutCancel(th.Context), `DROP VIEW `+stringz.DoubleQuote(viewName))
+		assert.NoError(t, err)
+	})
+
+	for _, reset := range []bool{true, false} {
+		affected, err := drvr.Truncate(th.Context, src, viewName, reset)
+		require.ErrorContains(t, err, "is a view, not a table")
+		require.Zero(t, affected)
+		require.Equal(t, int64(2), th.RowCount(src, tblName))
+	}
+}
+
 // TestDriver_AlterTable_QuotedIdentifier_MSSQL exercises the ALTER-family DDL
 // (AlterTableAddColumn, AlterTableRenameColumn, AlterTableRename) against a
 // table and columns whose names contain a double quote (#1027). AddColumn

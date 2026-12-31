@@ -162,7 +162,11 @@ func TestSynonym_Identity(t *testing.T) {
 		{
 			// As for the view itself, the view's table isn't used instead.
 			name: "view", schema: "dbo", def: "own.vw", want: db1 + ".own." + tblAll,
-			insertErr: "ERROR 8105", truncateErr: "ERROR 5239", deletes: true,
+			insertErr: "ERROR 8105", truncateErr: "is a synonym for a view",
+		},
+		{
+			name: "other_db_view", schema: "dbo", def: db2 + ".own.vw", want: db2 + ".own." + tblAll,
+			insertErr: "ERROR 8105", truncateErr: "is a synonym for a view",
 		},
 		{
 			// SQL Server doesn't say what the synonym refers to.

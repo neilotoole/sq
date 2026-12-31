@@ -390,6 +390,9 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 // delete all rows. Then, if reset is true, the table sequence counter
 // is reset via RESEED.
 //
+// It's an error if tbl is a view, or a synonym for one. SQL Server would delete
+// the rows of the table that the view reads, but can't RESEED through a view.
+//
 //nolint:lll
 func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, reset bool,
 ) (affected int64, err error) {
@@ -413,13 +416,20 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	// another source.
 	tblName := d.withSchema(src.Schema).qualify(tablefq.New(tbl))
 
-	// Look up the table to reseed before deleting, so that nothing is deleted if
-	// the lookup fails.
-	var reseedName string
-	if reset {
-		if reseedName, err = baseTableName(ctx, db, tblName); err != nil {
-			return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
-		}
+	// Look up the table before deleting, so that nothing is deleted if the lookup
+	// fails, or if it's a view.
+	baseName, err := baseTableName(ctx, db, tblName)
+	if err != nil {
+		return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
+	}
+	isView, err := viewExists(ctx, db, baseName)
+	switch {
+	case err != nil:
+		return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
+	case isView && baseName != tblName.Render(bracketQuote):
+		return 0, errz.Errorf("truncate: %q is a synonym for a view, not a table", tbl)
+	case isView:
+		return 0, errz.Errorf("truncate: %q is a view, not a table", tbl)
 	}
 
 	affected, err = sqlz.ExecAffected(ctx, db, `DELETE FROM `+tblfmt(tblName))
@@ -433,7 +443,7 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		// quoting as sp_spaceused: bracket-quote so a name with a '.' resolves
 		// as one identifier (matching the DELETE above), then single-quote the
 		// literal. Raw single-quoting diverged from the DELETE for such names.
-		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(reseedName)+`, RESEED, 1)`)
+		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(baseName)+`, RESEED, 1)`)
 		if err != nil {
 			if hasErrCode(err, errNoIdentityColumn) {
 				// The table has no identity column, so we can't reseed.
@@ -1074,6 +1084,18 @@ WHERE s.object_id = OBJECT_ID(@p1)`
 	default:
 		return tablefq.T{Catalog: catalog.String, Schema: schma.String, Table: table.String}.Render(bracketQuote), nil
 	}
+}
+
+// viewExists returns true if name, which must be quoted and can include a
+// database and schema, is a view. It returns false for a view that the user
+// isn't allowed to see. That's possible if the user has permissions only on a
+// synonym for the view.
+func viewExists(ctx context.Context, db sqlz.DB, name string) (bool, error) {
+	var id sql.NullInt64
+	if err := db.QueryRowContext(ctx, "SELECT OBJECT_ID(@p1, 'V')", name).Scan(&id); err != nil {
+		return false, errw(err)
+	}
+	return id.Valid, nil
 }
 
 // setIdentityInsert enables (or disables) "identity insert" for tbl on db. If
