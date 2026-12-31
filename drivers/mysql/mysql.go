@@ -703,7 +703,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 		return nil, false, err
 	}
 
-	cfg, err := mysql.ParseDSN(dsn)
+	cfg, err := parseDSN(dsn)
 	if err != nil {
 		return nil, false, locationError(src, err)
 	}
@@ -851,12 +851,29 @@ func dsnFromText(loc string, parseTime bool) (string, error) {
 	// Convert the location to the desired driver DSN.
 	// Location: 	mysql://sakila:p_ssW0rd@localhost:3306/sqtest?allowOldPasswords=1
 	// Driver DSN:	sakila:p_ssW0rd@tcp(localhost:3306)/sqtest?allowOldPasswords=1
-	cfg, err := mysql.ParseDSN(u.DSN)
+	cfg, err := parseDSN(u.DSN)
 	if err != nil {
-		return "", errz.Err(err)
+		return "", err
 	}
 	cfg.ParseTime = parseTime
 	return cfg.FormatDSN(), nil
+}
+
+// parseDSN is mysql.ParseDSN, but it returns an error if the DSN has the param "strict", whatever
+// its value. The library removed that param, and panics if it's there.
+func parseDSN(dsn string) (cfg *mysql.Config, err error) {
+	defer func() {
+		switch r := recover().(type) {
+		case nil:
+		case string:
+			cfg, err = nil, errz.New(r)
+		default:
+			panic(r) // It's a bug, such as a runtime.Error.
+		}
+	}()
+
+	cfg, err = mysql.ParseDSN(dsn)
+	return cfg, errz.Err(err)
 }
 
 // locationError returns the error for src if its location can't be parsed. Arg err is the error
@@ -865,7 +882,7 @@ func locationError(src *source.Source, err error) error {
 	accepts := func(text string) bool {
 		dsn, parseErr := dsnFromText(text, true)
 		if parseErr == nil {
-			_, parseErr = mysql.ParseDSN(dsn)
+			_, parseErr = parseDSN(dsn)
 		}
 		return parseErr == nil
 	}
