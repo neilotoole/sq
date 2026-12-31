@@ -594,13 +594,15 @@ func getViewRowCount(ctx context.Context, db sqlz.DB, tblName, qualified string)
 	return -1, nil
 }
 
-// getMSSQLIndexes returns the physical indexes declared on tables in
-// the given schema, and the UNIQUE constraints. If tblName is empty, those
-// for every table in the schema are returned. Heap (type=0) entries and
-// INCLUDE columns are excluded. So is the partitioning column that SQL Server
-// adds to an index that is partitioned the same way as its table, if it isn't
-// in the index's key. A key ordinal of zero doesn't identify that column by
-// itself, because the columns of XML and spatial indexes also have it.
+// getMSSQLIndexes returns the physical indexes and UNIQUE constraints for
+// a table or view, or for the whole schema if tblName is empty. It excludes
+// heaps, INCLUDE columns and implicitly added partitioning columns. A zero
+// key ordinal alone doesn't identify a partitioning column: XML and spatial
+// indexes also have it.
+//
+// Columnstore indexes (types 5 and 6) have no key. SQL Server marks their
+// columns as included, but not an implicitly added partitioning column.
+// Their key ordinals are all zero, so index_column_id gives their order.
 //
 // SQL Server backs each UNIQUE constraint with an index of the same name,
 // which has the same key columns, so one query returns both. That avoids the

@@ -388,7 +388,7 @@ func TestInspect_ColumnstoreAndViewIndexes_SQLServer(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	for name, want := range map[string][]*metadata.Index{
 		events: {
@@ -402,7 +402,7 @@ func TestInspect_ColumnstoreAndViewIndexes_SQLServer(t *testing.T) {
 			{Name: "ix_view", Table: view, Type: "CLUSTERED", Columns: []string{"id"}, Unique: true},
 		},
 	} {
-		fromTbl, err := grip.TableMetadata(th.Context, name)
+		fromTbl, err := grip.TableMetadata(th.Context, name, driver.WithRowCounts)
 		require.NoError(t, err)
 		fromSrc := srcMeta.Table(name)
 		require.NotNil(t, fromSrc, name)
