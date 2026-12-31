@@ -489,8 +489,8 @@ ORDER BY table_name`
 // have no columns too, as with "CREATE TABLE t ()". So if there are no columns,
 // the relation is read again, to tell the two apart (#2574).
 //
-// The rows are counted last, once everything else is known. Counting runs a
-// view's query, which can be slow or have side effects, so neither the second
+// The rows are counted after the columns and constraints are read. Counting runs
+// a view's query, which can be slow or have side effects, so neither the second
 // read nor a retry of an earlier query (see loadWithRetry) should repeat it.
 func getTableMetadata(ctx context.Context, db txDB, tblName string, counts driver.RowCounts,
 ) (*metadata.Table, error) {
@@ -503,6 +503,13 @@ func getTableMetadata(ctx context.Context, db txDB, tblName string, counts drive
 	}
 
 	if tblMeta.RowCount, err = getRowCount(ctx, db, schema, tblName, counts); err != nil {
+		if isErrRelationNotExist(err) {
+			// The error doesn't say which relation is missing: it could be one
+			// that a view reads. If it's tblName, return the error that names it.
+			if _, _, readErr := readTableMetadata(ctx, db, tblName); readErr != nil {
+				return nil, readErr
+			}
+		}
 		return nil, err
 	}
 	progress.Incr(ctx, 1)
@@ -598,8 +605,8 @@ AND t.table_name = $1`
 // to interpolate it. The caller must have confirmed that tblName is a real
 // relation in schma (#945). The name is qualified with schma, because a
 // same-named pg_temp relation would shadow an unqualified one. If the relation
-// has been dropped since, the query fails with 42P01, which errw maps to
-// driver.NotExistError.
+// has been dropped since, the query fails with 42P01, which errw maps to a
+// driver.NotExistError that doesn't name the relation.
 //
 // If counts is driver.NoRowCounts, it returns -1 without a query. So a table
 // that can't be counted, such as a foreign table whose server isn't available,

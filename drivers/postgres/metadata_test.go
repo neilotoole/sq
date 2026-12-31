@@ -47,8 +47,9 @@ func TestSourceMetadata_DroppedTable(t *testing.T) {
 	require.Empty(t, md.Tables, "the table dropped during the scan should be omitted")
 }
 
-// dropBeforeColumnMetadata drops the table after the scan has listed and
-// counted it, then injects the XX000 that a concurrent DROP can cause (#1025).
+// dropBeforeColumnMetadata drops the table after the scan has looked it up, but
+// before its columns are read, then injects the XX000 that a concurrent DROP can
+// cause (#1025).
 type dropBeforeColumnMetadata struct{ *sql.DB }
 
 func (db dropBeforeColumnMetadata) BeginTx(ctx context.Context, _ *sql.TxOptions) (*sql.Tx, error) {
@@ -68,8 +69,8 @@ func (db dropBeforeColumnMetadata) BeginTx(ctx context.Context, _ *sql.TxOptions
 //   - recreated, altered: the relation is returned as it now is.
 //   - no_columns: Postgres allows a relation with no columns. It's kept.
 //
-// If rows are counted, that must be done once, and after every other query, so
-// that nothing can cause a view's query to be run again.
+// If rows are counted, that must be done once, and be the last query of a lookup,
+// so that no other query of the lookup can cause a view's query to be run again.
 func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 	t.Parallel()
 
@@ -209,19 +210,80 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 					_, hookDB := newScanDB(t)
 					tbl, err := postgres.GetTableMetadata(ctx, hookDB, tblName, counts)
 					if tc.wantType == "" {
-						require.Error(t, err)
-						require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+						requireNotExist(t, err, tblName)
 						require.Nil(t, tbl)
 						return
 					}
 					require.NoError(t, err)
 					requireTable(t, tbl, hookDB)
 					require.Equal(t, counts == driver.WithRowCounts, hookDB.countedLast,
-						"the rows should be counted after every other query")
+						"counting the rows should be the lookup's last query")
 				})
 			})
 		}
 	}
+}
+
+// TestTableMetadata_RowCountNotExist verifies the error if a relation doesn't
+// exist when the rows are counted. "sq diff" takes a table to be missing if the
+// error names it, so the error must do that if the table was dropped, but not if
+// it's a view that exists, and reads a relation that doesn't.
+func TestTableMetadata_RowCountNotExist(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name string
+		// afterColRead is executed after the columns of the relation, probe, are read.
+		create, afterColRead string
+		wantName             string
+	}{
+		{
+			name:         "dropped",
+			create:       "CREATE TABLE probe (id int)",
+			afterColRead: "DROP TABLE probe",
+			wantName:     "probe",
+		},
+		{
+			name: "view_reads_missing_table",
+			create: `CREATE FUNCTION probe_fn() RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN PERFORM 1 FROM no_such_table; RETURN true; END; $$;
+CREATE VIEW probe AS SELECT 1 AS id WHERE probe_fn();`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th, src, drvr, _, db := testh.NewWith(t, sakila.Pg)
+			ctx := th.Context
+			schema := stringz.UniqSuffix("inspect_count")
+			require.NoError(t, drvr.CreateSchema(ctx, db, schema))
+			t.Cleanup(func() { require.NoError(t, drvr.DropSchema(ctx, db, schema)) })
+
+			src = src.Clone()
+			src.Handle += "_" + schema
+			src.Schema = schema
+			hookDB := &columnReadHookDB{DB: th.OpenDB(src), after: tc.afterColRead}
+			_, err := hookDB.ExecContext(ctx, tc.create)
+			require.NoError(t, err)
+
+			tbl, err := postgres.GetTableMetadata(ctx, hookDB, "probe", driver.WithRowCounts)
+			requireNotExist(t, err, tc.wantName)
+			require.Nil(t, tbl)
+			require.Equal(t, 1, hookDB.rowCounts)
+		})
+	}
+}
+
+// requireNotExist requires that err is a driver.NotExistError for the relation
+// name. If name is empty, the error must not name a relation.
+func requireNotExist(t *testing.T, err error, name string) {
+	t.Helper()
+	require.Error(t, err)
+	notExistErr, ok := errz.As[*driver.NotExistError](err)
+	require.True(t, ok, "got: %v", err)
+	require.Equal(t, name, notExistErr.Name)
 }
 
 // columnReadHookDB executes a statement just before the first read of a
