@@ -29,11 +29,12 @@ a change that can break a script.
 This change affects `sq inspect @sales.orders` and the `tables` array of `sq inspect @sales`
 ([field reference](/docs/inspect/table)).
 
-- Postgres: a view or table is now listed if its rows can't be counted because another table is
-  missing. Examples are a view that calls a function that reads a dropped table, and a foreign table
-  whose table on the other server is gone. Its [`row_count`](/docs/inspect/table#table-row_count) is
-  `-1`, which means unknown. Before, `sq inspect @sales` left it out, and inspecting it by itself
-  failed. If you add up row counts, skip negative values. ([#2583])
+- ☢️ Postgres: a view or table is now listed if its rows can't be counted because Postgres can't find
+  another table. Examples are a view that calls a function that reads a dropped table, and a foreign
+  table whose table on another Postgres server is gone. Its
+  [`row_count`](/docs/inspect/table#table-row_count) is `-1`, which means unknown, and the source's
+  `table_count` or `view_count` includes it. Before, `sq inspect @sales` left it out, and inspecting it
+  by itself failed. If you add up row counts, skip negative values. ([#2583])
 
 ## v0.61.0 {#v0-61-0}
 

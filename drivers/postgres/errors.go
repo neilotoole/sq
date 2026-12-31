@@ -208,9 +208,8 @@ func isErrNotInPrerequisiteState(err error) bool {
 // exist, however it surfaced: a 42P01 (which errw wraps in
 // driver.NotExistError), or the typed not-found error returned by the
 // readTableMetadata / getMatviewMetadata existence gates (#945), or by
-// checkRelationExists. The
-// source-wide scan in getSourceMetadata uses this to tolerate a table dropped
-// mid-scan by concurrent DDL.
+// checkRelationExists. The source-wide scan in getSourceMetadata uses this to
+// tolerate a table dropped mid-scan by concurrent DDL.
 func isErrTableNotFound(err error) bool {
 	return errz.Has[*driver.NotExistError](err)
 }
