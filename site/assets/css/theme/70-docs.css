@@ -1,10 +1,15 @@
-/* Docs pages: a column of text, and a rail on the right with the page's sections. */
+/* Docs pages: a column of text, and a rail on the right with the page's sections, together in the middle. */
 
 .sq-docs {
   display: grid;
   grid-template-columns: minmax(0, var(--sq-text-w)) var(--sq-rail-w);
-  justify-content: space-between;
-  gap: 48px;
+  justify-content: center;
+  gap: clamp(40px, 5vw, 68px);
+}
+
+/* A short page has no rail. */
+.sq-docs:not(:has(.sq-rail)) {
+  grid-template-columns: minmax(0, var(--sq-text-w));
 }
 
 .sq-docs-main {
@@ -101,7 +106,8 @@
 
 /*
  * The rail. docs-rail.js marks the section in view and sets data-distance on every link, by how far it is
- * from that one. Each row has a fixed height, so nothing moves when the text changes size.
+ * from that one. --near turns the distance into how much to magnify the link: its size, weight, color, line
+ * and height all follow it, so the list bulges around the current section and fades toward its ends.
  */
 .sq-rail {
   position: sticky;
@@ -110,15 +116,15 @@
   flex-direction: column;
   justify-content: center;
   height: calc(100vh - var(--sq-topbar-h));
-  padding-block: 40px;
+  padding-block: 20px;
 }
 
 .sq-rail nav {
   min-height: 0;
-  padding-bottom: 20px;
+  padding-block: 28px;
   overflow-y: auto;
   scrollbar-width: none;
-  mask-image: linear-gradient(to top, transparent, #000 28px);
+  mask-image: linear-gradient(transparent, #000 36px calc(100% - 36px), transparent);
 }
 
 .sq-rail nav::-webkit-scrollbar {
@@ -131,75 +137,78 @@
 }
 
 .sq-rail nav a {
+  --near: 0;
+  --indent: 0px;
+  /* As faint as it can be and still have enough contrast to read. */
+  --far: light-dark(
+    color-mix(in srgb, var(--sq-dim) 93%, var(--sq-page)),
+    color-mix(in srgb, var(--sq-dim) 86%, var(--sq-page))
+  );
   position: relative;
   display: block;
-  height: 28px;
-  padding-left: 22px;
+  height: calc(26px + 12px * var(--near));
+  padding-left: calc(20px + 18px * var(--near) + var(--indent));
   overflow: hidden;
-  color: var(--sq-dim);
-  font-size: 0.8125rem;
-  line-height: 28px;
+  color: color-mix(in oklab, var(--sq-ink) calc(100% * var(--near)), var(--far));
+  font-size: calc(0.75rem + 0.25rem * var(--near));
+  font-weight: calc(360 + 300 * var(--near));
+  line-height: calc(26px + 12px * var(--near));
+  letter-spacing: -0.005em;
   text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition:
-    color var(--sq-dur) var(--sq-ease),
-    font-size var(--sq-dur) var(--sq-ease),
-    padding-left var(--sq-dur) var(--sq-ease);
+  transition: all 320ms var(--sq-ease);
+}
+
+.sq-rail nav a[data-distance="0"] {
+  --near: 1;
+}
+
+.sq-rail nav a[data-distance="1"] {
+  --near: 0.62;
+}
+
+.sq-rail nav a[data-distance="2"] {
+  --near: 0.36;
+}
+
+.sq-rail nav a[data-distance="3"] {
+  --near: 0.16;
+}
+
+.sq-rail nav a[data-distance="4"] {
+  --near: 0.06;
 }
 
 .sq-rail nav ul ul a {
-  padding-left: 36px;
+  --indent: 13px;
 }
 
-/* A short line for every section, which grows and lights up for the current one. */
+/* A short line for every section, which grows and lights up near the current one. */
 .sq-rail nav a::before {
   content: "";
   position: absolute;
   top: 50%;
   left: 0;
-  width: 10px;
-  height: 1.5px;
+  width: calc(8px + 20px * var(--near));
+  height: 2px;
   border-radius: 2px;
-  background: var(--sq-edge);
-  transition: width var(--sq-dur) var(--sq-ease), background-color var(--sq-dur) var(--sq-ease);
+  background: color-mix(in oklab, var(--sq-accent) calc(100% * var(--near)), var(--sq-edge));
+  translate: 0 -50%;
+  transition: all 320ms var(--sq-ease);
 }
 
-.sq-rail nav ul ul a::before {
-  width: 6px;
+.sq-rail nav ul ul a:not([aria-current])::before {
+  width: calc(5px + 16px * var(--near));
 }
 
-.sq-rail nav a[data-distance="2"] {
+/* While the reader looks for a section to go to, every link is easy to read. */
+.sq-rail nav:is(:hover, :focus-within) a:not([data-distance="0"], [data-distance="1"]) {
   color: var(--sq-muted);
 }
 
-.sq-rail nav a[data-distance="1"] {
-  color: var(--sq-muted);
-  font-size: 0.875rem;
-}
-
-.sq-rail nav a[data-distance="1"]::before {
-  width: 13px;
-}
-
-.sq-rail nav a[aria-current="location"] {
-  padding-left: 34px;
-  color: var(--sq-ink);
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-
-.sq-rail nav ul ul a[aria-current="location"] {
-  padding-left: 40px;
-}
-
-.sq-rail nav a[aria-current="location"]::before {
-  width: 24px;
-  background: var(--sq-accent);
-}
-
-.sq-rail nav a:hover {
-  color: var(--sq-ink);
+.sq-rail nav a:is(:hover, :focus-visible):not([data-distance="0"]) {
+  color: var(--sq-accent);
 }
 
 .sq-rail code {
@@ -231,6 +240,13 @@
 
 .sq-toc-inline a:hover {
   color: var(--sq-accent);
+}
+
+/* On a wide window, a long name can go past the rail, into the space beside it. */
+@media (min-width: 1280px) {
+  .sq-rail {
+    margin-right: -44px;
+  }
 }
 
 @media (max-width: 1100px) {

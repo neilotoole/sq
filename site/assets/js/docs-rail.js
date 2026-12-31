@@ -1,5 +1,5 @@
 // The rail on a docs page (layouts/partials/theme/docs-page.html): mark the section in view, and set each
-// link's distance from it, which 70-docs.css uses to make closer links larger and stronger.
+// link's distance from it, which 70-docs.css uses to magnify the links around it and dim the ones far away.
 const rail = document.querySelector(".sq-rail nav");
 
 if (rail !== null) {
@@ -13,6 +13,7 @@ if (rail !== null) {
     }))
     .filter((section) => section.heading);
 
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   let current = null;
 
   const update = () => {
@@ -29,21 +30,24 @@ if (rail !== null) {
       return;
     }
 
+    const isFirst = current === null;
     current?.removeAttribute("aria-current");
     next.setAttribute("aria-current", "location");
     current = next;
 
     const at = links.indexOf(next);
     for (const [i, link] of links.entries()) {
-      link.dataset.distance = Math.min(Math.abs(i - at), 3);
+      link.dataset.distance = Math.min(Math.abs(i - at), 5);
     }
 
-    // Keep the current link in view when the list is taller than the window. Don't use
-    // scrollIntoView, which can scroll the page too.
-    const offset = next.getBoundingClientRect().top - rail.getBoundingClientRect().top;
-    if (offset < 60 || offset > rail.clientHeight - 60) {
-      rail.scrollTop += offset - rail.clientHeight / 2;
-    }
+    // Keep the current link in the middle when the list is taller than the window. Don't use scrollIntoView,
+    // which can scroll the page too.
+    const { top: linkTop, height } = next.getBoundingClientRect();
+    const offset = linkTop + height / 2 - rail.getBoundingClientRect().top - rail.clientHeight / 2;
+    rail.scrollTo({
+      top: rail.scrollTop + offset,
+      behavior: isFirst || reduced.matches ? "instant" : "smooth",
+    });
   };
 
   update();

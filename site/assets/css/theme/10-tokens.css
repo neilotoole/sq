@@ -42,7 +42,7 @@
   --sq-gutter: clamp(20px, 4vw, 32px);
   --sq-topbar-h: 60px;
   --sq-text-w: 50rem;
-  --sq-rail-w: 15rem;
+  --sq-rail-w: 16rem;
 
   /* Motion */
   --sq-ease: cubic-bezier(0.22, 0.8, 0.24, 1);
