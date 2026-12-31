@@ -25,8 +25,14 @@ type RecordHunkWriter interface {
 // NewRecordHunkWriterAdapter bridges [RecordHunkWriter] and
 // [output.RecordWriter] for diff output formats that don't implement a native
 // [RecordHunkWriter].
-func NewRecordHunkWriterAdapter(pr *output.Printing, rw output.NewRecordWriterFunc, lines int) RecordHunkWriter {
-	return &recordHunkWriterAdapter{pr: pr, recWriterFn: rw, lines: lines}
+//
+// If showRows is true, each hunk header ends with the table rows that the hunk
+// shows, e.g. "@@ -27,7 +27,7 @@ rows 12-14". Use it for a format that doesn't
+// print exactly one line per row, where the line numbers don't identify the
+// rows. The format's record writer must support a flush after each record.
+func NewRecordHunkWriterAdapter(pr *output.Printing, rw output.NewRecordWriterFunc, lines int, showRows bool,
+) RecordHunkWriter {
+	return &recordHunkWriterAdapter{pr: pr, recWriterFn: rw, lines: lines, showRows: showRows}
 }
 
 type recordHunkWriterAdapter struct {
@@ -34,6 +40,9 @@ type recordHunkWriterAdapter struct {
 	recWriterFn output.NewRecordWriterFunc
 	// lines specifies the number of lines of context surrounding a diff.
 	lines int
+	// showRows is true if each hunk header gives the table rows that the hunk
+	// shows.
+	showRows bool
 }
 
 // WriteHunk implements RecordHunkWriter.
@@ -65,7 +74,7 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 	}
 
 	if !hidden {
-		if hunkHeader, hunkBody, err = wa.textDiffHunk(ctx, rm1, rm2, pairs, hunk.Offset()); err != nil {
+		if hunkHeader, hunkBody, err = wa.textDiffHunk(ctx, rm1, rm2, pairs, hunk); err != nil {
 			return
 		}
 
@@ -76,7 +85,7 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 	}
 
 	if hidden {
-		if hunkHeader, hunkBody, err = wa.changedRunsHunk(ctx, rm1, rm2, pairs, hunk.Offset()); err != nil {
+		if hunkHeader, hunkBody, err = wa.changedRunsHunk(ctx, rm1, rm2, pairs, hunk); err != nil {
 			return
 		}
 	}
@@ -91,13 +100,19 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 	}
 
 	// hunkHeader will be passed to hunk.Seal in the top defer.
-	hunkHeader = wa.pr.Diff.Section.Sprintln(hunkHeader)
+	sb := &strings.Builder{}
+	if err = diffdoc.ColorizeHunks(ctx, sb, wa.pr.Diff, hunkHeader+"\n"); err != nil {
+		return
+	}
+	hunkHeader = sb.String()
 }
 
 // textDiffHunk returns the header and body of a unified diff of the text that
-// pairs render to. The header is empty if the text is the same.
+// pairs render to. The header is empty if the text is the same. The diff can
+// have several text hunks: the first one's header is returned as header, and
+// the others are in body.
 func (wa *recordHunkWriterAdapter) textDiffHunk(ctx context.Context,
-	rm1, rm2 record.Meta, pairs []record.Pair, offset int,
+	rm1, rm2 record.Meta, pairs []record.Pair, hunk *diffdoc.Hunk,
 ) (header, body string, err error) {
 	recs1 := make([]record.Record, 0)
 	recs2 := make([]record.Record, 0)
@@ -110,12 +125,15 @@ func (wa *recordHunkWriterAdapter) textDiffHunk(ctx context.Context,
 		}
 	}
 
-	var body1, body2 []byte
+	var (
+		body1, body2 []byte
+		ends1, ends2 []int
+	)
 	g, gCtx := errgroup.WithContext(ctx)
 	if len(recs1) > 0 {
 		g.Go(func() error {
 			var bodyErr error
-			body1, bodyErr = wa.renderRecords(gCtx, rm1, recs1)
+			body1, ends1, bodyErr = wa.render(gCtx, rm1, recs1, wa.showRows)
 			return bodyErr
 		})
 	}
@@ -123,7 +141,7 @@ func (wa *recordHunkWriterAdapter) textDiffHunk(ctx context.Context,
 	if len(recs2) > 0 {
 		g.Go(func() error {
 			var bodyErr error
-			body2, bodyErr = wa.renderRecords(gCtx, rm2, recs2)
+			body2, ends2, bodyErr = wa.render(gCtx, rm2, recs2, wa.showRows)
 			return bodyErr
 		})
 	}
@@ -155,15 +173,26 @@ func (wa *recordHunkWriterAdapter) textDiffHunk(ctx context.Context,
 			return "", "", errz.New("file header not found")
 		}
 	}
+
+	if wa.showRows {
+		offset1, offset2 := hunk.SideOffsets()
+		lines1 := newRowLines(body1, ends1, offset1)
+		lines2 := newRowLines(body2, ends2, offset2)
+		if unified, err = addHunkRows(unified, lines1, lines2); err != nil {
+			return "", "", err
+		}
+	}
+
 	if header, body, ok = strings.Cut(unified, "\n"); !ok {
 		return "", "", errz.New("hunk header not found")
 	}
 
-	if header, err = adjustHunkOffset(header, offset); err != nil {
+	header, comment := cutHunkComment(header)
+	if header, err = adjustHunkOffset(header, hunk.Offset()); err != nil {
 		return "", "", err
 	}
 
-	return header, body, nil
+	return header + comment, body, nil
 }
 
 // changedRunsHunk returns the header and body of a hunk that prints each run
@@ -171,18 +200,24 @@ func (wa *recordHunkWriterAdapter) textDiffHunk(ctx context.Context,
 // rm1, each line prefixed with "-", then its records in rm2, prefixed with
 // "+". The unchanged pairs are left out. Each section has a header giving
 // the run's first row, as the other diff writers number rows, and its number
-// of lines. The first section's header is returned as header; the others are
-// in body.
+// of lines, plus the run's rows if wa.showRows is true. The first section's
+// header is returned as header; the others are in body.
 func (wa *recordHunkWriterAdapter) changedRunsHunk(ctx context.Context,
-	rm1, rm2 record.Meta, pairs []record.Pair, offset int,
+	rm1, rm2 record.Meta, pairs []record.Pair, hunk *diffdoc.Hunk,
 ) (header, body string, err error) {
 	sb := &strings.Builder{}
+	// row1 and row2 are the row numbers of the next record on each side.
+	row1, row2 := hunk.SideOffsets()
+	row1++
+	row2++
 	for i := 0; i < len(pairs); {
 		if ctx.Err() != nil {
 			return "", "", errz.Err(context.Cause(ctx))
 		}
 		if pairs[i].Equal() {
 			i++
+			row1++
+			row2++
 			continue
 		}
 
@@ -209,9 +244,18 @@ func (wa *recordHunkWriterAdapter) changedRunsHunk(ctx context.Context,
 		}
 
 		lines1, lines2 := splitLines(body1), splitLines(body2)
-		row := offset + start + 1
+		row := hunk.Offset() + start + 1
 		sectionHeader := "@@ -" + diffdoc.HunkRange(row, len(lines1)) + " +" +
 			diffdoc.HunkRange(row, len(lines2)) + " @@"
+		if wa.showRows {
+			sectionHeader += hunkRowsComment(
+				rowRange{first: row1, count: len(recs1)},
+				rowRange{first: row2, count: len(recs2)},
+			)
+		}
+		row1 += len(recs1)
+		row2 += len(recs2)
+
 		if header == "" {
 			header = sectionHeader
 		} else {
@@ -287,11 +331,22 @@ func splitLines(b []byte) []string {
 	return strings.Split(s, "\n")
 }
 
+// renderRecords returns recs as a document in the adapter's format.
 func (wa *recordHunkWriterAdapter) renderRecords(ctx context.Context,
 	recMeta record.Meta, recs []record.Record,
 ) ([]byte, error) {
+	body, _, err := wa.render(ctx, recMeta, recs, false)
+	return body, err
+}
+
+// render returns recs as a document in the adapter's format. If withEnds is
+// true, it also returns the length of the document before the first record,
+// and after each record, so that recs[i] is body[ends[i]:ends[i+1]].
+func (wa *recordHunkWriterAdapter) render(ctx context.Context,
+	recMeta record.Meta, recs []record.Record, withEnds bool,
+) (body []byte, ends []int, err error) {
 	if len(recs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	pr := wa.pr.Clone()
@@ -300,21 +355,37 @@ func (wa *recordHunkWriterAdapter) renderRecords(ctx context.Context,
 	buf := &bytes.Buffer{}
 	recw := wa.recWriterFn(buf, pr)
 
-	var err error
 	if err = recw.Open(ctx, recMeta); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err = recw.WriteRecords(ctx, recs); err != nil {
-		return nil, err
-	}
-	if err = recw.Flush(ctx); err != nil {
-		return nil, err
+	if withEnds {
+		ends = make([]int, 0, len(recs)+1)
+		if err = recw.Flush(ctx); err != nil {
+			return nil, nil, err
+		}
+		ends = append(ends, buf.Len())
+		for i := range recs {
+			if err = recw.WriteRecords(ctx, recs[i:i+1]); err != nil {
+				return nil, nil, err
+			}
+			if err = recw.Flush(ctx); err != nil {
+				return nil, nil, err
+			}
+			ends = append(ends, buf.Len())
+		}
+	} else {
+		if err = recw.WriteRecords(ctx, recs); err != nil {
+			return nil, nil, err
+		}
+		if err = recw.Flush(ctx); err != nil {
+			return nil, nil, err
+		}
 	}
 	if err = recw.Close(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return buf.Bytes(), nil
+	return buf.Bytes(), ends, nil
 }
 
 // adjustHunkOffset adjusts the offset of a diff hunk. The hunk input is

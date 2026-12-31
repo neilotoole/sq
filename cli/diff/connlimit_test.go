@@ -166,7 +166,7 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 				Colors:      diffdoc.NewColors(),
 				Concurrency: tuning.OptErrgroupLimit.Default(),
 			}
-			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 			// A query waiting for a connection gives up at ctx's deadline, so
 			// a hang fails the test at the deadline. The diff runs on a

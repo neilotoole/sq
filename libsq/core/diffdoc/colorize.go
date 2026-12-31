@@ -147,7 +147,8 @@ func ColorizeHunks(ctx context.Context, w io.Writer, clrs *Colors, hunks string)
 	}
 
 	var (
-		printSection = colorz.NewPrinter(clrs.Section).Line
+		printSection = colorz.NewPrinter(clrs.Section)
+		printComment = colorz.NewPrinter(clrs.SectionComment).Line
 		printMinus   = colorz.NewPrinter(clrs.Deletion).Line
 		printPlus    = colorz.NewPrinter(clrs.Insertion).Line
 		printNormal  = colorz.NewPrinter(clrs.Context).Line
@@ -166,7 +167,15 @@ func ColorizeHunks(ctx context.Context, w io.Writer, clrs *Colors, hunks string)
 		case len(line) == 0:
 			_, err = io.WriteString(w, "\n")
 		case strings.HasPrefix(line, "@@"):
-			_, err = printSection(w, lineBytes)
+			// Any text after the second "@@" is a section comment, which has a
+			// color of its own.
+			if i := strings.Index(line[2:], "@@"); i >= 0 && i+4 < len(line) {
+				if _, err = printSection.Fragment(w, lineBytes[:i+4]); err == nil {
+					_, err = printComment(w, lineBytes[i+4:])
+				}
+			} else {
+				_, err = printSection.Line(w, lineBytes)
+			}
 		case line[0] == '-':
 			_, err = printMinus(w, lineBytes)
 		case line[0] == '+':
