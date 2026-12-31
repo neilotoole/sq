@@ -3,6 +3,8 @@
 package shutdown
 
 import (
+	"context"
+	"errors"
 	"os"
 	"slices"
 	"sync"
@@ -111,6 +113,45 @@ func (g *Grace) Interrupted() <-chan struct{} {
 		return nil
 	}
 	return g.interrupted
+}
+
+// Extend returns a context for a request that the server can't be asked to stop, such as a
+// write. If ctx is canceled, the returned context lives on for up to limit, so that the
+// caller can wait for the server's answer, and Extend holds with msg in the meantime: see
+// [Grace.Hold]. If ctx has a deadline, the returned context has the same one.
+//
+// The caller must call stop when the request has ended. After that, msg isn't shown. The stop
+// func can be called more than once.
+func (g *Grace) Extend(ctx context.Context, limit time.Duration, msg string) (
+	extended context.Context, stop func(),
+) {
+	extended, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	if deadline, ok := ctx.Deadline(); ok {
+		cancelParent := cancel
+		var cancelChild context.CancelFunc
+		extended, cancelChild = context.WithDeadline(extended, deadline)
+		cancel = func() { cancelChild(); cancelParent() }
+	}
+
+	handled := make(chan struct{})
+	unwatch := context.AfterFunc(ctx, func() {
+		defer close(handled)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			return // The deadline passed.
+		}
+		defer g.Hold(msg)()
+		select {
+		case <-extended.Done():
+		case <-time.After(limit):
+			cancel()
+		}
+	})
+	return extended, sync.OnceFunc(func() {
+		cancel()
+		if !unwatch() {
+			<-handled
+		}
+	})
 }
 
 // SetNotify sets the function that shows the message of a hold to the user. It's

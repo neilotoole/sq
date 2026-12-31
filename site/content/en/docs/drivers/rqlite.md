@@ -249,7 +249,8 @@ sq: sql: dump.sql:2: statement 2 failed (1 completed): BEGIN is not supported: r
 
 - If a statement takes longer than 10 seconds, `sq` stops waiting for it, and the script fails. To
   allow more time, use the [`timeout`](#timeout) parameter.
-- If `sq` stops waiting for a statement, or is interrupted, rqlite can still complete it.
+- If `sq` stops waiting for a statement, or is [interrupted](#interrupted-writes), rqlite can still
+  complete it.
 - Each statement is a request to the server, so it's faster to insert many rows with each `INSERT`.
 - `PRAGMA foreign_keys` doesn't change whether rqlite enforces foreign keys. Start the server with its
   `-fk` option to enforce them.
@@ -289,6 +290,25 @@ Other commands behave as follows:
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | [`sq tbl copy`](/docs/cmd/tbl-copy)         | Nothing is copied. The new table and its rows are written together, or not at all.                                  |
 | [`sq tbl truncate`](/docs/cmd/tbl-truncate) | The rows are deleted first, then the `AUTOINCREMENT` counter is reset. If the reset fails, the rows are still gone. |
+
+### Interrupted writes
+
+rqlite has no way to stop a write once the server has it. If you press `Ctrl-C` during one, `sq` waits
+for up to 8 seconds to find out whether it was saved. Press `Ctrl-C` again to exit without waiting.
+
+```shell
+$ sq sql --src @rq 'INSERT INTO account SELECT * FROM big_table'
+^CWaiting for rqlite to finish the write
+sq: canceled: the write may have been saved
+```
+
+- **Saved:** the output is the same as if you hadn't pressed `Ctrl-C`.
+- **Not saved:** `sq` prints `canceled`. For example, the statement failed, or `sq` hadn't sent it yet.
+- **Not known:** `sq` prints `canceled: the write may have been saved`. rqlite can still complete the
+  write after `sq` exits.
+
+For a write with a `RETURNING` clause, `sq` always says that it may have been saved. A query is stopped
+at once.
 
 ### Copy a table
 
