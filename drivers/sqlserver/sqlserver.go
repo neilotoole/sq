@@ -72,14 +72,14 @@ type driveri struct {
 	scrubber *secret.Scrubber
 	shutdown *shutdown.Grace
 
-	// cancelLimit overrides defaultCancelLimit, if it's not zero. Only tests set it.
-	cancelLimit time.Duration
-
 	// schema is the schema override of the source that the driver was opened
 	// for, or empty. SQL Server can't change a session's default schema, so
 	// statements must name the schema: see qualify. It's set only on the driver
 	// that a grip returns, not on the one that Provider returns.
 	schema string
+
+	// cancelLimit overrides defaultCancelLimit, if it's not zero. Only tests set it.
+	cancelLimit time.Duration
 }
 
 // withSchema returns a driver like d, but with schma, which may be empty, as its
