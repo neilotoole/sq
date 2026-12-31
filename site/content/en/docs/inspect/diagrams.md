@@ -47,7 +47,7 @@ If a foreign key points to a table in another schema, the diagram leaves it out.
 
 ## SVG and PNG
 
-`svg-erd` and `png-erd` draw the same image. `sq` has the drawing engine,
+`svg-erd` and `png-erd` draw the same diagram. `sq` has the drawing engine,
 [zuzu](https://github.com/xo/zuzu), built in. So you don't need to install anything, and it works
 offline.
 
@@ -62,8 +62,11 @@ $ sq inspect @sakila/pg -f svg-erd -o sakila.svg
 
 `sq` has a font built in too. If a name has characters that the font lacks, such as Chinese or
 Japanese, `sq` uses your machine's fonts for them. If those fonts lack them too, `sq` leaves the
-characters out of the image, and prints a warning. An SVG doesn't include the fonts, so to share a
-diagram that has such names, use a PNG.
+characters out of the image, and prints a warning.
+
+An SVG doesn't include any fonts, so its text can look a little different from the PNG's, depending on
+the fonts of the machine that shows it. If a name has characters that the machine may not have a font
+for, share a PNG instead.
 
 ## Mermaid
 

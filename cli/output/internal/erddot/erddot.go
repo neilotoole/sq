@@ -77,8 +77,8 @@ func Index(tables []*metadata.Table) map[string]*metadata.Table {
 // render builds the DOT source: an entity node per table in entities that
 // has columns, then a node with just a name for each other table that an edge
 // refers to, followed by edges. The node IDs are generated: a table's name is
-// only ever a label, so there's just one way that names are escaped. Returns "" when there is neither an entity
-// node nor an edge to draw.
+// only ever a label, so there's just one way that names are escaped. Returns
+// "" when there is neither an entity node nor an edge to draw.
 func render(entities []*metadata.Table, edges []erdmodel.Edge) string {
 	var withCols []*metadata.Table
 	for _, t := range entities {
@@ -125,17 +125,17 @@ func render(entities []*metadata.Table, edges []erdmodel.Edge) string {
 	return buf.String()
 }
 
-// writeEntity writes a single table, whose node ID is id, as a Graphviz HTML-like table label: a
-// header row with the table name, then one row per column showing the column
-// name and its type with any PK/FK marker. The label is emitted across
-// multiple lines (Graphviz ignores whitespace between HTML-like elements) so
-// the generated DOT stays readable.
+// writeEntity writes a single table, whose node ID is id, as a Graphviz
+// HTML-like table label: a header row with the table name, then one row per
+// column showing the column name and its type with any PK/FK marker. The label
+// is emitted across multiple lines (Graphviz ignores whitespace between
+// HTML-like elements) so the generated DOT stays readable.
 func writeEntity(buf *strings.Builder, id string, t *metadata.Table) {
 	fkCols := erdmodel.FKColumnSet(t)
 	fmt.Fprintf(buf, "    %s [label=<\n", id)
 	buf.WriteString("        <table color=\"black\" border=\"0\" cellborder=\"1\" cellspacing=\"0\" cellpadding=\"4\">\n")
 	fmt.Fprintf(buf,
-		"            <tr><td bgcolor=\"#e8e8e8\" colspan=\"2\"><b>%s</b></td></tr>\n",
+		"            <tr><td bgcolor=\"#e8e8e8\" colspan=\"2\"><b><font color=\"black\">%s</font></b></td></tr>\n",
 		escapeLabel(t.Name))
 	for _, col := range t.Columns {
 		typ := escapeLabel(col.ColumnType)

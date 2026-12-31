@@ -47,14 +47,14 @@ func TestSourceDiagram(t *testing.T) {
     edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];
     t1 [label=<
         <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#e8e8e8" colspan="2"><b>actor</b></td></tr>
+            <tr><td bgcolor="#e8e8e8" colspan="2"><b><font color="black">actor</font></b></td></tr>
             <tr><td align="left">actor_id</td><td align="left">INTEGER PK</td></tr>
             <tr><td align="left">first_name</td><td align="left">TEXT</td></tr>
         </table>
     >];
     t2 [label=<
         <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#e8e8e8" colspan="2"><b>film_actor</b></td></tr>
+            <tr><td bgcolor="#e8e8e8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
             <tr><td align="left">actor_id</td><td align="left">INTEGER PK,FK</td></tr>
             <tr><td align="left">film_id</td><td align="left">INTEGER PK</td></tr>
         </table>
@@ -73,7 +73,7 @@ func TestTableDiagram_focused(t *testing.T) {
     edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];
     t1 [label=<
         <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#e8e8e8" colspan="2"><b>film_actor</b></td></tr>
+            <tr><td bgcolor="#e8e8e8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
             <tr><td align="left">actor_id</td><td align="left">INTEGER PK,FK</td></tr>
             <tr><td align="left">film_id</td><td align="left">INTEGER PK</td></tr>
         </table>
@@ -105,7 +105,7 @@ func TestSourceDiagram_escaping(t *testing.T) {
 	}}
 	got := erddot.SourceDiagram(tables)
 
-	require.Contains(t, got, `<b>weird&#34;table\</b>`)
+	require.Contains(t, got, `<b><font color="black">weird&#34;table\</font></b>`)
 	// Spaces in label text need no escaping.
 	require.Contains(t, got, `<td align="left">zip code</td>`)
 	// XML metacharacters in label text are escaped.
@@ -138,7 +138,7 @@ func TestSourceDiagram_neutralizesControlChars(t *testing.T) {
 	metadata.LinkForeignKeys(nil, src)
 	got := erddot.SourceDiagram(src.Tables)
 
-	require.Contains(t, got, `<b>ch ild</b>`)
+	require.Contains(t, got, `<b><font color="black">ch ild</font></b>`)
 	require.Contains(t, got, `label=<fk parent>`)
 	require.NotContains(t, got, "ch\nild", "raw newline must not leak into the diagram")
 	require.NotContains(t, got, "fk\tparent", "raw tab must not leak into the diagram")
