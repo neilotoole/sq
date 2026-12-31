@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image/png"
 	"io"
+	"io/fs"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -110,6 +111,35 @@ func TestPNG_restoresGC(t *testing.T) {
 		require.NoError(t, w.SourceMetadata(newTestSource(), true))
 		require.Equal(t, percent, debug.SetGCPercent(percent))
 	}
+}
+
+// openFunc is a file system that has no files. It calls itself for each attempt
+// to open one.
+type openFunc func()
+
+func (f openFunc) Open(name string) (fs.File, error) {
+	f()
+	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+}
+
+// TestPNG_limitsGC verifies that the garbage collector runs more often while a
+// PNG is drawn. The search for a font that has a character is part of that.
+func TestPNG_limitsGC(t *testing.T) {
+	orig := debug.SetGCPercent(100)
+	t.Cleanup(func() { debug.SetGCPercent(orig) })
+
+	var got []int
+	fonts := openFunc(func() {
+		percent := debug.SetGCPercent(100)
+		debug.SetGCPercent(percent)
+		got = append(got, percent)
+	})
+	src := newTestSource()
+	src.Tables[0].Name = "a\u2318" // The built-in font lacks this character.
+	w := erdimgw.NewPNGMetadataWriterFonts(io.Discard, io.Discard, fonts)
+	require.NoError(t, w.SourceMetadata(src, true))
+	require.NotEmpty(t, got)
+	require.Equal(t, 20, got[len(got)-1])
 }
 
 // TestLimitGarbage verifies that the garbage collector runs more often, unless

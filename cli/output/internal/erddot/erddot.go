@@ -94,13 +94,15 @@ func newEdges(fks []*metadata.ForeignKey, byName map[string]*metadata.Table) []e
 	numKeys := map[column]int{}
 	for _, e := range edges {
 		for _, col := range e.fk.Columns {
-			numKeys[column{e.Child, col}]++
+			numKeys[column{e.Child, strings.ToLower(col)}]++
 		}
 	}
 	for i := range edges {
 		e := &edges[i]
-		n := max(0, slices.IndexFunc(e.fk.Columns, func(col string) bool {
-			return numKeys[column{e.Child, col}] == 1
+		// Only consider the columns that are paired with one of the parent.
+		cols := e.fk.Columns[:min(len(e.fk.Columns), len(e.fk.RefColumns))]
+		n := max(0, slices.IndexFunc(cols, func(col string) bool {
+			return numKeys[column{e.Child, strings.ToLower(col)}] == 1
 		}))
 		if n < len(e.fk.Columns) {
 			e.childCol = e.fk.Columns[n]
@@ -116,15 +118,18 @@ func newEdges(fks []*metadata.ForeignKey, byName map[string]*metadata.Table) []e
 // the names in a schema can contain any character.
 type node struct {
 	// arrows holds the kinds of arrowhead that edges have at each column, by
-	// index in cols. For a table that's just a name, the index is -1.
+	// index in cols. For the table as a whole, the index is -1.
 	arrows map[int][]string
 
 	id   string
 	cols []*metadata.Column // Empty if the table is just a name.
+
+	// loops are the edges from the table to itself.
+	loops []edge
 }
 
-// tablePort is the port of a whole table. An edge ends there if its column
-// isn't in the diagram.
+// tablePort is the port of a table as a whole, at its name. An edge ends there
+// if its column isn't in the diagram.
 const tablePort = "t"
 
 // column returns the index in n.cols of the column with the given name, or -1.
@@ -149,7 +154,7 @@ func (n *node) column(name string) int {
 // addArrow records that an edge has the given arrowhead at column col.
 func (n *node) addArrow(col, arrow string) {
 	i := n.column(col)
-	if i < 0 && len(n.cols) > 0 || slices.Contains(n.arrows[i], arrow) {
+	if slices.Contains(n.arrows[i], arrow) {
 		return
 	}
 	if n.arrows == nil {
@@ -215,6 +220,14 @@ func render(entities []*metadata.Table, edges []edge) string {
 	buf := &strings.Builder{}
 	buf.WriteString("digraph erd {\n")
 	buf.WriteString("    rankdir=LR;\n")
+	if !slices.ContainsFunc(edges, func(e edge) bool { return e.Label != "" && !e.isLoop() }) {
+		// If an edge has a label, the renderer makes the gaps between tables half as
+		// wide, but each edge spans at least two, with a bend between them. Without
+		// that bend, edges can cut through the corner of a table, or double back if
+		// they're between the same two tables. So, do the same if there are no labels.
+		buf.WriteString("    ranksep=0.25;\n")
+		buf.WriteString("    edge [minlen=2];\n")
+	}
 	// Set Graphviz's default sizes and margin, because the renderer's own
 	// defaults differ.
 	buf.WriteString(`    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="` + colorText +
@@ -222,17 +235,15 @@ func render(entities []*metadata.Table, edges []edge) string {
 	buf.WriteString(`    edge [fontname="Helvetica", fontsize=10, color="` + colorMuted +
 		`", fontcolor="` + colorMuted + `"];` + "\n")
 
-	var numNodes int
+	var allNodes []*node // First the nodes for withCols, in order.
 	nodes := make(map[string]*node, len(withCols))
-	newNode := func(name string, cols []*metadata.Column) *node {
-		numNodes++
-		n := &node{id: fmt.Sprintf("t%d", numNodes), cols: cols}
+	newNode := func(name string, cols []*metadata.Column) {
+		n := &node{id: fmt.Sprintf("t%d", len(allNodes)+1), cols: cols}
+		allNodes = append(allNodes, n)
 		nodes[name] = n
-		return n
 	}
-	entityNodes := make([]*node, len(withCols))
-	for i, t := range withCols {
-		entityNodes[i] = newNode(t.Name, t.Columns)
+	for _, t := range withCols {
+		newNode(t.Name, t.Columns)
 	}
 	// A related table that's not in entities is just a name.
 	var nameOnly []string
@@ -244,7 +255,9 @@ func render(entities []*metadata.Table, edges []edge) string {
 			}
 		}
 		if e.isLoop() {
-			continue // Its ends have no ports.
+			n := nodes[e.Parent] // Its ends have their own ports.
+			n.loops = append(n.loops, e)
+			continue
 		}
 		tail, head := arrowTokens(e.Card)
 		nodes[e.Parent].addArrow(e.parentCol, tail)
@@ -252,19 +265,18 @@ func render(entities []*metadata.Table, edges []edge) string {
 	}
 
 	for i, t := range withCols {
-		writeEntity(buf, entityNodes[i], t)
+		writeEntity(buf, allNodes[i], t)
 	}
 	for _, name := range nameOnly {
 		writeName(buf, nodes[name], name)
 	}
-	numLoops := map[string]int{}
 	for _, e := range edges {
-		var raise int
-		if e.isLoop() {
-			raise = numLoops[e.Parent]
-			numLoops[e.Parent]++
+		if !e.isLoop() {
+			writeEdge(buf, nodes, e)
 		}
-		writeEdge(buf, nodes, e, raise)
+	}
+	for _, n := range allNodes {
+		writeLoops(buf, n)
 	}
 	buf.WriteString("}\n")
 	return buf.String()
@@ -278,37 +290,66 @@ func render(entities []*metadata.Table, edges []edge) string {
 func writeEntity(buf *strings.Builder, n *node, t *metadata.Table) {
 	fkCols := erdmodel.FKColumnSet(t)
 	fmt.Fprintf(buf, "    %s [label=<\n", n.id)
-	buf.WriteString("        <table port=\"" + tablePort + "\" color=\"" + colorBorder + "\" border=\"0\" " +
+	buf.WriteString("        <table color=\"" + colorBorder + "\" border=\"0\" " +
 		"cellborder=\"1\" cellspacing=\"0\" cellpadding=\"4\">\n")
-	fmt.Fprintf(buf,
-		"            <tr><td bgcolor=\"%s\" colspan=\"2\"><b><font color=\"%s\">%s</font></b></td></tr>\n",
-		colorHeader, colorText, escapeLabel(t.Name))
+	fmt.Fprintf(buf, "            <tr>%s</tr>\n", titleCell(n,
+		`<b><font color="`+colorText+`">`+escapeLabel(t.Name)+`</font></b>`, ` bgcolor="`+colorHeader+`" colspan="2"`))
 	for i, col := range t.Columns {
 		typ := typeLabel(col.ColumnType, erdmodel.KeyMarker(col, fkCols))
-		fmt.Fprintf(buf, "            <tr>%s<td align=\"left\">%s</td></tr>\n", nameCell(n, i, col.Name), typ)
+		fmt.Fprintf(buf, "            <tr>%s<td align=\"left\">%s</td></tr>\n",
+			portCell(n, i, escapeLabel(col.Name), ` align="left"`), typ)
 	}
 	buf.WriteString("        </table>\n")
 	buf.WriteString("    >];\n")
 }
 
-// nameCell returns the cell with the name of the i'th column of n, or of the
-// table itself if i is -1. The cell is also the port. If there are several ports,
-// they're empty cells one above the other, beside the name.
-func nameCell(n *node, i int, name string) string {
-	name = escapeLabel(name)
-	arrows := n.arrows[i]
-	if len(arrows) < 2 {
-		return fmt.Sprintf(`<td port="%s" align="left">%s</td>`, n.port(i, ""), name)
+// plainTable starts a table that's only for layout.
+const plainTable = `<table border="0" cellborder="0" cellspacing="0" cellpadding="0">`
+
+// titleCell returns the cell with the name of n's table, which is the port of
+// the table as a whole. The label and attrs are as for portCell. If the table
+// has loops, there's a pair of empty cells for each above the name. The top
+// sides of these cells are the ports of the loop's ends.
+func titleCell(n *node, label, attrs string) string {
+	if len(n.loops) == 0 {
+		return portCell(n, -1, label, attrs)
 	}
 
 	buf := &strings.Builder{}
-	fmt.Fprintf(buf, `<td cellpadding="0" align="left"><table border="0" cellborder="0" cellspacing="0" `+
-		`cellpadding="0"><tr><td rowspan="%d" cellpadding="4" align="left">%s</td>`, len(arrows), name)
+	buf.WriteString(`<td` + attrs + ` cellpadding="0"><table border="0" cellborder="0" cellspacing="0" ` +
+		`cellpadding="4"><tr><td cellpadding="0">` + plainTable + `<tr>`)
+	for i := range n.loops {
+		parent, child := loopPorts(i)
+		fmt.Fprintf(buf, `<td port="%s" width="24"></td><td port="%s" width="24"></td>`, parent, child)
+	}
+	buf.WriteString(`</tr></table></td></tr><tr>` + portCell(n, -1, label, "") + `</tr></table></td>`)
+	return buf.String()
+}
+
+// loopPorts returns the names of the ports of a table's i'th loop.
+func loopPorts(i int) (parent, child string) {
+	return fmt.Sprintf("p%d", i+1), fmt.Sprintf("q%d", i+1)
+}
+
+// portCell returns the cell with the name of the i'th column of n, or of the
+// table itself if i is -1. The label is the escaped name, and attrs are
+// attributes for the cell, other than its padding. The cell is also the port. If
+// there are several ports, they're empty cells one above the other, beside the
+// name, and high enough that the arrowheads don't overlap.
+func portCell(n *node, i int, label, attrs string) string {
+	arrows := n.arrows[i]
+	if len(arrows) < 2 {
+		return fmt.Sprintf(`<td port="%s"%s>%s</td>`, n.port(i, ""), attrs, label)
+	}
+
+	buf := &strings.Builder{}
+	fmt.Fprintf(buf, `<td%s cellpadding="0">%s<tr><td rowspan="%d" cellpadding="4" align="left">%s</td>`,
+		attrs, plainTable, len(arrows), label)
 	for j, arrow := range arrows {
 		if j > 0 {
 			buf.WriteString("<tr>")
 		}
-		fmt.Fprintf(buf, `<td port="%s"></td></tr>`, n.port(i, arrow))
+		fmt.Fprintf(buf, `<td port="%s" height="10"></td></tr>`, n.port(i, arrow))
 	}
 	buf.WriteString("</table></td>")
 	return buf.String()
@@ -335,35 +376,60 @@ var markerReplacer = strings.NewReplacer(
 
 // writeName writes a table that's shown as just its name, and whose node is n.
 func writeName(buf *strings.Builder, n *node, name string) {
-	fmt.Fprintf(buf, "    %s [label=<<table border=\"0\" cellborder=\"0\" cellspacing=\"0\" "+
-		"cellpadding=\"0\"><tr>%s</tr></table>>];\n", n.id, nameCell(n, -1, name))
+	fmt.Fprintf(buf, "    %s [label=<%s<tr>%s</tr></table>>];\n", n.id, plainTable, titleCell(n, escapeLabel(name), ""))
 }
 
 // writeEdge writes a single foreign-key relationship as a DOT edge from the
 // parent (referenced/PK) table to the child (referencing/FK) table, with
 // crow's-foot arrowheads encoding the cardinality and the constraint name
 // as the edge label. nodes is keyed by table name.
+func writeEdge(buf *strings.Builder, nodes map[string]*node, e edge) {
+	tail, head := arrowTokens(e.Card)
+	fmt.Fprintf(buf, "    %s -> %s [dir=both, arrowtail=%s, arrowhead=%s%s];\n",
+		nodes[e.Parent].end(e.parentCol, tail), nodes[e.Child].end(e.childCol, head), tail, head, edgeLabel(e.Label))
+}
+
+// writeLoops writes the edges from table n to itself.
+//
+// The loops are side by side above the table, where the renderer makes room for
+// them. At the side of the table, their labels could cover other edges. A label
+// is often wider than its loop, so labels for each loop would overlap. Instead,
+// the middle loop has all of them, one above the other.
+func writeLoops(buf *strings.Builder, n *node) {
+	var labels []string
+	for _, e := range n.loops {
+		if e.Label != "" {
+			labels = append(labels, e.Label)
+		}
+	}
+	for i, e := range n.loops {
+		var label string
+		if i == (len(n.loops)-1)/2 {
+			label = edgeLabel(labels...)
+		}
+		tail, head := arrowTokens(e.Card)
+		parent, child := loopPorts(i)
+		fmt.Fprintf(buf, "    %s:%s:n -> %s:%s:n [dir=both, arrowtail=%s, arrowhead=%s%s];\n",
+			n.id, parent, n.id, child, tail, head, label)
+	}
+}
+
+// edgeLabel returns the DOT attribute for an edge's label, with a line for each
+// of lines. It returns "" if there are none, or if the only one is empty.
 //
 // The renderer puts the label on the edge, so the label has a background to
-// hide the edge behind it. The renderer's own background is translucent. The
-// label is raised by the given number of lines, because the loops of a table are
-// so close that their labels would otherwise overlap.
-func writeEdge(buf *strings.Builder, nodes map[string]*node, e edge, raise int) {
-	tail, head := arrowTokens(e.Card)
-	parent, child := nodes[e.Parent].end(e.parentCol, tail), nodes[e.Child].end(e.childCol, head)
-	if e.isLoop() {
-		// Without ports, the loop goes above the table, where the renderer makes
-		// room for it. With ports, it would be at the side, and its label could
-		// cover the other edges there.
-		parent, child = nodes[e.Parent].id, nodes[e.Child].id
+// hide the edge behind it. The renderer's own background is translucent.
+func edgeLabel(lines ...string) string {
+	if len(lines) == 0 || len(lines) == 1 && lines[0] == "" {
+		return ""
 	}
-	fmt.Fprintf(buf, "    %s -> %s [dir=both, arrowtail=%s, arrowhead=%s", parent, child, tail, head)
-	if e.Label != "" {
-		fmt.Fprintf(buf, ", label=<<table border=\"0\" cellborder=\"0\" cellspacing=\"0\" cellpadding=\"2\" "+
-			"bgcolor=\"white\"><tr><td><font color=\"%s\">%s</font></td></tr>%s</table>>",
-			colorMuted, escapeLabel(e.Label), strings.Repeat(`<tr><td height="14"></td></tr>`, raise))
+	buf := &strings.Builder{}
+	buf.WriteString(`, label=<<table border="0" cellborder="0" cellspacing="0" cellpadding="2" bgcolor="white">`)
+	for _, line := range lines {
+		fmt.Fprintf(buf, `<tr><td><font color="%s">%s</font></td></tr>`, colorMuted, escapeLabel(line))
 	}
-	buf.WriteString("];\n")
+	buf.WriteString("</table>>")
+	return buf.String()
 }
 
 // arrowTokens maps a renderer-neutral cardinality to Graphviz crow's-foot

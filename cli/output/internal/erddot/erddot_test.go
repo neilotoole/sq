@@ -52,7 +52,7 @@ const (
 
 	// nameLabel is the label of the actor table when it's just a name.
 	nameLabel = `<table border="0" cellborder="0" cellspacing="0" cellpadding="0">` +
-		`<tr><td port="t" align="left">actor</td></tr></table>`
+		`<tr><td port="t">actor</td></tr></table>`
 )
 
 func TestSourceDiagram(t *testing.T) {
@@ -62,15 +62,15 @@ func TestSourceDiagram(t *testing.T) {
     node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", margin="0.11,0.055"];
     edge [fontname="Helvetica", fontsize=10, color="#5f6f84", fontcolor="#5f6f84"];
     t1 [label=<
-        <table port="t" color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#dbe8f8" colspan="2"><b><font color="black">actor</font></b></td></tr>
+        <table color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
+            <tr><td port="t" bgcolor="#dbe8f8" colspan="2"><b><font color="black">actor</font></b></td></tr>
             <tr><td port="c1" align="left">actor_id</td><td align="left">`+typePK+`</td></tr>
             <tr><td port="c2" align="left">first_name</td><td align="left"><font color="#5f6f84">TEXT</font></td></tr>
         </table>
     >];
     t2 [label=<
-        <table port="t" color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#dbe8f8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
+        <table color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
+            <tr><td port="t" bgcolor="#dbe8f8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
             <tr><td port="c1" align="left">actor_id</td><td align="left">`+typePKFK+`</td></tr>
             <tr><td port="c2" align="left">film_id</td><td align="left">`+typePK+`</td></tr>
         </table>
@@ -88,8 +88,8 @@ func TestTableDiagram_focused(t *testing.T) {
     node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", margin="0.11,0.055"];
     edge [fontname="Helvetica", fontsize=10, color="#5f6f84", fontcolor="#5f6f84"];
     t1 [label=<
-        <table port="t" color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#dbe8f8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
+        <table color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
+            <tr><td port="t" bgcolor="#dbe8f8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
             <tr><td port="c1" align="left">actor_id</td><td align="left">`+typePKFK+`</td></tr>
             <tr><td port="c2" align="left">film_id</td><td align="left">`+typePK+`</td></tr>
         </table>
@@ -340,7 +340,16 @@ func TestSourceDiagram_edgeEnds(t *testing.T) {
 		{
 			name: "self_reference",
 			fks:  []*metadata.ForeignKey{{RefTable: "child", Columns: []string{"b"}, RefColumns: []string{"a"}}},
-			want: []string{"t2 -> t2"},
+			want: []string{"t2:p1:n -> t2:q1:n"},
+		},
+		{
+			name: "self_references",
+			fks: []*metadata.ForeignKey{
+				{Name: "z", RefTable: "child", Columns: []string{"b"}, RefColumns: []string{"a"}},
+				{Name: "z", RefTable: "child", Columns: []string{"c"}, RefColumns: []string{"a"}},
+				{Name: "z", RefTable: "child", Columns: []string{"nullable"}, RefColumns: []string{"a"}},
+			},
+			want: []string{"t2:p1:n -> t2:q1:n", "t2:p2:n -> t2:q2:n", "t2:p3:n -> t2:q3:n"},
 		},
 		{
 			name: "other_case",
@@ -384,6 +393,31 @@ func TestSourceDiagram_edgeEnds(t *testing.T) {
 			name: "unknown_columns",
 			fks:  []*metadata.ForeignKey{{Columns: []string{"nope"}, RefColumns: []string{"nope"}}},
 			want: []string{"t1:t -> t2:t"},
+		},
+		{
+			name: "unknown_columns_mixed_arrowheads",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"b"}, RefColumns: []string{"nope"}},
+				{Columns: []string{"nullable"}, RefColumns: []string{"nope"}},
+			},
+			want: []string{"t1:t_tee -> t2:c2", "t1:t_teeodot -> t2:c4"},
+		},
+		{
+			// The last column isn't shared, but it's not paired with a parent column.
+			name: "composite_missing_ref_column",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"a", "b"}, RefColumns: []string{"y"}},
+				{Columns: []string{"a", "c"}, RefColumns: []string{"y"}},
+			},
+			want: []string{"t1:c2 -> t2:c1", "t1:c2 -> t2:c1"},
+		},
+		{
+			name: "composite_shared_column_other_case",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"a", "b"}, RefColumns: []string{"y", "x"}},
+				{Columns: []string{"A", "c"}, RefColumns: []string{"y", "x"}},
+			},
+			want: []string{"t1:c1 -> t2:c3", "t1:c1 -> t2:c2"},
 		},
 	}
 

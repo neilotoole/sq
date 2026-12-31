@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -89,6 +90,11 @@ func TestSVG_mixedCardinality(t *testing.T) {
 
 		lines := svgLines(t, buf.String())
 		require.Len(t, lines, 2)
+		for _, line := range lines {
+			for i := range len(line) - 1 {
+				require.LessOrEqual(t, line[i].x, line[i+1].x+0.1, "the line doubles back")
+			}
+		}
 		start0, start1 := lines[0][0], lines[1][0]
 		require.InDelta(t, start0.x, start1.x, 1)
 		const arrowheadHeight = 8.8
@@ -100,6 +106,97 @@ func TestSVG_mixedCardinality(t *testing.T) {
 	t.Run("table", func(t *testing.T) { // Here, language is just a name.
 		check(t, func(w output.MetadataWriter) error { return w.TableMetadata(src.Table("film")) })
 	})
+}
+
+// TestSVG_threeArrowheads verifies that three different arrowheads at the same
+// side of a column don't overlap.
+func TestSVG_threeArrowheads(t *testing.T) {
+	column := func(name string, nullable bool) *metadata.Column {
+		return &metadata.Column{Name: name, ColumnType: "INTEGER", Kind: kind.Int, Nullable: nullable}
+	}
+	src := &metadata.Source{Handle: "@test", Tables: []*metadata.Table{
+		{
+			Name: "a", Columns: []*metadata.Column{column("id", false)},
+			FK: &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{
+				{Table: "a", Columns: []string{"id"}, RefTable: "b", RefColumns: []string{"id"}},
+			}},
+		},
+		{
+			Name: "b", Columns: []*metadata.Column{column("id", false), column("x", false), column("y", true)},
+			FK: &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{
+				{Table: "b", Columns: []string{"x"}, RefTable: "a", RefColumns: []string{"id"}},
+				{Table: "b", Columns: []string{"y"}, RefTable: "a", RefColumns: []string{"id"}},
+			}},
+		},
+	}}
+	buf := &bytes.Buffer{}
+	w := erdimgw.NewSVGMetadataWriter(buf, io.Discard, output.NewPrinting())
+	require.NoError(t, w.SourceMetadata(src, true))
+
+	tables, lines := svgTables(t, buf.String()), svgLines(t, buf.String())
+	require.Len(t, tables, 2)
+	require.Len(t, lines, 3)
+	var ends []float64 // The y of each line at table a.
+	for _, line := range lines {
+		for _, p := range []point{line[0], line[len(line)-1]} {
+			if math.Abs(p.x-tables[0].max.x) < math.Abs(p.x-tables[1].min.x) {
+				ends = append(ends, p.y)
+			}
+		}
+	}
+	require.Len(t, ends, 3)
+	slices.Sort(ends)
+	const arrowheadHeight = 8.8
+	require.Greater(t, ends[1]-ends[0], arrowheadHeight)
+	require.Greater(t, ends[2]-ends[1], arrowheadHeight)
+}
+
+// TestSVG_selfReferences verifies that each foreign key from a table to itself
+// has its own loop above the table, and that their labels don't overlap.
+func TestSVG_selfReferences(t *testing.T) {
+	// The table would be narrower than its three loops.
+	tbl := &metadata.Table{Name: "emp", FK: &metadata.FKGroup{}}
+	for i, name := range []string{"id", "a", "b", "c"} {
+		tbl.Columns = append(tbl.Columns, &metadata.Column{
+			Name: name, ColumnType: "INT", Kind: kind.Int, PrimaryKey: i == 0, Nullable: name == "a",
+		})
+		if i > 0 {
+			tbl.FK.Outgoing = append(tbl.FK.Outgoing, &metadata.ForeignKey{
+				Name: "emp_" + name + "_fkey", Table: "emp", Columns: []string{name},
+				RefTable: "emp", RefColumns: []string{"id"},
+			})
+		}
+	}
+
+	buf := &bytes.Buffer{}
+	w := erdimgw.NewSVGMetadataWriter(buf, io.Discard, output.NewPrinting())
+	require.NoError(t, w.TableMetadata(tbl))
+	tables, lines := svgTables(t, buf.String()), svgLines(t, buf.String())
+	require.Len(t, tables, 1)
+	require.Len(t, lines, 3)
+	const arrowheadWidth = 8.8
+	prev := tables[0].min.x
+	for i, line := range lines {
+		start, end := line[0], line[len(line)-1]
+		require.Greater(t, start.x-prev, arrowheadWidth/2, "loop %d", i)
+		require.Greater(t, end.x-start.x, arrowheadWidth, "loop %d", i)
+		prev = end.x
+		for _, p := range line {
+			require.False(t, tables[0].contains(p), "loop %d", i)
+		}
+	}
+	require.Less(t, prev, tables[0].max.x)
+
+	var labels []rect
+	for _, m := range svgLabelRegex.FindAllStringSubmatch(buf.String(), -1) {
+		x, y := parseFloat(t, m[1]), parseFloat(t, m[2])
+		labels = append(labels, rect{point{x, y}, point{x + parseFloat(t, m[3]), y + parseFloat(t, m[4])}})
+	}
+	require.Len(t, labels, 1, "the loops share a label")
+	require.Less(t, labels[0].max.y, lines[0][0].y)
+	for _, name := range []string{"a", "b", "c"} {
+		require.Contains(t, buf.String(), ">emp_"+name+"_fkey</text>")
+	}
 }
 
 type point struct{ x, y float64 }
@@ -116,6 +213,9 @@ func (r rect) contains(p point) bool {
 var (
 	svgCellRegex = regexp.MustCompile(
 		`<rect x="([0-9.]+)" y="([0-9.]+)" width="([0-9.]+)" height="([0-9.]+)" fill="(#dbe8f8|transparent)"`,
+	)
+	svgLabelRegex = regexp.MustCompile(
+		`<rect x="([0-9.]+)" y="([0-9.]+)" width="([0-9.]+)" height="([0-9.]+)" fill="white"`,
 	)
 	svgLineRegex  = regexp.MustCompile(`<path [^>]*\bd="M([^"]+)" fill="none" stroke="#5f6f84"`)
 	svgPointRegex = regexp.MustCompile(`([CL]?)(-?[0-9.]+),(-?[0-9.]+)`)

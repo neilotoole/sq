@@ -158,7 +158,8 @@ func (w *metadataWriter) warn(report zuzu.Report) {
 }
 
 // limitGarbage makes the garbage collector run more often, until restore is
-// called. It affects the whole process.
+// called. It affects the whole process, so calls must not overlap. It overrides
+// the user's GOGC, even if that's "off", unless it's lower.
 //
 // The pixels of a big PNG can take hundreds of megabytes, and they're in use
 // until the file is written. By default, the garbage collector lets the heap grow
