@@ -243,7 +243,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			tr.pending = nil
 			m.cancelTable()
 			if v.err != nil {
-				m.notice = m.cfg.Pr.Error.Sprint("! " + stringz.Printable(v.err.Error()))
+				m.notice = m.cfg.Pr.Error.Sprint("! " + stringz.Printable(m.cfg.Pr.ErrText(v.err)))
 				return nil
 			}
 			return m.visitForeignKey(target, v.meta)

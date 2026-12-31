@@ -15,16 +15,16 @@ Use `sq add` to add a data source. The source can be a SQL database, or a docume
 such as a CSV or Excel file. This action will add an entry to `sq`'s
 [config file](/docs/config).
 
-If you later want to change the source, generally the easiest solution is to
-`sq rm @handle` and then `sq add` again. However, you can also directly edit
-the config file (e.g. `vi ~/.config/sq/sq.yml`).
+To change the source's location or options later, use
+[`sq config edit @handle`](/docs/source#change). To rename it, use [`sq mv`](/docs/cmd/mv).
 
 A data source has three main elements:
 
 - `driver type`: such as `postgres`, or `csv`. You may also see this referred to as the _source type_
   or simply _type_.
-- `handle`: such as `@sakila/pg`. A handle always starts with `@`. The handle is used to refer
-  to the data source.
+- `handle`: such as `@sales_db` or `@sakila/pg`. A handle always starts with `@`, and new
+  names in it [must be lowercase](/docs/source#handles). The handle is used to refer to the data
+  source.
 - `location`: such as `postgres://user:p_ssW0rd@localhost/sakila`. For
   a document source, _location_ may just be a file path, e.g. `/Users/neilotoole/sakila.csv`.
 
@@ -34,12 +34,30 @@ The format of the command is:
 sq add [--handle HANDLE] [--driver DRIVER] [--active] LOCATION
 ```
 
-For example, to add a postgres data source:
+For example, to add a Postgres data source:
 
 ```shell
-$ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila/pg
-@sakila/pg  postgres  sakila@localhost/sakila
+$ sq add postgres://alice:hunter2@db.acme.com/sales --handle @sales_db
+@sales_db  postgres  alice@db.acme.com/sales
 ```
+
+`sq` connects to the database before it adds the source. To add a source that you can't connect to
+right now, use `--skip-verify`.
+
+If `sq` can't read the location, it doesn't add the source, even with `--skip-verify`. The error says
+what's wrong. A common cause is a special character in the password that isn't
+[encoded](/docs/secrets#url-encoding), such as this `/`:
+
+```shell
+$ sq add 'mysql://carol:hunt/er2@db.acme.com/hr' --skip-verify
+sq: invalid mysql location: invalid port at byte 15
+```
+
+The error doesn't show the location, because that has the password in it. Byte 15 is where the
+port starts: `sq` takes `hunt` for a port, because it's between a `:` and a `/`.
+
+If the location has a [placeholder](/docs/secrets#placeholders), `sq` can check it only when it gets
+the value. With both `--driver` and `--skip-verify`, that's when you first use the source.
 
 To add an Oracle data source (experimental):
 
@@ -52,16 +70,22 @@ choose your own, use a flag such as `--handle @reports`.
 
 If the generated handle could include part of a URL password, `sq` uses `@source` in the active
 group instead. If that name is taken, it tries `@source2`, `@source3` and so on. It also logs a
-warning if [logging](/docs/config#logging) is on. With `--driver postgres`, `sq` also uses `@source`
-for a keyword string, such as `host=db user=alice dbname=${env:DB}`, and for any other location that
-isn't a URL or a single placeholder.
+warning if [logging](/docs/config#logging) is on. If `--driver` is the driver of a database server,
+such as `postgres`, `sq` also uses `@source` for any location that isn't a URL of that driver or a
+single placeholder. An example is a connection string, such as `host=db user=alice dbname=sales`.
 
-When a URL is ambiguous, `sq add` and `sq ls` mask the entire location as `xxxxx`,
-or as `postgres://xxxxx` for Postgres, in redacted output, including JSON and YAML.
-This also applies to existing sources and sources with an explicit handle. The stored
-URL stays the same.
+When a URL is ambiguous, `sq add` and `sq ls` mask the entire location as `xxxxx` in redacted
+output, including JSON and YAML. If `sq` knows the scheme, they keep it, as in `postgres://xxxxx`. This also applies to existing sources and sources with an
+explicit handle. The stored URL stays the same.
 
-You can usually omit `--driver` and let `sq` determine the driver type.
+You can usually omit `--driver` and let `sq` determine the driver type. But if the location is a
+connection string that isn't a URL, you need it:
+
+```shell
+$ sq add --driver postgres 'host=db.acme.com user=alice password=hunter2 dbname=sales'
+```
+
+`--password` works only with a URL.
 Use `--active` to make the new source active. If there is no active source,
 `sq` does this automatically.
 
@@ -76,13 +100,13 @@ $ sq add ~/customers.csv
 In the Postgres example above, the _location_ string includes the database password. That's a
 security hazard, because the password is visible on the command line and in your shell history.
 
-Instead, use `--password` (`-p`), and `sq` prompts you for the password. The prompt goes to stderr,
-so you can still pipe the JSON output to another command. If you supply the password through stdin,
-`sq` reads it without prompting.
+Instead, use `--password` (`-p`), and `sq` prompts you for the password. The prompt goes to
+`stderr`, so you can still pipe the JSON output to another command. If you supply the password
+through `stdin`, `sq` reads it without prompting.
 
 ```shell
 $ sq add 'postgres://user@localhost/sakila' -p
-Password: ****
+Password: [ENTER]
 ```
 
 You can also read the password from a file or a shell variable. For example:
@@ -104,25 +128,27 @@ To keep credentials out of the config file entirely, pass `--store keyring`:
 
 ```shell
 $ sq add --store keyring postgres://alice:hunter2@db.acme.com/sales --handle @sales
-@sales  postgres  ${keyring:j2k7m3pxtz}
+@sales  postgres  alice@db.acme.com/sales
 ```
 
-`sq` mints a fresh opaque ID, writes the full conn string to the OS keyring at that
-ID, and stores a bare `${keyring:<id>}` placeholder as the YAML `location`:
+`sq` writes the password to the OS keyring at a fresh opaque ID. In the config file, a
+`${keyring:<id>}` placeholder takes its place:
 
 ```yaml
 - handle: "@sales"
   driver: postgres
-  location: ${keyring:j2k7m3pxtz}
+  location: postgres://alice:${keyring:j2k7m3pxtz}@db.acme.com/sales
 ```
+
+This also works if the location has another secret in it, such as an access token.
 
 The default storage backend is controlled by the
 [`secrets.store`](/docs/config#secretsstore) config option (`inline` |
 `keyring`, default `inline`). `--store` overrides the default per
 invocation.
 
-See [Secrets](/docs/secrets) for the full picture: placeholder grammar,
-the `env` and `file` schemes, and the threat model.
+See [Secrets](/docs/secrets) for more, such as how to keep only the password in the keyring, or how
+to read it from an envar, a file or 1Password.
 
 ### Location completion
 

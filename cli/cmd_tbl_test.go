@@ -83,7 +83,7 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			// no-op after the "tbl drop" command drops the table.
 			destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
-			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
+			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
 			require.NoError(t, err) // verify that the table exists
 			// Oracle returns identifiers in their stored case (upper for
 			// unquoted), so compare table names case-insensitively.
@@ -98,7 +98,7 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			err = testrun.New(th.Context, t, nil).Add(*src).Exec("tbl", "drop", src.Handle+"."+destTblName)
 			require.NoError(t, err)
 
-			tblMeta, err = th.Open(src).TableMetadata(th.Context, destTblName)
+			tblMeta, err = th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
 			require.Error(t, err, "should get an error because the table was dropped")
 			require.Nil(t, tblMeta)
 		})
@@ -127,7 +127,7 @@ func TestCmdTblTruncate_Placeholder(t *testing.T) {
 	err := tr.Exec("tbl", "truncate", handle+"."+destTblName)
 	require.NoError(t, err)
 
-	tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
+	tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, int64(0), tblMeta.RowCount)
 }
@@ -153,14 +153,14 @@ func TestCmdTblTruncate(t *testing.T) {
 
 			destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
-			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
+			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
 			require.NoError(t, err) // verify that the table exists
 			require.Equal(t, destTblName, tblMeta.Name)
 			require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
 
 			err = testrun.New(th.Context, t, nil).Add(*src).Exec("tbl", "truncate", src.Handle+"."+destTblName)
 			require.NoError(t, err)
-			tblMeta, err = th.Open(src).TableMetadata(th.Context, destTblName)
+			tblMeta, err = th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, int64(0), tblMeta.RowCount)
 		})
@@ -442,10 +442,10 @@ func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
 		require.Error(t, tr.Exec(args...), "%v", args)
 	}
 
-	// It's a database that the query attaches, so naming it would work.
+	// It would be a database that the query attaches, but that takes several statements.
 	_, err = run([]source.Source{noCatalog}, "sql", "--insert", "@shop.t",
 		"ATTACH '"+filepath.ToSlash(filepath.Join(dir, "sales.duckdb"))+"' AS nope; SELECT 2 AS id")
-	require.ErrorContains(t, err, "catalog {nope} isn't the source's database {shop}")
+	require.ErrorContains(t, err, "sql: --insert can't be used with several statements")
 
 	// It's the name of a schema, which DuckDB would read from.
 	noCatalog = sales
@@ -474,6 +474,104 @@ func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
 		_, err = run([]source.Source{missing, shop}, query)
 		require.Error(t, err, query)
 		require.NoFileExists(t, filepath.Join(dir, "missing.duckdb"), query)
+	}
+}
+
+// TestCmdTbl_SchemaOverride_SQLite is like TestCmdTbl_SchemaOverride, but for the
+// drivers whose databases are SQLite underneath. The commands used the table in
+// main if the source's schema didn't exist, or didn't have the table. See #2378.
+func TestCmdTbl_SchemaOverride_SQLite(t *testing.T) {
+	t.Parallel()
+
+	for _, handle := range []string{"@sl", sakila.RQ} {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			var src source.Source
+			if handle == sakila.RQ {
+				src = *th.Source(handle)
+			} else {
+				src = source.Source{
+					Handle: handle,
+					Location: location.Parse(drivertype.SQLite,
+						"sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "t.db"))),
+				}
+			}
+			run := func(schma string, args ...string) (string, error) {
+				t.Helper()
+				src := src
+				src.Schema = schma
+				tr := testrun.New(th.Context, t, nil).Add(src)
+				err := tr.Exec(args...)
+				return strings.TrimSpace(tr.OutString()), err
+			}
+			requireOK := func(schma string, args ...string) {
+				t.Helper()
+				_, err := run(schma, args...)
+				require.NoError(t, err)
+			}
+
+			tbl := stringz.UniqTableName("gh2378_t")
+			tblCopy, tblNew := tbl+"_copy", tbl+"_new"
+			tblH, copyH, newH := handle+"."+tbl, handle+"."+tblCopy, handle+"."+tblNew
+			t.Cleanup(func() {
+				for _, name := range []string{tbl, tblCopy, tblNew} {
+					_, err := run("", "sql", "DROP TABLE IF EXISTS "+name)
+					assert.NoError(t, err)
+				}
+			})
+			// requireTables requires that these are the test's only tables.
+			requireTables := func(want ...string) {
+				t.Helper()
+				got, err := run("", "sql", "--csv", "--no-header",
+					"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '"+tbl+"%' ORDER BY name")
+				require.NoError(t, err)
+				require.Equal(t, want, strings.Fields(got))
+			}
+			requireCount := func(want, tbl string) {
+				t.Helper()
+				got, err := run("", "sql", "--csv", "--no-header", "SELECT count(*) FROM "+tbl)
+				require.NoError(t, err)
+				require.Equal(t, want, got, tbl)
+			}
+
+			requireOK("", "sql", "CREATE TABLE "+tbl+" (id INTEGER)")
+			requireOK("", "sql", "INSERT INTO "+tbl+" VALUES (1), (2)")
+
+			// Every SQLite connection has the temp schema.
+			for _, schma := range []string{"no_such_schema", "temp", "TEMP"} {
+				for _, args := range [][]string{
+					{tblH},
+					{"tbl", "truncate", tblH},
+					{"tbl", "copy", tblH, copyH},
+					{"tbl", "copy", "--data=false", tblH, copyH},
+					{"tbl", "drop", tblH},
+					{"sql", "--src", handle, "--insert", tblH, "SELECT 9 AS id"},
+					{"sql", "--src", handle, "--insert", newH, "SELECT 9 AS id"},
+				} {
+					_, err := run(schma, args...)
+					require.Error(t, err, "%s: %v", schma, args)
+					require.NotContains(t, err.Error(), "may have been created")
+					requireTables(tbl)
+					requireCount("2", tbl)
+				}
+			}
+
+			for _, schma := range []string{"main", "MAIN"} { // SQLite ignores case.
+				requireOK(schma, "sql", "--src", handle, "--insert", tblH, "SELECT 9 AS id")
+				requireCount("3", tbl)
+				requireOK(schma, "sql", "--src", handle, "--insert", newH, "SELECT 9 AS id")
+				requireCount("1", tblNew)
+				requireOK(schma, "tbl", "copy", tblH, copyH)
+				requireCount("3", tblCopy)
+				requireOK(schma, "tbl", "truncate", copyH)
+				requireCount("0", tblCopy)
+				requireOK(schma, "tbl", "drop", copyH, newH)
+				requireTables(tbl)
+				requireOK("", "sql", "DELETE FROM "+tbl+" WHERE id = 9")
+			}
+		})
 	}
 }
 

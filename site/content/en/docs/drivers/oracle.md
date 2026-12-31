@@ -70,6 +70,16 @@ characters.
 `TNSNAMES.ora` aliases and Kerberos are not handled by `sq` directly. Use an
 Oracle URL location for `sq add`.
 
+## Compilation errors
+
+If a procedure, function, package, trigger or type has compilation errors, Oracle still creates it.
+`sq sql` then reports the first error:
+
+```shell
+$ sq sql --src @sakila/ora 'CREATE PROCEDURE p AS BEGIN nope; END;'
+sq: procedure P has compilation errors: line 1: PLS-00201: identifier 'NOPE' must be declared
+```
+
 ## SQL scripts
 
 Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script. As in SQL\*Plus, a statement
@@ -195,8 +205,9 @@ table names.
 container table also appears in `ALL_TABLES`. When inspecting a single table or view,
 `sq` looks up its type in `ALL_OBJECTS` for the same owner.
 
-**Synonyms** (resolving through `ALL_SYNONYMS` to base objects, including DB
-links) are not implemented yet.
+`sq inspect` doesn't list or describe **synonyms**. Queries can use them, and `--insert` can write to
+a table through a synonym that's in the current schema. A public synonym isn't in that schema, so
+`--insert` creates a table of that name there instead.
 
 `--dbprops` and verbose JSON or YAML report the initialization parameters in `V$PARAMETER`.
 Without access to that view, the map contains `db_name` and `current_schema` from `SYS_CONTEXT`
@@ -302,12 +313,9 @@ Oracle SQL rendering differs from several other SQL drivers:
 
 ### Column aliases before 23ai
 
-Before Oracle 23ai, `group_by` and `having` can't refer to an alias defined in the
-same `SELECT`. For example, with `count:n`, use `_count(*)` in the filter.
-
-```shell
-$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)'
-```
+Before Oracle 23ai, `group_by` can't refer to the alias of an expression in the same `SELECT`, and
+nor can the argument of a function in `having`. For example, with `count:n`, `having(.n > 40)`
+works, and `having(_abs(.n) > 40)` doesn't.
 
 For a computed group key such as `.amount + .staff_id:k`, put the calculation in a
 subquery. The range `.[0:]` keeps all rows and makes `k` an input column for the

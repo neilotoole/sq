@@ -4,8 +4,6 @@ import (
 	"errors"
 	"io"
 	"strings"
-
-	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 // insertScanner finds the data of an INSERT statement, for Rules.InsertData. It's
@@ -19,8 +17,12 @@ type insertScanner struct {
 	// the start of a query, or the name of a column. It's empty otherwise.
 	openWord string
 
-	prev  string // The previous token.
-	depth int    // Depth of nested parentheses, brackets and braces.
+	prev string // The previous token.
+
+	// input looks for a call of the function input, before or after INSERT.
+	input inputScanner
+
+	depth int // Depth of nested parentheses, brackets and braces.
 
 	// target is how much of the name of the table has been read.
 	target insertTarget
@@ -37,9 +39,6 @@ type insertScanner struct {
 
 	// returning is true if the statement has a RETURNING clause.
 	returning bool
-
-	// callsInput is true if the statement calls the function input, before INSERT.
-	callsInput bool
 
 	// hasValues is true if anything follows VALUES.
 	hasValues bool
@@ -72,10 +71,6 @@ func (i *insertScanner) token(kind tokenKind, tok string) (dataNext bool, err er
 	}
 	afterName := i.target == targetDot
 	i.target = targetEnd
-
-	if i.callsInput || (!afterName && isInputCall(prev, tok)) {
-		return false, errz.New("INSERT with input() is not supported")
-	}
 
 	atOpen := i.atOpen
 	i.atOpen = false
@@ -166,7 +161,7 @@ func (i *insertScanner) findSource(kind tokenKind, prev, tok string, atOpen bool
 	word := strings.ToUpper(tok)
 	if i.afterFrom {
 		if word == "INFILE" {
-			return errz.New("INSERT ... FROM INFILE is not supported")
+			return NewClientDataError("INSERT ... FROM INFILE is not supported")
 		}
 		i.source = "SELECT" // As in "INSERT INTO t FROM u SELECT a".
 		return nil
@@ -193,21 +188,46 @@ func (i *insertScanner) findSource(kind tokenKind, prev, tok string, atOpen bool
 	return nil
 }
 
-// tokenBeforeInsert is given each token of the WITH clause that comes before
-// INSERT. Args depth and prev2 are the depth of nested parentheses and the token
-// before prev.
-func (i *insertScanner) tokenBeforeInsert(prev2, prev, tok string, depth int) {
-	// As in "WITH input (a) AS (SELECT 1)", it can be a name.
-	isName := depth == 0 && (prev2 == "," || isAnyOf(prev2, "WITH", "RECURSIVE"))
-	if isInputCall(prev, tok) && !isName {
-		i.callsInput = true
-	}
+// inputScanner finds a call of the table function input, as in "FROM input('a Int8')",
+// which returns the rows that the client sends.
+type inputScanner struct {
+	// prev has the previous two tokens, with the last one first.
+	prev [2]string
+
+	// inWith has a value for each open parenthesis, and one for the statement itself. It's
+	// true in the list of a WITH clause, where each query has a name.
+	inWith []bool
+
+	// found is true if there's a call.
+	found bool
 }
 
-// isInputCall returns true if prev and tok are the start of "input('a Int8')",
-// which returns the rows that the client sends.
-func isInputCall(prev, tok string) bool {
-	return tok == "(" && strings.EqualFold(unquoteName(prev), "INPUT")
+// token is given each token of the statement. A call of a user-defined function named
+// input counts too, because it isn't always clear which one it is, and ClickHouse waits
+// for the data of the other.
+func (i *inputScanner) token(tok string) {
+	if i.inWith == nil {
+		i.inWith = []bool{false}
+	}
+	last := len(i.inWith) - 1
+	if tok == "(" && strings.EqualFold(unquoteName(i.prev[0]), "INPUT") {
+		// It's a name in "WITH input (a) AS (SELECT 1)", and in "INSERT INTO input (a)".
+		isName := isAnyOf(i.prev[1], "INTO", "TABLE", ".") ||
+			(i.inWith[last] && isAnyOf(i.prev[1], "WITH", "RECURSIVE", ","))
+		i.found = i.found || !isName
+	}
+	i.prev = [2]string{tok, i.prev[0]}
+
+	switch {
+	case tok == "(":
+		i.inWith = append(i.inWith, false)
+	case tok == ")" && last > 0:
+		i.inWith = i.inWith[:last]
+	case isAnyOf(tok, "WITH"):
+		i.inWith[last] = true
+	case isAnyOf(tok, "SELECT", "FROM", "INSERT"):
+		i.inWith[last] = false
+	}
 }
 
 // unquoteName returns the name that tok has in quotes. If tok isn't a quoted name,
@@ -224,7 +244,7 @@ func unquoteName(tok string) string {
 // checkEnd returns an error if the statement ends without the data that it needs.
 func (i *insertScanner) checkEnd() error {
 	if (i.source == "FORMAT" && !i.hasData) || (i.source == "VALUES" && !i.hasValues) {
-		return errNoInsertData()
+		return errInsertNoData()
 	}
 	return nil
 }
@@ -233,11 +253,12 @@ func (i *insertScanner) checkEnd() error {
 // an INSERT. If the statement's data comes next, it reads that, and sets
 // insert.hasData.
 func (s *Splitter) scanInsert(scan *verbScanner, insert *insertScanner, kind tokenKind, tok string) error {
-	if scan.verb == "WITH" {
-		insert.tokenBeforeInsert(scan.prev2, scan.prev, tok, scan.depth)
-	}
+	insert.input.token(tok)
 	if isVerb := scan.token(kind, tok); isVerb || scan.verb != "INSERT" {
 		return nil
+	}
+	if insert.input.found {
+		return NewClientDataError("INSERT with input() is not supported")
 	}
 	dataNext, err := insert.token(kind, tok)
 	if err != nil || !dataNext {
@@ -247,9 +268,9 @@ func (s *Splitter) scanInsert(scan *verbScanner, insert *insertScanner, kind tok
 	return s.readInsertData()
 }
 
-func errNoInsertData() error {
-	return errz.New("INSERT has no data")
-}
+// errInsertNoData returns the error for an INSERT whose data should follow it, but
+// doesn't. If it's sent like that, ClickHouse waits for the data.
+func errInsertNoData() error { return NewClientDataError("INSERT has no data") }
 
 // readInsertData reads the data that follows a clause such as "FORMAT CSV", and
 // appends it to s.buf. It ends before a blank line, or else at the end of the
@@ -262,7 +283,7 @@ func (s *Splitter) readInsertData() error {
 		}
 	}
 	if s.peek(";") {
-		return errNoInsertData()
+		return errInsertNoData()
 	}
 	// The database skips these too, and then waits if there's nothing else.
 	for _, c := range []string{"\r", "\n"} {
@@ -287,7 +308,7 @@ func (s *Splitter) readInsertData() error {
 			s.buf = s.buf[:len(s.buf)-1]
 		}
 		if len(s.buf) == start {
-			return errNoInsertData()
+			return errInsertNoData()
 		}
 		return nil
 	}

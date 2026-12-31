@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // scriptTest runs scripts in a new database. It's only for tests that check what a
@@ -669,4 +670,33 @@ func TestSplitter_MatchesSQLServer(t *testing.T) {
 	t.Logf("%d valid scripts, %d with several GO lines", valid, multi)
 	require.Greater(t, valid, 200)
 	require.Greater(t, multi, 100)
+}
+
+// TestExecStmt tests statements that run by themselves, and not in a script.
+func TestExecStmt(t *testing.T) {
+	tu.SkipShort(t, true)
+	st := newScriptTest(t)
+	for _, tc := range []struct {
+		stmt     string
+		affected int64
+		wantRecs []int // The number of records in each result.
+	}{
+		{"CREATE TABLE tbl(a INT)", 0, nil},
+		{"INSERT INTO tbl VALUES (1), (2)", 2, nil},
+		{"SELECT 1 AS x; SELECT 2 AS y", 0, []int{1, 1}},
+		{"INSERT INTO tbl VALUES (3); SELECT a FROM tbl", 1, []int{3}},
+		{"DELETE FROM tbl OUTPUT deleted.a WHERE a = 3", 1, []int{1}},
+		{"(SELECT 1 AS x)", 0, []int{1}},
+		{"RETURN", 0, nil},
+	} {
+		got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.name+".dbo.t"))
+		require.NoError(t, err, tc.stmt)
+		require.Equal(t, libsq.StmtResult{Results: len(tc.wantRecs), Affected: tc.affected}, got, tc.stmt)
+		var recs []int
+		for _, sink := range sinks {
+			recs = append(recs, len(sink.Recs))
+		}
+		require.Equal(t, tc.wantRecs, recs, tc.stmt)
+	}
+	require.Equal(t, int64(2), st.rowCount(t))
 }

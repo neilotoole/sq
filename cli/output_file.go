@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/secret"
 )
 
 // initOutputFile handles --output, if it's set. It redirects ru.Stdout to the
@@ -109,8 +110,11 @@ func checkOutputNotDatabase(fpath string) error {
 
 // execDump executes the native dump command that newCmd returns for dumpFile, the
 // value of --output, or empty string for stdout. An existing dumpFile is replaced
-// only if the command succeeds. Without this, the tool would empty it first.
-func execDump(ctx context.Context, dumpFile string, newCmd func(dumpFile string) (*execz.Cmd, error)) error {
+// only if the command succeeds. Without this, the tool would empty it first. What
+// the tool writes to stderr is masked by scrub.
+func execDump(ctx context.Context, dumpFile string, scrub *secret.Scrubber,
+	newCmd func(dumpFile string) (*execz.Cmd, error),
+) error {
 	var out *ioz.OutputFile
 	if dumpFile != "" {
 		if _, ok := ioz.ReplaceablePath(dumpFile); ok {
@@ -128,7 +132,7 @@ func execDump(ctx context.Context, dumpFile string, newCmd func(dumpFile string)
 		return err
 	}
 	lg.FromContext(ctx).Info("Executing external cmd", lga.Cmd, execCmd)
-	if err = execz.Exec(ctx, execCmd); err != nil || out == nil {
+	if err = execz.Exec(ctx, execCmd, scrub); err != nil || out == nil {
 		return err
 	}
 	return commitOutputFile(ctx, out)

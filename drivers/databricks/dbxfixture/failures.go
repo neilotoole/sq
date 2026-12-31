@@ -23,6 +23,19 @@ func WriteFailures(w io.Writer, r io.Reader, cfg *Config) error {
 	return cilog.WriteFailures(w, r, newRedactor(cfg))
 }
 
+// RedactForLog returns err's message, redacted for a public CI log in the same
+// way as the error text in [WriteFailures], using the location in envar
+// SQ_TEST_SRC__SAKILA_DBX.
+func RedactForLog(err error) string {
+	s := err.Error()
+	// If the envar is unset or invalid, no request was sent, so s can't have
+	// the location's values.
+	if cfg, _, _ := LoadConfig(); cfg != nil {
+		s = newRedactor(cfg)(s)
+	}
+	return cilog.RedactAddrs(s)
+}
+
 // newRedactor returns a func that replaces the values of cfg that a public CI
 // log mustn't show, as described at WriteFailures.
 func newRedactor(cfg *Config) func(string) string {

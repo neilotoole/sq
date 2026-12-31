@@ -30,6 +30,11 @@ const (
 	// during ingestion. This tag is significant in that its value may affect
 	// data realization, and thus affect program aspects such as caching behavior.
 	TagIngestMutate = "mutate"
+
+	// TagHidden indicates that the Opt works, but that sq doesn't mention it
+	// unless it's set: it's not in lists of options, shell completion, or the
+	// published schemas, and its flag is hidden. See [Registry.VisibleOpts].
+	TagHidden = "hidden"
 )
 
 // Opt is an option type. Concrete impls exist for various types,

@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -105,15 +106,21 @@ type Run struct {
 	// the command's pre-run rebuilds the registry.
 	ExtraDriverProviders map[drivertype.Type]driver.Provider
 
-	// ScratchSrcFn returns the source of each scratch DB that sq creates. If nil,
-	// cli.FinishRunInit uses SQLite. sq itself never sets it: tests use it to
-	// have sq use DuckDB. The ingest cache still expects SQLite, so with another
-	// database, a run can't use a document source that an earlier run cached.
-	ScratchSrcFn driver.ScratchSrcFunc
+	// IngestEngine is the engine of each scratch DB that sq ingests a document
+	// into. If nil, cli.FinishRunInit uses SQLite. sq itself never sets it: tests
+	// use it to have sq use DuckDB. The ingest cache still expects SQLite, so with
+	// another database, a run can't use a document source that an earlier run
+	// cached. See driver.OptJoinEngine for the engine that executes joins.
+	IngestEngine driver.ScratchEngine
 
 	// SecretRegistry resolves ${scheme:path} placeholders in source Locations
-	// at connect time. Initialized once per run by preRun.
+	// at connect time, and holds the secrets to mask in errors and the log. It's
+	// created by initRun, and preRun registers the resolvers.
 	SecretRegistry *secret.Registry
+
+	// Shutdown lets a driver ask for more time if the user interrupts sq. It's
+	// nil if nothing handles interrupts, as in tests.
+	Shutdown *shutdown.Grace
 
 	// Files manages file access.
 	Files *files.Files
@@ -122,6 +129,10 @@ type Run struct {
 	// sets a checker that caches in the Files cache dir. Tests set one with a
 	// fake fetch, so that no test reaches the network.
 	UpdateChecker *updatecheck.Checker
+
+	// UpdateSession is the background update check for this command, or nil
+	// if the command doesn't check.
+	UpdateSession *updatecheck.Session
 
 	// Grips mediates access to driver.Grip instances.
 	Grips *driver.Grips
@@ -158,6 +169,11 @@ type Run struct {
 	// the currently executing command. This field will
 	// be set before the command's runFunc is invoked.
 	Args []string
+
+	// DataWritten is set once the command has changed data in a source, and is about to
+	// say so. If the user interrupted sq, its --output file is gone by then, so the error
+	// must not suggest that nothing was saved.
+	DataWritten bool
 }
 
 // Close should be invoked to dispose of any open resources

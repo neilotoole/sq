@@ -177,7 +177,7 @@ func TestCmdSkillInstall_NoHome(t *testing.T) {
 	exec := func(args ...string) error {
 		out.Reset()
 		stderr.Reset()
-		return cli.Execute(t.Context(), os.Stdin, &out, &stderr, args)
+		return cli.Execute(t.Context(), nil, os.Stdin, &out, &stderr, args)
 	}
 	require.NoError(t, exec(cobra.ShellCompRequestCmd, "skill", ""))
 	require.Contains(t, out.String(), "overview")

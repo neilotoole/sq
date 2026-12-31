@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 type captureResolver struct {
@@ -401,4 +402,147 @@ func TestGrips_ResolveSourceSecrets_NilSource(t *testing.T) {
 	got, err := driver.ResolveSourceSecrets(context.Background(), nil, nil)
 	require.NoError(t, err)
 	require.Nil(t, got)
+}
+
+// TestResolveSourceSecrets_InvalidLocation checks each path to the error for a location that sq can't
+// read. The error says where the problem is only if the user can see the text.
+func TestResolveSourceSecrets_InvalidLocation(t *testing.T) {
+	reg := secret.NewRegistry()
+	reg.Register("env", mapResolver{"PG": "postgres://alice:hunter2/d", "DBX": "databricks://token:hunter2@h:99999/p"})
+
+	for _, tc := range []struct {
+		name string
+		loc  location.Loc
+		want string
+	}{
+		{
+			"as_typed", location.Parse(drivertype.Pg, "postgres://alice:hunter2/d"),
+			"source @h: invalid postgres location: invalid port at byte 18",
+		},
+		{
+			"already_resolved", location.ParseLiteral(drivertype.Pg, "postgres://alice:hunter2/d"),
+			"source @h: invalid postgres location: invalid port",
+		},
+		{
+			"placeholder", location.Parse(drivertype.Pg, "${env:PG}"),
+			"source @h: invalid postgres location: invalid port",
+		},
+		{
+			"databricks_placeholder", location.Parse(drivertype.Databricks, "${env:DBX}"),
+			"source @h: invalid databricks location: invalid port",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := driver.ResolveSourceSecrets(t.Context(), reg, &source.Source{Handle: "@h", Location: tc.loc})
+			require.EqualError(t, err, tc.want)
+		})
+	}
+}
+
+// mapResolver resolves each path to its value in the map.
+type mapResolver map[string]string
+
+func (r mapResolver) Resolve(_ context.Context, path string) (string, error) {
+	if v, ok := r[path]; ok {
+		return v, nil
+	}
+	return "", secret.ErrNotFound
+}
+
+// TestResolveSourceSecrets_Scrubber checks that the registry's scrubber gets the
+// secrets of each source that's resolved, also if there's no placeholder.
+func TestResolveSourceSecrets_Scrubber(t *testing.T) {
+	newRegistry := func() *secret.Registry {
+		reg := secret.NewRegistry()
+		reg.Register("env", mapResolver{
+			"USER": "alice",
+			"PW":   "p@ss1",
+			"DSN":  "mysql://alice:p%40ss1@h/d",
+			"BAD":  "jdbc:databricks://dbc.example:443;AuthMech=11;httpPath=/sql/1.0/warehouses/abc;PWD=hunter2",
+			"H":    "dbc.example",
+			"P":    "8443",
+		})
+		return reg
+	}
+
+	for _, tc := range []struct {
+		typ      drivertype.Type
+		loc      string
+		in, want string
+	}{
+		{drivertype.Pg, "postgres://alice:hunter2@h/d", "hunter2", "xxxxx"},
+		{drivertype.Pg, "postgres://alice:hun$$ter2@h/d", "hun$ter2", "xxxxx"},
+		{drivertype.Pg, "postgres://alice:${env:PW}@h/d", "alice p@ss1", "alice xxxxx"},
+		{drivertype.MySQL, "${env:DSN}", "alice p@ss1", "alice xxxxx"},
+		{drivertype.MSSQL, "server=h;user id=alice;password=${env:PW}", "alice p@ss1", "alice xxxxx"},
+	} {
+		t.Run(tu.Name(tc.typ, tc.loc), func(t *testing.T) {
+			reg := newRegistry()
+			src := &source.Source{Handle: "@a", Location: location.Parse(tc.typ, tc.loc)}
+			_, err := driver.ResolveSourceSecrets(t.Context(), reg, src)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, reg.Scrubber().Scrub(tc.in))
+		})
+	}
+
+	t.Run("already_resolved", func(t *testing.T) {
+		reg := newRegistry()
+		src := &source.Source{
+			Handle:   "@a",
+			Location: location.ParseLiteral(drivertype.Pg, "postgres://alice:hun$$ter2@h/d"),
+		}
+		got, err := driver.ResolveSourceSecrets(t.Context(), reg, src)
+		require.NoError(t, err)
+		require.Same(t, src, got)
+		require.Equal(t, "alice xxxxx", reg.Scrubber().Scrub("alice hun$$ter2"))
+	})
+
+	t.Run("invalid_once_resolved", func(t *testing.T) {
+		bad, err := newRegistry().ResolveScheme(t.Context(), "env", "BAD")
+		require.NoError(t, err)
+
+		for _, tc := range []struct {
+			loc, in, want string
+		}{
+			{"${env:BAD}", "bad: " + bad, "bad: xxxxx"},
+			// Each word is masked, because sq can't tell which is the password.
+			{"https://token:${env:PW}@${env:H}:${env:P}/bad", "p@ss1 dbc.example 8443", "xxxxx xxxxx xxxxx"},
+			{"https://token:hun$$ter2@dbc.example:8443/bad", "hun$ter2 dbc.example 8443", "xxxxx xxxxx xxxxx"},
+		} {
+			t.Run(tu.Name(tc.loc), func(t *testing.T) {
+				reg := newRegistry()
+				src := &source.Source{Handle: "@a", Location: location.Parse(drivertype.Databricks, tc.loc)}
+				_, err := driver.ResolveSourceSecrets(t.Context(), reg, src)
+				require.ErrorContains(t, err, "source @a: invalid location")
+				require.Equal(t, tc.want, reg.Scrubber().Scrub(tc.in))
+			})
+		}
+	})
+
+	t.Run("not_found", func(t *testing.T) {
+		reg := newRegistry()
+		src := &source.Source{
+			Handle:   "@a",
+			Location: location.Parse(drivertype.Pg, "postgres://${env:USER}:${env:NONE}@h/d"),
+		}
+		_, err := driver.ResolveSourceSecrets(t.Context(), reg, src)
+		require.ErrorIs(t, err, secret.ErrNotFound)
+		require.Equal(t, "alice", reg.Scrubber().Scrub("alice"))
+	})
+
+	t.Run("nil_registry", func(t *testing.T) {
+		for _, loc := range []location.Loc{
+			location.Parse(drivertype.Pg, "postgres://alice:hunter2@h/d"),
+			location.Parse(drivertype.Pg, "postgres://alice:$$hunter2@h/d"),
+			location.ParseLiteral(drivertype.Pg, "postgres://alice:hunter2@h/d"),
+		} {
+			got, err := driver.ResolveSourceSecrets(t.Context(), nil, &source.Source{Handle: "@a", Location: loc})
+			require.NoError(t, err)
+			want := loc.Reveal()
+			if !loc.Resolved() {
+				want = secret.Unescape(want)
+			}
+			require.Equal(t, want, got.Location.Reveal())
+		}
+	})
 }

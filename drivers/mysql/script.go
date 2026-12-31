@@ -27,6 +27,7 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 			}
 			return classifyStmt(stmt)
 		},
+		IsPartial: isPartial,
 		TxOpen: func(ctx context.Context, conn *sql.Conn) (bool, error) {
 			if released {
 				return false, nil
@@ -34,6 +35,86 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 			return txOpen(ctx, conn)
 		},
 	}
+}
+
+// isPartial implements driver.ScriptSupport.IsPartial. For example, it returns true for
+// "CREATE PROCEDURE p() BEGIN SELECT 1;".
+func isPartial(stmt sqlsplit.Stmt) bool {
+	toks, err := sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+	if err != nil || len(toks) == 0 || slices.Index(toks, ";") != len(toks)-1 {
+		return false
+	}
+	toks, ok := routineBody(toks)
+	if !ok {
+		return false
+	}
+
+	depth := 0 // Of what an END closes.
+	for i, tok := range toks {
+		if i > 0 && (toks[i-1] == "@" || toks[i-1] == ".") {
+			continue // It's a name, as in "@end" or "t.end".
+		}
+		switch tok {
+		case "BEGIN", "CASE", "LOOP", "WHILE":
+			depth++
+		case "REPEAT":
+			if toks[i+1] != "(" { // There's also a function.
+				depth++
+			}
+		case "THEN", "DO":
+			// If nothing is open, it's that of an IF, or of MariaDB's FOR. The IF itself
+			// could be the function.
+			if depth == 0 {
+				depth++
+			}
+		case "END":
+			depth--
+		}
+	}
+	return depth > 0
+}
+
+// routineBody returns the part of a statement that can have the body of a routine. Arg
+// toks are the statement's tokens in upper case. If it can't have one, ok is false.
+func routineBody(toks []string) (body []string, ok bool) {
+	switch toks[0] {
+	case "CREATE", "ALTER":
+	case "SET":
+		i := setStatementForIndex(toks)
+		if i < 0 {
+			return nil, false
+		}
+		return routineBody(toks[i+1:])
+	case "BEGIN":
+		// Without a routine, MariaDB has "BEGIN NOT ATOMIC". Otherwise, it's a transaction.
+		return toks, len(toks) > 1 && toks[1] == "NOT"
+	case "CASE", "FOR", "IF", "LOOP", "REPEAT", "WHILE":
+		return toks, true // Only in MariaDB.
+	default:
+		return nil, false
+	}
+
+	hasDefiner := false
+	for i, tok := range toks {
+		switch tok {
+		case "DEFINER":
+			// It can be like "CURRENT_USER()" or "user@localhost".
+			hasDefiner = true
+		case "PROCEDURE", "FUNCTION", "TRIGGER":
+			return toks[i+1:], true
+		case "EVENT":
+			// It has a DO in front of its body.
+			do := slices.Index(toks, "DO")
+			return toks[do+1:], do > 0
+		case "VIEW":
+			return nil, false // What follows can be a name, such as "event".
+		case "DATABASE", "INDEX", "ROLE", "SCHEMA", "SEQUENCE", "SERVER", "TABLE", "TABLESPACE", "USER", "(":
+			if !hasDefiner {
+				return nil, false // As above.
+			}
+		}
+	}
+	return nil, false
 }
 
 // isRelease returns true if stmt is like "COMMIT RELEASE", which ends the
@@ -71,10 +152,58 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 		if innerErr != nil || ok {
 			return inner, innerErr
 		}
+	case "ANALYZE":
+		var isQuery bool
+		isQuery, err = analyzeIsQuery(stmt)
+		return driver.StmtClass{Query: isQuery}, err
+	case "CREATE":
+		// None returns rows, and "CREATE TABLE t AS SELECT 1" has a number of affected rows.
+		return class, nil
+	case "ALTER":
+		// So can this, but "ALTER TABLE t CHECK PARTITION p" returns rows.
+		var isPartition bool
+		if isPartition, err = alterIsPartition(stmt); err != nil || !isPartition {
+			return class, err
+		}
+		class.Uncounted = true
+	case "", "SELECT", "WITH", "CALL", "EXECUTE":
+		// The verb of "(SELECT 1) INTO @a" is empty. This is also for a statement that a
+		// SET STATEMENT runs, which libsq.ExecStmt can't see.
+		class.Uncounted = true
+	case "BEGIN", "CASE", "FOR", "IF", "LOOP", "REPEAT", "WHILE":
+		// It's a block in MariaDB, except for a BEGIN that begins a transaction.
+		var toks []string
+		toks, err = sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+		class.Uncounted = stmt.Verb != "BEGIN" || (len(toks) > 1 && toks[1] == "NOT")
 	default:
 	}
 	class.Query = class.Query || !class.ChangesRows
 	return class, err
+}
+
+// alterIsPartition returns true if stmt, whose verb is ALTER, is like "ALTER TABLE t
+// CHECK PARTITION p". That's not so for an ALTER EVENT that has one in its body.
+func alterIsPartition(stmt sqlsplit.Stmt) (bool, error) {
+	toks, err := sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+	if err != nil {
+		return false, err
+	}
+	// It can be "ALTER ONLINE IGNORE TABLE" in MariaDB.
+	return slices.Contains(toks[1:min(len(toks), 4)], "TABLE") && slices.Contains(toks, "PARTITION"), nil
+}
+
+// analyzeIsQuery returns true if stmt, whose verb is ANALYZE, returns rows that can be
+// read. That's so for "ANALYZE TABLE t" and "ANALYZE FORMAT=JSON DELETE FROM t". Without
+// the FORMAT, MariaDB runs the DELETE, and then returns columns that can't be read
+// (#1388), so that it would seem to have failed.
+func analyzeIsQuery(stmt sqlsplit.Stmt) (bool, error) {
+	toks, err := sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+	if err != nil {
+		return false, err
+	}
+	start := toks[1:min(len(toks), 4)]
+	return slices.Contains(start, "TABLE") || slices.Contains(start, "TABLES") ||
+		slices.Equal(start, []string{"FORMAT", "=", "JSON"}), nil
 }
 
 // setStatementFor returns the class of the statement that stmt runs, if stmt is
@@ -82,21 +211,10 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 // Otherwise, ok is false.
 func setStatementFor(stmt sqlsplit.Stmt) (class driver.StmtClass, ok bool, err error) {
 	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.MySQL())
-	if err != nil || len(toks) < 2 || !strings.EqualFold(toks[1], "STATEMENT") {
+	if err != nil {
 		return class, false, err
 	}
-	// A FOR in parentheses is part of a value, as in "SUBSTRING('60' FROM 1 FOR 2)".
-	depth := 0
-	i := slices.IndexFunc(toks, func(tok string) bool {
-		switch tok {
-		case "(":
-			depth++
-		case ")":
-			depth--
-		default:
-		}
-		return depth == 0 && strings.EqualFold(tok, "FOR")
-	})
+	i := setStatementForIndex(toks)
 	if i < 0 {
 		return class, false, nil
 	}
@@ -106,6 +224,26 @@ func setStatementFor(stmt sqlsplit.Stmt) (class driver.StmtClass, ok bool, err e
 	}
 	class, err = classifyStmt(inner)
 	return class, true, err
+}
+
+// setStatementForIndex returns the index of the FOR in toks, which are those of a
+// statement whose verb is SET, or -1 if it's not a SET STATEMENT.
+func setStatementForIndex(toks []string) int {
+	if len(toks) < 2 || !strings.EqualFold(toks[1], "STATEMENT") {
+		return -1
+	}
+	// A FOR in parentheses is part of a value, as in "SUBSTRING('60' FROM 1 FOR 2)".
+	depth := 0
+	return slices.IndexFunc(toks, func(tok string) bool {
+		switch tok {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		default:
+		}
+		return depth == 0 && strings.EqualFold(tok, "FOR")
+	})
 }
 
 // execModeFor implements dialect.Dialect.ExecModeFor. Statements such as "CHECK

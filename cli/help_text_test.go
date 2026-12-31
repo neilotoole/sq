@@ -28,7 +28,7 @@ func TestCmdHelp_color(t *testing.T) {
 	help := func(args string) string {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args))
+		err := cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(args))
 		require.NoError(t, err, stderr.String())
 		require.Empty(t, stderr.String())
 		return out.String()
@@ -51,6 +51,7 @@ func TestCmdHelp_color(t *testing.T) {
 	require.Contains(t, full, pr.Muted.Sprint("# Ping a data source.")+"\n  "+
 		pr.Muted.Sprint("$")+" "+pr.Name.Sprint("sq")+" ping @sakila_pg")
 	require.Contains(t, full, pr.Name.Sprint("--format.decimal")+pr.Muted.Sprint(" TYPE"))
+	require.Contains(t, full, pr.Header.Sprint("Exit codes:")+"\n  "+pr.Name.Sprint("0")+"    Success")
 	require.Contains(t, full, "Specify output format"+hint(pr.String, `"text"`))
 	// The default is styled the same when it follows wrapped description text.
 	require.Contains(t, full, "values"+hint(pr.String, `"yyyy-mm-dd"`))
@@ -137,19 +138,19 @@ func TestCmdHelp_early(t *testing.T) {
 	t.Setenv(config.EnvarLogEnabled, "false")
 	dest := filepath.Join(dir, "out")
 	var out, stderr bytes.Buffer
-	require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr,
+	require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr,
 		[]string{"--help", "--input", filepath.Join(dir, "missing"), "--output", dest}))
 	require.Contains(t, out.String(), "\x1b[")
 	require.NoFileExists(t, dest)
 
 	for _, args := range []string{"help", "--help", "help --format text"} {
-		err := cli.Execute(t.Context(), nil, shortSchemaWriter{}, &stderr, strings.Fields(args))
+		err := cli.Execute(t.Context(), nil, nil, shortSchemaWriter{}, &stderr, strings.Fields(args))
 		require.ErrorIs(t, err, io.ErrShortWrite, args)
 	}
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "sq.yml"), []byte("invalid: [\n"), 0o600))
 	out.Reset()
-	require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, []string{"help", "inspect", "--format", "text"}))
+	require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, []string{"help", "inspect", "--format", "text"}))
 	require.Contains(t, out.String(), "\x1b[")
 }
 
@@ -171,14 +172,22 @@ func TestCmdHelp_overview(t *testing.T) {
 		return tr.Out.String()
 	}
 
+	const exitCodes = `
+Exit codes:
+  0    Success, including a query that finds no rows
+  1    Error. Also, a failed "sq ping", or a difference found by "sq diff"
+  2    Any error in "sq diff"
+  Any  If sq runs a program that fails, such as an editor, that program's code
+`
 	overview := run()
-	require.LessOrEqual(t, strings.Count(overview, "\n"), 35)
+	require.LessOrEqual(t, strings.Count(overview, "\n"), 41)
 	for line := range strings.Lines(overview) {
 		require.LessOrEqual(t, len(strings.TrimSuffix(line, "\n")), 80, line)
 	}
 	require.Contains(t, overview, "sq [flags] QUERY")
 	require.Contains(t, overview, "sq help --all")
 	require.Contains(t, overview, "sq help --json")
+	require.Contains(t, overview, exitCodes)
 	require.NotContains(t, overview, "--debug.pprof")
 	require.NotContains(t, overview, "[=true|false]")
 	require.Equal(t, overview, run("--all=false"))
@@ -189,6 +198,7 @@ func TestCmdHelp_overview(t *testing.T) {
 	examples := run("examples")
 	require.Equal(t, full, run("--all", "--format", "text"))
 	require.Equal(t, flags, run("flags", "--format", "text"))
+	require.Contains(t, full, exitCodes)
 	require.Contains(t, full, examples)
 	require.Contains(t, full, flags)
 	require.Contains(t, examples, "sq tbl copy")
@@ -225,7 +235,7 @@ func TestCmdHelp_overview(t *testing.T) {
 		if key != "sq" {
 			args := append([]string{"help", "--format=text", "-M"}, strings.Fields(key)...)
 			var out, stderr bytes.Buffer
-			err := cli.Execute(t.Context(), nil, &out, &stderr, append(args, "flags"))
+			err := cli.Execute(t.Context(), nil, nil, &out, &stderr, append(args, "flags"))
 			require.NoError(t, err, "%s: %s", key, stderr.String())
 			page = out.String()
 		}

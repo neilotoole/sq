@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rqlite/gorqlite"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -24,6 +26,33 @@ func newTestSrc(t *testing.T) *source.Source {
 	return &source.Source{
 		Handle:   "@rq",
 		Location: location.Parse(drivertype.Rqlite, "rqlite://host:4001"),
+	}
+}
+
+func TestClassifyExecErr(t *testing.T) {
+	stmtErr := errw(gorqlite.StatementErrors{errors.New(`unknown database "nope"`)})
+	unconfirmed := errz.Err(&unconfirmedWriteError{cause: context.DeadlineExceeded, host: "host:4001"})
+	testCases := []struct {
+		name      string
+		err       error
+		submitted bool
+		want      driver.ExecErrClass
+	}{
+		{"temp_table", errz.Wrap(sl3shared.CheckCreateTable("temp", "t"), "rqlite"), true, driver.ExecErrLocal},
+		{"statement_error", errz.Wrap(stmtErr, "wrap"), true, driver.ExecErrRejected},
+		{"missing_table", errw(gorqlite.StatementErrors{errors.New("no such table: t")}), true, driver.ExecErrRejected},
+		{"unconfirmed", errw(unconfirmed), true, driver.ExecErrUnconfirmed},
+		{"other", errw(errors.New("EOF")), true, driver.ExecErrUnconfirmed},
+		{"canceled", errw(context.Canceled), true, driver.ExecErrUnconfirmed},
+		{"not_submitted", errw(errors.New("EOF")), false, driver.ExecErrLocal},
+	}
+	// The driver of an open source is the one that's used.
+	classify := driver.ExecErrClassifierFor(&enrichingSQLDriver{driveri: &driveri{}, src: newTestSrc(t)})
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Error(t, tc.err)
+			require.Equal(t, tc.want, classify(tc.err, tc.submitted))
+		})
 	}
 }
 

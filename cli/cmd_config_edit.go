@@ -47,11 +47,11 @@ in envar $SQ_EDITOR or $EDITOR.`,
   # Edit default options, but show additional help/context.
   $ sq config edit -v
 
-  # Edit config for source @sakila
-  $ sq config edit @sakila
+  # Edit config for source @sakila/pg
+  $ sq config edit @sakila/pg
 
   # Same as above, with additional help/context.
-  $ sq config edit @sakila -v
+  $ sq config edit @sakila/pg -v
 
   # Use a different editor
   $ SQ_EDITOR=nano sq config edit`,
@@ -382,7 +382,7 @@ func checkEditedSourceOptions(reg *options.Registry, handle string, shown, after
 func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bool) (string, error) {
 	sb := strings.Builder{}
 	if verbose {
-		for i, opt := range reg.Opts() {
+		for i, opt := range reg.VisibleOpts(o) {
 			if i > 0 {
 				sb.WriteString("\n")
 			}
@@ -405,7 +405,7 @@ func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bo
 	}
 
 	// Not verbose
-	for _, opt := range reg.Opts() {
+	for _, opt := range reg.VisibleOpts(o) {
 		// First we print the opts that have been set
 		if !o.IsSet(opt) {
 			continue
@@ -419,12 +419,12 @@ func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bo
 		sb.Write(b)
 	}
 
-	if len(o) > 0 && len(o) != len(reg.Opts()) {
+	if len(o) > 0 && len(o) != len(reg.VisibleOpts(o)) {
 		sb.WriteRune('\n')
 	}
 
 	// Now we print the unset opts
-	for _, opt := range reg.Opts() {
+	for _, opt := range reg.VisibleOpts(o) {
 		if o.IsSet(opt) {
 			continue
 		}

@@ -26,7 +26,7 @@ func connectRecord(src *source.Source) string {
 }
 
 func dsnRecord(src *source.Source) string {
-	dsn, err := connInput(context.Background(), src)
+	dsn, _, err := connInput(context.Background(), src)
 	if err != nil {
 		return golden.ErrText(err)
 	}

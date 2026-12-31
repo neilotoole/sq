@@ -545,6 +545,10 @@ func parseActiveSchemaFlag(cmd *cobra.Command) (catalog, schema string, err erro
 
 	catalog, schema, err = ast.ParseCatalogSchema(val)
 	if err != nil {
+		if shown := source.RedactArg(val); shown != val {
+			return "", "", errz.Errorf("invalid active schema specified via --%s: %q: must be a name, not a location",
+				flag.ActiveSchema, shown)
+		}
 		return "", "", errz.Wrapf(err, "invalid active schema specified via --%s",
 			flag.ActiveSchema)
 	}

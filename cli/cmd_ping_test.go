@@ -105,13 +105,12 @@ func TestCmdPing_KeyringPlaceholder_NoLeakInJSON(t *testing.T) {
 
 	// Ping will fail at the connect step; we don't care about success,
 	// we care that the resolved plaintext does NOT appear and that the
-	// output is redacted (xxxxx in the password slot).
+	// output has the placeholder.
 	_ = tr.Exec("ping", "@px_leak", "--json")
 	out := tr.Out.String()
 	require.NotContains(t, out, "totally-secret-pw",
 		"resolved password must not leak into ping output")
-	require.Contains(t, out, "xxxxx",
-		"password slot must be redacted in default (non-reveal) mode")
+	require.Contains(t, out, "${keyring:@px_leak/password}")
 }
 
 // newEscapedDollarCSVRun creates a CSV file whose name contains a
@@ -130,6 +129,20 @@ func newEscapedDollarCSVRun(t *testing.T, handle string) (tr *testrun.TestRun, f
 		Location: location.Parse(drivertype.CSV, secret.Escape(fpath)),
 	}))
 	return tr, fpath
+}
+
+// TestCmdPing_RegistersLibraryPassword checks that the password that pgx gets
+// from PGPASSWORD is added to the run's scrubber.
+func TestCmdPing_RegistersLibraryPassword(t *testing.T) {
+	tu.IsolatePostgres(t)
+	t.Setenv("PGPASSWORD", "envSecret9")
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	tr.Add(source.Source{
+		Handle:   "@pg",
+		Location: location.Parse(drivertype.Pg, "postgres://alice@127.0.0.1:1/sakila"),
+	})
+	require.Error(t, tr.Exec("ping", "@pg"))
+	require.Equal(t, "alice xxxxx", tr.Run.SecretRegistry.Scrubber().Scrub("alice envSecret9"))
 }
 
 // TestCmdPing_Expand_EscapedLocation verifies that `sq ping --expand`

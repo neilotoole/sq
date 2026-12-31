@@ -5,6 +5,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/execz"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -25,6 +26,9 @@ import (
 //
 // Not every flag is applicable to all tools.
 type ToolParams struct {
+	// Scrubber gets the password that the tool connects with. It can be nil.
+	Scrubber *secret.Scrubber
+
 	// File is the path to the file.
 	File string
 
@@ -76,6 +80,7 @@ func DumpCatalogCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "pg_dump"}
 
@@ -125,6 +130,7 @@ func RestoreCatalogCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "pg_restore", CmdDirPath: true}
 	if p.Verbose {
@@ -174,6 +180,7 @@ func DumpClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{
 		Name:       "pg_dumpall",
@@ -229,6 +236,7 @@ func RestoreClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "psql", CmdDirPath: true}
 	if p.Verbose {
@@ -243,6 +251,9 @@ func RestoreClusterCmd(src *source.Source, p *ToolParams) (*execz.Cmd, error) {
 }
 
 type ExecToolParams struct {
+	// Scrubber gets the password that the tool connects with. It can be nil.
+	Scrubber *secret.Scrubber
+
 	// ScriptFile is the path to the script file.
 	// Only one of ScriptFile or CmdString will be set.
 	ScriptFile string
@@ -268,7 +279,12 @@ func (p *ExecToolParams) flag(name string) string {
 // ExecCmd returns the shell command to execute psql with a script file
 // or command string. Example command:
 //
-//	psql -d postgres://alice:vNgR6R@db.acme.com:5432/sales -f query.sql
+//	psql -v ON_ERROR_STOP=1 -d postgres://alice:vNgR6R@db.acme.com:5432/sales -f query.sql
+//
+// With ON_ERROR_STOP, psql stops at the first error in a script, and exits with
+// a non-zero code. Otherwise, it runs the rest of the script, and exits with 0.
+// [RestoreClusterCmd] doesn't set it, because some statements in a dump produced
+// by pg_dumpall are expected to fail, such as dropping the current database.
 //
 // See: https://www.postgresql.org/docs/9.6/app-psql.html.
 func ExecCmd(src *source.Source, p *ExecToolParams) (*execz.Cmd, error) {
@@ -276,11 +292,13 @@ func ExecCmd(src *source.Source, p *ExecToolParams) (*execz.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	registerPassword(p.Scrubber, &cfg.ConnConfig.Config)
 
 	cmd := &execz.Cmd{Name: "psql"}
 	if !p.Verbose {
 		cmd.Args = append(cmd.Args, p.flag(flagQuiet))
 	}
+	cmd.Args = append(cmd.Args, p.flag(flagSet), "ON_ERROR_STOP=1")
 	addConnString(cmd, p.flag(flagDBName), cfg)
 	if p.ScriptFile != "" {
 		cmd.Args = append(cmd.Args, p.flag(flagFile), p.ScriptFile)
@@ -295,7 +313,7 @@ func ExecCmd(src *source.Source, p *ExecToolParams) (*execz.Cmd, error) {
 	return cmd, nil
 }
 
-// flags for pg_dump and pg_restore programs.
+// flags for the pg_dump, pg_dumpall, pg_restore and psql programs.
 const (
 	flagNoOwner             = "--no-owner"
 	flagVerbose             = "--verbose"
@@ -310,6 +328,7 @@ const (
 	flagNoPassword          = "--no-password"
 	flagFile                = "--file"
 	flagCommand             = "--command"
+	flagSet                 = "--set"
 )
 
 var flagsLong = map[string]string{
@@ -326,6 +345,7 @@ var flagsLong = map[string]string{
 	flagDatabase:            flagDatabase,
 	flagFile:                flagFile,
 	flagCommand:             flagCommand,
+	flagSet:                 flagSet,
 }
 
 var flagsShort = map[string]string{
@@ -342,4 +362,5 @@ var flagsShort = map[string]string{
 	flagDatabase:            "-l",
 	flagFile:                "-f",
 	flagCommand:             "-c",
+	flagSet:                 "-v",
 }

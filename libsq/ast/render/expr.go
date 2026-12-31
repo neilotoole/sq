@@ -39,6 +39,9 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			if notOp != "" {
 				operand = renderNot(rc, notOp, child, operand)
 			}
+			if i != 1 && isLogicalOperator(op) {
+				operand = valueCondition(r, child, operand)
+			}
 			writeExprFragment(&sb, operand)
 			continue
 		}
@@ -69,11 +72,14 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			val = renderNot(rc, notOp, child, val)
 		}
 
-		if i == 1 && isUnaryOperator(children[0]) && (startsWithSign(val) || isBareNot(child)) {
+		if i == 1 && isUnaryOperator(children[0]) &&
+			(startsWithSign(val) || isBareNot(child) || isMatchFunc(unwrapBare(child))) {
 			// The operand of a unary operator itself starts with a sign, as
 			// in `- -.v`. Oracle rejects consecutive signs ("- -x" and "--x"
 			// alike), so parenthesize the operand: "-(-x)". The same goes for
-			// `-~.v`: Postgres reads "-~" as a single operator.
+			// `-~.v`: Postgres reads "-~" as a single operator. And
+			// `-contains(.v, "x")` renders as a comparison, which binds looser
+			// than the sign.
 			val = "(" + val + ")"
 		}
 
@@ -94,6 +100,10 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			val = "(" + val + ")"
 		}
 
+		if i != 1 && isLogicalOperator(op) {
+			val = valueCondition(r, child, val)
+		}
+
 		writeExprFragment(&sb, val)
 	}
 
@@ -101,7 +111,89 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		sb.WriteRune(')')
 	}
 
-	return sb.String(), nil
+	if r.PredicateValue != nil && hasPredicateOperator(children) {
+		if value := predicateValueExpr(expr); value != nil {
+			nullTest := (op == "==" || op == "!=") && isNull(rc, children[2])
+			return r.PredicateValue(value, sb.String(), nullTest, predicateValueDepth(expr))
+		}
+	}
+
+	switch expr.Parent().(type) {
+	case *ast.WhereNode, *ast.HavingNode, *ast.JoinNode:
+		return valueCondition(r, expr, sb.String()), nil
+	default:
+		return sb.String(), nil
+	}
+}
+
+// valueCondition returns val, the rendered node, as a predicate, if node is a
+// value and the database needs a predicate for a condition. See
+// Renderer.ValueCondition.
+func valueCondition(r *Renderer, node ast.Node, val string) string {
+	if r.ValueCondition == nil || isPredicate(node) {
+		return val
+	}
+	switch leaf := unwrapExpr(node).(type) {
+	case *ast.FuncNode:
+		if leaf.IsProprietary() {
+			// It may be a predicate already, such as _not(.a == 1).
+			return val
+		}
+	case *ast.ExprNode:
+		// It has an operator, as in .a + 1. If the user parenthesized it, it
+		// already renders in parentheses.
+		if expr, ok := unwrapBare(node).(*ast.ExprNode); ok && !expr.HasParens() {
+			val = "(" + val + ")"
+		}
+	}
+	return r.ValueCondition(val)
+}
+
+// predicateValueExpr reports whether node, a predicate, is used as a value. If
+// it is, it returns node, or the outermost of the expressions that hold only
+// node, such as parentheses. Otherwise it returns nil: WHERE, HAVING, JOIN ON
+// and logical operators take predicates as-is.
+func predicateValueExpr(node ast.Node) ast.Node {
+	for {
+		switch parent := node.Parent().(type) {
+		case *ast.ExprElementNode, *ast.FuncNode:
+			return node
+		case *ast.SegmentNode, *ast.GroupByNode:
+			// A function can be a result column or a group_by term directly.
+			return node
+		case *ast.ExprNode:
+			if len(parent.Children()) == 1 {
+				node = parent
+				continue
+			}
+			if isLogicalOperator(binaryOperator(parent.Children())) || unaryNotOperator(parent.Children()) == "!" {
+				return nil
+			}
+			return node
+		default:
+			return nil
+		}
+	}
+}
+
+// predicateValueDepth returns 1 plus the number of predicates enclosing node
+// that are themselves used as values.
+func predicateValueDepth(node ast.Node) int {
+	depth := 1
+	for parent := node.Parent(); parent != nil; parent = parent.Parent() {
+		if e, ok := parent.(*ast.ExprNode); ok &&
+			hasPredicateOperator(e.Children()) && predicateValueExpr(e) != nil {
+			depth++
+		}
+	}
+	return depth
+}
+
+// hasPredicateOperator reports whether children, the children of an expression,
+// have an operator whose result is a predicate: a comparison, &&, || or !.
+func hasPredicateOperator(children []ast.Node) bool {
+	op := binaryOperator(children)
+	return isComparisonOperator(op) || isLogicalOperator(op) || unaryNotOperator(children) == "!"
 }
 
 // swapNullFirstComparison returns children with the operands swapped if
@@ -161,6 +253,10 @@ func isBareNot(node ast.Node) bool {
 // operand, which renders as val.
 func renderNot(rc *Context, op string, operand ast.Node, val string) string {
 	if op == "~" {
+		if isMatchFunc(unwrapBare(operand)) {
+			// It renders as a comparison, which binds looser than ~.
+			val = "(" + val + ")"
+		}
 		return rc.Renderer.BitwiseNot(val)
 	}
 
@@ -209,14 +305,39 @@ func isPredicate(node ast.Node) bool {
 		op := binaryOperator(children)
 		return isComparisonOperator(op) || isLogicalOperator(op)
 	case *ast.FuncNode:
-		switch strings.ToLower(node.FuncName()) {
-		case ast.FuncNameContains, ast.FuncNameStartsWith, ast.FuncNameEndsWith,
-			ast.FuncNameIContains, ast.FuncNameIStartsWith, ast.FuncNameIEndsWith,
-			ast.FuncNameLike, ast.FuncNameILike:
-			return true
-		}
+		return isMatchFunc(node)
 	}
 	return false
+}
+
+// unwrapBare removes the expressions that hold only node, up to one that the
+// user parenthesized, which renders its own parentheses.
+func unwrapBare(node ast.Node) ast.Node {
+	for {
+		expr, ok := node.(*ast.ExprNode)
+		if !ok || expr.HasParens() || len(expr.Children()) != 1 {
+			return node
+		}
+		node = expr.Children()[0]
+	}
+}
+
+// isMatchFunc reports whether node is a call of contains, like, or a similar
+// function. Most databases render them as a comparison, such as
+// "a" LIKE '%x%'.
+func isMatchFunc(node ast.Node) bool {
+	fn, ok := node.(*ast.FuncNode)
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(fn.FuncName()) {
+	case ast.FuncNameContains, ast.FuncNameStartsWith, ast.FuncNameEndsWith,
+		ast.FuncNameIContains, ast.FuncNameIStartsWith, ast.FuncNameIEndsWith,
+		ast.FuncNameLike, ast.FuncNameILike:
+		return true
+	default:
+		return false
+	}
 }
 
 // operandNeedsParens reports whether child, an operand of the binary operator
@@ -238,10 +359,18 @@ func isPredicate(node ast.Node) bool {
 //   - An operator other than && and || whose operand is ~x or !x, as in
 //     ~.a + 1 or !.a == .b. SLQ binds ~ and ! tightest. Postgres and DuckDB
 //     bind ~ looser than +, and every database binds NOT looser than =.
+//   - An operator other than && and || whose operand is contains, like, or a
+//     similar function, as in true == contains(.a, "x"). Most databases render
+//     these as a comparison. SQLite and ClickHouse group true = "a" LIKE '%x%'
+//     as (true = "a") LIKE '%x%', and Oracle and BigQuery reject it.
 //
 // An operand that the user already parenthesized keeps those parentheses and
 // gets no more.
 func operandNeedsParens(op string, child ast.Node) bool {
+	child = unwrapBare(child)
+	if isMatchFunc(child) {
+		return op != "" && !isLogicalOperator(op)
+	}
 	expr, ok := child.(*ast.ExprNode)
 	if !ok || expr.HasParens() {
 		return false

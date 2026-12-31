@@ -102,7 +102,7 @@ func (fs *Store) Load(ctx context.Context) (*config.Config, error) {
 			// is set to: use the default.
 			unlock, err := fs.acquireLock(ctx, config.OptConfigLockTimeout.Default())
 			if err != nil {
-				return nil, err
+				return nil, wrapHuman(err, "failed to upgrade config")
 			}
 			defer unlock()
 
@@ -176,7 +176,7 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 
 	unlock, lockErr := fs.acquireLock(ctx, config.OptConfigLockTimeout.Get(cfg.Options))
 	if lockErr != nil {
-		return nil, errz.Combine(err, errz.Wrap(lockErr, "failed to repair config"))
+		return nil, combineHuman(err, wrapHuman(lockErr, "failed to repair config"))
 	}
 	defer unlock()
 
@@ -186,7 +186,7 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 	}
 
 	if saveErr := fs.Save(ctx, cfg); saveErr != nil {
-		return nil, errz.Combine(err, errz.Wrap(saveErr, "failed to repair config"))
+		return nil, combineHuman(err, wrapHuman(saveErr, "failed to repair config"))
 	}
 	return nil, errz.Combine(err, errz.New("config has been repaired: please try again"))
 }
@@ -465,12 +465,13 @@ func writeBackupContents(f *os.File, backupPath string, data []byte) (wrote bool
 // Write writes the config bytes to disk.
 func (fs *Store) write(ctx context.Context, data []byte) error {
 	// It's possible that the parent dir of fs.Path doesn't exist.
-	if err := ioz.RequireDir(filepath.Dir(fs.Path)); err != nil {
-		return errz.Wrapf(err, "failed to make parent dir of config file: %s", filepath.Dir(fs.Path))
+	dir := filepath.Dir(fs.Path)
+	if err := ioz.RequireDir(dir); err != nil {
+		return config.WrapDirErr(err, dir, "failed to make parent dir of config file: "+dir)
 	}
 
 	if err := ioz.WriteFileAtomic(fs.Path, data, ioz.RWPerms); err != nil {
-		return errz.Wrap(err, "failed to save config file")
+		return config.WrapDirErr(err, dir, "failed to save config file")
 	}
 
 	lg.FromContext(ctx).Info("Wrote config file", lga.Path, fs.Path)
@@ -493,12 +494,34 @@ func (fs *Store) acquireLock(ctx context.Context, timeout time.Duration) (unlock
 	}
 
 	if err = lock.Lock(ctx, timeout); err != nil {
-		return nil, errz.Wrap(err, "acquire config lock")
+		return nil, config.WrapDirErr(err, filepath.Dir(lock.String()), "acquire config lock")
 	}
 
 	return func() {
 		lg.WarnIfFuncError(lg.FromContext(ctx), "Release config lock", lock.Unlock)
 	}, nil
+}
+
+// wrapHuman wraps err with msg. If err has a message for the user (see
+// errz.HumanReadable), that message gets the prefix msg too. With errz.Wrap
+// alone, the user wouldn't see msg.
+func wrapHuman(err error, msg string) error {
+	wrapped := errz.Wrap(err, msg)
+	if _, ok := errors.AsType[errz.HumanReadable](err); !ok {
+		return wrapped
+	}
+	return errz.WithHuman(wrapped, msg+": "+errz.HumanMessage(err))
+}
+
+// combineHuman combines err1 and err2. If err2 has a message for the user (see
+// errz.HumanReadable), the user sees that message after err1. With errz.Combine
+// alone, the user wouldn't see err1.
+func combineHuman(err1, err2 error) error {
+	combined := errz.Combine(err1, err2)
+	if _, ok := errors.AsType[errz.HumanReadable](err2); !ok {
+		return combined
+	}
+	return errz.WithHuman(combined, errz.HumanMessage(err1)+"; "+errz.HumanMessage(err2))
 }
 
 // canonicalizeConfig checks cfg's validity, and patches cfg to the canonical

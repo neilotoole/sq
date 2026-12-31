@@ -176,7 +176,8 @@ optional alias. Role (table vs. column vs. table-column) is decided by
 position via the narrowing passes.
 
 **`join`**: `join(.film, .actor.id == .film.id)`. Maps to `JOIN ... ON
-...`. Seven join types, each with a short alias (`left_join` / `ljoin`),
+...`. If the condition is only a column, such as `.film_id` or `.film.film_id`, the column is
+compared in two tables: `expandJoinCol` rewrites the form with a table name. Seven join types, each with a short alias (`left_join` / `ljoin`),
 including `cross_join`; `NATURAL JOIN` is excluded by design.
 
 **`where`**: `where(.id > 10)`. Maps to `WHERE`. Also spelled
@@ -243,12 +244,17 @@ that some "obvious" errors are caught at AST-build time, not parse time.
 | `.[10:15]`           | rows 10 to 14  | `LIMIT 5 OFFSET 10` |
 | `.[0:15]` / `.[:15]` | first 15 rows  | `LIMIT 15 OFFSET 0` |
 | `.[10:]`             | from row 10 on | `OFFSET 10`[^1]     |
+| `.[5:2]`             | no rows        | `LIMIT 0 OFFSET 5`  |
 
 [^1]: Rendered with `LIMIT 9223372036854775807` before the `OFFSET`, because MySQL requires a
-    `LIMIT` with an `OFFSET`.
+    `LIMIT` with an `OFFSET`. Databricks rejects a `LIMIT` that large, so it gets only the `OFFSET`.
 
-The grammar admits all five forms in a single rule; the conversion to
-`{offset, limit}` happens in [`VisitRowRange`](../libsq/ast/range.go).
+The grammar admits all of these forms in a single rule; the conversion to
+`{offset, limit}` happens in [`RowRangeNode`](../libsq/ast/range.go).
+
+Any number in a range can be a variable, as in `.[0:$n]`. The query plan depends on the offset and
+limit, so [`parseQuery`](../libsq/parse.go) sets them from the variables' values (see
+`RowRangeNode.Resolve`) before planning. The planner and the renderers see only numbers.
 
 ## Lexical layer
 
@@ -520,7 +526,9 @@ Things that have bitten contributors, beyond those covered above:
   `!x` renders as `NOT (x)`, since only some databases have `!` (MySQL does,
   as a synonym for `NOT`; Postgres doesn't). SQL Server, and Oracle before
   23ai, apply `NOT` only to a predicate, so `!.bit_col` renders as
-  `("bit_col") = 0` on both (`Renderer.LogicalNot`). ClickHouse and Oracle have
+  `("bit_col") = 0` on both (`Renderer.LogicalNot`). Similarly, SQL Server
+  accepts only a predicate as a condition, so `.bit_col && .a > 1` renders as
+  `"bit_col" <> 0 AND "a" > 1` there (`Renderer.ValueCondition`). ClickHouse and Oracle have
   no `~` operator, so `~x` renders as `bitNot(x)` and `-(x)-1` there
   (`Renderer.BitwiseNot`). MySQL's `~` returns an unsigned integer, so `~x`
   renders as `CAST(~(x) AS SIGNED)`, to match the other databases. The

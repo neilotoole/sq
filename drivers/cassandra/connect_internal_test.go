@@ -180,7 +180,7 @@ func TestConnect_canceled(t *testing.T) {
 	defer cancel()
 	time.AfterFunc(300*time.Millisecond, cancel)
 	start := time.Now()
-	c := newConnector(cfg, lgt.New(t))
+	c := newConnector(cfg, lgt.New(t), nil)
 	t.Cleanup(func() { require.NoError(t, c.Close()) })
 	_, err = c.Connect(ctx)
 	require.ErrorIs(t, err, context.Canceled)
@@ -209,6 +209,10 @@ func TestErrors(t *testing.T) {
 	}{
 		{
 			name: "invalid", err: serverError{code: gocql.ErrCodeInvalid},
+			wantRetry: gocql.Rethrow, wantClass: driver.ExecErrRejected,
+		},
+		{
+			name: "already-exists", err: serverError{code: gocql.ErrCodeAlreadyExists},
 			wantRetry: gocql.Rethrow, wantClass: driver.ExecErrRejected,
 		},
 		{

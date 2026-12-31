@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"slices"
 
 	"github.com/spf13/cobra"
@@ -13,7 +14,9 @@ import (
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -303,12 +306,23 @@ func execInspect(cmd *cobra.Command, args []string) error {
 	switch req.mode {
 	case inspectTable:
 		var tblMeta *metadata.Table
-		tblMeta, err = grip.TableMetadata(ctx, req.table)
+		tblMeta, err = grip.TableMetadata(ctx, req.table, driver.WithRowCounts)
 		if err != nil {
 			return err
 		}
 
-		return ru.Writers.Metadata.TableMetadata(tblMeta)
+		err = ru.Writers.Metadata.TableMetadata(tblMeta)
+		if tblMeta.Error != "" {
+			// The output has what's known about the table, but the table
+			// itself couldn't be read, so the command fails. That takes
+			// precedence over a writer error, which may be a consequence: a
+			// diagram has nothing to draw for a table without columns.
+			if err != nil {
+				log.Warn("Failed to write metadata of unreadable table", lga.Table, tblMeta.Name, lga.Err, err)
+			}
+			return errz.Errorf("failed to read %s.%s: %s", src.Handle, tblMeta.Name, tblMeta.Error)
+		}
+		return err
 	case flag.InspectCatalogs:
 		var db *sql.DB
 		if db, err = grip.DB(ctx); err != nil {
@@ -344,7 +358,7 @@ func execInspect(cmd *cobra.Command, args []string) error {
 			// CurrentSchema can return another schema. Use the schema that
 			// source inspect reports, which has the catalog's spelling.
 			var srcMeta *metadata.Source
-			if srcMeta, err = grip.SourceMetadata(ctx, true); err == nil {
+			if srcMeta, err = grip.SourceMetadata(ctx, true, driver.NoRowCounts); err == nil {
 				currentSchema = srcMeta.Schema
 			}
 		}
@@ -388,7 +402,7 @@ func writeSourceMetadata(ctx context.Context, ru *run.Run, src *source.Source, g
 		}
 	}
 
-	srcMeta, err := grip.SourceMetadata(ctx, overviewOnly)
+	srcMeta, err := grip.SourceMetadata(ctx, overviewOnly, driver.WithRowCounts)
 	if err != nil {
 		return errz.Wrapf(err, "failed to read %s source metadata", src.Handle)
 	}
@@ -406,7 +420,22 @@ func writeSourceMetadata(ctx context.Context, ru *run.Run, src *source.Source, g
 	srcMeta.Location = src.Location
 	srcMeta.DBProperties = properties
 
-	return ru.Writers.Metadata.SourceMetadata(srcMeta, !overviewOnly)
+	err = ru.Writers.Metadata.SourceMetadata(srcMeta, !overviewOnly)
+	// Write the warnings even if the writer failed: a diagram has nothing to
+	// draw if no table could be read, and the warnings say why.
+	writeTableWarnings(ru, src.Handle, srcMeta.Tables)
+	return err
+}
+
+// writeTableWarnings writes a warning to stderr for each table in tbls that
+// couldn't be read (see [metadata.Table.Error]).
+func writeTableWarnings(ru *run.Run, handle string, tbls []*metadata.Table) {
+	for _, tbl := range tbls {
+		if tbl.Error != "" {
+			_, _ = fmt.Fprintf(ru.ErrOut, "sq: warning: failed to read %s.%s: %s\n",
+				handle, stringz.Printable(tbl.Name), stringz.Printable(tbl.Error))
+		}
+	}
 }
 
 // errBinaryFormatToTerminal returns a guard error when fm is a binary image

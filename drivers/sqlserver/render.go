@@ -14,6 +14,44 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
+// noRows is what renderRange returns for a range that has no rows. SQL Server
+// rejects "FETCH NEXT 0 ROWS", so preRender puts it in the SELECT clause instead.
+const noRows = "TOP (0)"
+
+// maxCaseDepth is the number of levels that SQL Server lets CASE nest.
+const maxCaseDepth = 10
+
+// T-SQL has no scalar predicates. Cast to bit so the driver reports a bool.
+//
+// The SQL of a comparison is repeated, so it doubles in size at each level
+// of nesting. Fail at the level that SQL Server would reject: operands render
+// first, so the innermost comparison fails before the SQL grows.
+func renderPredicateValue(node ast.Node, sql string, nullTest bool, depth int) (string, error) {
+	if depth > maxCaseDepth {
+		return "", errz.Errorf("comparisons used as values are nested too deeply: SQL Server allows %d levels", maxCaseDepth)
+	}
+	if fn, ok := node.Parent().(*ast.FuncNode); ok && fn.Children()[0] == node {
+		switch strings.ToLower(fn.FuncName()) {
+		case "iif", "not":
+			// The first argument of IIF is a predicate, unlike its two result
+			// arguments. So is the operand of NOT, which _not(x) renders as a
+			// function call.
+			return sql, nil
+		}
+	}
+	if nullTest {
+		return "CAST(CASE WHEN " + sql + " THEN 1 ELSE 0 END AS bit)", nil
+	}
+	// If neither the predicate nor its negation is true, CASE returns NULL.
+	return "CAST(CASE WHEN " + sql + " THEN 1 WHEN NOT (" + sql + ") THEN 0 END AS bit)", nil
+}
+
+// renderValueCondition converts operand, a value, to a predicate. T-SQL doesn't
+// accept a value as a condition, not even a bit. A null stays unknown.
+func renderValueCondition(operand string) string {
+	return operand + " <> 0"
+}
+
 func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 	if rr == nil {
 		return "", nil
@@ -30,6 +68,10 @@ func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 		return "", nil
 	}
 
+	if rr.Limit == 0 {
+		return noRows, nil
+	}
+
 	offset := max(rr.Offset, 0)
 
 	var buf strings.Builder
@@ -44,6 +86,13 @@ func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 }
 
 func preRender(_ *render.Context, f *render.Fragments) error {
+	if f.Range == noRows {
+		// For example: SELECT DISTINCT TOP (0) "first_name" FROM "actor"
+		f.Columns = noRows + " " + f.Columns
+		f.Range = ""
+		return nil
+	}
+
 	// SQL Server handles range (OFFSET, LIMIT) a little differently. If the query has a range,
 	// then the ORDER BY clause is required. If ORDER BY is not specified, we use a trick (SELECT 0)
 	// to satisfy SQL Server. For example:

@@ -100,6 +100,11 @@ func (w *Widener) candidates(i int) *candidates {
 	return c
 }
 
+// Kind returns the current kind of column i.
+func (w *Widener) Kind(i int) Kind {
+	return w.kinds[i]
+}
+
 // Changes returns the changes since the last call and clears the list.
 func (w *Widener) Changes() []Change {
 	if w == nil {

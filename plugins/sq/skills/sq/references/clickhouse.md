@@ -4,7 +4,7 @@
 
 ## Supported versions
 
-25.8, 26.3, 26.8 and 26.11 are tested in CI, using the
+25.8, 26.3, 26.8 and 26.12 are tested in CI, using the
 [sakiladb/clickhouse](https://github.com/sakiladb/clickhouse) images.
 
 **Canonical docs:** [ClickHouse driver](https://sq.io/docs/drivers/clickhouse/)
@@ -41,5 +41,6 @@ fails, unless the source's location has a longer `read_timeout`, such as `?read_
 - **Schema/catalog:** a ClickHouse "database" maps to `sq`'s [schema/catalog](https://sq.io/docs/concepts/#schema--catalog); use `--src.schema` when needed. It becomes the connection's current database, so native SQL and `schema()` follow it.
 - **New tables:** `sq` creates tables with the **MergeTree** engine. A table created by `--insert` has all columns `Nullable` and `ORDER BY tuple()` (no sorting key); `sq tbl copy` orders by the first `NOT NULL` column, else `tuple()`.
 - **Mutations:** `sq` maps updates to ClickHouse-style mutations; see docs.
+- **Row counts:** `sq inspect` shows an empty `ROWS` cell (`-1` in JSON and YAML) if ClickHouse doesn't report a count, as for most views and `Distributed` tables. To count the rows, run a query.
 - **Rows affected:** often reported as unsupported / `-1` for DML.
 - **Types:** rich ClickHouse types may be coarsened to `sq`'s [kind system](https://sq.io/docs/concepts); see the mapping table on [sq.io](https://sq.io/docs/drivers/clickhouse/).

@@ -54,7 +54,9 @@ func TestJSONSchemaHelp(t *testing.T) {
 	read := func(args ...string) map[string]command {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, append([]string{"help"}, args...)), stderr.String())
+		require.NoError(t,
+			cli.Execute(t.Context(), nil, nil, &out, &stderr, append([]string{"help"}, args...)),
+			stderr.String())
 		require.Empty(t, stderr.String())
 		var doc struct {
 			JSONSchema buildinfo.JSONSchema `json:"jsonschema"`
@@ -154,7 +156,7 @@ func TestJSONSchemaHelp(t *testing.T) {
 		{"help", "-j", "-f", "text"},
 	} {
 		var out, stderr bytes.Buffer
-		require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, args))
+		require.Error(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, args))
 		require.Empty(t, out.String())
 		require.True(t, json.Valid(stderr.Bytes()))
 	}
@@ -200,7 +202,7 @@ func TestCmdHelp_ErrorFormat(t *testing.T) {
 	} {
 		var out, stderr bytes.Buffer
 		args := append([]string{"help"}, tc.args...)
-		require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, args))
+		require.Error(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, args))
 		require.Empty(t, out.String())
 		if tc.wantJSON {
 			require.True(t, json.Valid(stderr.Bytes()), "args %v: %s", args, stderr.String())
@@ -232,6 +234,30 @@ func TestCmdHelp_Hidden(t *testing.T) {
 		require.Empty(t, tr.Out.String())
 	}
 	require.NotContains(t, testComplete(t, nil, "help", "ma").stdout, "man")
+}
+
+// TestCmdHelp_Hidden_db checks that nothing lists the db commands, but that
+// they still have help and completion for anyone who uses them.
+func TestCmdHelp_Hidden_db(t *testing.T) {
+	const short = "Useful database actions"
+	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("help", "--all"))
+	require.NotContains(t, tr.Out.String(), short)
+
+	tr = tr.Reset()
+	require.NoError(t, tr.Exec("help"))
+	require.NotRegexp(t, `(?m)^  Data .* db\b`, tr.Out.String())
+
+	tr = tr.Reset()
+	require.NoError(t, tr.Exec("help", "--json"))
+	require.NotContains(t, tr.Out.String(), short)
+	require.NotContains(t, testComplete(t, nil, "d").stdout, short)
+	require.NotContains(t, testComplete(t, nil, "help", "d").stdout, short)
+
+	tr = tr.Reset()
+	require.NoError(t, tr.Exec("help", "db"))
+	require.Contains(t, tr.Out.String(), short)
+	require.Contains(t, testComplete(t, nil, "db", "").stdout, "exec")
 }
 
 func TestCmdHelp_Completion(t *testing.T) {

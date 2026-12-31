@@ -15,8 +15,10 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
 // isStdinScript returns true if fpath, the value of --script, means stdin.
@@ -79,25 +81,26 @@ func execSQLScript(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	return runScript(ctx, ru, src, grip, mode, script, libsq.ScriptOpts{Name: name, Size: scriptSize(script)})
+}
+
+// runScript runs the script in r, and prints its results and a summary. Arg grip is that
+// of src, opened with mode. The functions of opts aren't used.
+func runScript(ctx context.Context, ru *run.Run, src *source.Source, grip driver.Grip, mode driver.AccessMode,
+	r io.Reader, opts libsq.ScriptOpts,
+) error {
+	opts.CheckStmt = func(stmt string) error {
+		err := checkDocumentSourceStmt(ru.Grips, src, stmt)
+		if err == nil && mode == driver.ModeReadOnlyExplicit {
+			err = checkReadOnlyEscape(grip, stmt)
+		}
+		return err
+	}
+	opts.NewRecordWriter = scriptRecordWriterFunc(ctx, ru)
+
 	start := time.Now()
-	res, err := libsq.ExecScript(ctx, grip, &ctxReader{ctx: ctx, r: script}, libsq.ScriptOpts{
-		Name: name,
-		Size: scriptSize(script),
-		CheckStmt: func(stmt string) error {
-			checkErr := checkDocumentSourceStmt(ru.Grips, src, stmt)
-			if checkErr == nil && mode == driver.ModeReadOnlyExplicit {
-				checkErr = checkReadOnlyEscape(grip, stmt)
-			}
-			return checkErr
-		},
-		NewRecordWriter: func(n int) (libsq.RecordWriter, error) {
-			recw, recwErr := ru.Writers.ScriptRecord(n)
-			if recwErr != nil {
-				return nil, recwErr
-			}
-			return output.NewRecordWriterAdapter(ctx, recw), nil
-		},
-	})
+	res, err := libsq.ExecScript(ctx, grip, &ctxReader{ctx: ctx, r: r}, opts)
+	err = scriptDone(ctx, ru, err)
 	if err != nil {
 		return errz.Wrap(err, "sql")
 	}
@@ -107,7 +110,37 @@ func execSQLScript(cmd *cobra.Command, args []string) error {
 		// Leave stdout to the records.
 		w = ru.Writers.StmtExecErr
 	}
+	ru.DataWritten = true
 	return w.ScriptExecuted(ctx, src, res.Stmts, res.Affected, time.Since(start))
+}
+
+// scriptRecordWriterFunc returns a func for libsq.ScriptOpts.NewRecordWriter.
+func scriptRecordWriterFunc(ctx context.Context, ru *run.Run) func(n int) (libsq.RecordWriter, error) {
+	return func(n int) (libsq.RecordWriter, error) {
+		recw, err := ru.Writers.ScriptRecord(n)
+		if err != nil {
+			return nil, err
+		}
+		return output.NewRecordWriterAdapter(ctx, recw), nil
+	}
+}
+
+// scriptDone calls output.Writers.ScriptDone, unless the output is discarded. Arg err is
+// the error of the script, or of the statement, whose results were written. If it's not
+// nil, scriptDone returns it.
+func scriptDone(ctx context.Context, ru *run.Run, err error) error {
+	if err == nil {
+		return ru.Writers.ScriptDone()
+	}
+	if ru.OutputFile != nil && ru.OutputFile.Path() != "" {
+		// The command fails, so nothing replaces the file. It can take a while to write a
+		// large workbook, and after Ctrl-C there's little time until sq is stopped.
+		return err
+	}
+	if doneErr := ru.Writers.ScriptDone(); doneErr != nil {
+		lg.FromContext(ctx).Warn("Failed to write the results until the error", lga.Err, doneErr)
+	}
+	return err
 }
 
 // checkScriptNotOutput returns an error if "sq sql --script" would read its script

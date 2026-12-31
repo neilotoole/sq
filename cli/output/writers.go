@@ -257,9 +257,13 @@ type Writers struct {
 	// ScriptRecord returns the writer for the nth result of a script, from 1.
 	// It writes to the same output as Record. A RecordWriter can't be used for
 	// more than one result. If the output format needs a separator between
-	// results, ScriptRecord writes it. It returns an error if the format can't
-	// hold more than one.
+	// results, ScriptRecord writes it.
 	ScriptRecord func(n int) (RecordWriter, error)
+
+	// ScriptDone must be called after the last result from ScriptRecord, even if
+	// the script failed, unless the output is discarded. If the output format has
+	// all results in one file, such as XLSX, ScriptDone writes it.
+	ScriptDone func() error
 
 	Metadata MetadataWriter
 	Source   SourceWriter
@@ -297,7 +301,7 @@ const (
 // contract and must not change casually.
 const (
 	KeyringMigrateStatusPlanned  = "planned"  // dry-run: source would be migrated
-	KeyringMigrateStatusSkip     = "skip"     // not eligible (no password, malformed, etc.)
+	KeyringMigrateStatusSkip     = "skip"     // not eligible (no secret, malformed, etc.)
 	KeyringMigrateStatusMigrated = "migrated" // applied: keyring entry written, YAML updated
 	KeyringMigrateStatusFailed   = "failed"   // applied: a step failed (mint/write/save)
 )
@@ -311,6 +315,14 @@ type KeyringMigrateRow struct {
 	Reason      string `json:"reason,omitempty"`       // populated for "skip"
 	NewLocation string `json:"new_location,omitempty"` // populated for "migrated"
 	Error       string `json:"error,omitempty"`        // populated for "failed"
+
+	// Preview is what the location of a "planned" source will be, as Location.Display returns it, with
+	// "<new-id>" for the ID of each keyring entry. Only text output shows it.
+	Preview string `json:"-"`
+
+	// SecretLeft is true for a "skip" if there can be a secret in the source's location,
+	// which stays in sq.yml. Text output always shows such a source.
+	SecretLeft bool `json:"-"`
 }
 
 // KeyringPruneStatus* enumerate the status values surfaced by

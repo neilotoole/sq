@@ -158,7 +158,7 @@ func TestExecTableDiff_LateQueryErrorReported(t *testing.T) {
 		Colors:      diffdoc.NewColors(),
 		Concurrency: 1,
 	}
-	cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+	cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 	for _, stop := range []int{0, 3} {
 		cfg.StopAfter = stop
@@ -330,7 +330,7 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 				Colors:      diffdoc.NewColors(),
 				Concurrency: 1,
 			}
-			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 			keyed, err := diff.UsesKeyMerge(ctx, ru,
 				source.Table{Handle: left.Handle, Name: "v"}, source.Table{Handle: right.Handle, Name: "v"})

@@ -4,7 +4,7 @@ description: "Concepts & Terminology"
 lead: ""
 draft: false
 images: []
-weight: 1040
+weight: 1050
 toc: true
 url: /docs/concepts
 aliases:
@@ -43,7 +43,7 @@ Learn more in the [sources](/docs/source) section.
 
 This is the [driver](#driver) type used to connect to the source,
 e.g. `postgres`, `sqlserver`, `clickhouse`, `csv`, etc. You can specify the type explicitly
-when invoking [`sq add`](/docs/cmd/add), but usually `sq` can [detect](/docs/detect/#driver-type)
+when invoking [`sq add`](/docs/cmd/add), but usually `sq` can [detect](/docs/source/detect/#driver-type)
 the driver automatically.
 
 ### Location
@@ -56,7 +56,8 @@ invoking [`sq add`](/docs/cmd/add).
 ### Handle
 
 The _handle_ is how `sq` refers to a data source, such as `@sales` or `@customer_csv`. It must
-begin with `@`. You can specify it when you add the source with [`sq add`](/docs/cmd/add).
+begin with `@`, and new names in it [must be lowercase](/docs/source#handles). You can specify the
+handle when you add the source with [`sq add`](/docs/cmd/add).
 
 A handle can include a source [group](/docs/source#groups), such as `@prod/sales` or `@dev/sales`.
 Data piped into a query or `sq inspect` gets the reserved handle [`@stdin`](/docs/query#stdin).

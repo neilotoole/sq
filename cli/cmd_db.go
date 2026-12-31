@@ -8,10 +8,13 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
+// newDBCmd returns the parent of the db commands. It's hidden because we don't
+// want to encourage its use, but the commands still work.
 func newDBCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "db",
 		Short:   "Useful database actions",
+		Hidden:  true,
 		Example: `  # TBD`,
 	}
 
@@ -28,5 +31,8 @@ func newDBCmd() *cobra.Command {
 // placeholder text.
 func resolveToolCmdSource(cmd *cobra.Command, src *source.Source) (*source.Source, error) {
 	ru := run.FromContext(cmd.Context())
+	if _, err := ru.DriverRegistry.DriverFor(src.Type()); err != nil {
+		return nil, err // The location can't be checked without it.
+	}
 	return driver.ResolveSourceSecrets(cmd.Context(), ru.SecretRegistry, src)
 }

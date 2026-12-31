@@ -37,6 +37,23 @@ func TestExpand_NonURLWholeValue(t *testing.T) {
 	require.Equal(t, "secret-value", got)
 }
 
+func TestExpandValues(t *testing.T) {
+	reg := newReg(t, map[string]string{"u": "alice", "p": "p@ss$$1"})
+	text, values, err := reg.ExpandValues(context.Background(), "postgres://${keyring:u}:${keyring:p}@db/$$${keyring:u}")
+	require.NoError(t, err)
+	require.Equal(t, "postgres://alice:p%40ss$$1@db/$alice", text)
+	require.Equal(t, []string{"alice", "p@ss$$1", "alice"}, values)
+
+	text, values, err = reg.ExpandValues(context.Background(), "abc$$def")
+	require.NoError(t, err)
+	require.Equal(t, "abc$def", text)
+	require.Empty(t, values)
+
+	_, values, err = reg.ExpandValues(context.Background(), "${keyring:u}${keyring:nope}")
+	require.ErrorIs(t, err, secret.ErrNotFound)
+	require.Empty(t, values)
+}
+
 func TestExpand_UnknownScheme(t *testing.T) {
 	reg := newReg(t, nil)
 	_, err := reg.Expand(context.Background(), "${vault:foo}")
@@ -219,24 +236,15 @@ func TestExpand_PortPlaceholder_DoesNotBreakUserinfoEncoding(t *testing.T) {
 		got)
 }
 
-// TestExpand_UserinfoSentinelLiteralCollision exercises the (extremely
-// unlikely) case where user-supplied URL data legitimately contains
-// the digit-only sentinel format used by userinfoPlaceholders. The
-// format is "9999000<7-digit index>9999" — 18 fixed-position digits.
-// A collision would mis-classify an unrelated placeholder as residing
-// in userinfo and apply URL encoding spuriously.
-//
-// Unlike libsq/source/location/pickSentinelsFrom, userinfoPlaceholders
-// uses a fixed prefix (no salt bumping) on the principle that an 18-
-// digit fixed-position run is unlikely enough to dispense with the
-// salt machinery. This test pins that decision: a literal sentinel
-// substring in user data still produces correctly-encoded output.
+// TestExpand_UserinfoSentinelLiteralCollision verifies that a literal
+// copy of userinfoSentinel in the path doesn't affect whether the
+// password placeholder is detected as userinfo.
 func TestExpand_UserinfoSentinelLiteralCollision(t *testing.T) {
 	// Build a URL where the path component contains the literal
-	// sentinel for placeholder index 0 ("999900000000009999"). If the
-	// detection logic confuses the literal for the sentinel, the
-	// password placeholder would be flagged as NOT in userinfo and
-	// would skip URL encoding — leaking a special char as a raw `@`.
+	// sentinel ("999900000000009999"). If the detection logic confuses
+	// the literal for the sentinel, the password placeholder would be
+	// flagged as NOT in userinfo and would skip URL encoding, leaking a
+	// special char as a raw `@`.
 	reg := newReg(t, map[string]string{"pw": "p@ss"})
 	got, err := reg.Expand(context.Background(),
 		"postgres://alice:${keyring:pw}@host/db/999900000000009999")
@@ -247,4 +255,105 @@ func TestExpand_UserinfoSentinelLiteralCollision(t *testing.T) {
 		"password must be URL-encoded despite literal sentinel in path")
 	require.Contains(t, got, "/999900000000009999",
 		"literal-sentinel path substring must survive unchanged")
+}
+
+// TestExpand_UserinfoDetectedByPosition verifies that only the position of
+// a placeholder decides whether its value is URL-encoded, whatever literal
+// digits appear in the userinfo. Literal digits next to a placeholder in
+// the userinfo could once make a later placeholder look like userinfo.
+//
+// See: https://github.com/neilotoole/sq/issues/2089
+func TestExpand_UserinfoDetectedByPosition(t *testing.T) {
+	reg := newReg(t, map[string]string{
+		"user": "al@ice",
+		"pw":   "p@ss",
+		"pct":  "0@z",
+		"host": "[::1]",
+		"db":   "sakila?sslmode=disable",
+	})
+
+	tests := []struct {
+		name     string
+		template string
+		want     string
+	}{
+		{
+			name:     "no literal digits",
+			template: "postgres://alice:${keyring:pw}@host/${keyring:db}",
+			want:     "postgres://alice:p%40ss@host/sakila?sslmode=disable",
+		},
+		{
+			name:     "digits before password placeholder",
+			template: "postgres://alice:99990000000001${keyring:pw}@host/${keyring:db}",
+			want:     "postgres://alice:99990000000001p%40ss@host/sakila?sslmode=disable",
+		},
+		{
+			name:     "digits before username placeholder",
+			template: "postgres://99990000000001${keyring:user}:pw@${keyring:host}/sakila",
+			want:     "postgres://99990000000001al%40ice:pw@[::1]/sakila",
+		},
+		{
+			name:     "whole sentinel as literal password",
+			template: "postgres://alice:999900000000009999@${keyring:host}/${keyring:db}",
+			want:     "postgres://alice:999900000000009999@[::1]/sakila?sslmode=disable",
+		},
+		{
+			name:     "literal at sign in password",
+			template: "mysql://${keyring:user}:a@b${keyring:pw}@host/${keyring:db}",
+			want:     "mysql://al%40ice:a@bp%40ss@host/sakila?sslmode=disable",
+		},
+		{
+			name:     "at sign and slashes in query",
+			template: "postgres://alice:${keyring:pw}@host?opts=//x@${keyring:host}",
+			want:     "postgres://alice:p%40ss@host?opts=//x@[::1]",
+		},
+		{
+			name:     "partial percent escape before password placeholder",
+			template: "postgres://alice:%4${keyring:pct}@host/sakila",
+			want:     "postgres://alice:%40%40z@host/sakila",
+		},
+		{
+			name:     "at sign after placeholder in path",
+			template: "postgres://alice:${keyring:pw}@host/${keyring:pw}@b?c",
+			want:     "postgres://alice:p%40ss@host/p@ss@b?c",
+		},
+		{
+			name:     "at sign after placeholder in query",
+			template: "postgres://alice:${keyring:pw}@host?k=${keyring:pw}@b/c",
+			want:     "postgres://alice:p%40ss@host?k=p@ss@b/c",
+		},
+		{
+			name:     "at sign after placeholder in fragment",
+			template: "postgres://alice:${keyring:pw}@host#${keyring:pw}@b?c",
+			want:     "postgres://alice:p%40ss@host#p@ss@b?c",
+		},
+		{
+			name:     "placeholder in scheme",
+			template: "p${keyring:pw}://alice:${keyring:pw}@host/sakila",
+			want:     "pp@ss://alice:p%40ss@host/sakila",
+		},
+		{
+			name:     "no password",
+			template: "postgres://${keyring:user}@host",
+			want:     "postgres://al%40ice@host",
+		},
+		{
+			name:     "no host",
+			template: "postgres://alice:${keyring:pw}@/sakila?host=/tmp",
+			want:     "postgres://alice:p%40ss@/sakila?host=/tmp",
+		},
+		{
+			name:     "file path with double slash and at sign",
+			template: "/tmp//${keyring:pw}@file.csv",
+			want:     "/tmp//p@ss@file.csv",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := reg.Expand(context.Background(), tc.template)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
 }

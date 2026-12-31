@@ -123,7 +123,9 @@ func (c redactingConnector) Connect(ctx context.Context) (sqldriver.Conn, error)
 
 // redactConnectError returns an error for err, a failure to connect, that has
 // none of err's text, and doesn't wrap err. It keeps what callers check for:
-// the code of a server error, and whether ctx ended.
+// the code of a server error, and whether ctx ended. If the cause is an error
+// from the operating system, it has the text for that error's number, which is
+// always the same.
 func redactConnectError(err error) error {
 	const msg = "failed to connect to PostgreSQL"
 	if err == nil {
@@ -153,7 +155,11 @@ func redactConnectError(err error) error {
 		reasons = append(reasons, "connection refused")
 	}
 	if len(reasons) == 0 {
-		return errz.New(msg)
+		errno, ok := errors.AsType[syscall.Errno](err)
+		if !ok {
+			return errz.New(msg)
+		}
+		reasons = append(reasons, errno.Error())
 	}
 	return errz.Errorf("%s: %s", msg, strings.Join(reasons, ", "))
 }
@@ -161,10 +167,17 @@ func redactConnectError(err error) error {
 const (
 	errCodeRelationNotExist   = "42P01"
 	errCodeTooManyConnections = "53300"
+	errCodeQueryCanceled      = "57014"
 	// errCodeInternalError (XX000) is raised, among other cases, as "could not
 	// open relation with OID ..." when a relation is dropped between OID
 	// resolution and access, i.e. by concurrent DDL.
 	errCodeInternalError = "XX000"
+	// errCodeNotInPrerequisiteState is raised by a query that can't run in the
+	// database's or session's current state. Examples are a query of a
+	// materialized view that isn't filled, because it was created or refreshed
+	// WITH NO DATA, or of a view that reads one, or that calls currval() for a
+	// sequence that the session hasn't used.
+	errCodeNotInPrerequisiteState = "55000"
 )
 
 // isErrTooManyConnections returns true if err is a postgres error
@@ -183,10 +196,18 @@ func isErrRelationNotExist(err error) bool {
 	return hasErrCode(err, errCodeRelationNotExist)
 }
 
+// isErrNotInPrerequisiteState returns true if err is a postgres error
+// with code 55000 (object_not_in_prerequisite_state).
+//
+// See: https://www.postgresql.org/docs/14/errcodes-appendix.html
+func isErrNotInPrerequisiteState(err error) bool {
+	return hasErrCode(err, errCodeNotInPrerequisiteState)
+}
+
 // isErrTableNotFound reports whether err indicates a relation that does not
 // exist, however it surfaced: a 42P01 (which errw wraps in
 // driver.NotExistError), or the typed not-found error returned by the
-// getTableMetadata / getMatviewMetadata existence gates (#945). The
+// readTableMetadata / getMatviewMetadata existence gates (#945). The
 // source-wide scan in getSourceMetadata uses this to tolerate a table dropped
 // mid-scan by concurrent DDL.
 func isErrTableNotFound(err error) bool {

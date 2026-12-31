@@ -26,6 +26,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 // PrintError is the centralized function for printing
@@ -112,7 +113,8 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 	var errOut io.Writer
 	var pr *output.Printing
 	if ru != nil && ru.Stdout != nil && ru.Stderr != nil {
-		outCfg := getOutputConfig(cmd, ru.Files, clnup, fm, opts, ru.Theme, ru.Stdout, ru.Stderr)
+		outCfg := getOutputConfig(cmd, ru.Files, clnup, fm, opts, ru.Theme, ru.Stdout, ru.Stderr,
+			ru.SecretRegistry.Scrubber())
 		if outCfg != nil {
 			errOut, pr = outCfg.errOut, outCfg.errOutPr
 		}
@@ -127,6 +129,9 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		// the fallback never writes ANSI codes to a redirected stderr.
 		pr = output.NewPrinting()
 		pr.EnableColor(false)
+		if ru != nil {
+			pr.Scrubber = ru.SecretRegistry.Scrubber()
+		}
 	}
 
 	// Execute the cleanup before we print the error.
@@ -192,6 +197,8 @@ func humanizeError(err error) error {
 		err = errz.New("sql: " + scriptErr.Report())
 	case errors.Is(err, context.Canceled) && isScriptErr && scriptErr.Completed() > 0:
 		err = errz.New("sql: " + scriptErr.Report() + ": canceled")
+	case errz.Has[*driver.CanceledWriteError](err):
+		err = errz.New("canceled: the write may have been saved")
 	case errors.Is(err, context.Canceled):
 		err = errz.New("canceled")
 	case errors.Is(err, context.DeadlineExceeded):

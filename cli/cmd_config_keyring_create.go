@@ -23,7 +23,7 @@ update' to change the value of an existing entry.
 
 PATH is the body of a ${keyring:PATH} placeholder. sq itself generates
 opaque 10-char IDs (e.g. "j2k7m3pxtz") via 'sq add --store keyring',
-so most users never run 'create' directly. PATH accepts any string —
+so most users never run 'create' directly. PATH accepts any string:
 you can use a hand-crafted path for shared or composition entries.
 
 If VALUE is omitted, --password (-p) is required: sq then reads the

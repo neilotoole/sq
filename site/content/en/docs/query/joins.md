@@ -43,17 +43,20 @@ store_id  first_name  last_name
 ```
 
 With more than two tables, a column on its own is compared with the table just before the join. If
-the column is in an earlier table, write the comparison. Here, `address_id` is in `customer`, not in
-`rental`:
+the column is in an earlier table, put that table's name before it. Here, `address_id` is in
+`customer`, not in `rental`:
 
 ```shell
 $ sq '.customer
     | join(.rental, .customer_id)
-    | join(.address, .customer.address_id == .address.address_id)
+    | join(.address, .customer.address_id)
     | count'
 count
 16044
 ```
+
+If the name is that of the table being joined, as in `join(.address, .address.address_id)`, it's the
+same as giving just the column.
 
 The condition can be any [expression](/docs/query#operators). For example, this query matches only
 payments of more than 11:
@@ -107,10 +110,6 @@ ALICE FANTASIA
 APOLLO TEEN
 ARGONAUTS TOWN
 ```
-
-On ClickHouse, this finds nothing unless you
-[change a setting](/docs/drivers/clickhouse#outer-joins), because the columns of a row without a
-match aren't null.
 
 Each type has a short name and a longer synonym. `NATURAL JOIN` isn't supported[^1].
 

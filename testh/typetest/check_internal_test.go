@@ -508,8 +508,8 @@ func Test_diffRebuild_errors(t *testing.T) {
 		},
 		{
 			name: "rule_panics", colJSON: inspectColumnJSON,
-			rule:    func(f TypeFields) string { return strconv.FormatInt(*f.TypeParams.Precision, 10) },
-			wantMsg: `rebuild from {"base_type":"varchar","nullable":false}: rule panicked:`,
+			rule:    func(TypeFields) string { panic("no precision") },
+			wantMsg: `rebuild from {"base_type":"varchar","nullable":false}: rule panicked: no precision`,
 		},
 	}
 	for _, tc := range testCases {

@@ -2,18 +2,20 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"io"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/flag"
-	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -29,8 +31,12 @@ func newSQLCmd() *cobra.Command {
 source's SQL dialect. Use flag --src=@HANDLE to specify an alternative
 source.
 
-Use --script to execute a SQL script, which can have any number of statements.
-If a statement fails, the script stops. Changes that it has committed are kept.`,
+The SQL can have several statements, except with --insert. They execute in
+order, and all their results are printed. Use --script to execute a SQL script
+from a file or stdin.
+
+If a statement fails, the ones after it don't execute. Changes that are already
+committed are kept.`,
 		RunE: execSQL,
 		Example: `  # Select from active source
   $ sq sql 'SELECT * FROM actor'
@@ -40,6 +46,9 @@ If a statement fails, the script stops. Changes that it has committed are kept.`
 
   # Drop table @sakila_pg.actor
   $ sq sql --src=@sakila_pg 'DROP TABLE actor'
+
+  # Execute several statements
+  $ sq sql 'DELETE FROM payment; SELECT count(*) FROM payment'
 
   # Execute a SQL script
   $ sq sql --script schema.sql
@@ -220,31 +229,124 @@ func checkReadOnlyConflict(ru *run.Run, src *source.Source) error {
 	return nil
 }
 
-// execSQLPrint executes the SQL input, and either prints the resulting records
-// (if the SQL input is a query), or executes the SQL input statement and prints
-// the count of affected rows from the statement execution.
+// execSQLPrint executes the SQL input, and prints its results. If there are several
+// statements, they run as a script does. If there's one, and it has no results, the
+// count of affected rows is printed instead.
 func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcMode driver.AccessMode) error {
-	args := ru.Args
-	stmt := args[0]
-
-	if err := checkDocumentSourceStmt(ru.Grips, fromSrc, stmt); err != nil {
+	input := ru.Args[0]
+	if err := checkDocumentSourceStmt(ru.Grips, fromSrc, input); err != nil {
 		return errz.Wrap(err, "sql")
 	}
-
-	isSQLSource := ru.Grips.IsSQLSource(fromSrc)
-	if !isSQLSource {
+	if !ru.Grips.IsSQLSource(fromSrc) {
 		srcMode = driver.ModeReadOnlyExplicit
 	}
 	grip, err := ru.Grips.Open(ctx, fromSrc, srcMode)
 	if err != nil {
 		return err
 	}
+
 	if srcMode == driver.ModeReadOnlyExplicit {
-		if err = checkReadOnlyEscape(grip, stmt); err != nil {
+		if err = checkReadOnlyEscape(grip, input); err != nil {
 			return errz.Wrap(err, "sql")
 		}
 	}
 
+	arg, err := splitSQLArg(grip.SQLDriver(), input)
+	if err != nil {
+		return errz.Wrap(err, "sql")
+	}
+	if arg.unsplit {
+		return execSQLUnsplit(ctx, ru, fromSrc, grip, input)
+	}
+	if arg.several {
+		return runScript(ctx, ru, fromSrc, grip, srcMode, strings.NewReader(input), libsq.ScriptOpts{Name: sqlArgName})
+	}
+
+	start := time.Now()
+	res, err := libsq.ExecStmt(ctx, grip, arg.stmt, scriptRecordWriterFunc(ctx, ru))
+	err = scriptDone(ctx, ru, err)
+	switch {
+	case errors.Is(err, libsq.ErrStmtClass):
+		lg.FromContext(ctx).Debug("SQL input can't be run like a statement of a script", lga.Err, err)
+		return execSQLUnsplit(ctx, ru, fromSrc, grip, input)
+	case sqlsplit.IsClientDataError(err):
+		return errz.Wrap(err, "sql")
+	case err != nil:
+		return err
+	case res.Results > 0:
+		// It can have changed something too.
+		ru.DataWritten = arg.block || res.Affected > 0
+		return nil
+	default:
+		ru.DataWritten = true
+		return ru.Writers.StmtExec.StmtExecuted(ctx, fromSrc, res.Affected, time.Since(start))
+	}
+}
+
+// sqlArgName is the name of the SQL argument in errors, if it has several statements.
+const sqlArgName = "<sql>"
+
+// sqlArg is the SQL argument of "sq sql", as split by splitSQLArg.
+type sqlArg struct {
+	// stmt is the only statement, if there's one.
+	stmt sqlsplit.Stmt
+
+	// several is true if there's more than one statement.
+	several bool
+
+	// block is true if stmt has other statements in its body, such as a block in MariaDB.
+	block bool
+
+	// unsplit is true if it's not known what statements there are. There can be several
+	// even so, if it's only the later ones that aren't known.
+	unsplit bool
+}
+
+// splitSQLArg splits input into statements, by the rules of the database of drvr. If it
+// can't, that's not an error: input may still be valid, for example because of a setting
+// of the database. If it's not, the database's own error is better. The only error is for
+// a statement that must not be sent to the database: see sqlsplit.NewClientDataError.
+func splitSQLArg(drvr driver.SQLDriver, input string) (arg sqlArg, err error) {
+	scripter, ok := drvr.(driver.Scripter)
+	if !ok {
+		return sqlArg{unsplit: true}, nil
+	}
+	support := scripter.ScriptSupport()
+	splitter := sqlsplit.New(strings.NewReader(input), support.Rules)
+	arg.stmt, err = splitter.Next()
+	// Check all of it before any of it runs.
+	for stmt := arg.stmt; err == nil; {
+		if support.IsPartial != nil && support.IsPartial(stmt) {
+			if arg.several {
+				return sqlArg{several: true, unsplit: true}, nil
+			}
+			// Run it as one statement, with semicolons in its body. Don't trim it: in MySQL,
+			// a nonbreaking space can be part of a name.
+			arg.stmt.Lead, arg.stmt.Text = "", input
+			arg.block = true
+			return arg, nil
+		}
+		if stmt, err = splitter.Next(); err == nil {
+			arg.several = true
+		}
+	}
+	switch {
+	case sqlsplit.IsClientDataError(err):
+		return sqlArg{}, err
+	case arg.stmt.Text == "" || !errors.Is(err, io.EOF):
+		return sqlArg{unsplit: true}, nil
+	}
+	if arg.stmt.CopyData != nil && !arg.several {
+		// Next has read the data.
+		arg.stmt, err = sqlsplit.New(strings.NewReader(input), support.Rules).Next()
+		return arg, err
+	}
+	return arg, nil
+}
+
+// execSQLUnsplit executes input as if it were one statement, whatever is in it. Arg grip
+// is that of fromSrc.
+func execSQLUnsplit(ctx context.Context, ru *run.Run, fromSrc *source.Source, grip driver.Grip, stmt string) error {
 	// Detect if this is a query (SELECT) or statement (CREATE, INSERT, etc.)
 	execMode, err := grip.SQLDriver().Dialect().ExecModeFor(stmt)
 	if err != nil {
@@ -253,7 +355,7 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	lg.FromContext(ctx).Debug("Determined SQL exec mode for SQL input", lga.Mode, execMode)
 
 	if execMode != dialect.ExecModeQuery {
-		if !isSQLSource {
+		if !ru.Grips.IsSQLSource(fromSrc) {
 			return errz.Wrap(errDocumentSourceReadOnly(fromSrc), "sql")
 		}
 
@@ -274,17 +376,18 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 			affected = dialect.RowsAffectedUnsupported
 		}
 
+		ru.DataWritten = true
 		return ru.Writers.StmtExec.StmtExecuted(ctx, fromSrc, affected, elapsed)
 	}
 
-	// This is a query, use QuerySQL
-	recw := output.NewRecordWriterAdapter(ctx, ru.Writers.Record)
-	err = libsq.QuerySQL(ctx, grip, nil, recw, nil, stmt)
-	if err != nil {
+	// It can have several results, for example if it has several statements.
+	start := time.Now()
+	results, err := libsq.QueryResults(ctx, grip, stmt, scriptRecordWriterFunc(ctx, ru))
+	if err = scriptDone(ctx, ru, err); err != nil || results > 0 {
 		return err
 	}
-	_, err = recw.Wait() // Stop for the writer to finish processing
-	return err
+	ru.DataWritten = true
+	return ru.Writers.StmtExec.StmtExecuted(ctx, fromSrc, dialect.RowsAffectedUnsupported, time.Since(start))
 }
 
 // checkReadOnlyEscape returns an error if stmt could write to a database, although
@@ -297,10 +400,7 @@ func checkReadOnlyEscape(grip driver.Grip, stmt string) error {
 	}
 
 	// The data of a document source is in another database.
-	dbSrc := grip.Source()
-	if bg, ok := grip.(driver.BackingGripper); ok {
-		dbSrc = bg.BackingGrip().Source()
-	}
+	dbSrc, _ := grip.BackingSource()
 	escape, err := detector.DetectReadOnlyEscape(dbSrc.Location, stmt)
 	if err != nil {
 		return err
@@ -323,11 +423,8 @@ func checkDocumentSourceStmt(grips *driver.Grips, src *source.Source, stmt strin
 	if grips.IsSQLSource(src) {
 		return nil
 	}
-	execMode, err := dialect.DefaultExecModeFor(stmt)
-	if err != nil {
-		return err
-	}
-	if execMode != dialect.ExecModeQuery {
+	// An error is for a query such as "(SELECT 1)", or for text that isn't SQL.
+	if execMode, err := dialect.DefaultExecModeFor(stmt); err == nil && execMode != dialect.ExecModeQuery {
 		return errDocumentSourceReadOnly(src)
 	}
 	return nil
@@ -341,6 +438,28 @@ func checkDocumentSourceStmt(grips *driver.Grips, src *source.Source, stmt strin
 func errDocumentSourceReadOnly(src *source.Source) error {
 	return errz.Errorf("document source %s (%s) is read-only: only queries are supported",
 		src.Handle, src.Type())
+}
+
+// checkInsertOneStmt returns an error if input, the SQL for --insert, has several
+// statements, or has one that must not be sent to the database. Arg drvr is that of the
+// database that they would run against.
+func checkInsertOneStmt(drvr driver.SQLDriver, input string) error {
+	arg, err := splitSQLArg(drvr, input)
+	switch {
+	case err != nil:
+		return errz.Wrap(err, "sql")
+	case arg.several:
+		return errz.Errorf("sql: --%s can't be used with several statements", flag.Insert)
+	case arg.unsplit:
+		return nil
+	}
+	if scripter, ok := drvr.(driver.Scripter); ok {
+		// Another error is for a statement that can still be valid.
+		if _, err = scripter.ScriptSupport().Classify(arg.stmt); sqlsplit.IsClientDataError(err) {
+			return errz.Wrap(err, "sql")
+		}
+	}
+	return nil
 }
 
 // execSQLInsert executes the SQL and inserts resulting records
@@ -357,6 +476,17 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 
 	if err := checkDocumentSourceStmt(grips, fromSrc, args[0]); err != nil {
 		return errz.Wrap(err, "sql")
+	}
+
+	if grips.IsSQLSource(fromSrc) {
+		// Check this before opening anything.
+		fromDrvr, err := ru.DriverRegistry.SQLDriverFor(fromSrc.Type())
+		if err != nil {
+			return err
+		}
+		if err = checkInsertOneStmt(fromDrvr, args[0]); err != nil {
+			return err
+		}
 	}
 
 	// DuckDB can't open one file read-only for the source and read-write for
@@ -409,6 +539,10 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 		}
 	}
 
+	if err = checkInsertOneStmt(fromGrip.SQLDriver(), args[0]); err != nil {
+		return err
+	}
+
 	// Refuse statements such as DELETE before they run, since they could change
 	// the source but return nothing to insert. ExecModeFor alone isn't enough,
 	// because it classes some input that returns rows as a statement, such as
@@ -439,5 +573,6 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),
 		lga.Count, affected, lga.Elapsed, elapsed)
 
+	ru.DataWritten = true
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
 }

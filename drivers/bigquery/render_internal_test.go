@@ -110,6 +110,9 @@ func TestRenderer_Strings(t *testing.T) {
 		{`startswith(.x, "") == true`, "(LENGTH(`x`) >= 0) = true"},
 		{`like(.x, "a%") == false`, "(`x` LIKE 'a%') = false"},
 		{`ilike(.x, "a%") == null`, "(LOWER(`x`) LIKE LOWER('a%')) IS NULL"},
+		{`-contains(.x, "a")`, "-(STRPOS(`x`, 'a') > 0)"},
+		{`~contains(.x, "a")`, "~(STRPOS(`x`, 'a') > 0)"},
+		{`+startswith(.x, "")`, "+(LENGTH(`x`) >= 0)"},
 		{`(contains(.x, "a")) == false`, "(STRPOS(`x`, 'a') > 0) = false"},
 		{`contains(.x, "a") && .y == 1`, "STRPOS(`x`, 'a') > 0 AND `y` = 1"},
 	}
@@ -124,7 +127,7 @@ func TestRenderer_Strings(t *testing.T) {
 	t.Run("bad_args", func(t *testing.T) {
 		for _, name := range []string{"contains", "startswith", "endswith", "icontains", "istartswith", "iendswith"} {
 			_, err := render.ColExpr(newRenderContext(), resultCols(t, ".t | "+name+"(.x, .y)")[0])
-			require.ErrorContains(t, err, name+"() second argument must be a string literal")
+			require.ErrorContains(t, err, name+"() second argument must be a quoted string or a variable, got: .y")
 		}
 	})
 }

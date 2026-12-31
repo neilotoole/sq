@@ -314,6 +314,9 @@ func (qp *queryPlan) inputHandles() []string {
 // is executed against it. Otherwise, the connection is obtained from grip.
 // The caller is responsible for closing grip (and db, if non-nil).
 //
+// The error can be for a statement that completed, if its result is bad all the
+// same. For example, Oracle creates a procedure that doesn't compile.
+//
 // See also: QuerySQL.
 func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	stmt string, args ...any,
@@ -337,10 +340,17 @@ func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 			// If the context was canceled, it's probably more accurate
 			// to just return the context error.
 			log.Debug("Error received, but context was done", lga.Err, err)
-			return 0, ctx.Err()
+			return 0, ctxDoneErr(ctx, err)
 		default:
 			return 0, err
 		}
+	}
+
+	if err = checkStmt(ctx, grip, db, stmt); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return 0, err
 	}
 
 	affected, err = result.RowsAffected()
@@ -349,6 +359,30 @@ func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	return affected, nil
+}
+
+// ctxDoneErr returns the error to report for a statement that failed with err after
+// ctx was done. That's the error of ctx, unless err says more: see
+// driver.CanceledWriteError.
+func ctxDoneErr(ctx context.Context, err error) error {
+	if cwe, ok := errz.As[*driver.CanceledWriteError](err); ok {
+		return errz.Err(cwe)
+	}
+	return ctx.Err()
+}
+
+// canceledQueryErr returns the error to report for query, which ended with err. That's
+// err, unless ctx was canceled and query may have written something: see
+// driver.QueryWriteDetector. Arg started is that of QueryMayWrite.
+func canceledQueryErr(ctx context.Context, grip driver.Grip, query string, started bool, err error) error {
+	if !errors.Is(err, context.Canceled) || !errors.Is(ctx.Err(), context.Canceled) ||
+		errz.Has[*driver.CanceledWriteError](err) {
+		return err
+	}
+	if d, ok := grip.SQLDriver().(driver.QueryWriteDetector); ok && d.QueryMayWrite(query, started) {
+		return driver.NewCanceledWriteError(err)
+	}
+	return err
 }
 
 // QuerySQL executes the SQL query, writing the results to recw. If db is
@@ -379,9 +413,10 @@ type sqlQuery struct {
 	// rc is set for a rendered SLQ query, never for raw SQL.
 	rc *render.Context
 
-	// check, if non-nil, is called with each record. If it returns an error,
-	// the query fails with it.
-	check func(recMeta record.Meta, rec record.Record) error
+	// newCheck, if non-nil, is called with a result's metadata before any of its
+	// records are read. It returns a function that's called with each record. If
+	// that returns an error, the query fails with it.
+	newCheck func(recMeta record.Meta) (check func(rec record.Record) error)
 
 	// more, if non-nil, is for a query that can have more than one result. The
 	// recw arg of querySQL gets the first.
@@ -392,6 +427,9 @@ type sqlQuery struct {
 
 	// hideSQL is set when text can contain inlined SLQ arguments.
 	hideSQL bool
+
+	// isStmt is set if the error should say that text is a statement, and not a query.
+	isStmt bool
 
 	// inScript is set for a statement of a script. If it fails to start, the
 	// error is the database's own: ScriptError says which statement it was.
@@ -408,14 +446,6 @@ type moreResults interface {
 	next() (RecordWriter, error)
 }
 
-// checkRecord calls q.check, if set.
-func (q *sqlQuery) checkRecord(recMeta record.Meta, rec record.Record) error {
-	if q.check == nil {
-		return nil
-	}
-	return q.check(recMeta, rec)
-}
-
 // queryDB returns the DB that querySQL runs its query against: db, or grip's DB
 // if db is nil. It returns an error if the query would hold the only connection
 // that recw can use. See checkConnLimit.
@@ -429,23 +459,15 @@ func queryDB(ctx context.Context, grip driver.Grip, db sqlz.DB, recw RecordWrite
 	return grip.DB(ctx)
 }
 
-// queryDBSource returns the source of the database that grip's queries run
-// against. For a document source, that's the database that the document was
-// ingested into, and not grip.Source, which is the document.
-func queryDBSource(grip driver.Grip) *source.Source {
-	if bg, ok := grip.(driver.BackingGripper); ok {
-		return bg.BackingGrip().Source()
-	}
-	return grip.Source()
-}
-
 func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	recw RecordWriter, hints map[int]kind.Kind, query sqlQuery,
-) error {
+) (err error) {
+	var started bool
+	defer func(ctx context.Context) { err = canceledQueryErr(ctx, grip, query.text, started, err) }(ctx)
 	log := lg.FromContext(ctx)
 	errw := grip.SQLDriver().ErrWrapFunc()
 
-	db, err := queryDB(ctx, grip, db, recw)
+	db, err = queryDB(ctx, grip, db, recw)
 	if err != nil {
 		return err
 	}
@@ -467,6 +489,7 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	if err != nil {
 		return err
 	}
+	started = true
 
 	defer func() {
 		if state.rowsLocked {
@@ -593,6 +616,11 @@ func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw Rec
 		return errw(err)
 	}
 
+	var check func(record.Record) error
+	if query.newCheck != nil {
+		check = query.newCheck(recMeta)
+	}
+
 	// scanRow is used by rows.Scan to get the DB vals.
 	// It's relatively expensive to invoke NewScanRow, as it uses
 	// pkg reflect to build scanRow (and also some drivers munge
@@ -626,17 +654,20 @@ func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw Rec
 		// for reuse on the next call to rows.Scan.
 		rec, convErr := recFromScanRowFn(scanRow)
 		if convErr != nil {
-			return nil, convErr
+			return nil, errz.Wrapf(convErr, "query against %s", grip.Source().Handle)
 		}
 
 		// Note: ultimately we should be able to ditch this
 		//  check when we have more confidence in the codebase.
 		if i, validErr := record.Valid(rec); validErr != nil {
-			return nil, errz.Wrapf(validErr, "column [%d] (%s): unacceptable munged type %T",
-				i, recMeta[i].Name(), rec[i])
+			return nil, errz.Wrapf(validErr, "query against %s: column [%d] (%s): unacceptable munged type %T",
+				grip.Source().Handle, i, recMeta[i].Name(), rec[i])
 		}
 
-		return rec, query.checkRecord(recMeta, rec)
+		if check != nil {
+			return rec, check(rec)
+		}
+		return rec, nil
 	}
 
 	// toRecord returns the row in scanRow as a Record. Every driver's row
@@ -673,7 +704,8 @@ func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw Rec
 	}
 
 	if w, ok := recw.(*DBWriter); ok {
-		if err = w.setQuery(grip.Source(), queryDBSource(grip), recMeta); err != nil {
+		dbSrc, _ := grip.BackingSource()
+		if err = w.setQuery(grip.Source(), dbSrc, recMeta); err != nil {
 			return err
 		}
 	}
@@ -776,6 +808,8 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 		err = errw(err)
 	case query.hideSQL:
 		err = errz.Wrapf(errw(err), "SQL query against %s failed", handle)
+	case query.isStmt:
+		err = errz.Wrapf(errw(err), "SQL stmt against %s failed: %s", handle, query.text)
 	default:
 		err = errz.Wrapf(errw(err), "SQL query against %s failed: %s", handle, query.text)
 	}
@@ -786,7 +820,7 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 			logErr = ctxErr
 		}
 		log.Debug("Error received, but context was done", lga.Handle, handle, lga.Err, logErr)
-		return nil, ctxErr
+		return nil, ctxDoneErr(ctx, err)
 	}
 	return nil, err
 }
@@ -901,35 +935,6 @@ func (e *RowsLeakedError) Format(s fmt.State, verb rune) {
 // instead of crashing sq. A driver can panic on a value it can't handle
 // (gh1684, gh1750). After a panic in rows.Scan, the caller must not close
 // the rows: see QuerySQL.
-func guardQueryStep(log *slog.Logger, handle, name string, step func() error) (err error) {
-	var finished bool
-	defer func() {
-		if finished {
-			return
-		}
-
-		// The recovered value is nil for panic(nil) under
-		// GODEBUG=panicnil=1. The step didn't finish all the same, so it's
-		// still an error: a nil error could read as success, such as a nil
-		// record that reads as the end of the results. The value is also nil
-		// for runtime.Goexit, but then the goroutine exits after this func
-		// anyway, and only the log line has an effect.
-		r := recover()
-
-		// The panic value is formatted, not wrapped. A wrapped value can
-		// mislead: a panic with context.Canceled would read as a canceled
-		// query. The error's stack trace still includes the frames that
-		// panicked, because this deferred func runs on top of them.
-		if r == nil {
-			err = errz.Errorf("query against %s: %s: did not finish", handle, name)
-			log.Error("Query step did not finish", lga.Err, err)
-			return
-		}
-		err = errz.Errorf("query against %s: %s: panic: %v", handle, name, r)
-		log.Error("Recovered from panic in query step", lga.Err, err)
-	}()
-
-	err = step()
-	finished = true
-	return err
+func guardQueryStep(log *slog.Logger, handle, name string, step func() error) error {
+	return errz.Guard(log, "query against "+handle+": "+name, step)
 }

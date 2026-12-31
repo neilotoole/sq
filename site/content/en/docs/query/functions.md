@@ -192,10 +192,8 @@ result on each database, see [Aggregate functions](#aggregate-functions).
 These functions test a column against a string and return a boolean, so they're typically used
 inside [`where`](/docs/query#filter-results-where).
 
-On SQL Server, they work only as a condition, in `where`, `having` or a join. You can't select the
-result, or compare it with `true` or `false`
-([#2380](https://github.com/neilotoole/sq/issues/2380)). Oracle versions before 23ai have the same
-limits.
+On Oracle versions before 23ai, they work only as a condition, in `where`, `having` or a join. You
+can't select the result, or compare it with `true` or `false`.
 
 | Case-sensitive              | Case-insensitive              | True when                                   |
 | --------------------------- | ----------------------------- | ------------------------------------------- |
@@ -204,11 +202,27 @@ limits.
 | [`endswith`](#endswith)     | [`iendswith`](#iendswith)     | The column ends with the text               |
 | [`like`](#like)             | [`ilike`](#ilike)             | The column matches a pattern with wildcards |
 
-The first three rows look for the exact text you give, which must be a quoted string. `sq` escapes
-any `%`, `_` or other wildcard in it. An empty string matches every row where the column isn't null.
+The first three rows look for the exact text you give. `sq` escapes any `%`, `_` or other wildcard
+in it. An empty string matches every row where the column isn't null.
 
-None of these functions accepts a [variable](/docs/query#predefined-variables) set with `--arg` or
-`--argjson`.
+Give the text or the pattern as a quoted string, or as a
+[variable](/docs/query#predefined-variables). With a variable, you don't need to escape a quote or a
+backslash for `sq`:
+
+```shell
+$ sq --arg text ANG '.actor | where(contains(.first_name, $text)) | .first_name, .last_name'
+first_name  last_name
+ANGELA      HUDSON
+ANGELINA    ASTAIRE
+ANGELA      WITHERSPOON
+```
+
+The variable must be a string. A number, a boolean or null from `--argjson` is an error.
+
+The column should hold text. On Postgres, DuckDB, ClickHouse and SQL Server, a number, date or boolean
+column is an error. SQLite, rqlite, MySQL, MariaDB and Oracle convert the value to text, but not all in
+the same way: `0.99` is `.99` on Oracle, so `startswith(.rental_rate, "0.")` doesn't match it. To match
+the text of another type of column, use [`sq sql`](/docs/cmd/sql) with a `CAST`.
 
 Accents and letters outside A to Z can give different results on different databases. See
 [case sensitivity by database](#case-sensitivity-by-database).
@@ -310,7 +324,7 @@ the database unchanged, so the database's own rules apply to other characters:
 - On Postgres, MySQL, MariaDB, ClickHouse, Databricks and BigQuery, a backslash (`\`) is an escape
   character. On MySQL and MariaDB, that's unless the session sets the `NO_BACKSLASH_ESCAPES` SQL
   mode. In a quoted string, `sq` needs two backslashes for each one. For example,
-  `like(.col, "50\\%")` matches the text `50%`.
+  `like(.col, "50\\%")` matches the text `50%`. In a variable, use one, as in `--arg p '50\%'`.
 - On MySQL and MariaDB, `_` in `like` matches one byte, not one character. A letter such as `É`
   takes two bytes in UTF-8, so it needs two underscores. `ilike` matches it with one.
 

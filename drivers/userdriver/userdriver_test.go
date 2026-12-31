@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/drivers/userdriver"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/testsrc"
 )
@@ -34,11 +35,11 @@ func TestDriver(t *testing.T) {
 
 			grip := th.Open(src)
 
-			srcMeta, err := grip.SourceMetadata(th.Context, false)
+			srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.True(t, stringz.InSlice(srcMeta.TableNames(), tc.tbl))
 
-			tblMeta, err := grip.TableMetadata(th.Context, tc.tbl)
+			tblMeta, err := grip.TableMetadata(th.Context, tc.tbl, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, tc.tbl, tblMeta.Name)
 

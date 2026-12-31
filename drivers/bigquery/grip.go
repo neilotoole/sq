@@ -42,26 +42,43 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, false
+}
+
 // QualifyTable implements driver.Grip.
 func (g *grip) QualifyTable(tblName string) tablefq.T {
 	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (md *metadata.Source, err error) {
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (md *metadata.Source, err error) {
 	err = withConnector(ctx, g.db, func(c *connector) error {
 		md, err = sourceMetadata(ctx, c, g.src, noSchema)
 		return err
 	})
+	if md != nil && counts == driver.NoRowCounts {
+		// The counts came with the other metadata, but NoRowCounts means the
+		// same on every driver.
+		for _, tbl := range md.Tables {
+			tbl.RowCount = -1
+		}
+	}
 	return md, err
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (md *metadata.Table, err error) {
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (md *metadata.Table, err error) {
 	err = withConnector(ctx, g.db, func(c *connector) error {
 		md, err = tableMetadata(ctx, c, tblName)
 		return err
 	})
+	if md != nil && counts == driver.NoRowCounts {
+		md.RowCount = -1 // As in SourceMetadata.
+	}
 	return md, err
 }
 

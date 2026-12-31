@@ -63,7 +63,7 @@ type pipeline struct {
 
 	// operands maps a value in the query to the one that the scratch database
 	// compares a column of reads with. See driver.TableReadCol.Operand.
-	operands map[ast.Node]any
+	operands map[ast.Node]scratchOperand
 
 	// tableRead is set if the query is a single read of a table, which its
 	// driver planned. It's executed in place of targetSQL.
@@ -255,9 +255,7 @@ func childrenOf[T ast.Node](seg *ast.SegmentNode) []T {
 // newQueryPlan parses query, and returns the plan to execute it. The session arg
 // is nil if the plan is only rendered.
 func newQueryPlan(ctx context.Context, qc *QueryContext, query string, session *querySession) (*queryPlan, error) {
-	log := lg.FromContext(ctx)
-
-	a, err := ast.Parse(log, query)
+	a, err := parseQuery(ctx, qc, query)
 	if err != nil {
 		return nil, err
 	}
@@ -299,6 +297,9 @@ func (p *pipeline) plan() *queryPlan {
 		sql:           p.targetSQL,
 		noTableHandle: p.noTableHandle,
 		query:         sqlQuery{rc: p.rc, text: p.targetSQL, hideSQL: len(p.qc.Args) > 0},
+	}
+	if p.target.scratch != nil {
+		plan.joinEngine = newJoinEngine(p.target.scratch.Engine())
 	}
 	if p.tableRead != nil {
 		// The values are args of the statement, and not part of its text.
@@ -444,7 +445,7 @@ func (p *pipeline) setNoTableTarget(ctx context.Context, a *ast.AST) error {
 		return p.setScratchTarget(ctx, driver.ScratchEphemeral)
 	}
 
-	grip, err := p.openHandle(ctx, src.Handle)
+	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src))
 	if err != nil {
 		return err
 	}

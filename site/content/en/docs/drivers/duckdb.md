@@ -32,7 +32,7 @@ $ sq add ./sakila.duckdb --handle @sakila/duck
 @sakila/duck  duckdb  sakila.duckdb
 ```
 
-`sq` can [detect](/docs/detect#driver-type) that a file is a DuckDB datafile
+`sq` can [detect](/docs/source/detect#driver-type) that a file is a DuckDB datafile
 via the `.duckdb` or `.ddb` extension, or by the `DUCK` magic header at byte
 offset 8. If auto-detection doesn't trigger, specify the driver explicitly:
 
@@ -66,8 +66,8 @@ DuckDB's extension directory (`~/.duckdb` by default), so it needs network acces
 version.
 
 Extensions outside that list, such as `spatial` and community extensions, need an explicit `INSTALL`
-and `LOAD`. Do that in a [SQL script](/docs/cmd/sql#sql-scripts), ahead of the statements that need
-the extension:
+and `LOAD`. Do that in the same [`sq sql`](/docs/cmd/sql) argument or
+[SQL script](/docs/cmd/sql#sql-scripts), ahead of the statements that need the extension:
 
 ```sql
 INSTALL spatial;
@@ -75,9 +75,8 @@ LOAD spatial;
 SELECT ST_AsText(ST_Point(1, 2)) AS point;
 ```
 
-An argument to `sq sql` can't do this, because it's designed for a single statement. A `LOAD`
-followed by another statement in the same call can run, but `sq` doesn't print the rows of a query
-after the `LOAD`. `--insert` does write them.
+With `--insert`, the SQL must be a single query, so it can't have a `LOAD` first. Instead,
+save the query's result with `CREATE TABLE ... AS`, and then copy that table.
 
 ```sql
 -- Query a Parquet file directly (statically linked)
@@ -91,8 +90,8 @@ SELECT * FROM read_parquet('s3://bucket/key.parquet');
 ```
 
 DuckDB does not autoload `excel` for `COPY ... TO 'file.xlsx'`, so that
-statement works only in a SQL script that has `INSTALL excel` and `LOAD excel`
-first. It's simpler to use `sq`'s own [`--xlsx`](/docs/output#xlsx) output:
+statement works only with `INSTALL excel` and `LOAD excel` ahead of it.
+It's simpler to use `sq`'s own [`--xlsx`](/docs/output#xlsx) output:
 
 ```shell
 $ sq --xlsx .actor > actor.xlsx
@@ -107,14 +106,22 @@ already cached; only the statically linked extensions remain usable.
 Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script:
 
 ```shell
-$ sq sql --src @sakila/duck --script schema.sql
+$ cat people.sql
+CREATE TABLE person (id INT, name TEXT);
+INSERT INTO person VALUES (1, 'Alice'), (2, 'Bob');
+COPY person TO 'person.parquet';
+SELECT * FROM 'person.parquet';
+
+$ sq sql --src @sakila/duck --script people.sql
+id  name
+1   Alice
+2   Bob
+4 statements executed, 2 rows affected
 ```
 
 DuckDB is slow at running many small `INSERT` statements: 10,000 of them can take several seconds.
 If a script has that many, it's much faster to insert many rows with each one, or to use
 `COPY ... FROM`.
-
-The rows that `COPY ... TO` returns with the option `RETURN_STATS` aren't printed.
 
 ## Connection parameters
 

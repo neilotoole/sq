@@ -39,6 +39,10 @@ func TestScript_Classify(t *testing.T) {
 		"WITH 1 AS x INSERT INTO t SELECT x":                 {ChangesRows: true},
 		"INSERT INTO t RETURNING (SELECT 1) VALUES (1)":      {Query: true, ChangesRows: true},
 		"INSERT INTO t FORMAT CSV 1,\"SELECT 1 INTO OUTFILE": {ChangesRows: true},
+		"SELECT into outfile FROM (SELECT 1 AS into)":        {Query: true},
+		"WITH 1 AS into SELECT into outfile":                 {Query: true},
+		"EXPLAIN AST INSERT INTO outfile SELECT 1":           {Query: true},
+		"EXPLAIN AST SELECT 1 INTO OUTFILE 'a.csv'":          {Query: true}, // It doesn't run the query.
 	} {
 		s, err := sqlsplit.New(strings.NewReader(stmt), sqlsplit.ClickHouse()).Next()
 		require.NoError(t, err, stmt)
@@ -47,10 +51,18 @@ func TestScript_Classify(t *testing.T) {
 		require.Equal(t, want, got, stmt)
 	}
 
-	s, err := sqlsplit.New(strings.NewReader("SELECT 1 INTO /* a */ outfile 'a.csv'"), sqlsplit.ClickHouse()).Next()
-	require.NoError(t, err)
-	_, err = (&script{}).classify(s)
-	require.EqualError(t, err, "SELECT ... INTO OUTFILE is not supported")
+	for _, stmt := range []string{
+		"SELECT 1 INTO /* a */ outfile 'a.csv'",
+		"SELECT 1 INTO OUTFILE $$a.csv$$ TRUNCATE",
+		"SELECT 1 INTO OUTFILE ‘a.csv’",
+		"SHOW TABLES INTO OUTFILE 'a.csv'",
+	} {
+		s, err := sqlsplit.New(strings.NewReader(stmt), sqlsplit.ClickHouse()).Next()
+		require.NoError(t, err, stmt)
+		_, err = (&script{}).classify(s)
+		require.EqualError(t, err, "INTO OUTFILE is not supported", stmt)
+		require.True(t, sqlsplit.IsClientDataError(err), stmt)
+	}
 }
 
 func TestExecModeFor(t *testing.T) {

@@ -31,7 +31,7 @@ func connectRecord(src *source.Source) string {
 }
 
 func openRecord(src *source.Source) string {
-	loc, err := connInput(context.Background(), src)
+	loc, _, err := connInput(context.Background(), src)
 	if err != nil {
 		return golden.ErrText(err)
 	}

@@ -32,7 +32,7 @@ func configFileSchema() (*jsonschema.Schema, error) {
 	reg := &options.Registry{}
 	RegisterDefaultOpts(reg)
 	base := configOptionsSchema("Base options", "Default settings for sq. Sources can override applicable options.")
-	for _, opt := range reg.Opts() {
+	for _, opt := range reg.VisibleOpts(nil) {
 		p := optionSchemaProperty(opt)
 		if p.Type == "" {
 			return nil, errz.Errorf("missing configuration schema type for %s (%T)", opt.Key(), opt)
@@ -53,7 +53,7 @@ func configFileSchema() (*jsonschema.Schema, error) {
 
 	root := configObject("", "", "config.version")
 	root.Definitions = jsonschema.Definitions{"Options": base}
-	root.Definitions["Source"] = configSourceSchema(root.Definitions, reg.Opts())
+	root.Definitions["Source"] = configSourceSchema(root.Definitions, reg.VisibleOpts(nil))
 	root.Properties.Set("config.version", &jsonschema.Schema{
 		Description: "Configuration format version. sq manages this value automatically. Do not change it manually.",
 		Type:        "string", Pattern: configVersionPattern,

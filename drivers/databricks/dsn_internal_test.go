@@ -347,3 +347,11 @@ func TestSrcDSN_AnsiModeLayers(t *testing.T) {
 		})
 	}
 }
+
+// TestConnParams_Classified checks that sq knows whether the value of each param
+// that it suggests can be shown.
+func TestConnParams_Classified(t *testing.T) {
+	for key := range (&driveri{}).ConnParams() {
+		require.NotEqual(t, location.ParamUnlisted, location.ClassifyParam(drivertype.Databricks, key), key)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -275,6 +276,31 @@ func TestExecScript_Error(t *testing.T) {
 	}
 }
 
+// TestExecSQL_CompileErrors verifies that a statement without a script fails if it
+// compiles something that has errors.
+func TestExecSQL_CompileErrors(t *testing.T) {
+	t.Parallel()
+	st := newScriptTest(t)
+	for _, tc := range []struct{ stmt, wantErr string }{
+		{"CREATE PROCEDURE tbl_p AS\nBEGIN\n  nope;\nEND;", "procedure tbl_P has compilation errors: line 3: PLS-00201: "},
+		{"ALTER PROCEDURE tbl_p COMPILE", "procedure tbl_P has compilation errors: line 3: PLS-00201: "},
+		// Only the errors of what the statement compiles matter.
+		{"CREATE TABLE tbl(a NUMBER)", ""},
+		{"CREATE FUNCTION tbl_f RETURN NUMBER AS BEGIN RETURN 1; END;", ""},
+		{"CREATE OR REPLACE PROCEDURE tbl_p AS BEGIN NULL; END;", ""},
+		{"ALTER PROCEDURE tbl_p COMPILE", ""},
+	} {
+		_, err := libsq.ExecSQL(st.th.Context, st.grip, nil, strings.ReplaceAll(tc.stmt, "tbl", st.tbl))
+		if tc.wantErr == "" {
+			require.NoError(t, err, tc.stmt)
+			continue
+		}
+		want := strings.ReplaceAll(tc.wantErr, "tbl", st.tbl)
+		require.Error(t, err, tc.stmt)
+		require.True(t, strings.HasPrefix(err.Error(), want), "got: %s", err)
+	}
+}
+
 // TestExecScript_Cancel verifies that sq stops waiting for a statement promptly
 // when the script is canceled, and that what it didn't commit is rolled back.
 func TestExecScript_Cancel(t *testing.T) {
@@ -383,4 +409,31 @@ func TestSplitter_MatchesOracle(t *testing.T) {
 		require.True(t, errors.Is(err, io.EOF), "%q", script.String())
 		want = want[n:]
 	}
+}
+
+// TestExecStmt tests statements that run by themselves, and not in a script.
+func TestExecStmt(t *testing.T) {
+	st := newScriptTest(t)
+	for _, tc := range []struct {
+		stmt     string
+		affected int64
+		wantRecs []int // The number of records in each result.
+	}{
+		{"CREATE TABLE tbl(a NUMBER(9))", 0, nil},
+		{"INSERT INTO tbl VALUES (1)", 1, nil},
+		{"SELECT a FROM tbl;", 0, []int{1}},
+		{"(SELECT 1 AS x FROM dual)", 0, []int{1}},
+		{"<<a>> BEGIN NULL; END;", dialect.RowsAffectedUnsupported, nil},
+	} {
+		got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.tbl))
+		require.NoError(t, err, tc.stmt)
+		require.Equal(t, libsq.StmtResult{Results: len(tc.wantRecs), Affected: tc.affected}, got, tc.stmt)
+		var recs []int
+		for _, sink := range sinks {
+			recs = append(recs, len(sink.Recs))
+		}
+		require.Equal(t, tc.wantRecs, recs, tc.stmt)
+	}
+	// It has been committed, because this uses another connection.
+	require.Equal(t, 1, st.rowCount(t))
 }

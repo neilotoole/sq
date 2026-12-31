@@ -129,7 +129,7 @@ db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpi
 db_version: "18.7"
 db_semver: v18.7.0
 user: sakila
-size: 16864959
+size: 16996031
 ```
 
 To see the database version and settings together, use **`--overview -v`** with YAML or JSON.
@@ -347,8 +347,8 @@ $ sq inspect @sakila/pg --schemata --yaml
   active: true
 ```
 
-On some databases, such as Postgres and SQL Server, you can also list the schemas in another catalog.
-Use [`--src.schema`](/docs/source#source-override) with the catalog's name and a dot:
+On some databases, such as Postgres and SQL Server, you can also list the schemas in another
+catalog. Use [`--src.schema`](/docs/source#override-the-schema) with the catalog's name and a dot:
 
 ```shell
 $ sq inspect @sakila/pg --schemata --src.schema postgres.
@@ -359,7 +359,7 @@ See the [schemata reference](/docs/inspect/schemata) for the fields.
 ## Inspect another schema {#override-active-schema}
 
 `sq inspect` shows the tables in the source's active [schema](/docs/concepts#schema--catalog). To
-see the ones in another schema, use [`--src.schema`](/docs/source#source-override). For example,
+see the ones in another schema, use [`--src.schema`](/docs/source#override-the-schema). For example,
 this inspects Postgres's `information_schema`:
 
 ```shell
@@ -403,7 +403,7 @@ Excel and database files keep their own table names. For example, an Excel file 
 sheet.
 
 If `sq` can't detect the format of the data, or gets it wrong, specify the driver with the
-`--ingest.driver` flag, such as `--ingest.driver csv`. See [Detect](/docs/detect#driver-type).
+`--ingest.driver` flag, such as `--ingest.driver csv`. See [Detect](/docs/source/detect#driver-type).
 
 If you want to inspect the same data more than once, [add it as a source](/docs/source#add) instead.
 `sq` can [cache](/docs/source#ingest) the data from a file, but not from a pipe.

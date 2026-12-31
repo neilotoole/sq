@@ -1,6 +1,8 @@
 package diff
 
 import (
+	"fmt"
+
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -81,6 +83,16 @@ func renderTableMetaPair2YAML(showRowCounts bool, md1, md2 *metadata.Table) (bod
 	return body1, body2, nil
 }
 
+// renderRowCount2YAML returns a YAML rendering of only the row count of tm,
+// which must be known. A nil table, one that's absent from its source, renders
+// as empty, so that it differs from an empty table.
+func renderRowCount2YAML(tm *metadata.Table) string {
+	if tm == nil {
+		return ""
+	}
+	return fmt.Sprintf("row_count: %d\n", tm.RowCount)
+}
+
 // renderTableMeta2YAML returns a YAML rendering of metadata.Table.
 // The returned YAML is subtly different from that
 // returned by yamlw.NewSourceWriter. For example, it
@@ -108,6 +120,10 @@ func renderTableMeta2YAML(showRowCounts bool, tm *metadata.Table) (string, error
 		CheckConstraints []*metadata.CheckConstraint `json:"check_constraints,omitempty" yaml:"check_constraints,omitempty"`
 		Triggers         []*metadata.Trigger         `json:"triggers,omitempty" yaml:"triggers,omitempty"`
 		ViewDefinition   string                      `json:"view_definition,omitempty" yaml:"view_definition,omitempty"`
+		// Error and Definition are set only for a table that couldn't be read.
+		// Without them, any two such tables would compare as equal.
+		Error      string `json:"error,omitempty" yaml:"error,omitempty"`
+		Definition string `json:"definition,omitempty" yaml:"definition,omitempty"`
 	}
 
 	tmr := &tableMeta{
@@ -124,6 +140,8 @@ func renderTableMeta2YAML(showRowCounts bool, tm *metadata.Table) (string, error
 		CheckConstraints: tm.CheckConstraints,
 		Triggers:         tm.Triggers,
 		ViewDefinition:   tm.ViewDefinition,
+		Error:            tm.Error,
+		Definition:       tm.Definition,
 	}
 
 	if showRowCounts {

@@ -5,6 +5,7 @@ package sqlite3
 import "C"
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	sqldriver "database/sql/driver"
@@ -28,7 +29,6 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
@@ -90,6 +90,36 @@ var _ driver.SQLDriver = (*driveri)(nil)
 // driveri is the SQLite3 implementation of driver.SQLDriver.
 type driveri struct {
 	log *slog.Logger
+
+	// schema is the schema override of the source that the driver was opened
+	// for, or empty. SQLite looks for an unqualified name in main, whatever the
+	// override, so statements name the schema: see qualify. It's set only on the
+	// driver that a grip returns, not on the one that Provider returns.
+	schema string
+}
+
+// withSchema returns a driver like d, but with schma, which may be empty, as its
+// schema override.
+func (d *driveri) withSchema(schma string) *driveri {
+	if schma == d.schema {
+		return d
+	}
+	return &driveri{log: d.log, schema: schma}
+}
+
+// qualify returns tbl with d's schema override, if tbl has no schema and d has
+// an override. Otherwise it returns tbl unchanged.
+func (d *driveri) qualify(tbl tablefq.T) tablefq.T {
+	if tbl.Schema == "" {
+		tbl.Schema = d.schema
+	}
+	return tbl
+}
+
+// tblfmt returns the name of table tbl for use in a statement, quoted, and with
+// d's schema override, if any.
+func (d *driveri) tblfmt(tbl string) string {
+	return d.qualify(tablefq.New(tbl)).Render(stringz.DoubleQuote)
 }
 
 // ConnParams implements driver.SQLDriver.
@@ -179,7 +209,10 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 		return nil, err
 	}
 
-	g := &grip{log: d.log, db: db, src: src, drvr: d}
+	g := &grip{
+		log: d.log, db: db, src: src, drvr: d.withSchema(src.Schema),
+		readOnly: opensReadOnly(src, mode),
+	}
 	g.semver.Prime(ver)
 	return g, nil
 }
@@ -192,6 +225,31 @@ func connInput(src *source.Source, mode driver.AccessMode) (string, error) {
 	}
 
 	return connDSN(src.Handle, dsn, mode)
+}
+
+// opensReadOnly returns true if doOpen opens src read-only: mode is
+// driver.ModeReadOnlyExplicit, or src's location has mode=ro or immutable=1. A
+// location with _query_only=1 doesn't count: SQL can turn that off again.
+func opensReadOnly(src *source.Source, mode driver.AccessMode) bool {
+	if mode == driver.ModeReadOnlyExplicit {
+		return true
+	}
+	dsn, err := connInput(src, mode)
+	if err != nil {
+		return false
+	}
+	if !strings.HasPrefix(dsn, "file:") {
+		// An in-memory database. SQLite reads the params only of a URI.
+		return false
+	}
+	uri, _, _ := strings.Cut(dsn, "#")
+	_, query, _ := strings.Cut(uri, "?")
+	params, _ := url.ParseQuery(query)
+	var lastMode string // SQLite uses the last one.
+	if modes := params["mode"]; len(modes) > 0 {
+		lastMode = modes[len(modes)-1]
+	}
+	return lastMode == "ro" || (lastMode != "memory" && isImmutable(params))
 }
 
 // doOpen opens src. SQLite creates a missing database file when it opens
@@ -307,7 +365,10 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		return 0, errw(err)
 	}
 
-	affected, err = sqlz.ExecAffected(ctx, tx, "DELETE FROM "+stringz.DoubleQuote(tbl))
+	// Use src's override rather than d's: d may be Provider's driver, or that of
+	// another source.
+	d = d.withSchema(src.Schema)
+	affected, err = sqlz.ExecAffected(ctx, tx, "DELETE FROM "+d.tblfmt(tbl))
 	if err != nil {
 		return affected, errz.Append(err, errw(tx.Rollback()))
 	}
@@ -315,7 +376,8 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	if reset {
 		// First check that the sqlite_sequence table event exists. It
 		// may not exist if there are no auto-increment columns?
-		const q = `SELECT COUNT(name) FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'`
+		q := "SELECT COUNT(name) FROM " + sl3shared.MasterTable(d.schema) +
+			" WHERE type='table' AND name='sqlite_sequence'"
 		var count int64
 		err = tx.QueryRowContext(ctx, q).Scan(&count)
 		if err != nil {
@@ -326,7 +388,7 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 			// sqlite_sequence holds the table's stored name, which may differ
 			// in case from tbl (gh1311).
 			_, err = tx.ExecContext(ctx,
-				"UPDATE sqlite_sequence SET seq = 0 WHERE name = ? COLLATE NOCASE", tbl)
+				"UPDATE "+sl3shared.SequenceTable(d.schema)+" SET seq = 0 WHERE name = ? COLLATE NOCASE", tbl)
 			if err != nil {
 				return 0, errz.Append(err, errw(tx.Rollback()))
 			}
@@ -448,6 +510,7 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 	//  CREATE TABLE copied AS SELECT * FROM mytable WHERE 0
 	// However, this does not keep the type information as desired. Thus
 	// we need to do something more complicated.
+	fromTbl, toTbl = d.qualify(fromTbl), d.qualify(toTbl)
 	ddl, err := sl3shared.BuildCopyTableDDL(ctx, db, fromTbl, toTbl)
 	if err != nil {
 		return 0, errz.Wrap(errw(err), "sqlite3: copy table")
@@ -782,6 +845,7 @@ func newRecordFromScanRow(meta record.Meta, row []any) (rec record.Record) {
 
 // DropTable implements driver.SQLDriver.
 func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifExists bool) error {
+	tbl = d.qualify(tbl)
 	var stmt string
 
 	if ifExists {
@@ -836,8 +900,14 @@ func (d *driveri) DropSchema(ctx context.Context, db sqlz.DB, schemaName string)
 
 // CreateTable implements driver.SQLDriver.
 func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-	query := buildCreateTableStmt(tblDef)
+	if err := sl3shared.CheckCreateTable(d.schema, tblDef.Name); err != nil {
+		return errz.Wrap(err, "sqlite3")
+	}
+	return execCreateTable(ctx, db, buildCreateTableStmt(d.qualify(tablefq.New(tblDef.Name)), tblDef))
+}
 
+// execCreateTable executes query, a CREATE TABLE statement.
+func execCreateTable(ctx context.Context, db sqlz.DB, query string) error {
 	stmt, err := db.PrepareContext(ctx, query)
 	if err != nil {
 		return errw(err)
@@ -845,7 +915,7 @@ func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Ta
 
 	_, err = stmt.ExecContext(ctx)
 	if err != nil {
-		lg.WarnIfCloseError(d.log, lgm.CloseDBStmt, stmt)
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseDBStmt, stmt)
 		return errw(err)
 	}
 
@@ -922,13 +992,7 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 	// the filter also drops user tables such as "sqlite1data".
 	tblClause += ` AND name NOT LIKE 'sqlite\_%' ESCAPE '\'`
 
-	q := "SELECT name FROM "
-	if schma == "" {
-		q += "sqlite_master"
-	} else {
-		q += stringz.DoubleQuote(schma) + ".sqlite_master"
-	}
-	q += tblClause + " ORDER BY name"
+	q := "SELECT name FROM " + sl3shared.MasterTable(cmp.Or(schma, d.schema)) + tblClause + " ORDER BY name"
 
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
@@ -989,15 +1053,8 @@ func (d *driveri) ListCatalogs(_ context.Context, _ sqlz.DB) ([]string, error) {
 // TableExists implements driver.SQLDriver. The name is matched
 // case-insensitively, as SQLite resolves identifiers (gh1311).
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT COUNT(*) FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type='table'`
-
-	var count int64
-	err := db.QueryRowContext(ctx, query, tbl).Scan(&count)
-	if err != nil {
-		return false, errw(err)
-	}
-
-	return count == 1, nil
+	exists, err := sl3shared.TableExists(ctx, db, d.schema, tbl)
+	return exists, errw(err)
 }
 
 // PrepareInsertStmt implements driver.SQLDriver.
@@ -1009,7 +1066,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, tablefq.New(destTbl), destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, d.qualify(tablefq.New(destTbl)), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -1025,6 +1082,33 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
+}
+
+var _ driver.IngestBoolConverter = (*driveri)(nil)
+
+// ConvertIngestBools implements driver.IngestBoolConverter. SQLite has no
+// boolean type: true and false are the integers 1 and 0, and a column declared
+// BOOLEAN stores 'true' as text, which equals neither.
+//
+// A single UPDATE without a WHERE clause is the fastest way, as nearly every
+// row has text to convert.
+func (d *driveri) ConvertIngestBools(ctx context.Context, db sqlz.DB, tbl string, colNames []string) error {
+	enquote := d.Dialect().Enquote
+	sets := make([]string, len(colNames))
+	for i, name := range colNames {
+		col := enquote(name)
+		// There's no case for '1' or '0', which the column stores as integers.
+		sets[i] = col + " = CASE " + col +
+			" WHEN 'true' THEN 1 WHEN 'false' THEN 0 WHEN 'TRUE' THEN 1 WHEN 'FALSE' THEN 0" +
+			" WHEN 'True' THEN 1 WHEN 'False' THEN 0 WHEN 't' THEN 1 WHEN 'f' THEN 0" +
+			" WHEN 'T' THEN 1 WHEN 'F' THEN 0 ELSE " + col + " END"
+	}
+
+	q := "UPDATE " + enquote(tbl) + " SET " + strings.Join(sets, ", ")
+	if _, err := db.ExecContext(ctx, q); err != nil {
+		return errz.Wrapf(errw(err), "sqlite3: convert text to booleans in table {%s}", tbl)
+	}
+	return nil
 }
 
 var _ driver.InsertConnPreparer = (*driveri)(nil)
@@ -1088,7 +1172,7 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	query, err := buildUpdateStmt(destTbl, destColNames, where)
+	query, err := buildUpdateStmt(d.qualify(tablefq.New(destTbl)), destColNames, where)
 	if err != nil {
 		return nil, err
 	}
@@ -1126,7 +1210,7 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 	const queryTpl = "SELECT %s FROM %s LIMIT 1"
 
 	enquote := d.Dialect().Enquote
-	tblNameQuoted := enquote(tblName)
+	tblNameQuoted := d.tblfmt(tblName)
 
 	colsClause := "*"
 	if len(colNames) > 0 {
@@ -1189,73 +1273,6 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 	}
 
 	return destCols, nil
-}
-
-var _ driver.ScratchSrcFunc = NewScratchSource
-
-// scratchConnParams is the "?key=val&..." connection-string suffix appended
-// to scratch (disposable) SQLite DB locations: the ingest cache DB for
-// document sources (CSV, Excel, JSON, etc.), join work DBs, and ephemeral
-// DBs. These DBs are never authoritative: each is rebuilt from its source if
-// it is missing, stale, or corrupt, so durability buys nothing.
-//
-// synchronous=OFF + journal_mode=MEMORY drops the per-write fsync that
-// otherwise dominates large ingests: with SQLite's defaults (synchronous=FULL,
-// rollback journal) every autocommit INSERT performs a full fsync. On a slow
-// filesystem that cost is brutal (gh #866: a 5,462-row JSONL ingest took ~408s
-// on Windows vs ~12s on Linux/macOS, one fsync per row). MEMORY is chosen over
-// WAL because the latter leaves -wal/-shm sidecar files that the scratch
-// cleanup would have to track, whereas an in-memory journal needs no on-disk
-// state. The only durability downside, a torn DB after a hard crash or power
-// loss, is self-healing: the cache is regenerated from source on next use.
-//
-// An in-memory rollback journal can in principle grow large enough to OOM,
-// but not for the ingest workload: ingest always targets a freshly-created
-// (empty) cache DB and the document drivers build no secondary indexes, so
-// inserts only append to the table's rowid b-tree. SQLite does not journal
-// pages allocated beyond the database's size at transaction start (rollback
-// just truncates), so the in-memory journal holds only the constant handful
-// of pre-existing pages that get modified, regardless of row count. CAVEAT:
-// if a future change maintains a secondary index (or otherwise rewrites many
-// pre-existing pages) inside a single ingest transaction, the in-memory
-// journal would grow with the data and this choice should be revisited (e.g.
-// switch to synchronous=NORMAL + journal_mode=WAL, whose journal is on disk).
-//
-// See gh #868.
-const scratchConnParams = "?_synchronous=OFF&_journal_mode=MEMORY"
-
-// NewScratchSource returns a new scratch src. The supplied fpath
-// must be the absolute path to the location to create the SQLite DB file,
-// typically in the user cache dir.
-// The returned clnup func will delete the dB file.
-func NewScratchSource(ctx context.Context, fpath string) (src *source.Source, clnup func() error, err error) {
-	log := lg.FromContext(ctx)
-	src = &source.Source{
-		Handle: source.ScratchHandle,
-		// The path isn't a template, even if it looks like it has a placeholder.
-		Location: location.ParseLiteral(drivertype.SQLite, Prefix+fpath+scratchConnParams),
-	}
-
-	clnup = func() error {
-		// SQLite's rollback journal for "<fpath>" is the sibling file
-		// "<fpath>-journal", not a "<fpath>/.db-journal" child path. Under
-		// scratchConnParams' journal_mode=MEMORY no on-disk journal is
-		// normally created, but remove a stale one defensively (e.g. left by
-		// an earlier abnormal exit before this DB's mode was applied).
-		if journal := fpath + "-journal"; ioz.FileAccessible(journal) {
-			lg.WarnIfError(log, "Delete sqlite3 db journal file", os.Remove(journal))
-		}
-
-		log.Debug("Delete sqlite3 scratchdb file", lga.Src, src, lga.Path, fpath)
-		if err := os.Remove(fpath); err != nil {
-			log.Warn("Delete sqlite3 scratchdb file", lga.Err, err)
-			return errz.Err(err)
-		}
-
-		return nil
-	}
-
-	return src, clnup, nil
 }
 
 // PathFromLocation returns the absolute file path from the source location,

@@ -101,7 +101,7 @@ func configValuesSchema(description string) *jsonschema.Schema {
 	reg := &options.Registry{}
 	RegisterDefaultOpts(reg)
 	props := jsonschema.NewProperties()
-	for _, opt := range reg.Opts() {
+	for _, opt := range reg.VisibleOpts(nil) {
 		p := optionSchemaProperty(opt)
 		s := &jsonschema.Schema{Description: p.Description}
 		if p.Type != "" {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/neilotoole/sq/drivers/sqlite3/pragma"
+	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -19,7 +20,7 @@ import (
 
 // AlterTableRename implements driver.SQLDriver.
 func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName string) error {
-	q := fmt.Sprintf(`ALTER TABLE %s RENAME TO %s`, stringz.DoubleQuote(tbl), stringz.DoubleQuote(newName))
+	q := fmt.Sprintf(`ALTER TABLE %s RENAME TO %s`, d.tblfmt(tbl), stringz.DoubleQuote(newName))
 	_, err := db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "alter table: failed to rename table {%s} to {%s}", tbl, newName)
 }
@@ -27,7 +28,7 @@ func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName
 // AlterTableRenameColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, col, newName string) error {
 	q := fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s",
-		stringz.DoubleQuote(tbl), stringz.DoubleQuote(col), stringz.DoubleQuote(newName))
+		d.tblfmt(tbl), stringz.DoubleQuote(col), stringz.DoubleQuote(newName))
 	_, err := db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "alter table: failed to rename column {%s.%s} to {%s}", tbl, col, newName)
 }
@@ -35,7 +36,7 @@ func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, c
 // AlterTableAddColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
 	q := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s ",
-		stringz.DoubleQuote(tbl), stringz.DoubleQuote(col)) + DBTypeForKind(knd)
+		d.tblfmt(tbl), stringz.DoubleQuote(col)) + DBTypeForKind(knd)
 	if knd == kind.UUID {
 		q += " COLLATE NOCASE"
 	}
@@ -77,9 +78,10 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 
 	// Use the table's stored name from here on, so that the rebuilt table
 	// keeps it, and its sqlite_sequence row is found (gh1311).
-	q := "SELECT name, sql FROM sqlite_master WHERE type='table' AND name = ? COLLATE NOCASE"
+	q := "SELECT name, sql FROM " + sl3shared.MasterTable(d.schema) +
+		" WHERE type='table' AND name = ? COLLATE NOCASE"
 	var ogDDL string
-	if err = db.QueryRowContext(ctx, q, tblName).Scan(&tblName, &ogDDL); err != nil {
+	if err = sqlz.ScanRow(ctx, db, q, []any{tblName}, &tblName, &ogDDL); err != nil {
 		return errz.Wrapf(err, "sqlite3: alter table: failed to read original DDL")
 	}
 
@@ -87,7 +89,7 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	// The DROP TABLE below removes the row, so without a restore the next
 	// AUTOINCREMENT insert would pick MAX(rowid)+1 rather than seq+1,
 	// silently reusing rowids of previously deleted rows (gh757).
-	srcSeq, err := readSqliteSequence(ctx, db, tblName)
+	srcSeq, err := readSqliteSequence(ctx, db, d.schema, tblName)
 	if err != nil {
 		return err
 	}
@@ -122,12 +124,16 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	nuTblName := "tmp_tbl_alter_" + stringz.Uniq32()
 	edits := make([]sqlparser.Edit, 0, len(colDefs)+1)
 	for i, colDef := range colDefs {
-		edits = append(edits, alterColTypeEdits(ctx, ogDDL, colDef, kinds[i])...)
+		// Each of colNames has one colDef, and len(colNames) == len(kinds).
+		knd := kinds[i] //nolint:gosec // G602 false positive: i < len(colDefs) == len(kinds)
+		edits = append(edits, alterColTypeEdits(ctx, ogDDL, colDef, knd)...)
 	}
+	// The stored DDL doesn't name the schema, so give the temporary table the
+	// schema of the original.
 	edits = append(edits, sqlparser.Edit{
 		Start:       tblIdent.TableOffset,
 		End:         tblIdent.TableOffset + len(tblIdent.RawTable),
-		Replacement: stringz.DoubleQuote(nuTblName),
+		Replacement: d.tblfmt(nuTblName),
 	})
 
 	nuDDL, err := sqlparser.ApplyEdits(ogDDL, edits)
@@ -145,28 +151,29 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	}
 	copyStmt := fmt.Sprintf(
 		"INSERT INTO %s SELECT %s FROM %s",
-		stringz.DoubleQuote(nuTblName), projection,
-		stringz.DoubleQuote(tblName),
+		d.tblfmt(nuTblName), projection,
+		d.tblfmt(tblName),
 	)
 	if _, err = db.ExecContext(ctx, copyStmt); err != nil {
 		return errz.Wrapf(err, "sqlite3: alter table: failed to copy data to temporary table")
 	}
 
 	// Drop old table
-	if _, err = db.ExecContext(ctx, "DROP TABLE "+stringz.DoubleQuote(tblName)); err != nil {
+	if _, err = db.ExecContext(ctx, "DROP TABLE "+d.tblfmt(tblName)); err != nil {
 		return errz.Wrapf(err, "sqlite3: alter table: failed to drop original table")
 	}
 
 	// Rename new table to old table name
 	if _, err = db.ExecContext(ctx, fmt.Sprintf(
 		"ALTER TABLE %s RENAME TO %s",
-		stringz.DoubleQuote(nuTblName),
+		d.tblfmt(nuTblName),
 		stringz.DoubleQuote(tblName),
 	)); err != nil {
 		return errz.Wrapf(err, "sqlite3: alter table: failed to rename temporary table")
 	}
 
 	if srcSeq.Valid {
+		seqTbl := sl3shared.SequenceTable(d.schema)
 		// Restore AUTOINCREMENT continuity (gh757). At this point the
 		// rebuilt table's sqlite_sequence row, created by the copy and
 		// renamed along with the table, holds MAX(rowid) of the copied
@@ -178,15 +185,15 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 		// sqlite_sequence has no unique constraint on name, which rules
 		// out INSERT OR REPLACE.
 		if _, err = db.ExecContext(ctx,
-			"UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?",
+			"UPDATE "+seqTbl+" SET seq = max(seq, ?) WHERE name = ?",
 			srcSeq.Int64, tblName); err != nil {
 			return errz.Wrapf(errw(err),
 				"sqlite3: alter table: table {%s} was rebuilt, but updating sqlite_sequence to %d failed",
 				tblName, srcSeq.Int64)
 		}
 		if _, err = db.ExecContext(ctx,
-			"INSERT INTO sqlite_sequence (name, seq) SELECT ?, ? "+
-				"WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?)",
+			"INSERT INTO "+seqTbl+" (name, seq) SELECT ?, ? "+
+				"WHERE NOT EXISTS (SELECT 1 FROM "+seqTbl+" WHERE name = ?)",
 			tblName, srcSeq.Int64, tblName); err != nil {
 			return errz.Wrapf(errw(err),
 				"sqlite3: alter table: table {%s} was rebuilt, but restoring sqlite_sequence to %d failed",
@@ -255,19 +262,20 @@ func alterColTypeEdits(ctx context.Context, ddl string, colDef *sqlparser.ColDef
 	return edits
 }
 
-// readSqliteSequence returns the sqlite_sequence row for tbl. The result is
-// invalid (and err nil) if the sqlite_sequence table doesn't exist, or has
-// no row for tbl.
-func readSqliteSequence(ctx context.Context, db sqlz.DB, tbl string) (sql.NullInt64, error) {
+// readSqliteSequence returns the sqlite_sequence row for tbl in schma, which may
+// be empty. The result is invalid (and err nil) if the sqlite_sequence table
+// doesn't exist, or has no row for tbl.
+func readSqliteSequence(ctx context.Context, db sqlz.DB, schma, tbl string) (sql.NullInt64, error) {
 	var seq sql.NullInt64
 
 	// sqlite_sequence only exists once an AUTOINCREMENT table has been
 	// created in the DB; querying it blindly would error.
 	var n int
-	if err := db.QueryRowContext(
-		ctx,
-		"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'",
-	).Scan(&n); err != nil {
+	if err := sqlz.ScanRow(
+		ctx, db,
+		"SELECT COUNT(*) FROM "+sl3shared.MasterTable(schma)+" WHERE type='table' AND name='sqlite_sequence'",
+		nil, &n,
+	); err != nil {
 		return seq, errz.Wrap(errw(err),
 			"sqlite3: alter table: failed to check for sqlite_sequence table")
 	}
@@ -275,10 +283,11 @@ func readSqliteSequence(ctx context.Context, db sqlz.DB, tbl string) (sql.NullIn
 		return seq, nil
 	}
 
-	if err := db.QueryRowContext(
-		ctx,
-		"SELECT seq FROM sqlite_sequence WHERE name=?", tbl,
-	).Scan(&seq); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := sqlz.ScanRow(
+		ctx, db,
+		"SELECT seq FROM "+sl3shared.SequenceTable(schma)+" WHERE name=?",
+		[]any{tbl}, &seq,
+	); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return seq, errz.Wrapf(errw(err),
 			"sqlite3: alter table: failed to read sqlite_sequence for {%s}", tbl)
 	}

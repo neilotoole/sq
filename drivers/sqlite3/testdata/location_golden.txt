@@ -80,10 +80,10 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_116
-"rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
+"error: source @sl_lit_116: invalid sqlite3 location: doesn't start with 'sqlite3://'"
 
 ### sl_lit_117
-"rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
+"error: source @sl_lit_117: invalid sqlite3 location: doesn't start with 'sqlite3://'"
 
 ### sl_lit_118
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -377,10 +377,10 @@
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
 
 ### sl_lit_205
-"rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
+"error: source @sl_lit_205: invalid sqlite3 location: doesn't start with 'sqlite3://'"
 
 ### sl_lit_206
-"rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
+"error: source @sl_lit_206: invalid sqlite3 location: doesn't start with 'sqlite3://'"
 
 ### sl_lit_207
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -584,7 +584,7 @@
 "rw: file://<tmp>/C:/data/sakila.db?_txlock=immediate\nro: file://<tmp>/C:/data/sakila.db?mode=rw\nro_explicit: file://<tmp>/C:/data/sakila.db?mode=ro\n"
 
 ### sl_lit_65
-"rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
+"error: source @sl_lit_65: invalid sqlite3 location: doesn't start with 'sqlite3://'"
 
 ### sl_lit_66
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
@@ -705,6 +705,9 @@
 
 ### sl_noscheme_1
 "rw: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\nro_explicit: error: invalid sqlite3 location: missing \"sqlite3://\" prefix\n"
+
+### sl_params_1
+"rw: file://<tmp>/data/x.db?_auth_user=alice&_auth_pass=hunter2&_fk=1&mode=ro&app_token=s3cret&_txlock=immediate#t0ken\nro: file://<tmp>/data/x.db?_auth_user=alice&_auth_pass=hunter2&_fk=1&mode=ro&app_token=s3cret#t0ken\nro_explicit: file://<tmp>/data/x.db?_auth_user=alice&_auth_pass=hunter2&_fk=1&mode=ro&app_token=s3cret#t0ken\n"
 
 ### sl_path_1
 "rw: file://<tmp>/data/sakila.db?_txlock=immediate\nro: file://<tmp>/data/sakila.db?mode=rw\nro_explicit: file://<tmp>/data/sakila.db?mode=ro\n"

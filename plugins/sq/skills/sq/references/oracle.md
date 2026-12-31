@@ -49,6 +49,11 @@ for `sq add`.
 - Unquoted identifiers are stored **uppercase** in Oracle; cross-source inserts to
   case-sensitive destinations (Postgres, ClickHouse) map column names case-insensitively.
 
+## Compilation errors
+
+If `sq sql 'CREATE PROCEDURE ...'` fails with `has compilation errors`, Oracle has still created the
+object. Use `CREATE OR REPLACE` to fix it.
+
 ## SQL scripts
 
 Run a script with `sq sql --src @or --script schema.sql`. A statement ends at a semicolon, or, if it
@@ -73,7 +78,8 @@ with `ORA-00900`: start it with `SELECT` or `(SELECT`.
   the values are in another zone, add `?SERVER%20LOCATION=America/New_York` (an IANA name, not an
   offset) to the location. It affects reads only.
 - `sq tbl` column-kind alteration is not implemented for Oracle yet.
-- Synonyms are not implemented yet.
+- `sq inspect` doesn't list synonyms. Queries can use them, and `--insert` can write through one in the
+  current schema, but not through a public synonym: it creates a table of that name instead.
 - A query that returns a column of an object type, `VARRAY` or nested table is an error. Select its
   attributes, or use `TABLE()`.
 

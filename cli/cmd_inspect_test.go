@@ -1001,16 +1001,18 @@ func TestCmdInspect_stdin(t *testing.T) {
 }
 
 // TestCmdInspect_stdin_ingestDriver verifies that --ingest.driver sets the
-// driver inspect uses for piped data. A CSV with only two columns isn't
-// detected, and the flag makes it readable. Comma-separated values in a
-// single TSV column are detected as CSV, and the flag overrides that.
-// Automatic detection samples more rows when CSV and TSV tie.
+// driver inspect uses for piped data. A CSV with only one column isn't
+// detected, and the flag makes it readable. A two-column CSV with three rows
+// is detected. Comma-separated values in a single TSV column are detected as
+// CSV, and the flag overrides that. Automatic detection samples more rows
+// when CSV and TSV tie.
 func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 	t.Parallel()
 
 	const (
-		twoColCSV = "name,score\nalice,90\nbob,85\n"
-		commaTSV  = "street,city,state\n1 Main St,Springfield,IL\n2 Oak Ave,Portland,OR\n"
+		twoColCSV    = "name,score\nalice,90\nbob,85\n"
+		singleColCSV = "name\nalice\nbob\n"
+		commaTSV     = "street,city,state\n1 Main St,Springfield,IL\n2 Oak Ave,Portland,OR\n"
 	)
 
 	testCases := []struct {
@@ -1023,14 +1025,21 @@ func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 	}{
 		{
 			name:    "undetected",
-			data:    twoColCSV,
+			data:    singleColCSV,
 			args:    []string{"inspect", "--json"},
 			wantErr: "unable to detect type of stdin",
 		},
 		{
 			name:     "undetected-flag",
-			data:     twoColCSV,
+			data:     singleColCSV,
 			args:     []string{"inspect", "--json", "--ingest.driver", "csv"},
+			wantType: drivertype.CSV,
+			wantCols: 1,
+		},
+		{
+			name:     "two-column",
+			data:     twoColCSV,
+			args:     []string{"inspect", "--json"},
 			wantType: drivertype.CSV,
 			wantCols: 2,
 		},
@@ -1172,9 +1181,9 @@ func TestCmdInspect_stdin_ingestFlags(t *testing.T) {
 func TestCmdInspect_stdin_withArg(t *testing.T) {
 	t.Parallel()
 
-	// sq doesn't detect a CSV with two columns, so --ingest.driver is
-	// needed, and shows that it reaches the piped data.
-	const twoColCSV = "name,score\nalice,90\nbob,85\n"
+	// sq doesn't detect a CSV with two columns and only two rows, so
+	// --ingest.driver is needed, and shows that it reaches the piped data.
+	const twoRowCSV = "name,score\nalice,90\n"
 
 	testCases := []struct {
 		name    string
@@ -1208,7 +1217,7 @@ func TestCmdInspect_stdin_withArg(t *testing.T) {
 			t.Parallel()
 
 			fpath := filepath.Join(tu.TempDir(t), "stdin.txt")
-			require.NoError(t, os.WriteFile(fpath, []byte(twoColCSV), 0o600))
+			require.NoError(t, os.WriteFile(fpath, []byte(twoRowCSV), 0o600))
 			f, err := os.Open(fpath) // Files.AddStdin takes ownership; Files.Close closes f
 			require.NoError(t, err)
 
@@ -1907,5 +1916,99 @@ func TestCmdInspect_DocumentSource_ReadOnlyCache(t *testing.T) {
 		require.Equal(t, []string{source.MonotableName}, md.TableNames())
 		require.Equal(t, int64(sakila.TblActorCount), md.Tables[0].RowCount)
 		tr = tr.Reset()
+	}
+}
+
+// TestCmdInspect_UnreadableVTab_Source verifies that sq inspect succeeds for a
+// source that has virtual tables that can't be opened, and prints a warning to
+// stderr for each of them.
+// See: https://github.com/neilotoole/sq/issues/1693
+func TestCmdInspect_UnreadableVTab_Source(t *testing.T) {
+	const wantWarnings = "sq: warning: failed to read @vtab.no_module: " + testh.VTabNoModuleErr + "\n" +
+		"sq: warning: failed to read @vtab.no_tokenizer: " + testh.VTabNoTokenizerErr + "\n"
+
+	src := testh.UnreadableVTabSource(t, "@vtab")
+
+	t.Run("json", func(t *testing.T) {
+		tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+		require.NoError(t, tr.Exec("inspect", "@vtab", "--json"))
+		require.Equal(t, wantWarnings, tr.ErrOut.String())
+
+		md := &metadata.Source{}
+		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+		require.Equal(t, []string{"no_module", "no_tokenizer", "plain"}, md.TableNames())
+		require.Equal(t, testh.VTabNoModuleErr, md.Table("no_module").Error)
+		require.Equal(t, testh.VTabNoModuleDDL, md.Table("no_module").Definition)
+		require.Equal(t, int64(2), md.Table("plain").RowCount)
+		require.Equal(t, 2, strings.Count(tr.Out.String(), `"error":`))
+		require.Equal(t, 2, strings.Count(tr.Out.String(), `"definition":`))
+	})
+
+	t.Run("text", func(t *testing.T) {
+		tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+		require.NoError(t, tr.Exec("inspect", "@vtab", "--text"))
+		require.Equal(t, wantWarnings, tr.ErrOut.String())
+		require.Contains(t, tr.Out.String(), testh.VTabNoModuleErr)
+		require.NotContains(t, tr.Out.String(), testh.VTabNoModuleDDL)
+	})
+
+	t.Run("text_verbose", func(t *testing.T) {
+		tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+		require.NoError(t, tr.Exec("inspect", "@vtab", "--text", "--verbose"))
+		require.Contains(t, tr.Out.String(), "\nno_module: "+testh.VTabNoModuleDDL+"\n")
+		require.Contains(t, tr.Out.String(), "\nno_tokenizer: "+testh.VTabNoTokenizerDDL+"\n")
+	})
+
+	t.Run("overview", func(t *testing.T) {
+		// An overview doesn't read the tables.
+		tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+		require.NoError(t, tr.Exec("inspect", "@vtab", "--overview"))
+		require.Empty(t, tr.ErrOut.String())
+	})
+}
+
+// TestCmdInspect_UnreadableVTab_Table verifies that sq inspect prints what's
+// known about a virtual table that can't be opened, and fails.
+func TestCmdInspect_UnreadableVTab_Table(t *testing.T) {
+	src := testh.UnreadableVTabSource(t, "@vtab")
+
+	tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+	err := tr.Exec("inspect", "@vtab.no_module", "--json")
+	require.EqualError(t, err, "failed to read @vtab.no_module: "+testh.VTabNoModuleErr)
+
+	md := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+	require.Equal(t, "no_module", md.Name)
+	require.Equal(t, testh.VTabNoModuleErr, md.Error)
+	require.Equal(t, testh.VTabNoModuleDDL, md.Definition)
+
+	tr = testrun.New(t.Context(), t, nil).Hush().Add(*src)
+	require.NoError(t, tr.Exec("inspect", "@vtab.plain", "--json"))
+	require.Empty(t, tr.ErrOut.String())
+	require.NotContains(t, tr.Out.String(), `"error"`)
+}
+
+// TestCmdInspect_UnreadableVTab_NothingToRender verifies that the reason that a
+// table couldn't be read is still reported if the output format fails because
+// the table has no columns to draw.
+func TestCmdInspect_UnreadableVTab_NothingToRender(t *testing.T) {
+	th := testh.New(t)
+	src := testh.UnreadableVTabSource(t, "@vtab")
+	th.ExecSQL(th.Add(src), "DROP TABLE plain")
+
+	for _, fm := range []string{"mermaid-erd", "svg-erd"} {
+		t.Run(fm, func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush().Add(*src)
+			err := tr.Exec("inspect", "@vtab.no_module", "--format", fm)
+			require.EqualError(t, err, "failed to read @vtab.no_module: "+testh.VTabNoModuleErr)
+
+			tr = testrun.New(t.Context(), t, nil).Hush().Add(*src)
+			err = tr.Exec("inspect", "@vtab", "--format", fm)
+			require.ErrorContains(t, err, "nothing to render")
+			require.Contains(t, tr.ErrOut.String(),
+				"sq: warning: failed to read @vtab.no_module: "+testh.VTabNoModuleErr+"\n")
+			require.Contains(t, tr.ErrOut.String(),
+				"sq: warning: failed to read @vtab.no_tokenizer: "+testh.VTabNoTokenizerErr+"\n")
+		})
 	}
 }

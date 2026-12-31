@@ -10,7 +10,7 @@ url: /docs/drivers/clickhouse
 
 The `sq` ClickHouse driver implements connectivity for
 [ClickHouse](https://clickhouse.com), an open-source columnar database focused on
-real-time analytics. The driver requires ClickHouse 25.8 or later, and is tested against 25.8, 26.3, 26.8 and 26.11.
+real-time analytics. The driver requires ClickHouse 25.8 or later, and is tested against 25.8, 26.3, 26.8 and 26.12.
 The driver implements all optional driver features.
 
 {{< alert icon="🐥" >}}
@@ -115,18 +115,23 @@ connect.
 ### Outer joins
 
 In a [left, right or full join](/docs/query/joins#join-types), some rows have no match in the other
-table. Most databases return null for the other table's columns. By default, ClickHouse returns the
-default value of the column's type instead, such as `0` or an empty string, unless the column's type
-is `Nullable`. So comparing with `null` doesn't find those rows
-([#2384](https://github.com/neilotoole/sq/issues/2384)).
-
-To get nulls, add ClickHouse's
+table. `sq` returns null for the other table's columns, as on other databases. ClickHouse's own
+default is the default value of the column's type, such as `0` or an empty string, so `sq` adds the
 [`join_use_nulls`](https://clickhouse.com/docs/operations/settings/settings#join_use_nulls) setting
-to the source's location:
+to the query. A column whose type can't be `Nullable`, such as an `Array`, still gets its default
+value.
+
+`sq` doesn't change native SQL, so [`sq sql`](/docs/cmd/sql) uses ClickHouse's default.
+
+To choose the behavior for both, set `join_use_nulls` in the source's location:
 
 ```shell
-$ sq add 'clickhouse://user:password@host:9000/database?join_use_nulls=1' --handle @ch
+$ sq add 'clickhouse://user:password@host:9000/database?join_use_nulls=0' --handle @ch
 ```
+
+A user with `readonly = 1` can't change settings, so ClickHouse refuses an outer join with
+`Cannot modify 'join_use_nulls' setting in readonly mode`. With `join_use_nulls=0` in the location,
+the query works, but returns default values instead of nulls.
 
 ### Table engine
 
@@ -244,11 +249,25 @@ On servers that expose a `database` setting, that setting describes the session'
 
 #### Per-table fields
 
-| Field       | Source                                                                                            |
-| ----------- | ------------------------------------------------------------------------------------------------- |
-| `row_count` | `total_rows` from `system.tables` (note: approximate for some engines such as `MergeTree` family) |
-| `size`      | `total_bytes` from `system.tables`                                                                |
-| `layout`    | `sorting_key`, `partition_key` and `engine_full` (for sort directions) from `system.tables`       |
+| Field       | Source                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| `row_count` | `total_rows` from `system.tables`. See [Row counts](#row-counts)                            |
+| `size`      | `total_bytes` from `system.tables`                                                          |
+| `layout`    | `sorting_key`, `partition_key` and `engine_full` (for sort directions) from `system.tables` |
+
+#### Row counts
+
+If ClickHouse doesn't report how many rows a table or view has, `sq` doesn't count them, because that
+could run an expensive query. The row count is then unknown: an empty cell in text output, and `-1`
+in JSON and YAML. This happens for:
+
+- Views, except for most materialized views that store their own rows. If you created the view with
+  `TO`, its rows are in another table, and the count is unknown.
+- Tables with some engines, such as `Distributed`, `File` and `TinyLog`.
+
+To count the rows, query the table, as in `sq '@sakila/ch.film_list | count'`.
+
+After a `DELETE`, the count of a `MergeTree` table can still include the deleted rows for a while.
 
 ## Related
 

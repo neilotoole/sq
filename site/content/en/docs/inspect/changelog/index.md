@@ -3,7 +3,7 @@ title: Inspect output changelog
 linkTitle: Output changelog
 description: Changes to sq inspect output by release, and how to update your scripts.
 weight: 1227
-preview_revision: rev4
+preview_revision: rev5
 toc: true
 url: /docs/inspect/changelog
 ---
@@ -22,14 +22,64 @@ a change that can break a script.
 
 <div class="inspect-changelog">
 
-## Unreleased {#unreleased}
+## v0.61.0 {#v0-61-0}
+
+This release mostly changes ClickHouse row counts, and how Postgres foreign tables and MariaDB
+system-versioned tables are described. On ClickHouse, check any script that adds up row counts. On
+Postgres and MariaDB, check any script that reads `table_type` or `table_count`. Values changed, but
+the structure of the JSON is the same.
+
+Upgrading from `v0.60.1`
+· [Current JSON Schemas (rev5, unchanged)](https://sq.io/jsonschema/rev5/schemacatalog.json)
+
+### Source output
+
+These changes affect `sq inspect @sales`, and the first also affects `sq inspect @sales --overview`
+([field reference](/docs/inspect/source)).
+
+- [`location`](/docs/inspect/source#source-location) now shows a placeholder for a password, as in
+  `postgres://alice:${env:PW}@db.acme.com/sales`. Before, it was `xxxxx`. If your script looks for
+  `xxxxx`, allow for a placeholder too. ([#2510])
+- ☢️ Postgres and MariaDB: [`table_count`](/docs/inspect/source#source-table_count) now includes
+  Postgres foreign tables and MariaDB system-versioned tables. ([#2537])
+- Postgres: a materialized view that you don't have permission to read is now left out of `tables`,
+  as other tables are. Before, `sq inspect` failed. ([#2537])
+
+### Table output
+
+These changes affect `sq inspect @sales.orders` and the `tables` array of `sq inspect @sales`
+([field reference](/docs/inspect/table)).
+
+- ☢️ ClickHouse: [`row_count`](/docs/inspect/table#table-row_count) is now `-1`, which means unknown,
+  if ClickHouse doesn't report a count, as for most views and `Distributed` tables. Before, it was
+  `0`. If you add up row counts, skip negative values. ([#2533])
+- Postgres: `row_count` is now `-1` for a table or view that Postgres can't read yet, such as a
+  materialized view created or refreshed `WITH NO DATA`, or a view that reads one. Before, `sq inspect`
+  failed. ([#2537])
+- ☢️ Postgres and MariaDB: [`table_type`](/docs/inspect/table#table-table_type) is now `table` for a
+  Postgres foreign table and a MariaDB system-versioned table. Before, it wasn't present. Use
+  [`table_type_db`](/docs/inspect/table#table-table_type_db) to tell them apart from other tables.
+  ([#2537])
+- Postgres: `sq inspect @sales.orders` now includes the constraints and triggers of a foreign table.
+  Before, only `sq inspect @sales` did. ([#2537])
+- MariaDB: `sq inspect @sales.orders` now includes the indexes, foreign keys, constraints and triggers
+  of a system-versioned table. Before, only `sq inspect @sales` did. ([#2537])
+- MariaDB: [`unique_constraints`](/docs/inspect/table#table-unique_constraints) no longer includes the
+  hidden `row_end` column of a system-versioned table. ([#2537])
+
+## v0.60.0 {#v0-60-0}
 
 Check the keys and value types your scripts read from `--dbprops` on ClickHouse, Oracle, rqlite,
 SQLite and DuckDB. On rqlite, the server and SQLite versions now have separate fields. On SQL
 Server, check any script that adds up the row counts of views or reads the indexes of partitioned
 tables. On Oracle and ClickHouse, the database properties now match the schema you set, and a source
-whose saved schema doesn't exist is now an error. On Postgres, check any script that reads
-connection parameters from `location`.
+whose saved schema doesn't exist is now an error. Check any script that reads parameters from
+`location`. For CSV, TSV and Excel files, check the column names and row counts of tables whose
+columns are all text.
+
+Upgrading from `v0.59.0`
+· [Previous JSON Schemas (rev4)](https://sq.io/jsonschema/rev4/schemacatalog.json)
+· [Current JSON Schemas (rev5)](https://sq.io/jsonschema/rev5/schemacatalog.json)
 
 ### All commands
 
@@ -45,10 +95,16 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
 
 - ☢️ rqlite's `db_version`, `db_semver` and `db_product` now describe the server. If the version is
   unavailable, allow for an empty `db_version` and a missing `db_semver`. ([#2357])
-- ☢️ Postgres: [`location`](/docs/inspect/source#source-location) now shows the value of a connection
-  parameter only if `sq` knows that it's safe to show, as for `sslmode`. Any other value, such as
-  that of `options`, is now `xxxxx`. A location that's masked in full is now `postgres://xxxxx`, not
-  `xxxxx`. To get the text, add `--reveal`. ([#2426])
+- ☢️ Postgres, SQL Server, MySQL, ClickHouse and Oracle:
+  [`location`](/docs/inspect/source#source-location) now shows the value of a connection parameter
+  only if `sq` knows that it's safe to show, as for Postgres's `sslmode`. Any other value, such as
+  that of Postgres's `options`, is now `xxxxx`. More locations are now masked in full, and such a URL
+  now keeps its scheme, as in `mysql://xxxxx`. Before, it was `xxxxx`. To get the text, add
+  `--reveal`. ([#2426], [#2493])
+- ☢️ rqlite, Cassandra, Databricks, BigQuery, SQLite and DuckDB:
+  [`location`](/docs/inspect/source#source-location) follows the same rule. For a file over HTTP, the
+  value of every URL parameter, and the text after a `#`, is now `xxxxx`. To get the text, add
+  `--reveal`. ([#2506])
 - rqlite's [`db_dialect`](/docs/inspect/source#source-db_dialect) now identifies SQLite. For the
   SQLite version, switch from `db_version` to `db_dialect.version`, or from `db_semver` to
   `db_dialect.semver`. ([#2357])
@@ -56,9 +112,7 @@ These changes affect `sq inspect @sales` and `sq inspect @sales --overview`
   verbose JSON and YAML. Use `--overview -v` for the version and settings together. ([#2357])
 - With `--expand`, [`location`](/docs/inspect/source#source-location) now masks a secret parameter,
   such as `password` or `_auth_pass`, even if its expanded value looks like a placeholder, such as
-  `${a:b}`. Before, the value was shown. To show it, add `--reveal`. On databases other than
-  Postgres, other expanded text of that shape can be escaped, such as `$%7Ba:b%7D`, or the whole
-  location can be masked as `xxxxx`. ([#2409])
+  `${a:b}`. Before, the value was shown. To show it, add `--reveal`. ([#2409], [#2493], [#2506])
 
 ### Table output
 
@@ -74,6 +128,15 @@ These changes affect `sq inspect @sales.orders`, and each table listed by `sq in
 - SQL Server: `clause` of a [check constraint](/docs/inspect/table#check-constraints) can now be
   empty, and `definition` of a [trigger](/docs/inspect/table#triggers) can now be missing, if SQL
   Server hides them from the login. Before, `sq inspect` failed. ([#2288])
+- SQLite: a virtual table that `sq` can't read, such as one that needs a missing extension, is now
+  listed with an [`error`](/docs/inspect/table#table-error) and a
+  [`definition`](/docs/inspect/table#table-definition), and its `row_count` is `-1`. Before,
+  `sq inspect` failed for the whole source. If you need every table to be readable, check for
+  `error`. ([#2474])
+- ☢️ CSV, TSV and Excel: if every column is text, `sq` now takes the first row as the header, unless
+  it [looks like data](/docs/source/detect#header-row). The column names change from `A`, `B` to those in the
+  file, and the row count drops by one. If your file has no header, set `--ingest.header=false`.
+  ([#2458])
 
 ### DB props output
 
@@ -113,6 +176,14 @@ These changes affect `sq inspect @sales --catalogs` ([field reference](/docs/ins
   is now the one marked as `active`. ([#2351])
 - SQLite, rqlite and [document sources](/docs/concepts#document-source) such as CSV: the output now
   lists one catalog, `default`. Before, the command returned an error. ([#1938])
+
+### JSON Schema comparison
+
+If you validate the output, or generate code from the [JSON Schemas](/docs/jsonschema), these are all
+the structural changes. The **Before** and **After** links open the JSON Schema for that output in
+each revision.
+
+{{< readfile file="v0.60.0.diff.md" required="true" >}}
 
 ## v0.59.0 {#v0-59-0}
 
@@ -300,7 +371,7 @@ For example, this is the first column of a SQLite table, declared as
   ([#1884])
 - ☢️ `nullable` is now `false` for an `INTEGER PRIMARY KEY` column. ([#1002])
 - ☢️ `kind` of a column in a file is now `text` if a number would lose
-  [precision](/docs/detect#number-precision). Before, it was `decimal`. ([#2137])
+  [precision](/docs/source/detect#number-precision). Before, it was `decimal`. ([#2137])
 
 ### Table output: other fields
 
@@ -375,3 +446,10 @@ each revision.
 [#2357]: https://github.com/neilotoole/sq/pull/2357
 [#2409]: https://github.com/neilotoole/sq/pull/2409
 [#2426]: https://github.com/neilotoole/sq/pull/2426
+[#2458]: https://github.com/neilotoole/sq/issues/2458
+[#2474]: https://github.com/neilotoole/sq/pull/2474
+[#2493]: https://github.com/neilotoole/sq/pull/2493
+[#2506]: https://github.com/neilotoole/sq/pull/2506
+[#2510]: https://github.com/neilotoole/sq/pull/2510
+[#2533]: https://github.com/neilotoole/sq/pull/2533
+[#2537]: https://github.com/neilotoole/sq/pull/2537

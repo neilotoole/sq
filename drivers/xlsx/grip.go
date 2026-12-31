@@ -39,21 +39,20 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.dbGrip.BackingSource()
+}
+
 // QualifyTable implements driver.Grip.
 func (g *grip) QualifyTable(tblName string) tablefq.T {
 	return g.dbGrip.QualifyTable(tblName)
 }
 
-var _ driver.BackingGripper = (*grip)(nil)
-
-// BackingGrip implements driver.BackingGripper.
-func (g *grip) BackingGrip() driver.Grip {
-	return g.dbGrip
-}
-
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
-	md, err := g.dbGrip.SourceMetadata(ctx, noSchema)
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
+	md, err := g.dbGrip.SourceMetadata(ctx, noSchema, counts)
 	if err != nil {
 		return nil, err
 	}
@@ -81,8 +80,9 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
-	return g.dbGrip.TableMetadata(ctx, tblName)
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
+	return g.dbGrip.TableMetadata(ctx, tblName, counts)
 }
 
 // Close implements driver.Grip.

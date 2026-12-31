@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -26,6 +26,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -36,18 +37,22 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// keyringPlaceholderRE matches a Location set by `--store keyring`:
-// exactly "${keyring:<id>}" where <id> is 10 chars from the Crockford
-// alphabet (excludes i, l, o, u).
-var keyringPlaceholderRE = regexp.MustCompile(`^\$\{keyring:([0-9a-hjkmnp-tv-z]{10})\}$`)
-
-// extractKeyringID returns the opaque ID from a "${keyring:<id>}" Location.
-// Fails the test if loc is not in the expected form.
-func extractKeyringID(t *testing.T, loc string) string {
+// keyringValues returns loc with "ID" for the ID of each keyring placeholder in it, and the value of
+// each of those entries.
+func keyringValues(t *testing.T, loc string) (template string, values []string) {
 	t.Helper()
-	m := keyringPlaceholderRE.FindStringSubmatch(loc)
-	require.Len(t, m, 2, "Location %q is not a bare ${keyring:<id>} placeholder", loc)
-	return m[1]
+	template, err := secret.ReplaceRefs(loc, func(_ int, ref secret.Ref) string {
+		if ref.Scheme != "keyring" {
+			return "${" + ref.Scheme + ":" + ref.Path + "}"
+		}
+		require.True(t, keyring.IsID(ref.Path))
+		value, err := gokeyring.Get("sq", ref.Path)
+		require.NoError(t, err)
+		values = append(values, value)
+		return "${keyring:ID}"
+	})
+	require.NoError(t, err)
+	return template, values
 }
 
 func TestCmdAdd(t *testing.T) {
@@ -352,6 +357,68 @@ func TestCmdAdd_SQLite_Path(t *testing.T) {
 	require.Equal(t, wantLoc, got["location"])
 }
 
+// TestCmdAdd_HandleCase verifies that sq add suggests a lowercase handle and
+// rejects a new uppercase one, but still adds to an uppercase group that the
+// config already has.
+func TestCmdAdd_HandleCase(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fpath := filepath.Join(tu.TempDir(t), "MyData.csv")
+	require.NoError(t, os.WriteFile(fpath, []byte("a,b\n1,2\n"), 0o600))
+
+	tr := testrun.New(ctx, t, nil)
+	require.NoError(t, tr.Exec("add", "-j", fpath))
+	require.Equal(t, "@mydata", tr.BindMap()["handle"])
+
+	err := testrun.New(ctx, t, tr).Exec("add", fpath, "--handle", "@Sales")
+	require.ErrorContains(t, err, `new name "Sales" must be lowercase`)
+
+	// An older sq could save a handle such as @Dev/x.
+	coll := tr.Run.Config.Collection
+	src, err := coll.Get("@mydata")
+	require.NoError(t, err)
+	old := src.Clone()
+	old.Handle = "@Dev/x"
+	require.NoError(t, coll.Add(old))
+	require.NoError(t, coll.SetActiveGroup("Dev"))
+	require.NoError(t, tr.Run.ConfigStore.Save(ctx, tr.Run.Config))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("add", "-j", fpath))
+	require.Equal(t, "@Dev/mydata", tr.BindMap()["handle"])
+
+	err = testrun.New(ctx, t, tr).Exec("add", fpath, "--handle", "@dev/X")
+	require.ErrorContains(t, err, `new name "X" must be lowercase`)
+	err = testrun.New(ctx, t, tr).Exec("add", fpath, "--handle", "@MYDATA")
+	require.ErrorContains(t, err, `new name "MYDATA" must be lowercase`)
+
+	require.NoError(t, testrun.New(ctx, t, tr).Exec("mv", "Dev", "dev"))
+}
+
+// TestCmdAdd_MissingActiveGroup verifies that sq add repairs a config whose
+// active group doesn't exist, which an older sq could save.
+func TestCmdAdd_MissingActiveGroup(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fpath := filepath.Join(tu.TempDir(t), "actor.csv")
+	require.NoError(t, os.WriteFile(fpath, []byte("a,b\n1,2\n"), 0o600))
+
+	tr := testrun.New(ctx, t, nil)
+	require.NoError(t, tr.Run.Config.Collection.UnmarshalJSON([]byte(`{"active.group":"dev","sources":[]}`)))
+	require.NoError(t, tr.Run.ConfigStore.Save(ctx, tr.Run.Config))
+
+	tr = testrun.New(ctx, t, tr)
+	require.Equal(t, "dev", tr.Run.Config.Collection.ActiveGroup())
+	require.NoError(t, tr.Exec("add", "-j", fpath))
+	require.Equal(t, "@actor", tr.BindMap()["handle"])
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("ls"))
+	require.Contains(t, tr.OutString(), "@actor")
+}
+
 func TestCmdAdd_Active(t *testing.T) {
 	t.Parallel()
 
@@ -419,16 +486,10 @@ func TestCmdAdd_Keyring(t *testing.T) {
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
 
-	// Location is a bare placeholder; no part of the URL leaks into YAML.
-	id := extractKeyringID(t, src.Location.Reveal())
-	require.NotContains(t, src.Location.Reveal(), password)
-	require.NotContains(t, src.Location.Reveal(), "alice")
-	require.NotContains(t, src.Location.Reveal(), "localhost")
-
-	// Keyring holds the entire DSN, not just the password.
-	got, err := gokeyring.Get("sq", id)
-	require.NoError(t, err)
-	require.Equal(t, dsn, got)
+	// Only the password is in the keyring.
+	got, values := keyringValues(t, src.Location.Reveal())
+	require.Equal(t, "postgres://alice:${keyring:ID}@localhost:5432/sakila", got)
+	require.Equal(t, []string{password}, values)
 }
 
 // TestCmdAdd_StoreInline_OverridesConfig verifies that --store=inline
@@ -455,7 +516,7 @@ func TestCmdAdd_StoreInline_OverridesConfig(t *testing.T) {
 
 // TestCmdAdd_StoreKeyring_FromConfig verifies that when secrets.store
 // is "keyring" and no --store flag is passed, the keyring path is
-// taken — full DSN in keyring, bare placeholder in Location.
+// taken.
 func TestCmdAdd_StoreKeyring_FromConfig(t *testing.T) {
 	gokeyring.MockInit()
 
@@ -472,11 +533,9 @@ func TestCmdAdd_StoreKeyring_FromConfig(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	id := extractKeyringID(t, src.Location.Reveal())
-
-	got, err := gokeyring.Get("sq", id)
-	require.NoError(t, err)
-	require.Equal(t, dsn, got)
+	got, values := keyringValues(t, src.Location.Reveal())
+	require.Equal(t, "postgres://alice:${keyring:ID}@localhost:5432/sakila", got)
+	require.Equal(t, []string{"hunter2"}, values)
 }
 
 // TestCmdAdd_StoreKeyringConfig_PasswordlessFallsThrough verifies that
@@ -678,30 +737,6 @@ func TestCmdAdd_StoreKeyring_RequiresPassword(t *testing.T) {
 		"error should point at -p / --password as the recovery path")
 }
 
-// TestCmdAdd_StoreKeyring_RequiresURL verifies that --store=keyring
-// rejects a non-URL Location. File paths and similar have nothing
-// useful to store in keyring; allowing the flag would create an orphan
-// entry with a nonsensical value.
-func TestCmdAdd_StoreKeyring_RequiresURL(t *testing.T) {
-	gokeyring.MockInit()
-	th := testh.New(t)
-	tr := testrun.New(th.Context, t, nil)
-
-	csv := filepath.Join(tu.TempDir(t), "actor.csv")
-	require.NoError(t, os.WriteFile(csv, []byte("a,b\n1,2\n"), 0o600))
-
-	err := tr.Exec("add", csv,
-		"--handle", "@not_url", "--store", "keyring",
-		"--driver", "csv", "--skip-verify")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "--store",
-		"error should name the offending flag")
-	require.Contains(t, err.Error(), "keyring",
-		"error should name the offending --store value")
-	require.Contains(t, err.Error(), "URL",
-		"error should clarify a URL location is required")
-}
-
 // TestCmdAdd_Placeholder_AutoResolve_Env verifies that a bare placeholder
 // Location triggers add-time resolution to infer the driver. The
 // placeholder itself (not the resolved value) is what lands in YAML.
@@ -834,7 +869,7 @@ func TestCmdAdd_RemoteURLErrorsOmitCredentials(t *testing.T) {
 		{
 			name:    "parse",
 			loc:     badURL,
-			wantMsg: "parse location: invalid HTTP URL",
+			wantMsg: "invalid HTTP location: invalid port",
 		},
 		{
 			name:    "invalid_placeholder",
@@ -854,14 +889,14 @@ func TestCmdAdd_RemoteURLErrorsOmitCredentials(t *testing.T) {
 		},
 		{
 			name:    "escaped_dollar",
-			loc:     badURL + "&arg=$$",
+			loc:     "http://127.0.0.1:1/data?sig=" + canary + "&arg=$$",
 			wantMsg: "escaped literal",
 			args:    []string{"--handle", "@remote"},
 		},
 		{
 			name:    "keyring",
 			loc:     badURL,
-			wantMsg: "requires a URL location",
+			wantMsg: "invalid HTTP location: invalid port",
 			args:    []string{"--handle", "@remote", "--driver", "csv", "--store", "keyring"},
 		},
 	} {
@@ -974,8 +1009,7 @@ func TestCmdAdd_OtherDriverOptBeforePassword(t *testing.T) {
 
 // TestCmdAdd_StoreKeyring_PromptsWhenNoPassword verifies that when
 // --store=keyring is set with --password, sq reads the password from
-// stdin and splices it into the URL before storing the full DSN in
-// keyring.
+// stdin and stores it in the keyring.
 func TestCmdAdd_StoreKeyring_PromptsWhenNoPassword(t *testing.T) {
 	gokeyring.MockInit()
 
@@ -994,13 +1028,9 @@ func TestCmdAdd_StoreKeyring_PromptsWhenNoPassword(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	id := extractKeyringID(t, src.Location.Reveal())
-
-	// The piped password was spliced into the URL; the keyring entry
-	// holds the full DSN with the password in userinfo.
-	got, err := gokeyring.Get("sq", id)
-	require.NoError(t, err)
-	require.Equal(t, "postgres://alice:piped-password@localhost:5432/sakila", got)
+	got, values := keyringValues(t, src.Location.Reveal())
+	require.Equal(t, "postgres://alice:${keyring:ID}@localhost:5432/sakila", got)
+	require.Equal(t, []string{"piped-password"}, values)
 }
 
 // TestCmdAdd_InlinePassword_EscapesDollar verifies that a prompted or
@@ -1034,7 +1064,7 @@ func TestCmdAdd_InlinePassword_EscapesDollar(t *testing.T) {
 }
 
 // TestCmdAdd_KeyringPassword_NotEscaped verifies that the keyring path
-// stores the literal (unescaped) DSN: keyring slots hold literal
+// stores the literal (unescaped) password: keyring slots hold literal
 // values that Registry.Expand splices raw at connect time, so the
 // template escaping applied by the inline path must NOT happen here.
 func TestCmdAdd_KeyringPassword_NotEscaped(t *testing.T) {
@@ -1053,12 +1083,9 @@ func TestCmdAdd_KeyringPassword_NotEscaped(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	id := extractKeyringID(t, src.Location.Reveal())
-
-	got, err := gokeyring.Get("sq", id)
-	require.NoError(t, err)
-	require.Equal(t, "postgres://alice:pa$$word@localhost:5432/sakila", got,
-		"keyring holds the literal DSN, no template escaping")
+	got, values := keyringValues(t, src.Location.Reveal())
+	require.Equal(t, "postgres://alice:${keyring:ID}@localhost:5432/sakila", got)
+	require.Equal(t, []string{"pa$$word"}, values, "keyring holds the literal password, no template escaping")
 }
 
 // TestCmdAdd_KeyringInlinePassword_Unescaped verifies that the
@@ -1083,12 +1110,9 @@ func TestCmdAdd_KeyringInlinePassword_Unescaped(t *testing.T) {
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
-	id := extractKeyringID(t, src.Location.Reveal())
-
-	got, err := gokeyring.Get("sq", id)
-	require.NoError(t, err)
-	require.Equal(t, "postgres://alice:p$ss@localhost:5432/sakila", got,
-		"keyring must hold the literal DSN, not the template bytes")
+	got, values := keyringValues(t, src.Location.Reveal())
+	require.Equal(t, "postgres://alice:${keyring:ID}@localhost:5432/sakila", got)
+	require.Equal(t, []string{"p$ss"}, values, "keyring must hold the literal password, not the template bytes")
 }
 
 // TestCmdAdd_FileLocation_RawDollarDollar verifies that adding a file
@@ -1208,7 +1232,7 @@ func TestCmdAdd_AmbiguousURLInvalidPort(t *testing.T) {
 			tr := testrun.New(context.Background(), t, nil)
 			loc := "https://example.test:" + port + "/report@home.csv"
 			err := tr.Exec("add", "--driver", "csv", "--skip-verify", loc)
-			require.ErrorContains(t, err, "parse location")
+			require.ErrorContains(t, err, "invalid HTTP location: invalid port")
 			require.NotContains(t, err.Error(), "report@home")
 			require.Empty(t, tr.Run.Config.Collection.Handles())
 		})
@@ -1248,7 +1272,7 @@ func TestCmdAdd_MalformedURLOmitsPassword(t *testing.T) {
 					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 				tr := testrun.New(ctx, t, nil).Hush()
 				err := tr.Exec(append([]string{"add", loc}, args...)...)
-				require.ErrorContains(t, err, "parse location")
+				require.ErrorContains(t, err, "location: invalid port at byte")
 				require.NotContains(t, err.Error(), canary)
 				require.NotContains(t, tr.Out.String(), canary)
 				require.NotContains(t, tr.ErrOut.String(), canary)
@@ -1269,8 +1293,7 @@ func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
 	}{
 		{"${env:PG_BASE}?user=alice&password=" + canary, true},
 		{"host=db user=alice password=" + canary + " dbname=${env:DB}", false},
-		// Without a placeholder, sq add makes it an absolute path.
-		{"host=db user=alice password=" + canary, true},
+		{"host=db user=alice password=" + canary, false},
 	} {
 		for _, format := range []string{"--text", "--verbose", "--json", "--yaml"} {
 			t.Run(tu.Name(tc.loc, format), func(t *testing.T) {
@@ -1282,7 +1305,7 @@ func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
 					require.NoError(t, tr.Reset().Exec("add", "--driver", "postgres", "--skip-verify", tc.loc, format))
 					src, err := tr.Run.Config.Collection.Get(handle)
 					require.NoError(t, err)
-					require.Contains(t, src.Location.Reveal(), tc.loc)
+					require.Equal(t, tc.loc, src.Location.Reveal())
 					require.Contains(t, tr.Out.String(), handle)
 					require.NotContains(t, tr.Out.String(), canary)
 					require.NotContains(t, tr.ErrOut.String(), canary)
@@ -1312,8 +1335,6 @@ func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
 	for _, tc := range []struct{ driver, loc, want string }{
 		{"postgres", "${env:PG_DSN}", "@pg_dsn"},
 		{" postgres ", "host=db password=" + canary + " dbname=${env:DB}", "@source"},
-		// A Postgres URL is checked in the same way if --driver is wrong.
-		{"mysql", "postgres://h/d;password=" + canary, "@source"},
 	} {
 		t.Run(tu.Name(tc.driver, tc.loc), func(t *testing.T) {
 			tr := testrun.New(context.Background(), t, nil)
@@ -1323,13 +1344,85 @@ func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_HandleOmitsPassword checks that for each driver whose locations sq can parse, the
+// handle has no password in it, and sq add stores the location as it was typed.
+func TestCmdAdd_HandleOmitsPassword(t *testing.T) {
+	const placeholderURL = "${env:BASE}?user=alice&password=hunter2"
+	for _, tc := range []struct{ driver, loc, want string }{
+		{"postgres", placeholderURL, "@source"},
+		{"sqlserver", placeholderURL, "@source"},
+		{"mysql", placeholderURL, "@source"},
+		{"clickhouse", placeholderURL, "@source"},
+		{"oracle", placeholderURL, "@source"},
+		{"sqlserver", "server=db;user id=alice;password=hunter2;database=${env:DB}", "@source"},
+		{"sqlserver", "odbc:server=db;password=hunter2;database=${env:DB}", "@source"},
+		{"mysql", "alice:hunter2@tcp(${env:H})/sakila", "@source"},
+		{"clickhouse", "//alice:hunter2@${env:H}", "@source"},
+
+		{"sqlserver", "server=db;user id=alice;password=hunter2", "@source"},
+		{"sqlserver", "odbc:server=db;password=hunter2", "@source"},
+		{"sqlserver", "server=db;password=pa$$hunter2", "@source"},
+		{"postgres", "host=db.invalid user=alice password=hunter2", "@source"},
+
+		// Its library reads this as a keyword string.
+		{"sqlserver", "postgres://alice:hunter2@h/d", "@source"},
+
+		{"postgres", "postgres://alice:hunter2@h/sakila", "@sakila"},
+		{"sqlserver", "sqlserver://alice:hunter2@h?database=sakila", "@sakila"},
+		{"mysql", "mysql://alice:hunter2@h/sakila", "@sakila"},
+		{"clickhouse", "clickhouse://alice:hunter2@h:9000/sakila", "@sakila"},
+		{"clickhouse", "http://alice:hunter2@h:8123/sakila", "@sakila"},
+		{"oracle", "oracle://alice:hunter2@h:1521/sakila", "@sakila"},
+		{"mysql", "${env:SAKILA}", "@sakila"},
+	} {
+		t.Run(tu.Name(tc.driver, tc.loc), func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			require.NoError(t, tr.Exec("add", "--skip-verify", "--driver", tc.driver, tc.loc))
+			src, err := tr.Run.Config.Collection.Get(tc.want)
+			require.NoError(t, err)
+			require.Equal(t, tc.loc, src.Location.Reveal())
+			require.NotContains(t, tr.Out.String()+tr.ErrOut.String(), "hunter2")
+		})
+	}
+}
+
+// TestCmdAdd_ServerNotPath checks that the working directory is added only to the path of a file.
+func TestCmdAdd_ServerNotPath(t *testing.T) {
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--skip-verify", "--driver", "csv", "actor.csv"))
+	src, err := tr.Run.Config.Collection.Get("@actor")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(wd, "actor.csv"), src.Location.Reveal())
+
+	tr = testrun.New(t.Context(), t, nil).Hush()
+	err = tr.Exec("add", "--driver", "clickhouse", "jdbc:clickhouse://db.invalid/d")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), wd)
+	require.Empty(t, tr.Run.Config.Collection.Handles())
+}
+
+// TestCmdAdd_PasswordNeedsURL checks that sq add doesn't drop a password that it has nowhere to put.
+func TestCmdAdd_PasswordNeedsURL(t *testing.T) {
+	for _, store := range []string{"inline", "keyring"} {
+		tr := testrun.New(t.Context(), t, nil).Hush()
+		tr.PipeStdin("hunter2\n")
+		err := tr.Exec("add", "--skip-verify", "--driver", "postgres", "--store", store, "-p",
+			"host=db.invalid user=alice")
+		require.ErrorContains(t, err, "requires a URL location")
+		require.Empty(t, tr.Run.Config.Collection.Handles())
+	}
+}
+
 // TestCmdAdd_StoreKeyringMalformedURLOmitsPassword verifies that sq add
 // --store keyring doesn't show the location that it rejects.
 func TestCmdAdd_StoreKeyringMalformedURLOmitsPassword(t *testing.T) {
 	const canary = "SqAddCanary1561"
 	tr := testrun.New(context.Background(), t, nil).Hush()
 	err := tr.Exec("add", "postgres://alice:"+canary, "--handle", "@h", "--driver", "postgres", "--store", "keyring")
-	require.ErrorContains(t, err, "--store keyring requires a URL location")
+	require.ErrorContains(t, err, "invalid postgres location: ")
 	require.NotContains(t, err.Error(), canary)
 }
 
@@ -1384,6 +1477,42 @@ func TestCmdAdd_AmbiguousURLVerify(t *testing.T) {
 	require.Equal(t, []string{"@source"}, tr.Run.Config.Collection.Handles())
 }
 
+// TestCmdAdd_DetectTypeRegistersSecrets checks that a remote location's secrets
+// are added to the run's scrubber even if sq can't detect the driver type. By
+// then, sq has sent them in a request, and logged the response.
+func TestCmdAdd_DetectTypeRegistersSecrets(t *testing.T) {
+	var reqs atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, password, _ := r.BasicAuth(); password == "hunter2pass" {
+			reqs.Add(1)
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	loc := "http://alice:hunter2pass@" + srv.Listener.Addr().String() + "/x?token=tok3nvalue"
+	t.Setenv("SQ_TEST_ADD_DETECT", loc)
+
+	for _, arg := range []string{loc, "${env:SQ_TEST_ADD_DETECT}"} {
+		t.Run(tu.Name(arg), func(t *testing.T) {
+			reqs.Store(0)
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			require.Error(t, tr.Exec("add", "--handle", "@a", arg))
+			require.Positive(t, reqs.Load())
+			require.Equal(t, "xxxxx xxxxx xxxxx",
+				tr.Run.SecretRegistry.Scrubber().Scrub("alice hunter2pass tok3nvalue"))
+		})
+	}
+}
+
+// TestCmdAdd_ErrorNamesDriver checks that an error still names the driver if the
+// password is the same word.
+func TestCmdAdd_ErrorNamesDriver(t *testing.T) {
+	tr := testrun.New(t.Context(), t, nil)
+	require.Error(t, tr.Exec("add", "--handle", "@m", "--driver.csv.delim=comma", "mysql://root:mysql@127.0.0.1:1/x"))
+	require.Contains(t, tr.ErrOut.String(), "option {driver.csv.delim} does not apply to mysql source @m")
+}
+
 func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
 	const canary = "SqAddCanary1561"
 
@@ -1426,6 +1555,96 @@ func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
 			require.NotContains(t, tr.ErrOut.String(), canary)
 			require.NotContains(t, log.String(), canary)
 		})
+	}
+}
+
+// TestCmdAdd_DetectionMasksPassword checks that if sq add can't tell which driver a location
+// with a placeholder is for, its errors and log don't show any of the password.
+func TestCmdAdd_DetectionMasksPassword(t *testing.T) {
+	t.Setenv("SQ_TEST_ADD_SET", "db")
+
+	for i, tc := range []struct{ loc, want string }{
+		// SQL Server
+		{`server=${env:H};password="hun;ter2"`, "xxxxx"},
+		{`server=${env:H};user id=alice;password="hun;database=ter2;x"`, "xxxxx"},
+		{`server=${env:H};password="hun://ter2;x"`, "xxxxx"},
+		{"server=${env:H};password=hun;ter2", "xxxxx"},
+		{"server=${env:H};password=hun;ter2=x", "xxxxx"},
+		{"server=${env:H};password={hun;database=ter2}", "xxxxx"},
+		{"odbc:server=${env:H};password={hun;ter2}", "xxxxx"},
+		{`odbc:server=${env:H};password="hun;database=ter2;pwd=x"`, "xxxxx"},
+
+		// Postgres
+		{"host=${env:H} password='hun;ter2' user=alice", "xxxxx"},
+		{"host=${env:H} password='hun ter2' user=alice", "xxxxx"},
+		{"host=${env:H} password=hun;ter2=x user=alice", "xxxxx"},
+		{"host=${env:H} password=hun;database=ter2", "xxxxx"},
+		{`host=${env:H} password=hun\ ter2 user=alice`, "xxxxx"},
+		{"user=${env:H} password=hun;database=ter2", "xxxxx"},
+		{"password='hun;database=ter2;pwd=x' dbname=${env:H}", "xxxxx"},
+
+		// Others
+		{"alice:hun/ter2@tcp(${env:H})/db", "xxxxx"},
+		{"alice:hun=ter2@tcp(${env:H})/db?parseTime=true", "xxxxx"},
+		{"alice/hunter2@${env:H}", "xxxxx"},
+		{"alice/hun://ter2@${env:H}", "xxxxx"},
+		{"${env:H}://alice:hunter2@h/d", "${env:H}xxxxx"},
+		{"mongodb://alice:hunter2@${env:H}/d", "xxxxx"}, // sq doesn't know the scheme.
+		{"${env:H}?user=alice&password=hun&ter2", "${env:H}?user=xxxxx&password=xxxxx&xxxxx"},
+		{`${env:H}?user=alice;password="hun;ter2"`, "${env:H}?xxxxx"},
+
+		// These have no password, or one that's masked as before.
+		{"${env:H}", "${env:H}"},
+		{"${env:H}/data.xyz", "${env:H}/data.xyz"},
+		{"${env:H}/report@2024.xyz", "${env:H}/report@2024.xyz"},
+		{"postgres://alice:hunter2@h:x/${env:H}", "postgres://xxxxx"},
+	} {
+		for envar, wantErr := range map[string]string{
+			"SQ_TEST_ADD_SET":   "could not infer driver from %s: ",
+			"SQ_TEST_ADD_UNSET": "resolve %s (pass --driver",
+		} {
+			loc := strings.ReplaceAll(tc.loc, "env:H", "env:"+envar)
+			t.Run(tu.Name(i, envar), func(t *testing.T) { // The log has the name of the test.
+				var log bytes.Buffer
+				ctx := lg.NewContext(t.Context(),
+					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				tr := testrun.New(ctx, t, nil).Hush()
+				err := tr.Exec("add", "--skip-verify", "--handle", "@h", loc)
+				require.ErrorContains(t, err, fmt.Sprintf(wantErr, strings.ReplaceAll(tc.want, "env:H", "env:"+envar)))
+				for _, got := range []string{tr.Out.String(), tr.ErrOut.String(), log.String(), err.Error()} {
+					require.NotContains(t, got, "hun")
+					require.NotContains(t, got, "ter2")
+				}
+			})
+		}
+	}
+}
+
+// TestCmdAdd_FileDetectionMasksQuotedPassword is like TestCmdAdd_DetectionMasksPassword, but the
+// location has no placeholder, so sq looks for a file with that name.
+func TestCmdAdd_FileDetectionMasksQuotedPassword(t *testing.T) {
+	for i, loc := range []string{
+		`server=db;password="hun;ter2"`,
+		"odbc:server=db;password={hun;ter2}",
+		"host=db password='hun;ter2' user=alice",
+		"alice:hun/ter2@tcp(h)/db",
+		"alice/hunter2@h",
+	} {
+		for _, suffix := range []string{"", "$$"} {
+			t.Run(tu.Name(i, suffix), func(t *testing.T) {
+				var log bytes.Buffer
+				ctx := lg.NewContext(t.Context(),
+					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				tr := testrun.New(ctx, t, nil).Hush()
+				err := tr.Exec("add", "--skip-verify", loc+suffix)
+				// The reason that follows differs on Windows, where some of these can't be file names.
+				require.ErrorContains(t, err, "detect: open <location>: ")
+				for _, got := range []string{tr.Out.String(), tr.ErrOut.String(), log.String(), err.Error()} {
+					require.NotContains(t, got, "hun")
+					require.NotContains(t, got, "ter2")
+				}
+			})
+		}
 	}
 }
 
@@ -1577,6 +1796,19 @@ func TestCmdAdd_Rqlite_ConnParamDetection(t *testing.T) {
 			"failure must come from Ping enrichment, proving detection was skipped")
 		require.NotContains(t, err.Error(), "certificate could not be verified",
 			"detection's cert error would mean the placeholder gate did not fire")
+	})
+
+	t.Run("probe_registers_password", func(t *testing.T) {
+		// The probe fails, as the cert isn't trusted, so there's no ping.
+		var host string
+		server := httptest.NewTLSServer(newRqliteMockHandlerForCLI(&host, true))
+		t.Cleanup(server.Close)
+		host = server.Listener.Addr().String()
+
+		tr := testrun.New(t.Context(), t, nil)
+		err := tr.Exec("add", "--handle", "@rq_pw", "rqlite://alice:hunter2@"+host)
+		require.ErrorContains(t, err, "certificate could not be verified")
+		require.Equal(t, "alice xxxxx", tr.Run.SecretRegistry.Scrubber().Scrub("alice hunter2"))
 	})
 }
 
@@ -1875,4 +2107,355 @@ func TestCmdAdd_MalformedPlaceholder(t *testing.T) {
 	require.Contains(t, log.String(), "EXECUTION FAILED")
 	require.NotContains(t, tr.ErrOut.String(), canary)
 	require.NotContains(t, log.String(), canary)
+}
+
+// absPath returns path, which starts with "/", as an absolute path on this OS.
+func absPath(path string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + path
+	}
+	return path
+}
+
+// TestCmdAdd_StoreKeyring_AnySecret verifies that sq add moves any secret to the
+// keyring, and not only a password before the "@" of a URL.
+func TestCmdAdd_StoreKeyring_AnySecret(t *testing.T) {
+	testCases := []struct {
+		typ  drivertype.Type
+		loc  string
+		want string
+	}{
+		{drivertype.Pg, "postgres://localhost/sakila?user=alice&password=hunter2", "hunter2"},
+		{drivertype.DuckDB, "duckdb://" + absPath("/data/x.duckdb") + "?s3_secret_access_key=hunter2", "hunter2"},
+		{drivertype.CSV, "https://acme.com/x.csv?token=hunter2", "hunter2"},
+		{drivertype.MySQL, "mysql://alice:@hunter2@localhost/sakila", "@hunter2"},
+		// Go's URL parser rejects these, but the drivers accept them.
+		{drivertype.Pg, "postgres://alice:hunt^er{2}@localhost/sakila", "hunt^er{2}"},
+		{drivertype.Pg, "postgres://alice:hunter2@h1:5432,h2/sakila", "hunter2"},
+		{drivertype.SQLite, "sqlite3://" + absPath("/data/100%.db") + "?_auth_pass=hunter2", "hunter2"},
+	}
+	for _, tc := range testCases {
+		for _, fromConfig := range []bool{false, true} {
+			t.Run(tu.Name(tc.typ, tc.loc, "config", fromConfig), func(t *testing.T) {
+				gokeyring.MockInit()
+				tr := testrun.New(testh.New(t).Context, t, nil)
+				args := []string{"add", tc.loc, "--handle", "@h", "--driver", tc.typ.String(), "--skip-verify"}
+				if fromConfig {
+					tr.Run.Config.Options["secrets.store"] = "keyring"
+				} else {
+					args = append(args, "--store", "keyring")
+				}
+				require.NoError(t, tr.Exec(args...))
+
+				src, err := tr.Run.Config.Collection.Get("@h")
+				require.NoError(t, err)
+				got, values := keyringValues(t, src.Location.Reveal())
+				require.Equal(t, strings.Replace(tc.loc, tc.want, "${keyring:ID}", 1), got)
+				require.Equal(t, []string{tc.want}, values)
+			})
+		}
+	}
+}
+
+// TestCmdAdd_StoreKeyring_NoSecret verifies the error if there's nothing to put in
+// the keyring.
+func TestCmdAdd_StoreKeyring_NoSecret(t *testing.T) {
+	testCases := []struct {
+		typ drivertype.Type
+		loc string
+	}{
+		{drivertype.CSV, "/data/x.csv"},
+		{drivertype.DuckDB, "duckdb:///data/x.duckdb?access_mode=read_only"},
+		{drivertype.Pg, "postgres://alice@db/sakila"},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.typ), func(t *testing.T) {
+			gokeyring.MockInit()
+			tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+			err := tr.Exec("add", tc.loc, "--handle", "@h", "--driver", tc.typ.String(),
+				"--skip-verify", "--store", "keyring")
+			require.EqualError(t, err, "--store keyring requires a password or other secret in the location, or --password")
+		})
+	}
+}
+
+// TestCmdAdd_StoreKeyringConfig_Malformed verifies that sq add doesn't save a secret in
+// sq.yml if secrets.store is keyring, but the location is malformed.
+func TestCmdAdd_StoreKeyringConfig_Malformed(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.Run.Config.Options["secrets.store"] = "keyring"
+	err := tr.Exec("add", "mysql://alice:hunter2@db:port/sakila", "--handle", "@h", "--driver", "mysql", "--skip-verify")
+	require.EqualError(t, err, "invalid mysql location: invalid port at byte 26")
+	require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+}
+
+// TestCmdAdd_StoreKeyringConfig_ValidatesLocation verifies that the driver checks a
+// location before it goes in the keyring, because it can't check a placeholder.
+func TestCmdAdd_StoreKeyringConfig_ValidatesLocation(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.Run.Config.Options["secrets.store"] = "keyring"
+	err := tr.Exec("add", "rqlite://localhost:4001?tls=bogus&password=hunter2",
+		"--handle", "@h", "--driver", "rqlite", "--skip-verify")
+	require.ErrorContains(t, err, `rqlite: tls must be "true" or "false"`)
+	require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+}
+
+// TestCmdAdd_StoreKeyring_PasswordForFile verifies that sq add doesn't ignore a password
+// that can't be added to the location.
+func TestCmdAdd_StoreKeyring_PasswordForFile(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.PipeStdin("hunter2\n")
+	err := tr.Exec("add", "/data/x.csv", "--handle", "@h", "--driver", "csv", "--skip-verify",
+		"--store", "keyring", "-p")
+	require.EqualError(t, err, "--store keyring requires a URL location")
+	require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+}
+
+// TestCmdAdd_Placeholder_PasswordRejected verifies that sq add doesn't ignore -p if
+// the location has a placeholder.
+func TestCmdAdd_Placeholder_PasswordRejected(t *testing.T) {
+	for _, loc := range []string{"${env:DSN}", "postgres://alice@${env:DB_HOST}/sakila"} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+			tr.PipeStdin("hunter2\n")
+			err := tr.Exec("add", loc, "--handle", "@h", "--driver", "postgres", "--skip-verify", "-p")
+			require.EqualError(t, err, "--password is not supported when the location has a ${...} placeholder")
+			require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+		})
+	}
+}
+
+// TestCmdAdd_StoreKeyringConfig_Placeholder verifies that if secrets.store is keyring, sq add moves
+// a secret that's next to a placeholder, and leaves the placeholder where it is.
+func TestCmdAdd_StoreKeyringConfig_Placeholder(t *testing.T) {
+	const secretAndRef = "postgres://alice:hunter2@${env:DB_HOST}/sakila"
+	testCases := []struct {
+		name, store, loc string
+		typ              drivertype.Type // Postgres by default
+		want             string          // The same as loc by default
+		wantValues       []string
+	}{
+		{
+			name: "secret", store: "keyring", loc: secretAndRef,
+			want:       "postgres://alice:${keyring:ID}@${env:DB_HOST}/sakila",
+			wantValues: []string{"hunter2"},
+		},
+		{name: "inline", store: "inline", loc: secretAndRef},
+		{name: "no_secret", store: "keyring", loc: "postgres://alice:${env:DB_PW}@db/sakila"},
+		{name: "all", store: "keyring", loc: "${env:DSN}"},
+		{name: "empty_password", store: "keyring", loc: "mysql://root:@${env:DB_HOST}/sakila", typ: drivertype.MySQL},
+		{name: "http_user", store: "keyring", loc: "https://alice:${env:PW}@acme.com/x.csv", typ: drivertype.CSV},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			gokeyring.MockInit()
+			tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+			tr.Run.Config.Options["secrets.store"] = tc.store
+			typ := cmp.Or(tc.typ, drivertype.Pg)
+			require.NoError(t, tr.Exec("add", tc.loc, "--handle", "@h", "--driver", typ.String(), "--skip-verify"))
+			require.Empty(t, tr.ErrOut.String())
+
+			src, err := tr.Run.Config.Collection.Get("@h")
+			require.NoError(t, err)
+			got, values := keyringValues(t, src.Location.Reveal())
+			require.Equal(t, cmp.Or(tc.want, tc.loc), got)
+			require.Equal(t, tc.wantValues, values)
+		})
+	}
+}
+
+// TestCmdAdd_StoreKeyringConfig_MissingEntry verifies that sq add can move a secret that's next to a
+// placeholder for an entry that doesn't exist, if it never reads that entry.
+func TestCmdAdd_StoreKeyringConfig_MissingEntry(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.Run.Config.Options["secrets.store"] = "keyring"
+	require.NoError(t, tr.Exec("add", "postgres://alice:hunter2@${keyring:nosuch}/sakila",
+		"--handle", "@h", "--driver", "postgres", "--skip-verify"))
+	src, err := tr.Run.Config.Collection.Get("@h")
+	require.NoError(t, err)
+	require.NotContains(t, src.Location.Reveal(), "hunter2")
+	require.Contains(t, src.Location.Reveal(), "@${keyring:nosuch}/sakila")
+}
+
+// TestCmdAdd_StoreKeyring_Connects verifies that sq connects with the same secrets after sq add or
+// migrate moves them to the keyring.
+func TestCmdAdd_StoreKeyring_Connects(t *testing.T) {
+	const user, password, token = "alice", "p@ss/$$w%:1", "a b&c$$d"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUser, gotPassword, _ := r.BasicAuth()
+		if gotUser != user || gotPassword != password || r.URL.Query().Get("token") != token {
+			http.Error(w, "wrong login", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("name,city\nbob,oslo\n"))
+	}))
+	t.Cleanup(server.Close)
+	u, err := url.Parse(server.URL + "/x.csv")
+	require.NoError(t, err)
+	u.User = url.UserPassword(user, password)
+	u.RawQuery = url.Values{"token": {token}}.Encode()
+	loc := secret.Escape(u.String())
+
+	for _, migrate := range []bool{false, true} {
+		t.Run(tu.Name("migrate", migrate), func(t *testing.T) {
+			gokeyring.MockInit()
+			tr := testrun.New(testh.New(t).Context, t, nil)
+			if migrate {
+				tr.Add(source.Source{Handle: "@h", Location: location.Parse(drivertype.CSV, loc)})
+				require.NoError(t, tr.Exec("config", "keyring", "migrate", "@h", "--yes"))
+			} else {
+				require.NoError(t, tr.Exec("add", loc, "--handle", "@h", "--driver", "csv", "--store", "keyring"))
+			}
+			src, err := tr.Run.Config.Collection.Get("@h")
+			require.NoError(t, err)
+			_, values := keyringValues(t, src.Location.Reveal())
+			require.Equal(t, []string{user, password, url.QueryEscape(token)}, values)
+
+			tr = testrun.New(testh.New(t).Context, t, tr)
+			require.NoError(t, tr.Exec("@h.data", "--csv", "--no-cache"))
+			require.Equal(t, "name,city\nbob,oslo\n", tr.Out.String())
+		})
+	}
+}
+
+// TestCmdAdd_StoreKeyring_RollBack verifies that sq add deletes each keyring entry that it added if
+// it can't save the source.
+func TestCmdAdd_StoreKeyring_RollBack(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	// There's no server on this port, so the ping fails.
+	err := tr.Exec("add", "postgres://alice:hunter2@127.0.0.1:1/sakila?sslpassword=hunter3",
+		"--handle", "@h", "--store", "keyring")
+	require.Error(t, err)
+	require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+	ids, err := keyring.NewStore().List(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, ids)
+}
+
+// TestCmdAdd_InvalidLocation verifies that sq add refuses a location that sq can't read, even with
+// --skip-verify, and that it says why without quoting it.
+func TestCmdAdd_InvalidLocation(t *testing.T) {
+	const envar = "SQ_TEST_ADD_INVALID_LOCATION"
+	testCases := []struct {
+		loc  string
+		typ  drivertype.Type // Detected by default.
+		want string
+	}{
+		{loc: "postgres://alice:hunter2@127.0.0.1:1x/d", want: "invalid postgres location: invalid port at byte 36"},
+		{loc: "mysql://alice:hunter2/x@127.0.0.1:1/d", want: "invalid mysql location: invalid port at byte 15"},
+		{
+			loc: "odbc:server=127.0.0.1;port=1;pwd={hunter2", typ: drivertype.MSSQL,
+			want: "invalid sqlserver location: brace isn't closed at byte 34",
+		},
+		{
+			loc: "sftp://alice:hunter2@127.0.0.1:1/x.csv", typ: drivertype.CSV,
+			want: "invalid csv location: unsupported scheme",
+		},
+		{
+			loc: "postgres://alice:hunter2@127.0.0.1:1/d", typ: drivertype.DuckDB,
+			want: "invalid duckdb location: doesn't start with 'duckdb://'",
+		},
+	}
+	for _, tc := range testCases {
+		for _, how := range []string{"typed", "skip-verify", "placeholder"} {
+			t.Run(tu.Name(tc.loc, how), func(t *testing.T) {
+				gokeyring.MockInit()
+				loc, want := tc.loc, tc.want
+				args := []string{"--handle", "@h"}
+				if tc.typ != "" {
+					args = append(args, "--driver", tc.typ.String())
+				}
+				switch how {
+				case "skip-verify":
+					args = append(args, "--skip-verify")
+				case "placeholder":
+					if tc.typ == "" {
+						return // The driver can't be detected.
+					}
+					t.Setenv(envar, loc)
+					loc = "${env:" + envar + "}"
+					want, _, _ = strings.Cut(want, " at byte") // The user can't see the text.
+					want = "source @h: " + want
+				}
+				tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+				err := tr.Exec(append([]string{"add", loc}, args...)...)
+				require.EqualError(t, err, want)
+				require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+				require.NotContains(t, tr.Out.String()+tr.ErrOut.String(), "hunter2")
+				require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+			})
+		}
+	}
+}
+
+// TestCmdAdd_InvalidLocation_DetectedDriver verifies that sq add checks the location once it has
+// detected the driver, even with --skip-verify, and that the error shows the handle and no secrets.
+func TestCmdAdd_InvalidLocation_DetectedDriver(t *testing.T) {
+	const envar = "SQ_TEST_ADD_INVALID_LOCATION"
+	db := proj.Abs(sakila.PathSL3)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, db)
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct{ loc, val, want string }{
+		{srv.URL + "/x.db", "", "invalid sqlite3 location: doesn't start with 'sqlite3://'"},
+		{"${env:" + envar + "}", srv.URL + "/x.db", "invalid sqlite3 location: doesn't start with 'sqlite3://'"},
+		{"${env:" + envar + "}", "oracle://alice:hunter2@h/svc", "invalid oracle location: "},
+	} {
+		for _, args := range [][]string{nil, {"--skip-verify"}} {
+			t.Run(tu.Name(tc.loc, tc.val, len(args)), func(t *testing.T) {
+				t.Setenv(envar, tc.val)
+				tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+				err := tr.Exec(append([]string{"add", tc.loc, "--handle", "@h"}, args...)...)
+				require.ErrorContains(t, err, tc.want)
+				require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
+				require.False(t, tr.Run.Config.Collection.IsExistingSource("@h"))
+			})
+		}
+	}
+}
+
+// TestCmdAdd_UnsupportedDriver verifies that a wrong driver name is the error, not a location that
+// the driver can't read.
+func TestCmdAdd_UnsupportedDriver(t *testing.T) {
+	for _, typ := range []string{"mssql", "postgresql", "sqlite", "mariadb"} {
+		tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+		err := tr.Exec("add", "--driver", typ, "sqlserver://alice:hunter2@127.0.0.1:1/d")
+		require.EqualError(t, err, "unsupported driver type {"+typ+"}")
+	}
+}
+
+// TestInvalidLocation_StaysInConfig verifies that a source whose location sq can't read doesn't get
+// in the way of other commands, and that its location isn't changed.
+func TestInvalidLocation_StaysInConfig(t *testing.T) {
+	const loc = "postgres://alice:hunter2/x@127.0.0.1:1/d"
+	tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+	tr.Add(source.Source{Handle: "@bad", Location: location.Parse(drivertype.Pg, loc)})
+	for _, args := range [][]string{
+		{"ls", "-v"},
+		{"src", "@bad"},
+		{"mv", "@bad", "@prod/bad"},
+		{"config", "set", "--src", "@prod/bad", "conn.max-open", "10"},
+	} {
+		tr = testrun.New(testh.New(t).Context, t, tr).Hush()
+		require.NoError(t, tr.Exec(args...), args)
+		require.NotContains(t, tr.Out.String(), "hunter2")
+	}
+	src, err := tr.Run.Config.Collection.Get("@prod/bad")
+	require.NoError(t, err)
+	require.Equal(t, loc, src.Location.Reveal())
+	data, err := os.ReadFile(filepath.Join(tr.Run.ConfigStore.Location(), "sq.yml"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "location: "+loc+"\n")
+
+	tr = testrun.New(testh.New(t).Context, t, tr).Hush()
+	require.NoError(t, tr.Exec("rm", "@prod/bad"))
+	require.False(t, tr.Run.Config.Collection.IsExistingSource("@prod/bad"))
 }

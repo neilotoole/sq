@@ -15,9 +15,11 @@ import (
 
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
@@ -156,4 +158,45 @@ func (noScripts) Dialect() dialect.Dialect { return dialect.Dialect{Type: "nope"
 // TestCheckScriptDialect tests a driver that doesn't implement driver.Scripter.
 func TestCheckScriptDialect(t *testing.T) {
 	require.EqualError(t, checkScriptDialect(noScripts{}), "sql: --script is not supported for nope")
+}
+
+func TestScriptDone(t *testing.T) {
+	t.Parallel()
+	errScript, errWrite := errors.New("script"), errors.New("write")
+	outPath := filepath.Join(tu.TempDir(t), "out.xlsx")
+
+	testCases := []struct {
+		name      string
+		outPath   string
+		err       error
+		wantErr   error
+		wantWrite bool
+	}{
+		{name: "ok", wantErr: errWrite, wantWrite: true},
+		{name: "ok_file", outPath: outPath, wantErr: errWrite, wantWrite: true},
+		{name: "fails", err: errScript, wantErr: errScript, wantWrite: true},
+		{name: "canceled", err: context.Canceled, wantErr: context.Canceled, wantWrite: true},
+		{name: "fails_file", outPath: outPath, err: errScript, wantErr: errScript},
+		// It's written to directly, as stdout is.
+		{name: "fails_device", outPath: os.DevNull, err: errScript, wantErr: errScript, wantWrite: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var gotWrite bool
+			ru := &run.Run{Writers: &output.Writers{ScriptDone: func() error {
+				gotWrite = true
+				return errWrite
+			}}}
+			if tc.outPath != "" {
+				var err error
+				ru.OutputFile, err = ioz.NewOutputFile(t.Context(), tc.outPath)
+				require.NoError(t, err)
+				defer ru.OutputFile.Discard()
+			}
+			require.Equal(t, tc.wantErr, scriptDone(t.Context(), ru, tc.err))
+			require.Equal(t, tc.wantWrite, gotWrite)
+		})
+	}
 }

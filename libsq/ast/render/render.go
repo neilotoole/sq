@@ -82,8 +82,8 @@ type Context struct {
 	// a table that names a column that the query reads, or an empty string if it
 	// renders as any other selector does. Such a selector is one in a function's
 	// arguments, or in a result column's expression, which is rendered while
-	// ColRefs is nil. ArgRef is set for a query's HAVING, if the renderer's
-	// ResultColsFirst is true.
+	// ColRefs is nil. It is used when a dialect can bind the name to a
+	// result alias instead of the input column.
 	ArgRef func(sel *ast.ColSelectorNode) (string, error)
 
 	// OrderBy is this SELECT's order_by, if any. Looking it up from the
@@ -449,7 +449,7 @@ func (sc *SubqueryCols) ColName(node ast.Node) (string, bool, error) {
 		col = node.ColName()
 	case *ast.TblColSelectorNode:
 		tbl, col = node.TblName(), node.ColName()
-		if !sc.Tables[tbl] {
+		if node.JoinTable() != nil || !sc.Tables[tbl] {
 			return "", false, nil
 		}
 	default:
@@ -530,6 +530,13 @@ type Renderer struct {
 	// metadata. Empty by default. See issue #839.
 	FunctionResultKinds map[string]kind.Kind
 
+	// LikeOperand, if non-nil, returns the SQL for colSQL, a rendered column
+	// that's an argument of a function of the LIKE family, such as contains or
+	// like, as text. It's nil by default. A database needs it if its LIKE
+	// rejects a column that isn't text, and SLQ shouldn't. It must be nil if a
+	// function that FunctionOverrides has appends a collation to the column.
+	LikeOperand func(colSQL string) string
+
 	// Literal renders a literal fragment.
 	Literal func(rc *Context, lit *ast.LiteralNode) (string, error)
 
@@ -546,6 +553,19 @@ type Renderer struct {
 
 	// Expr renders an expression fragment.
 	Expr func(rc *Context, expr *ast.ExprNode) (string, error)
+
+	// PredicateValue optionally converts a comparison, a logical expression, or
+	// a call of contains, like or a similar function, to a scalar in a value
+	// position. The node arg is the predicate, or the outermost parentheses
+	// around it. nullTest identifies IS [NOT] NULL. depth is 1 plus the number
+	// of comparisons and logical expressions in a value position that enclose it.
+	PredicateValue func(node ast.Node, sql string, nullTest bool, depth int) (string, error)
+
+	// ValueCondition optionally converts a value, such as a column or a literal,
+	// to a predicate where the query uses it as a condition, as in
+	// .active && .a > 1. It's the reverse of PredicateValue. The operand arg is
+	// the rendered value, in parentheses if it has an operator.
+	ValueCondition func(operand string) string
 
 	// Operator renders an operator fragment.
 	Operator func(rc *Context, op *ast.OperatorNode) (string, error)
@@ -582,9 +602,9 @@ type Renderer struct {
 	// InputHasCol, if non-nil, asks the database whether the input of a query
 	// has a column of the name, which it matches as the database does. The from
 	// arg is the FROM clause. It's nil by default. A database needs it if
-	// RowNumGroupKey or ResultColsFirst is true: a name in a GROUP BY can then
-	// be a result column's, and the query doesn't always show if it's the
-	// input's too.
+	// RowNumGroupKey, ResultColsFirst or HavingArgsPreferResult is true: a name
+	// in a GROUP BY or HAVING can then be a result column's, and the query
+	// doesn't always show if it's the input's too.
 	InputHasCol func(ctx context.Context, db sqlz.DB, from, name string) (bool, error)
 
 	// FromAliasPrefix, if non-empty, gives every table and subquery in a FROM
@@ -625,6 +645,20 @@ type Renderer struct {
 	// doesn't show whether there is such a column, InputHasCol tells. It's false
 	// by default. BigQuery needs it.
 	ResultColsFirst bool
+
+	// SelectAliasesFirst is true if a name in the select list that both a
+	// result column's alias and a column that the query reads have is the
+	// alias. Where the query shows which table the column is in, it's then named
+	// with its table. It's false by default. ClickHouse needs it.
+	SelectAliasesFirst bool
+
+	// HavingArgsPreferResult is true if a name in the arguments of a HAVING's
+	// function that both a result column and a column that the query reads have
+	// is the result column. SLQ means the column that the query reads, so it's
+	// then named with its table. If the query doesn't show whether there is such
+	// a column, InputHasCol tells. It's false by default. DuckDB needs it. See
+	// ResultColsFirst for a database that does so for every name in a HAVING.
+	HavingArgsPreferResult bool
 
 	// DistinctOrderByPosition uses the select list position for a renamed
 	// sort key in SELECT DISTINCT. Databricks resolves the ORDER BY against
@@ -709,6 +743,10 @@ type Fragments struct {
 	//
 	// See also: Fragments.PreExecStmts.
 	PostExecStmts []string
+
+	// OuterJoin is true if From has an outer join. It's false if the outer join
+	// is only in a subquery that From reads: that subquery has its own Fragments.
+	OuterJoin bool
 }
 
 // doRender renders the supplied fragments into a SQL query.

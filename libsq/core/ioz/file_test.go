@@ -289,3 +289,25 @@ func TestWriteFileAtomic(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, content, string(got))
 }
+
+// TestWriteFilePrivate verifies that only the user can read the file, even if it
+// already exists with other permissions.
+func TestWriteFilePrivate(t *testing.T) {
+	for _, exists := range []bool{false, true} {
+		t.Run(tu.Name("exists", exists), func(t *testing.T) {
+			fp := filepath.Join(tu.TempDir(t), "private.txt")
+			if exists {
+				require.NoError(t, os.WriteFile(fp, []byte("old and longer"), 0o600))
+				require.NoError(t, os.Chmod(fp, 0o644))
+			}
+			require.NoError(t, ioz.WriteFilePrivate(fp, []byte("new")))
+
+			got, err := os.ReadFile(fp)
+			require.NoError(t, err)
+			require.Equal(t, "new", string(got))
+			if runtime.GOOS != "windows" {
+				require.Equal(t, os.FileMode(0o600), tu.MustStat(t, fp).Mode().Perm())
+			}
+		})
+	}
+}

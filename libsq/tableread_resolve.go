@@ -24,7 +24,7 @@ import (
 // error if a selector names nothing. SQLite would read the name, which sq
 // double-quotes, as a string literal.
 func (p *pipeline) resolveReads() error {
-	p.operands = map[ast.Node]any{}
+	p.operands = map[ast.Node]scratchOperand{}
 	needsAll := true
 	for m := p.root; m != nil; m = m.Inner {
 		for _, arg := range ast.FindNodes[*ast.ArgNode](m.AST) {
@@ -78,8 +78,9 @@ func (p *pipeline) resolveClause(m *queryModel, c clause) error {
 		if len(match.cols) != 1 || match.other || match.cols[0].col.Operand == nil {
 			continue
 		}
-		if operand := match.cols[0].col.Operand(val); operand != nil {
-			p.operands[cmp.operand] = operand
+		col := match.cols[0].col
+		if operand := col.Operand(val); operand != nil {
+			p.operands[cmp.operand] = scratchOperand{val: operand, kind: col.Kind}
 		}
 	}
 	return nil

@@ -24,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -42,6 +43,10 @@ const (
 // Provider is the BigQuery implementation of driver.Provider.
 type Provider struct {
 	Log *slog.Logger
+
+	// Shutdown lets the driver ask for more time if the user interrupts sq. It can
+	// be nil.
+	Shutdown *shutdown.Grace
 }
 
 // DriverFor implements driver.Provider.
@@ -49,18 +54,20 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 	if typ != Type {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, shutdown: p.Shutdown}, nil
 }
 
 var (
 	_ driver.Provider                  = (*Provider)(nil)
 	_ driver.SQLDriver                 = (*driveri)(nil)
 	_ driver.ExecErrClassifierProvider = (*driveri)(nil)
+	_ driver.QueryWriteDetector        = (*driveri)(nil)
 )
 
 // driveri is the BigQuery implementation of driver.SQLDriver.
 type driveri struct {
-	log *slog.Logger
+	log      *slog.Logger
+	shutdown *shutdown.Grace
 
 	// clientOpts are extra options for Google's client, for tests.
 	clientOpts []option.ClientOption
@@ -229,7 +236,9 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	if err != nil {
 		return nil, err
 	}
-	db := sql.OpenDB(newConnector(cfg, d.clientOpts...))
+	c := newConnector(cfg, d.clientOpts...)
+	c.shutdown = d.shutdown
+	db := sql.OpenDB(c)
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
@@ -263,9 +272,9 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 	err = withConnector(ctx, db, func(c *connector) error {
 		if c.cfg.Dataset == "" {
 			// Connecting doesn't fail if the project doesn't exist.
-			return checkProject(ctx, c.client, c.cfg.Project)
+			return c.checkProject(ctx, c.cfg.Project)
 		}
-		_, mdErr := c.dataset().Metadata(ctx)
+		_, mdErr := quick(ctx, c.waits, c.dataset().Metadata)
 		return errw(mdErr)
 	})
 	return errz.Wrapf(err, "ping %s", src.Handle)
@@ -374,7 +383,7 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 	}
 	exists := false
 	err := withConnector(ctx, db, func(c *connector) error {
-		err := checkProject(ctx, c.client, catalog)
+		err := c.checkProject(ctx, catalog)
 		switch {
 		case httpCode(err) == http.StatusNotFound:
 			return nil
@@ -397,7 +406,7 @@ func (d *driveri) SchemaExists(ctx context.Context, db sqlz.DB, schma string) (b
 	}
 	exists := false
 	err := withConnector(ctx, db, func(c *connector) error {
-		_, err := c.client.DatasetInProject(c.cfg.Project, schma).Metadata(ctx)
+		_, err := quick(ctx, c.waits, c.client.DatasetInProject(c.cfg.Project, schma).Metadata)
 		if httpCode(err) == http.StatusNotFound {
 			return nil
 		}
@@ -501,7 +510,7 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 		if err := requireDataset(c); err != nil {
 			return err
 		}
-		_, err := c.dataset().Table(tbl).Metadata(ctx, bigquery.WithMetadataView(bigquery.BasicMetadataView))
+		_, err := c.tableMD(ctx, c.dataset().Table(tbl), bigquery.WithMetadataView(bigquery.BasicMetadataView))
 		if httpCode(err) == http.StatusNotFound {
 			return nil
 		}

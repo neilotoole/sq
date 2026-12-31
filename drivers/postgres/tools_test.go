@@ -137,7 +137,7 @@ func TestRestoreCatalogCmd_KeepsDump(t *testing.T) {
 			require.NoError(t, err)
 			cmd.Name = filepath.Join(dir, "no-such-tool") // So that it fails.
 			cmd.Stdout, cmd.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
-			require.Error(t, execz.Exec(t.Context(), cmd))
+			require.Error(t, execz.Exec(t.Context(), cmd, nil))
 
 			got, err := os.ReadFile(dump)
 			require.NoError(t, err)
@@ -165,6 +165,8 @@ func TestRestoreClusterCmd(t *testing.T) {
 	require.Equal(t, "psql", cmd.Name)
 	require.True(t, slices.Contains(cmd.Args, "-v"))
 	require.True(t, slices.Contains(cmd.Args, "-f"))
+	// Some statements in a cluster dump are expected to fail.
+	require.NotContains(t, cmd.Args, "ON_ERROR_STOP=1")
 }
 
 func TestExecCmd(t *testing.T) {
@@ -176,6 +178,7 @@ func TestExecCmd(t *testing.T) {
 	require.Equal(t, "psql", cmd.Name)
 	require.True(t, slices.Contains(cmd.Args, "-q"))
 	require.True(t, slices.Contains(cmd.Args, "-f"))
+	require.Contains(t, cmd.Args, "ON_ERROR_STOP=1")
 
 	// Command string, verbose -> no quiet flag.
 	cmd, err = ExecCmd(src, &ExecToolParams{CmdString: "SELECT 1", Verbose: true})

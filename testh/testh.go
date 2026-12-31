@@ -62,6 +62,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/secret/file"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
 	"github.com/neilotoole/sq/libsq/core/secret/op"
+	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -98,6 +99,12 @@ func OptCaching(enable bool) Option {
 	}
 }
 
+// OptJoinEngine sets the engine of the databases that execute joins. The default
+// is SQLite.
+func OptJoinEngine(engine driver.ScratchEngine) Option {
+	return func(h *Helper) { h.joinEngine = engine }
+}
+
 // OptNoLog disables the test logger.
 func OptNoLog() Option {
 	return func(h *Helper) {
@@ -118,7 +125,9 @@ type Helper struct {
 	files     *files.Files
 	grips     *driver.Grips
 	secretReg *secret.Registry
-	run       *run.Run
+	// joinEngine is set by OptJoinEngine.
+	joinEngine driver.ScratchEngine
+	run        *run.Run
 
 	coll     *source.Collection
 	srcCache map[string]*source.Source
@@ -164,8 +173,9 @@ func New(tb testing.TB, opts ...Option) *Helper { //nolint:thelper
 	tu.RegisterTempDirCleanup(tb)
 
 	h := &Helper{
-		T:       tb,
-		Cleanup: cleanup.New(),
+		T:          tb,
+		Cleanup:    cleanup.New(),
+		joinEngine: sqlite3.ScratchEngine{},
 	}
 
 	ctx, cancelFn := context.WithCancel(context.Background())
@@ -231,17 +241,18 @@ func (h *Helper) init() {
 		// Helper.Source (for harness helpers that bypass Grips, e.g. the
 		// file-copy logic and openNew).
 		h.secretReg = newSecretRegistry()
-		h.grips = driver.NewGrips(h.registry, h.files, h.secretReg, sqlite3.NewScratchSource)
+		h.grips = driver.NewGrips(h.registry, h.files, h.secretReg,
+			driver.ScratchEngines{Ingest: sqlite3.ScratchEngine{}, Join: h.joinEngine})
 		h.Cleanup.AddC(h.grips)
 
 		h.registry.AddProvider(drivertype.SQLite, &sqlite3.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Rqlite, &rqlite.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.DuckDB, &duckdb.Provider{Log: h.Log()})
-		h.registry.AddProvider(drivertype.Pg, &postgres.Provider{Log: h.Log()})
-		h.registry.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: h.Log()})
-		h.registry.AddProvider(drivertype.MySQL, &mysql.Provider{Log: h.Log()})
-		h.registry.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: h.Log()})
-		h.registry.AddProvider(drivertype.Oracle, &oracle.Provider{Log: h.Log()})
+		h.registry.AddProvider(drivertype.Pg, &postgres.Provider{Log: h.Log(), Scrubber: h.secretReg.Scrubber()})
+		h.registry.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: h.Log(), Scrubber: h.secretReg.Scrubber()})
+		h.registry.AddProvider(drivertype.MySQL, &mysql.Provider{Log: h.Log(), Scrubber: h.secretReg.Scrubber()})
+		h.registry.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: h.Log(), Scrubber: h.secretReg.Scrubber()})
+		h.registry.AddProvider(drivertype.Oracle, &oracle.Provider{Log: h.Log(), Scrubber: h.secretReg.Scrubber()})
 		h.registry.AddProvider(drivertype.Databricks, &databricks.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.BigQuery, &bigquery.Provider{Log: h.Log()})
@@ -1097,6 +1108,23 @@ func (h *Helper) QuerySQL(src *source.Source, db sqlz.DB, query string, args ...
 	return sink, nil
 }
 
+// ExecStmt runs text, which has one statement, with libsq.ExecStmt. It returns a sink for
+// each result.
+func (h *Helper) ExecStmt(grip driver.Grip, text string) (res libsq.StmtResult, sinks []*RecordSink, err error) {
+	h.T.Helper()
+	scripter, ok := grip.SQLDriver().(driver.Scripter)
+	require.True(h.T, ok)
+	stmt, err := sqlsplit.New(strings.NewReader(text), scripter.ScriptSupport().Rules).Next()
+	require.NoError(h.T, err)
+
+	res, err = libsq.ExecStmt(h.Context, grip, stmt, func(int) (libsq.RecordWriter, error) {
+		sink := &RecordSink{}
+		sinks = append(sinks, sink)
+		return output.NewRecordWriterAdapter(h.Context, sink), nil
+	})
+	return res, sinks, err
+}
+
 // QuerySLQ executes the SLQ query. Args are predefined variables for
 // substitution.
 func (h *Helper) QuerySLQ(query string, args map[string]any) (*RecordSink, error) {
@@ -1355,7 +1383,7 @@ func (h *Helper) SourceMetadata(src *source.Source) (*metadata.Source, error) {
 		return nil, err
 	}
 
-	return grip.SourceMetadata(h.Context, false)
+	return grip.SourceMetadata(h.Context, false, driver.WithRowCounts)
 }
 
 // TableMetadata returns metadata for src's table.
@@ -1365,7 +1393,7 @@ func (h *Helper) TableMetadata(src *source.Source, tbl string) (*metadata.Table,
 		return nil, err
 	}
 
-	return grip.TableMetadata(h.Context, tbl)
+	return grip.TableMetadata(h.Context, tbl, driver.WithRowCounts)
 }
 
 // DiffDB fails the test if it leaves src's tables different from how it
@@ -1375,7 +1403,7 @@ func (h *Helper) TableMetadata(src *source.Source, tbl string) (*metadata.Table,
 // testh/diffdb/README.md):
 //
 //  1. Tables whose name doesn't match the test-generated scratch-table
-//     pattern (see isScratchTableName), such as the sakila tables and
+//     pattern (see IsScratchTableName), such as the sakila tables and
 //     views, must be identical before and after, by name and row count.
 //     Other tests' scratch tables are ignored.
 //  2. Tables created via this Helper (Helper.CreateTable, Helper.CopyTable)
@@ -1407,7 +1435,7 @@ func (h *Helper) DiffDB(src *source.Source) {
 	checker, err := diffdb.New(h.Context, diffdb.Config{
 		Name:     src.Handle,
 		Snapshot: func(ctx context.Context) ([]diffdb.Table, error) { return h.diffDBSnapshot(ctx, snapSrc) },
-		Ignore:   isScratchTableName,
+		Ignore:   IsScratchTableName,
 		Created:  func() []string { return h.createdTblsFor(src) },
 	})
 	require.NoError(h.T, err)
@@ -1428,7 +1456,7 @@ func (h *Helper) diffDBSnapshot(ctx context.Context, src *source.Source) ([]diff
 	}
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
-	md, err := grip.SourceMetadata(ctx, false)
+	md, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	if err != nil {
 		return nil, err
 	}
@@ -1480,9 +1508,13 @@ func uniqSuffixPattern(sep string) string {
 		`[` + stringz.CharsetAlphaLower + `][` + stringz.CharsetAlphanumericLower + `]{7}$`
 }
 
-// isScratchTableName reports whether name looks like a test-generated
+// IsScratchTableName reports whether name looks like a test-generated
 // scratch table name. See scratchTableNameRe.
-func isScratchTableName(name string) bool {
+//
+// A test that checks each table of a shared source must skip these tables:
+// other tests create and drop them at any time, so a table can be dropped
+// while its metadata is being read.
+func IsScratchTableName(name string) bool {
 	return scratchTableNameRe.MatchString(name)
 }
 

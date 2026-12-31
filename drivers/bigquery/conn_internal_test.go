@@ -2,9 +2,11 @@ package bigquery
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"reflect"
@@ -502,6 +504,7 @@ func TestQuery_StartRetried(t *testing.T) {
 		f.handle(routeGet, func(r *fakeReq) fakeResp { return respOK(queryJob(r.ID, "RUNNING", 0, nil)) })
 		cfg := billedConfig()
 		cfg.Dataset = ""
+		f.waits.finalState = shortWait
 		db, _ := openFake(t, f, cfg)
 		ctx, log := logContext(t)
 
@@ -550,6 +553,47 @@ func TestQuery_NetworkError(t *testing.T) {
 				require.NotContains(t, log.String(), "job_id")
 			}
 			require.Empty(t, f.canceled())
+		})
+	}
+}
+
+// TestQuery_NetworkErrorKinds checks that whatever breaks the connection while sq waits for a
+// query, there's a warning that the query may still be running. That includes the failures after
+// which sq doesn't try to read again: see isRetryable.
+func TestQuery_NetworkErrorKinds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		err  error
+		name string
+	}{
+		{io.EOF, "dropped"},
+		{&tls.CertificateVerificationError{Err: errors.New("wrong name")}, "wrong_certificate"},
+		// This is how net/http reports a proxy's refusal.
+		{errors.New(http.StatusText(http.StatusProxyAuthRequired)), "proxy_login"},
+		{errors.New(http.StatusText(http.StatusForbidden)), "proxy_forbids"},
+		{errors.New(http.StatusText(http.StatusBadGateway)), "proxy_fails"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeBQ(t)
+			f.handle(routeQuery, func(*fakeReq) fakeResp {
+				return respOK(&bq.QueryResponse{JobReference: jobRef("job1")})
+			})
+			// The query is accepted, and then the connection breaks.
+			tr := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/queries/") {
+					return nil, tc.err
+				}
+				return http.DefaultTransport.RoundTrip(req)
+			})
+			db, _ := openVia(t, f, f.srv.URL, tr)
+			ctx, log := logContext(t)
+
+			_, err := db.QueryContext(ctx, "SELECT 1") //nolint:rowserrcheck,sqlclosecheck // There are no rows.
+			require.ErrorContains(t, err, "bigquery: request failed: ")
+			require.Len(t, f.requests(routeQuery), 1)
+			require.Contains(t, log.String(), "may still be running")
+			require.Contains(t, log.String(), queryLabel+"="+queryLabelOf(t, f))
 		})
 	}
 }
@@ -719,12 +763,13 @@ func TestQuery_CancelFails(t *testing.T) {
 				return fakeResp{drop: true}
 			})
 			f.handle(routeList, tc.list)
+			f.waits.findQuery = time.Second // Enough for a second try.
 			db, _ := openFake(t, f, testConfig())
 
 			start := time.Now()
 			_, err := db.QueryContext(ctx, "SELECT 1")
 			require.ErrorIs(t, err, context.Canceled)
-			require.Less(t, time.Since(start), testWaits.findQuery+time.Second)
+			require.Less(t, time.Since(start), f.waits.findQuery+time.Second)
 			require.Empty(t, f.canceled())
 			require.Contains(t, log.String(), "level=WARN")
 			require.Contains(t, log.String(), queryLabelOf(t, f))
@@ -887,7 +932,7 @@ func TestQuery_RawRead_Retry(t *testing.T) {
 				}
 				return resultPage("job1", schema, "", row)
 			})
-			db, _ := openFake(t, f, testConfig())
+			db, c := openFake(t, f, testConfig())
 			rows, err := db.QueryContext(t.Context(), "SELECT 1")
 			if !tc.retry {
 				require.ErrorContains(t, err, "server says no")
@@ -899,10 +944,11 @@ func TestQuery_RawRead_Retry(t *testing.T) {
 
 			// The retries end, even if the context doesn't.
 			f.handle(routeResults, func(*fakeReq) fakeResp { return tc.resp })
+			c.waits.retry = shortWait
 			start := time.Now()
 			_, err = db.QueryContext(t.Context(), "SELECT 1")
 			require.Error(t, err)
-			require.Less(t, time.Since(start), testWaits.retry+2*time.Second)
+			require.Less(t, time.Since(start), shortWait+2*time.Second)
 		})
 	}
 }
@@ -1134,8 +1180,12 @@ func TestJobLocation(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		f.handle(routeGet, func(r *fakeReq) fakeResp {
-			cancel()
-			return respOK(queryJob(r.ID, "RUNNING", 0, nil))
+			if r.N == 1 {
+				cancel()
+				return respOK(queryJob(r.ID, "RUNNING", 0, nil))
+			}
+			stopped := &bq.ErrorProto{Reason: "stopped", Message: "Job execution was cancelled"}
+			return respOK(queryJob(r.ID, "DONE", 0, stopped))
 		})
 		_, err := db.ExecContext(ctx, "DELETE FROM a WHERE TRUE")
 		require.ErrorIs(t, err, context.Canceled)

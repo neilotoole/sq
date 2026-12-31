@@ -1,6 +1,7 @@
 package location
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,59 +17,7 @@ const (
 	problemPort   = "invalid port"
 )
 
-// postgresParams holds the class of each known param, by its name in lower case.
-// Param "options" isn't here, because it can set anything.
-var postgresParams = map[string]ParamClass{
-	"password":    ParamSecret,
-	"sslpassword": ParamSecret,
-
-	"user":                                ParamSafe,
-	"host":                                ParamSafe,
-	"hostaddr":                            ParamSafe,
-	"port":                                ParamSafe,
-	"dbname":                              ParamSafe,
-	"database":                            ParamSafe,
-	"application_name":                    ParamSafe,
-	"fallback_application_name":           ParamSafe,
-	"channel_binding":                     ParamSafe,
-	"client_encoding":                     ParamSafe,
-	"connect_timeout":                     ParamSafe,
-	"datestyle":                           ParamSafe,
-	"default_query_exec_mode":             ParamSafe,
-	"description_cache_capacity":          ParamSafe,
-	"gssencmode":                          ParamSafe,
-	"idle_in_transaction_session_timeout": ParamSafe,
-	"krbspn":                              ParamSafe,
-	"krbsrvname":                          ParamSafe,
-	"lock_timeout":                        ParamSafe,
-	"max_protocol_version":                ParamSafe,
-	"min_protocol_version":                ParamSafe,
-	"passfile":                            ParamSafe,
-	"pool_health_check_period":            ParamSafe,
-	"pool_max_conn_idle_time":             ParamSafe,
-	"pool_max_conn_lifetime":              ParamSafe,
-	"pool_max_conn_lifetime_jitter":       ParamSafe,
-	"pool_max_conns":                      ParamSafe,
-	"pool_min_conns":                      ParamSafe,
-	"pool_min_idle_conns":                 ParamSafe,
-	"pool_ping_timeout":                   ParamSafe,
-	"require_auth":                        ParamSafe,
-	"search_path":                         ParamSafe,
-	"service":                             ParamSafe,
-	"servicefile":                         ParamSafe,
-	"ssl":                                 ParamSafe,
-	"sslcert":                             ParamSafe,
-	"sslcertmode":                         ParamSafe,
-	"sslkey":                              ParamSafe,
-	"sslmode":                             ParamSafe,
-	"sslnegotiation":                      ParamSafe,
-	"sslrootcert":                         ParamSafe,
-	"sslsni":                              ParamSafe,
-	"statement_cache_capacity":            ParamSafe,
-	"statement_timeout":                   ParamSafe,
-	"target_session_attrs":                ParamSafe,
-	"timezone":                            ParamSafe,
-}
+const pgSpace = " \t\n\r\v\f"
 
 // IsPostgresURL returns true if pgx reads text as a URL, not as a keyword string. It
 // doesn't look for "://", because "host=h dbname=postgres://x" is a keyword string.
@@ -187,17 +136,9 @@ func (p *parsed) addPostgresParams(i int) *syntaxError {
 		if _, err = decodePostgres(s, value); err != nil {
 			return err
 		}
-		p.addPostgresField(key, value, whole, false)
+		p.addField(key, value, whole, false)
 	}
 	return nil
-}
-
-// addPostgresField adds a param of a URL, or a field of a keyword string.
-func (p *parsed) addPostgresField(key string, value, whole span, quoted bool) {
-	if key == "dbname" {
-		key = "database"
-	}
-	p.parts = append(p.parts, part{kind: partParam, span: value, key: key, whole: whole, quoted: quoted})
 }
 
 // lastParam returns the last param named key, which is the one that counts.
@@ -210,23 +151,23 @@ func (p *parsed) lastParam(key string) (part, bool) {
 	return part{}, false
 }
 
-// checkPostgresHosts returns an error if every host that pgx uses has an "@". pgx
-// accepts that, but it means that the password has an "@" which isn't encoded, so
-// the rest of the password is in the host. Arg list is the decoded hosts of the
-// authority, and start is the offset of the first.
+// checkPostgresHosts sets p.hide if a host has an "@". pgx accepts that, but it means
+// that the password has an "@" which isn't encoded, so the rest of the password is in
+// the host. Arg list is the decoded hosts of the authority, and start is the offset of
+// the first.
 //
-// It's not an error in the path of a socket, which can have an "@". But if that
-// isn't encoded, it can also be the one that ends the password: the password of
-// "alice:p@%2Fab@localhost" can be "p@/ab". So p.hide is set.
+// It isn't an error if every host of the authority has one, though pgx can't connect to
+// any of them. If sq changes the location, such as to set its catalog, it encodes the "@",
+// and then pgx can connect. Otherwise, the driver rejects it. But it's an error in a "host"
+// param, which sq doesn't change.
+//
+// The path of a socket can have an "@". But if that isn't encoded, it can also be the one
+// that ends the password: the password of "alice:p@%2Fab@localhost" can be "p@/ab".
 func (p *parsed) checkPostgresHosts(start int, list string) *syntaxError {
-	some, all := hostsWithAt(list)
+	some, _ := hostsWithAt(list)
 	p.hide = some || strings.Contains(p.shape[start:p.authority.end], "@")
 	param, ok := p.lastParam("host")
 	if !ok {
-		if all {
-			// The "@" to encode can be the one before the host, so say where that starts.
-			return &syntaxError{"'@' in host: write it as %40 in a password", start}
-		}
 		return nil
 	}
 
@@ -238,9 +179,9 @@ func (p *parsed) checkPostgresHosts(start int, list string) *syntaxError {
 		return nil
 	}
 	list, _ = decodePostgres(p.shape, param.span)
-	some, all = hostsWithAt(list)
+	some, all := hostsWithAt(list)
 	if all {
-		return &syntaxError{"'@' in host", param.start + i}
+		return &syntaxError{"host has an '@' in it", param.start + i}
 	}
 	p.hide = p.hide || some
 	return nil
@@ -314,17 +255,12 @@ func decodePostgres(shape string, sp span) (string, *syntaxError) {
 		case ' ':
 			return "", &syntaxError{"space must be written as %20", i}
 		case '%':
-			digits := shape[i+1 : min(i+3, sp.end)]
-			if n := strings.IndexByte(digits, 0); n >= 0 && (n == 0 || isHexDigit(digits[0])) {
-				i += n // The placeholder supplies the other digits.
-				continue
-			}
-			c, err := strconv.ParseUint(digits, 16, 8)
-			if err != nil || len(digits) != 2 || c == 0 {
+			decoded, size := decodeEscape(shape[i:sp.end])
+			if size == 0 || decoded == "\x00" {
 				return "", &syntaxError{problemEscape, i}
 			}
-			sb.WriteByte(byte(c))
-			i += 2
+			sb.WriteString(decoded)
+			i += size - 1
 		default:
 			sb.WriteByte(shape[i])
 		}
@@ -410,7 +346,7 @@ func (p *parsed) parsePostgresKeywords() *syntaxError {
 		}
 		value.end = min(value.end, len(s)) // The text can end with a backslash.
 
-		p.addPostgresField(key, value, span{i, value.end}, quoted)
+		p.addField(key, value, span{i, value.end}, quoted)
 		i = value.end // After a quoted value, the next field needs no space.
 	}
 	return nil
@@ -429,6 +365,16 @@ func unescapePostgres(value string) string {
 		}
 	}
 	return sb.String()
+}
+
+// postgresOptionArg matches an arg in the value of param "options".
+var postgresOptionArg = regexp.MustCompile(`(?s)(?:\\.|[^\\[:space:]])+`)
+
+// SplitPostgresOptions returns the args in the value of param "options". As the server
+// does, it splits them at whitespace, unless there's a backslash before it. It leaves the
+// backslashes in.
+func SplitPostgresOptions(options string) []string {
+	return postgresOptionArg.FindAllString(options, -1)
 }
 
 // indexFrom returns the offset of the first byte of s, from offset i on, that's in

@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -58,12 +59,12 @@ func TestAlterTableRename(t *testing.T) {
 
 	require.NoError(t, drvr.AlterTableRename(th.Context, db, "tbl", "tbl_renamed"))
 
-	md, err := grip.TableMetadata(th.Context, "tbl_renamed")
+	md, err := grip.TableMetadata(th.Context, "tbl_renamed", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "tbl_renamed", md.Name)
 
 	// Original name must no longer exist.
-	origMD, err := grip.TableMetadata(th.Context, "tbl")
+	origMD, err := grip.TableMetadata(th.Context, "tbl", driver.WithRowCounts)
 	require.Error(t, err, "old table name should not exist after rename")
 	require.Nil(t, origMD)
 }
@@ -77,7 +78,7 @@ func TestAlterTableAddColumn(t *testing.T) {
 
 	require.NoError(t, drvr.AlterTableAddColumn(th.Context, db, "tbl", "score", kind.Float))
 
-	md, err := grip.TableMetadata(th.Context, "tbl")
+	md, err := grip.TableMetadata(th.Context, "tbl", driver.WithRowCounts)
 	require.NoError(t, err)
 
 	col := md.Column("score")
@@ -94,7 +95,7 @@ func TestAlterTableRenameColumn(t *testing.T) {
 
 	require.NoError(t, drvr.AlterTableRenameColumn(th.Context, db, "tbl", "name", "full_name"))
 
-	md, err := grip.TableMetadata(th.Context, "tbl")
+	md, err := grip.TableMetadata(th.Context, "tbl", driver.WithRowCounts)
 	require.NoError(t, err)
 
 	require.NotNil(t, md.Column("full_name"), "renamed column 'full_name' not found")
@@ -116,7 +117,7 @@ func TestAlterTableColumnKinds(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(th.Context, "tbl")
+	md, err := grip.TableMetadata(th.Context, "tbl", driver.WithRowCounts)
 	require.NoError(t, err)
 
 	require.Equal(t, kind.Bytes, md.Column("name").Kind)
@@ -184,7 +185,7 @@ func TestAlterTruncate_EmbeddedQuoteIdentifier(t *testing.T) {
 	// AlterTableRenameColumn: rename the quoted column to another quoted name.
 	require.NoError(t, drvr.AlterTableRenameColumn(th.Context, db, tblName, colName, renamedCol))
 
-	md, err := grip.TableMetadata(th.Context, tblName)
+	md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.Column(renamedCol), "renamed quoted column not found")
 	require.Nil(t, md.Column(colName), "old quoted column should not exist after rename")

@@ -131,13 +131,13 @@ standard behavior: see
 ## Queries
 
 SLQ and [`sq sql`](/docs/cmd/sql) work as they do with other databases, and so do joins with other
-sources. If you give `sq sql` several statements, it returns the result of the last one. To see the
-result of each, use a [script](#sql-scripts).
+sources. If you give `sq sql` several statements, it runs them as a [script](#sql-scripts), and
+prints the result of each.
 
 ### Other datasets
 
 A project is `sq`'s [catalog](/docs/concepts#schema--catalog), and a dataset is its schema. To query
-another dataset without adding a source, use [`--src.schema`](/docs/source#source-override):
+another dataset without adding a source, use [`--src.schema`](/docs/source#override-the-schema):
 
 ```shell
 $ sq --src @usa_names --src.schema samples '.shakespeare | count'
@@ -267,7 +267,7 @@ month. See [BigQuery pricing](https://cloud.google.com/bigquery/pricing).
 regular table, but copying a view, an external table or a snapshot runs a query. BigQuery bills
 separately for storage.
 
-If you interrupt a query, `sq` asks BigQuery to cancel it. BigQuery can still bill for a canceled
+If you interrupt a query, `sq` asks BigQuery to cancel it, which can take up to 5 seconds. BigQuery can still bill for a canceled
 query.
 
 ## Writes
@@ -304,6 +304,9 @@ $ sq sql --src @sakila/bq --insert @sakila/bq.amounts 'SELECT 1 AS id, 1.234 AS 
 sq: insert @sakila/bq.amounts failed: insert into amounts: 0 rows written: row 1: bigquery: column {amount} of type NUMERIC(5,2): value {1.234} doesn't fit NUMERIC(5,2)
 ```
 
+- If BigQuery refuses the job because there are too many at once, `sq` tries again for up to 30
+  seconds. It can't do that for an insert of more than 16 MB that's refused after its upload has
+  started.
 - If the error says `0 rows written`, and doesn't mention an unconfirmed batch, nothing was written.
   You can run the command again.
 - If the error mentions an unconfirmed batch, `sq` couldn't find out whether BigQuery wrote the rows.
@@ -313,7 +316,7 @@ sq: insert @sakila/bq.amounts failed: insert into amounts: 0 rows written: row 1
 ### Tables that `sq` creates
 
 When `--insert` creates the destination table, it types each column by its
-[kind](/docs/detect#kinds):
+[kind](/docs/source/detect#kinds):
 
 | Kind                                | BigQuery type |
 | ----------------------------------- | ------------- |
@@ -374,7 +377,7 @@ columns. An insert matches columns by name, not by position.
 
 ## Type mapping
 
-`sq` maps BigQuery types to [kinds](/docs/detect#kinds) as follows:
+`sq` maps BigQuery types to [kinds](/docs/source/detect#kinds) as follows:
 
 | BigQuery type                    | Kind       | Notes                                                       |
 | -------------------------------- | ---------- | ----------------------------------------------------------- |
@@ -519,6 +522,28 @@ INSERT INTO account VALUES ('Carol', 1);
 $ sq sql --src @sakila/bq --script open.sql
 sq: sql: open.sql: transaction not committed
 ```
+
+### Interrupted writes
+
+If you stop a write with `Ctrl-C`, `sq` asks BigQuery to cancel it, and then waits for up to 8 seconds
+to find out whether it was saved. That can be too late to stop it, and then all of it is saved.
+Press `Ctrl-C` again to exit without waiting.
+
+```shell
+$ sq sql --src @sakila/bq 'INSERT INTO account SELECT * FROM big_table'
+^CWaiting for BigQuery to confirm the write
+sq: canceled
+```
+
+- **Saved:** the output is the same as if you hadn't stopped it.
+- **Not saved:** `sq` prints `canceled`.
+- **Not known:** `sq` prints `canceled: the write may have been saved`. For `--insert`, it prints the
+  number of rows in an `unconfirmed batch`.
+
+`sq` runs `CALL`, `BEGIN...END` and `EXECUTE IMMEDIATE` as queries, because they can return rows. If you
+stop one of those, `sq` cancels it, but doesn't wait to find out what it saved, so it always says that
+the write may have been saved. With `--output`, it says that too if you stop a write before the file is
+in place, and the file isn't written.
 
 ### Interrupted scripts
 

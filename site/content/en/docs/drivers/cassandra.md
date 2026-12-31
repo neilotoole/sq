@@ -46,7 +46,7 @@ only host. Leave out the user and password if the cluster doesn't require them.
 `sq` connects only to the hosts in the location, as `cqlsh` does. It doesn't look for the cluster's
 other nodes, which may not be reachable from your machine, or may be in another data center.
 
-To query another keyspace, use [`--src.schema`](/docs/source#source-override):
+To query another keyspace, use [`--src.schema`](/docs/source#override-the-schema):
 
 ```shell
 $ sq '@shop.orders | .[0:10]' --src.schema archive
@@ -224,7 +224,8 @@ NULL             1798028627886443
 ```
 
 `sq sql` doesn't apply the full scan rule. To query a table of another keyspace, qualify the table's
-name, or use `--src.schema`. `USE` has an effect only in a [script](#cql-scripts).
+name, or use `--src.schema`. `USE` applies to the statements after it in the same argument or
+[script](#cql-scripts).
 
 ### CQL scripts
 
@@ -292,6 +293,27 @@ Cassandra doesn't report how many rows a statement affects, so `sq sql` prints
 
 `sq tbl copy`, `sq tbl truncate` and `sq tbl drop` don't support Cassandra. Use `sq sql` for
 `TRUNCATE` and `DROP TABLE`.
+
+### Interrupted writes
+
+Cassandra has no way to stop a statement once the server has it. If you press `Ctrl-C` during a write,
+such as an `INSERT` or a `CREATE TABLE`, `sq` waits for up to 8 seconds to find out whether it was
+saved. Usually, Cassandra answers at once. Press `Ctrl-C` again to exit without waiting.
+
+```shell
+$ sq sql --src @sakila/cass 'TRUNCATE actor_copy'
+^CWaiting for Cassandra to finish the statement
+sq: canceled: the write may have been saved
+```
+
+- **Saved:** the output is the same as if you hadn't pressed `Ctrl-C`.
+- **Not saved:** `sq` prints `canceled`. For example, Cassandra refused the statement, or `sq` hadn't
+  sent it yet.
+- **Not known:** `sq` prints `canceled: the write may have been saved`. Cassandra can still complete the
+  statement after `sq` exits.
+
+For a write with a condition, such as `INSERT ... IF NOT EXISTS`, `sq` always says that it may have
+been saved.
 
 ## Type mapping
 
