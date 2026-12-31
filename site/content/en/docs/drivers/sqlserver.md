@@ -131,8 +131,9 @@ What `sq` prints depends on what you stop:
   all in one argument to `sq sql`.
 - **[`--insert`](/docs/output#insert):** `canceled`. It uses a transaction, so no rows are saved. There
   are two cases in which `sq` says that the write may have been saved. If you stop it while the server
-  commits that transaction, `sq` waits for the outcome, but the server may not answer in time. And if a
-  trigger rolls back the transaction, what the trigger writes after that is saved.
+  commits that transaction, `sq` waits for the outcome, but the server may not answer in time. And if
+  you stop it while a trigger runs, the trigger can have rolled back the transaction itself. What it
+  writes after that is saved, although the rows aren't.
 - **A [script](#sql-scripts):** the statement that was interrupted, as in `script.sql:4: statement 2
   interrupted (1 completed)`. The changes of statement 2 may have been saved. If the script has a
   transaction open, the server undoes that instead.
