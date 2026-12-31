@@ -484,24 +484,39 @@ ORDER BY table_name`
 // getTableMetadata returns the metadata of the table, view or materialized view
 // tblName. If there's no such relation, the error is a driver.NotExistError.
 //
-// If the relation is dropped after readTableMetadata looks it up, but before it
-// reads the columns, the column query returns no rows and no error. A relation
-// that exists can have no columns too, as with "CREATE TABLE t ()". So if there
-// are no columns, the relation is read again, once: if it's gone, that returns
-// the not-found error, and if it was dropped and re-created, that returns the
-// new one (#2574).
+// If the relation is dropped just before readTableMetadata reads its columns,
+// the column query returns no rows and no error. A relation that exists can
+// have no columns too, as with "CREATE TABLE t ()". So if there are no columns,
+// the relation is read again, to tell the two apart (#2574). That read doesn't
+// count the rows: counting runs a view's query, which can be slow or have side
+// effects, so it's done once for a relation that hasn't changed.
 func getTableMetadata(ctx context.Context, db txDB, tblName string, counts driver.RowCounts,
 ) (*metadata.Table, error) {
 	tblMeta, err := readTableMetadata(ctx, db, tblName, counts)
 	if err != nil || len(tblMeta.Columns) > 0 {
 		return tblMeta, err
 	}
-	return readTableMetadata(ctx, db, tblName, counts)
+
+	again, err := readTableMetadata(ctx, db, tblName, driver.NoRowCounts)
+	switch {
+	case err != nil:
+		// The error is a driver.NotExistError if the relation is gone.
+		return nil, err
+	case len(again.Columns) == 0:
+		// The relation has no columns.
+		return tblMeta, nil
+	case counts == driver.NoRowCounts:
+		return again, nil
+	default:
+		// The relation was dropped and re-created, so tblMeta's row count is the
+		// old relation's.
+		return readTableMetadata(ctx, db, tblName, counts)
+	}
 }
 
 // readTableMetadata reads the metadata of the relation tblName, for
 // getTableMetadata. The queries aren't atomic: if the relation is dropped
-// before its columns are read, it's returned with no columns.
+// before its columns are read, it can be returned with no columns.
 func readTableMetadata(ctx context.Context, db txDB, tblName string, counts driver.RowCounts,
 ) (*metadata.Table, error) {
 	log := lg.FromContext(ctx)

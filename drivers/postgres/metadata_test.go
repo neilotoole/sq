@@ -58,15 +58,16 @@ func (db dropBeforeColumnMetadata) BeginTx(ctx context.Context, _ *sql.TxOptions
 	return nil, &pgconn.PgError{Severity: "ERROR", Code: "XX000", Message: "could not open relation with OID 12345"}
 }
 
-// TestMetadata_VanishedBeforeColumnRead verifies the metadata of a table or
-// materialized view that's dropped after it was looked up, but before its
+// TestMetadata_VanishedBeforeColumnRead verifies the metadata of a table, view
+// or materialized view that's dropped after it was looked up, but before its
 // columns are read. The column query then returns no rows and no error, so the
 // relation must be read again, to tell it from one that has no columns (#2574).
 //
 //   - dropped: a scan of the source leaves out the relation, and a lookup of
 //     the relation itself returns the usual not-found error.
-//   - recreated: the relation is returned as it now is.
-//   - no_columns: Postgres allows a relation with no columns. It's kept.
+//   - recreated: the relation is returned as it now is, with its new row count.
+//   - no_columns: Postgres allows a relation with no columns. It's kept, and its
+//     rows are counted only once: the view's query fails if it's run again.
 func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 	t.Parallel()
 
@@ -78,9 +79,11 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 		// drop is executed just before the first read of the relation's columns,
 		// and recreate just after it. Either can be empty.
 		drop, recreate string
-		// wantFound is whether the relation is found, and wantCols is its columns.
+		// wantFound is whether the relation is found, wantCols is its columns, and
+		// wantRows is its row count, if rows are counted.
 		wantFound bool
 		wantCols  []string
+		wantRows  int64
 	}{
 		{
 			name:   "table/dropped",
@@ -91,14 +94,29 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 			name:      "table/recreated",
 			create:    "CREATE TABLE probe (id int)",
 			drop:      "DROP TABLE probe",
-			recreate:  "CREATE TABLE probe (a text, b text)",
+			recreate:  "CREATE TABLE probe AS SELECT 'x'::text AS a, 'y'::text AS b FROM generate_series(1, 3)",
 			wantFound: true,
 			wantCols:  []string{"a", "b"},
+			wantRows:  3,
 		},
 		{
 			name:      "table/no_columns",
-			create:    "CREATE TABLE probe ()",
+			create:    "CREATE TABLE probe (); INSERT INTO probe DEFAULT VALUES",
 			wantFound: true,
+			wantRows:  1,
+		},
+		{
+			name:   "view/dropped",
+			create: "CREATE VIEW probe AS SELECT 1 AS id",
+			drop:   "DROP VIEW probe",
+		},
+		{
+			// The sequence has only one value.
+			name: "view/no_columns",
+			create: "CREATE SEQUENCE seq START 2 MAXVALUE 2; " +
+				"CREATE VIEW probe AS SELECT WHERE nextval('seq') > 0",
+			wantFound: true,
+			wantRows:  1,
 		},
 		{
 			name:   "matview/dropped",
@@ -109,6 +127,7 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 			name:      "matview/no_columns",
 			create:    "CREATE MATERIALIZED VIEW probe AS SELECT",
 			wantFound: true,
+			wantRows:  1,
 		},
 	}
 
@@ -148,6 +167,12 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 						gotCols = append(gotCols, col.Name)
 					}
 					require.Equal(t, tc.wantCols, gotCols)
+
+					wantRows := tc.wantRows
+					if counts == driver.NoRowCounts {
+						wantRows = -1
+					}
+					require.Equal(t, wantRows, tbl.RowCount)
 				}
 
 				t.Run("source", func(t *testing.T) {

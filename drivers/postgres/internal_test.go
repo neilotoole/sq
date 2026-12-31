@@ -433,7 +433,7 @@ func TestIsErrScanRetryable(t *testing.T) {
 
 // TestIsErrTableNotFound pins the predicate that getSourceMetadata uses to
 // tolerate a table dropped mid-scan: it must match a 42P01 wrapped by errw AND
-// the typed not-found error returned by the getTableMetadata /
+// the typed not-found error returned by the readTableMetadata /
 // getMatviewMetadata existence gates, and nothing else. See issue #945.
 func TestIsErrTableNotFound(t *testing.T) {
 	t.Parallel()
