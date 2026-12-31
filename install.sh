@@ -104,6 +104,17 @@ if [ -r /etc/debian_version ] && command_exists apt; then
 
   echo "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *" > /etc/apt/sources.list.d/sq.list
 
+  # If Debian or Ubuntu ever has its own sqio, the higher version would win, so an
+  # upgrade could replace ours. The default priority is 500. This has its own
+  # file, because it must be in place before we install sqio, and the pin for sq
+  # sometimes can't be written until after that.
+  cat <<EOF > /etc/apt/preferences.d/sqio
+Explanation: Prefer the sqio package from https://sq.io to any other.
+Package: sqio
+Pin: origin apt.fury.io
+Pin-Priority: 501
+EOF
+
   # Our repo also has packages called sq: the older releases, and an empty one
   # that moves older installs to sqio. On older Debian and Ubuntu releases, their
   # versions are higher than Sequoia's, so without this pin, apt could replace

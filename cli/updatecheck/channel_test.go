@@ -390,6 +390,13 @@ func TestInstallScript(t *testing.T) {
 	// sq v0.58.1 to v0.61.0 takes this text to mean that apt can't replace it with
 	// Sequoia, and then its update notice suggests an apt command, which would.
 	require.NotContains(t, pin, "Pin-Priority: -1")
+
+	// The rule that prefers our sqio must be in place before sqio is installed.
+	before, _, ok := strings.Cut(string(data), "\n  apt install -y sqio sq-\n")
+	require.True(t, ok)
+	_, rule, ok := strings.Cut(before, " > /etc/apt/preferences.d/sqio\n")
+	require.True(t, ok)
+	require.Contains(t, rule, "\nPackage: sqio\nPin: origin apt.fury.io\nPin-Priority: 501\nEOF\n")
 	require.Contains(t, string(data), "\n  apt install -y sqio sq-\n")
 
 	// The notice about the new package name links to a section of the docs.

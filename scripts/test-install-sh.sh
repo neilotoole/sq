@@ -53,6 +53,7 @@ cases=(
   apt-older-sq
   apt-back-to-old
   apt-newer-sqio
+  apt-other-sqio
   apt-held-sq
   apt-sequoia-after-debian-12
   apt-sequoia-after-debian-13
@@ -157,6 +158,7 @@ apt_helpers='
 export DEBIAN_FRONTEND=noninteractive
 old_version='"${old_tag#v}"'
 pin=/etc/apt/preferences.d/sq
+sqio_pin=/etc/apt/preferences.d/sqio
 
 # state NAME: switch the local repo to a state (see scripts/test-apt-repo/repo.py).
 state() {
@@ -192,6 +194,8 @@ want_moved() {
   apt-mark showmanual | grep -qx sqio || fail "sqio is not marked as manually installed"
   printf "Package: sq\nPin: origin apt.fury.io\nPin-Priority: -2\n" > /tmp/want_pin
   grep -v "^Explanation:" "$pin" | cmp -s - /tmp/want_pin || fail "unexpected pin: $(cat "$pin")"
+  printf "Package: sqio\nPin: origin apt.fury.io\nPin-Priority: 501\n" > /tmp/want_pin
+  grep -v "^Explanation:" "$sqio_pin" | cmp -s - /tmp/want_pin || fail "unexpected pin: $(cat "$sqio_pin")"
   upgrade_all
   apt-get autoremove -y -qq > /dev/null
   want_debs "sqio=$1"
@@ -459,6 +463,45 @@ want_sq 0.63.0
 want_moved 0.63.0
 '
     ;;
+  apt-other-sqio)
+    # Another repo, as Debian might one day, has its own sqio, with a higher
+    # version and no sq command. install.sh and upgrades must use ours, both for
+    # an older install and for a new one. Without the pin, apt takes the other.
+    image=debian:stable
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+other=/tmp/other
+mkdir -p "$other/tree/DEBIAN" "$other/tree/usr/bin"
+printf "#!/bin/sh\n" > "$other/tree/usr/bin/sqio"
+chmod +x "$other/tree/usr/bin/sqio"
+printf "Package: sqio\nVersion: 0.70.0-1\nArchitecture: all\nMaintainer: Test <test@example.com>\nDescription: another sqio\n" \
+  > "$other/tree/DEBIAN/control"
+dpkg-deb -b "$other/tree" "$other/sqio.deb"
+{
+  cat "$other/tree/DEBIAN/control"
+  printf "Filename: ./sqio.deb\nSize: %s\nSHA256: %s\n" "$(stat -c %s "$other/sqio.deb")" "$(sha256sum "$other/sqio.deb" | cut -d " " -f 1)"
+} > "$other/Packages"
+old_install '"$old_tag"'
+echo "deb [trusted=yes] file:$other ./" > /etc/apt/sources.list.d/other.list
+state new
+apt-cache madison sqio | grep -q "0\.70\.0-1" || fail "the other sqio is not available"
+apt_install notice
+want_moved 0.62.0
+want_sq 0.62.0
+apt-get purge -y -qq sqio > /dev/null
+rm "$pin" "$sqio_pin"
+apt_install quiet
+want_moved 0.62.0
+state later
+upgrade_all
+want_debs "sqio=0.63.0"
+want_sq 0.63.0
+rm "$sqio_pin"
+upgrade_all
+want_debs "sqio=0.70.0-1"
+'
+    ;;
   apt-held-sq)
     # apt can't replace a held package. install.sh must stop before it changes
     # anything, and work once the hold is removed.
@@ -517,7 +560,7 @@ before=$(dpkg-query -W -f="\${db:Status-Status} \${Version} \${Homepage}" sq)
 ok "Sequoia: $before"
 install_must_fail "A different sq package is installed"
 [ "$(dpkg-query -W -f="\${db:Status-Status} \${Version} \${Homepage}" sq)" = "$before" ] || fail "Sequoia changed"
-for f in /etc/apt/sources.list.d/sq.list /etc/apt/preferences.d/sq /usr/share/keyrings/sq.gpg; do
+for f in /etc/apt/sources.list.d/sq.list /etc/apt/preferences.d/sq /etc/apt/preferences.d/sqio /usr/share/keyrings/sq.gpg; do
   [ ! -e "$f" ] || fail "$f was written"
 done
 ok "Sequoia kept, apt config unchanged"

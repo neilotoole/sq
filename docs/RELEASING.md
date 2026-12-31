@@ -394,6 +394,10 @@ Debian and Ubuntu have an unrelated package called `sq`
 ([#2569](https://github.com/neilotoole/sq/issues/2569)). The command is still `sq`, and the packages
 for other systems keep that name.
 
+`install.sh` also tells apt to prefer our `sqio`, in case Debian or Ubuntu ever packages `sq` under
+that name. Debian policy wouldn't let their package have a command called `sq`, so if an upgrade
+switched someone to it, their `sq` command would disappear.
+
 If the name `sq` is taken on another platform, use `sqio` there too. Don't raise our version, for
 example with an epoch, to win over the other package.
 
