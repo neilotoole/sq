@@ -57,6 +57,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -84,6 +85,9 @@ var _ driver.Provider = (*Provider)(nil)
 // Provider is the rqlite implementation of driver.Provider.
 type Provider struct {
 	Log *slog.Logger
+
+	// Shutdown lets the driver wait for the outcome of a write after Ctrl-C. It can be nil.
+	Shutdown *shutdown.Grace
 }
 
 // DriverFor implements driver.Provider.
@@ -92,14 +96,18 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, shutdown: p.Shutdown}, nil
 }
 
-var _ driver.SQLDriver = (*driveri)(nil)
+var (
+	_ driver.SQLDriver          = (*driveri)(nil)
+	_ driver.QueryWriteDetector = (*driveri)(nil)
+)
 
 // driveri is the rqlite implementation of driver.SQLDriver.
 type driveri struct {
-	log *slog.Logger
+	log      *slog.Logger
+	shutdown *shutdown.Grace
 
 	// schema is the schema override of the source that the driver was opened
 	// for, or empty. SQLite looks for an unqualified name in main, whatever the
@@ -114,7 +122,7 @@ func (d *driveri) withSchema(schma string) *driveri {
 	if schma == d.schema {
 		return d
 	}
-	return &driveri{log: d.log, schema: schma}
+	return &driveri{log: d.log, shutdown: d.shutdown, schema: schma}
 }
 
 // qualify returns tbl with d's schema override, if tbl has no schema and d has
@@ -233,6 +241,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		transport:   newTransport(opts.insecure),
 		openTimeout: driver.OptConnOpenTimeout.Get(src.Options),
 		reqTimeout:  requestTimeout(dsn),
+		grace:       d.shutdown,
 	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
@@ -296,7 +305,9 @@ func timeoutParam(rawURL string) (time.Duration, bool) {
 // Truncate in a real Tx (sqlite3, postgres), where reset failure
 // rolls the DELETE back and they return (0, err). Callers checking
 // the affected count across drivers should be aware.
-func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, reset bool) (int64, error) {
+func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, reset bool) (
+	affected int64, err error,
+) {
 	db, err := d.doOpen(ctx, src)
 	if err != nil {
 		return 0, errw(err)
@@ -310,31 +321,49 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	// Use src's override rather than d's: d may be Provider's driver, or that of
 	// another source.
 	d = d.withSchema(src.Schema)
-	affected, err := sqlz.ExecAffected(ctx, db, "DELETE FROM "+d.tblfmt(tbl))
+	affected, err = sqlz.ExecAffected(ctx, db, "DELETE FROM "+d.tblfmt(tbl))
 	if err != nil {
 		return affected, enrichConnError(errw(err), src)
 	}
 
-	if reset {
-		seqProbe := "SELECT COUNT(name) FROM " + sl3shared.MasterTable(d.schema) +
-			" WHERE type='table' AND name='sqlite_sequence'"
-		var seqCount int64
-		if err = db.QueryRowContext(ctx, seqProbe).Scan(&seqCount); err != nil {
-			return affected, enrichConnError(errw(err), src)
-		}
-		if seqCount > 0 {
-			// sqlite_sequence holds the table's stored name, which may differ
-			// in case from tbl (gh1311).
-			//nolint:gosec // G202: SequenceTable quotes the schema
-			seqReset := "UPDATE " + sl3shared.SequenceTable(d.schema) +
-				" SET seq = 0 WHERE name = ? COLLATE NOCASE"
-			if _, err = db.ExecContext(ctx, seqReset, tbl); err != nil {
-				return affected, enrichConnError(errw(err), src)
-			}
+	if !reset {
+		return affected, nil
+	}
+	err = d.resetSequence(ctx, db, tbl)
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		// The rows are gone, so finish the job, even if ctx was canceled meanwhile. It does no harm
+		// to reset the counter twice.
+		resetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCancelLimit)
+		defer cancel()
+		if err = d.resetSequence(resetCtx, db, tbl); err != nil {
+			// "Canceled" alone would say that nothing was changed.
+			return affected, driver.NewCanceledWriteError(errz.Wrap(ctx.Err(), err.Error()))
 		}
 	}
-
+	if err != nil {
+		return affected, enrichConnError(errw(err), src)
+	}
 	return affected, nil
+}
+
+// resetCancelLimit is how long Truncate has to reset the table's counter if it was canceled. It
+// comes on top of defaultCancelLimit, and the two together must be less than shutdown.HoldLimit.
+const resetCancelLimit = time.Second
+
+// resetSequence resets the AUTOINCREMENT counter of tbl, if it has one.
+func (d *driveri) resetSequence(ctx context.Context, db sqlz.DB, tbl string) error {
+	seqProbe := "SELECT COUNT(name) FROM " + sl3shared.MasterTable(d.schema) +
+		" WHERE type='table' AND name='sqlite_sequence'"
+	var seqCount int64
+	if err := db.QueryRowContext(ctx, seqProbe).Scan(&seqCount); err != nil || seqCount == 0 {
+		return err
+	}
+	// sqlite_sequence holds the table's stored name, which may differ
+	// in case from tbl (gh1311).
+	seqReset := "UPDATE " + sl3shared.SequenceTable(d.schema) +
+		" SET seq = 0 WHERE name = ? COLLATE NOCASE"
+	_, err := db.ExecContext(ctx, seqReset, tbl)
+	return err
 }
 
 // ValidateSource implements driver.Driver. Guards both the driver

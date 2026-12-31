@@ -582,12 +582,15 @@ fails before it's sent. `MaxBatchValues` alone counts values, not bytes.
 Ctrl-C cancels the command's context, and `sq` exits 2 seconds later if the command hasn't
 finished. That can be too short to cancel a statement on the server, or to find out whether a write
 was saved. [`shutdown.Grace`](../libsq/core/shutdown/shutdown.go) lets a driver ask for up to 10
-seconds in all. The BigQuery, Postgres and MySQL drivers are examples.
+seconds in all. The BigQuery, Postgres, MySQL and rqlite drivers are examples.
 
 - **Get it from `Provider.Shutdown`,** a field that's set where the driver is registered, in
   `cli/run.go`. It can be nil.
 - **Call `Hold` before the statement starts,** with a message such as `Waiting for BigQuery to confirm
   the write`, and release it when the outcome is known.
+- **If the server can't be asked to stop a write, use `Extend`** instead of `Hold`. It returns a
+  context for the request that lives on for a while after Ctrl-C, so that the driver gets the server's
+  answer.
 - **Give the driver's own wait a lower limit,** such as 8 seconds, so that there's time to print the
   outcome.
 - **If the outcome isn't known, return `driver.NewCanceledWriteError`.** `sq` then says that the write

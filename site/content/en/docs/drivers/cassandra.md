@@ -294,6 +294,27 @@ Cassandra doesn't report how many rows a statement affects, so `sq sql` prints
 `sq tbl copy`, `sq tbl truncate` and `sq tbl drop` don't support Cassandra. Use `sq sql` for
 `TRUNCATE` and `DROP TABLE`.
 
+### Interrupted writes
+
+Cassandra has no way to stop a statement once the server has it. If you press `Ctrl-C` during a write,
+such as an `INSERT` or a `CREATE TABLE`, `sq` waits for up to 8 seconds to find out whether it was
+saved. Usually, Cassandra answers at once. Press `Ctrl-C` again to exit without waiting.
+
+```shell
+$ sq sql --src @sakila/cass 'TRUNCATE actor_copy'
+^CWaiting for Cassandra to finish the statement
+sq: canceled: the write may have been saved
+```
+
+- **Saved:** the output is the same as if you hadn't pressed `Ctrl-C`.
+- **Not saved:** `sq` prints `canceled`. For example, Cassandra refused the statement, or `sq` hadn't
+  sent it yet.
+- **Not known:** `sq` prints `canceled: the write may have been saved`. Cassandra can still complete the
+  statement after `sq` exits.
+
+For a write with a condition, such as `INSERT ... IF NOT EXISTS`, `sq` always says that it may have
+been saved.
+
 ## Type mapping
 
 | Cassandra                                          | `sq` kind  | Notes                                                  |
