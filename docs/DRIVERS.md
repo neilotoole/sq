@@ -588,6 +588,8 @@ seconds in all. The BigQuery, Postgres and MySQL drivers are examples.
   `cli/run.go`. It can be nil.
 - **Call `Hold` before the statement starts,** with a message such as `Waiting for BigQuery to confirm
   the write`, and release it when the outcome is known.
+- **Use `Interrupted` for work whose context isn't canceled,** such as a slow rollback, to cut it
+  short when the user interrupts `sq`.
 - **Give the driver's own wait a lower limit,** such as 8 seconds, so that there's time to print the
   outcome.
 - **If the outcome isn't known, return `driver.NewCanceledWriteError`.** `sq` then says that the write

@@ -45,11 +45,11 @@ type Grace struct {
 	// channel is closed when notify returns.
 	shown map[string]chan struct{}
 
-	// holds are the current holds, oldest first.
-	holds []*hold
-
 	// interrupted is closed when Wait is called.
 	interrupted chan struct{}
+
+	// holds are the current holds, oldest first.
+	holds []*hold
 
 	interruptOnce sync.Once
 

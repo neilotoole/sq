@@ -278,8 +278,8 @@ func (t *cancelTx) Rollback() error {
 	case <-time.After(rollbackLimit):
 	}
 	_ = t.conn.netConn.Close()
-	<-done
-	_ = t.conn.implConn.Close()
+	t.conn.connector.log.Debug("Cut the rollback short", lga.Err, <-done)
+	_ = t.conn.Close()
 	return nil
 }
 
@@ -423,7 +423,8 @@ func (w *watch) finish(err error) {
 	case w.killed && !hasErrCode(err, errNumQueryInterrupted):
 		// The statement may have ended before the server got the request. MySQL 5.6 then
 		// stops the next one, so give it one.
-		defer w.hold()()
+		release := w.hold()
+		defer release()
 		ctx, cancel := context.WithDeadline(context.Background(), w.deadline)
 		defer cancel()
 		if _, err = w.conn.implConn.ExecContext(ctx, "DO 0", nil); err != nil {
@@ -450,7 +451,8 @@ func (w *watch) handleCancel(ctx context.Context) {
 		return // The deadline passed, and implCtx has the same one.
 	}
 
-	defer w.hold()()
+	release := w.hold()
+	defer release()
 	w.deadline = time.Now().Add(w.conn.connector.cancelLimit())
 	limitCtx, cancel := context.WithDeadline(context.Background(), w.deadline)
 	defer cancel()
