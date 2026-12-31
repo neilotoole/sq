@@ -493,6 +493,21 @@ func (h *Hunk) SideOffsets() (left, right int) {
 	return h.leftOffset, h.rightOffset
 }
 
+// WriteLines writes each line of text to w, between prefix and suffix. In a
+// diff, every line needs its own prefix, such as "+", but a table row can have
+// more than one line, if a value has newlines. Arg suffix must end with a
+// newline, because the line's own newline isn't written.
+func WriteLines(w io.Writer, prefix, text, suffix []byte) error {
+	for line := range bytes.Lines(text) {
+		for _, b := range [][]byte{prefix, bytes.TrimSuffix(line, []byte{'\n'}), suffix} {
+			if _, err := w.Write(b); err != nil {
+				return errz.Err(err)
+			}
+		}
+	}
+	return nil
+}
+
 // Close implements io.Closer.
 func (h *Hunk) Close() error {
 	h.mu.Lock()

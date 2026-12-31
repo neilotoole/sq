@@ -838,6 +838,46 @@ func TestDiff_Data_TextMultilineValue(t *testing.T) {
 	}
 }
 
+// TestDiff_Data_CSVMultilineValue verifies that the csv and tsv formats give
+// each line of a row the row's prefix, if a value has newlines. A line of a
+// value can itself start with "+" or "-".
+func TestDiff_Data_CSVMultilineValue(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT, w TEXT)`
+
+	got := map[string][]string{}
+	for _, format := range []string{"csv", "tsv"} {
+		out, err := runSQLiteDiff(t, ddl, ddl,
+			`INSERT INTO t VALUES (1,'l1'||char(10)||'+l2','x'),(2,'b'||char(10)||char(10)||'c','x'),(3,'d','x')`,
+			`INSERT INTO t VALUES (1,'l1'||char(10)||'+l2','x'),(2,'b'||char(10)||'-C','x'),(3,'d','x'),`+
+				`(4,'m'||char(10)||'n','x')`,
+			"--format", format)
+		require.Error(t, err)
+		require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		require.Greater(t, len(lines), 2)
+		got[format] = lines[2:]
+	}
+
+	want := []string{
+		"@@ -1,3 +1,4 @@",
+		` 1,"l1`,
+		` +l2",x`,
+		`-2,"b`,
+		`-`,
+		`-c",x`,
+		`+2,"b`,
+		`+-C",x`,
+		` 3,d,x`,
+		`+4,"m`,
+		`+n",x`,
+	}
+	require.Equal(t, want, got["csv"])
+	for i := range want[1:] {
+		want[i+1] = strings.ReplaceAll(want[i+1], ",", "\t")
+	}
+	require.Equal(t, want, got["tsv"])
+}
+
 // TestDiff_Data_TextColumnWidths verifies that the text format gives both sides
 // the same column widths if the tables have the same columns, so that a changed
 // value is easy to compare. If the columns differ, each side has its own widths.
