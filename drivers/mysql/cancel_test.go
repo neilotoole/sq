@@ -141,7 +141,13 @@ func TestCancel(t *testing.T) {
 					}
 					require.ErrorIs(t, err, context.Canceled)
 					require.Equal(t, tc.wantUnknown, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
-					require.False(t, isRunning())
+
+					// MariaDB answers just before its process list shows the connection as idle. If
+					// the statement hadn't stopped, it would still be waiting for the lock.
+					for deadline := time.Now().Add(10 * time.Second); isRunning(); {
+						require.True(t, time.Now().Before(deadline), "statement didn't stop")
+						time.Sleep(20 * time.Millisecond)
+					}
 
 					// Without the lock, the statement would complete now, if it hadn't stopped.
 					require.NoError(t, tx.Rollback())
