@@ -834,9 +834,10 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 //
 // A waitErr that is a bare context error (see isBareCtxErr) is taken to come
 // from the same cancellation, or from a deadline that the sender shares, and
-// so doesn't replace err.
+// so doesn't replace err. That's unless it's a driver.CanceledWriteError.
 func PreferWriterErr(err, waitErr error) error {
-	if waitErr == nil || !errors.Is(err, context.Canceled) || isBareCtxErr(waitErr) {
+	if waitErr == nil || !errors.Is(err, context.Canceled) ||
+		(isBareCtxErr(waitErr) && !errz.Has[*driver.CanceledWriteError](waitErr)) {
 		return err
 	}
 	return waitErr

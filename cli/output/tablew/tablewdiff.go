@@ -117,7 +117,7 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 		}
 
 		if pairs[i].Equal() {
-			writeLines(dest, dw.contextPrefix, rows1[i1], dw.contextSuffix)
+			_ = diffdoc.WriteLines(dest, dw.contextPrefix, rows1[i1], dw.contextSuffix)
 			i++
 			i1++
 			i2++
@@ -140,7 +140,7 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 		// Deletion pass: every pair with a left side (removed + changed).
 		for p := i; p < end; p++ {
 			if pairs[p].Rec1() != nil {
-				writeLines(dest, dw.deletePrefix, rows1[i1], dw.deleteSuffix)
+				_ = diffdoc.WriteLines(dest, dw.deletePrefix, rows1[i1], dw.deleteSuffix)
 				i1++
 			}
 		}
@@ -148,7 +148,7 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 		// Insertion pass: every pair with a right side (added + changed).
 		for p := i; p < end; p++ {
 			if pairs[p].Rec2() != nil {
-				writeLines(dest, dw.insertPrefix, rows2[i2], dw.insertSuffix)
+				_ = diffdoc.WriteLines(dest, dw.insertPrefix, rows2[i2], dw.insertSuffix)
 				i2++
 			}
 		}
@@ -194,14 +194,4 @@ func (dw *diffWriter) renderRows(ctx context.Context, recMeta record.Meta, recs 
 		rows[i], rest = rest[:size], rest[size:]
 	}
 	return rows, nil
-}
-
-// writeLines writes each line of row to dest, between prefix and suffix. Arg
-// suffix contains the newline.
-func writeLines(dest *diffdoc.Hunk, prefix, row, suffix []byte) {
-	for line := range bytes.Lines(row) {
-		_, _ = dest.Write(prefix)
-		_, _ = dest.Write(bytes.TrimSuffix(line, []byte{'\n'}))
-		_, _ = dest.Write(suffix)
-	}
 }

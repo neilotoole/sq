@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -115,25 +116,36 @@ func readPacket(r io.Reader) ([]byte, error) {
 	return packet, err
 }
 
-// TestExecScript_LostReply verifies that a batch fails if the connection is lost
-// before all of the server's reply to it has been read.
-func TestExecScript_LostReply(t *testing.T) {
-	st := newScriptTest(t)
-
-	src := st.th.Source(sakila.MS).Clone()
+// proxySource returns a source like src, but whose server is the proxy that newProxy returns the
+// address of. The proxy can read what the client sends.
+func proxySource(t *testing.T, src *source.Source, newProxy func(server string) string) *source.Source {
+	t.Helper()
+	src = src.Clone()
 	loc, err := url.Parse(src.Location.Reveal())
 	require.NoError(t, err)
 	port := loc.Port()
 	if port == "" {
 		port = "1433"
 	}
-	proxy := newLosingProxy(t, net.JoinHostPort(loc.Hostname(), port))
-	loc.Host = proxy.addr
+	loc.Host = newProxy(net.JoinHostPort(loc.Hostname(), port))
 	query := loc.Query()
-	query.Set("encrypt", "disable") // The proxy has to read the batches.
+	query.Set("encrypt", "disable")
 	loc.RawQuery = query.Encode()
 	src.Handle += "_proxy"
 	src.Location = location.Parse(src.Type(), loc.String())
+	return src
+}
+
+// TestExecScript_LostReply verifies that a batch fails if the connection is lost
+// before all of the server's reply to it has been read.
+func TestExecScript_LostReply(t *testing.T) {
+	st := newScriptTest(t)
+
+	var proxy *losingProxy
+	src := proxySource(t, st.th.Source(sakila.MS), func(server string) string {
+		proxy = newLosingProxy(t, server)
+		return proxy.addr
+	})
 	st.grip = st.th.Open(st.th.Add(src))
 
 	const lost = "connection lost"
