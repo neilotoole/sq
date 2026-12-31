@@ -94,6 +94,9 @@ sq: sql: more.sql:2: statement 1 failed (0 completed): ERROR 2627: mssql: Violat
   can still be wrong if a trigger runs SQL in a string.
 - If the connection is lost while a batch runs, that batch counts as failed, but the server may have
   completed it. This includes a `COMMIT`.
+- If you stop `sq` with `Ctrl-C`, it asks the server to stop the batch that's running, and the rest of
+  the script doesn't run. The changes of the statements before it are kept, unless they're in a
+  transaction. See [Interrupted writes](#interrupted-writes).
 - After `SET NOEXEC ON`, the server doesn't run the batches that follow, but `sq` counts them as
   executed. If the `COMMIT` of a transaction is one of them, the script fails with "transaction not
   committed". The same goes for `PARSEONLY`, `FMTONLY` and the `SHOWPLAN` settings.
@@ -105,6 +108,29 @@ sq: sql: more.sql:2: statement 1 failed (0 completed): ERROR 2627: mssql: Violat
   an error.
 - The server compiles a whole batch before it runs any of it. With tens of thousands of `INSERT`
   statements, this takes minutes. Put a `GO` after every thousand or so.
+
+## Interrupted writes
+
+If you stop a write with `Ctrl-C`, `sq` asks SQL Server to stop the statement, and waits for up to 8
+seconds for that to happen. It can take that long if the server has to undo many changes. Press
+`Ctrl-C` again to exit without waiting.
+
+```shell
+$ sq sql --src @sakila/ms 'INSERT INTO account SELECT * FROM big_table'
+^CWaiting for SQL Server to cancel the statement
+sq: canceled: the write may have been saved
+```
+
+SQL Server confirms that it got the request, but `sq` can't tell whether the statement was stopped, or
+had just finished. So check the table if you see this message. Usually, a statement that was still
+running has changed nothing: the server undoes what it did.
+
+`sq` prints only `canceled` if nothing was saved. That's the case for:
+
+- A write in a transaction, such as in a [script](#sql-scripts) that begins with `BEGIN TRANSACTION`.
+  The server undoes all of the transaction.
+- [`--insert`](/docs/output#insert), which uses a transaction.
+- A query. `sq` treats a `SELECT` as a read, even if it has an `OPENQUERY` that writes.
 
 ## Notes
 
