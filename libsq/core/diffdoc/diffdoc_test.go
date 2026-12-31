@@ -624,3 +624,44 @@ func TestExecute_NestedReportsOwnDiffersOnly(t *testing.T) {
 	require.ErrorIs(t, err, wantErr)
 	require.NoError(t, <-innerErrCh, "the inner Execute's output was complete before its parent was canceled")
 }
+
+func TestWriteLines(t *testing.T) {
+	testCases := []struct {
+		name, in, want string
+	}{
+		{name: "empty", in: "", want: ""},
+		{name: "one_line", in: "a\n", want: "<+a>\n"},
+		{name: "no_final_newline", in: "a\nb", want: "<+a>\n<+b>\n"},
+		{name: "blank_line", in: "a\n\nb\n", want: "<+a>\n<+>\n<+b>\n"},
+		{name: "carriage_return", in: "a\r\nb\n", want: "<+a\r>\n<+b>\n"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := &bytes.Buffer{}
+			require.NoError(t, diffdoc.WriteLines(buf, []byte("<+"), []byte(tc.in), []byte(">\n")))
+			require.Equal(t, tc.want, buf.String())
+		})
+	}
+}
+
+// TestWriteLines_oneWrite verifies that WriteLines writes text with a single
+// Write call, however many lines it has. A hunk's buffer can be a file, where a
+// call per line makes a large diff many times slower.
+func TestWriteLines_oneWrite(t *testing.T) {
+	w := &countWriter{}
+	require.NoError(t, diffdoc.WriteLines(w, []byte("+"), []byte("a\nb\nc\n"), []byte("\n")))
+	require.Equal(t, 1, w.count)
+
+	require.NoError(t, diffdoc.WriteLines(w, []byte("+"), nil, []byte("\n")))
+	require.Equal(t, 1, w.count, "nothing to write")
+}
+
+// countWriter counts the calls to Write.
+type countWriter struct {
+	count int
+}
+
+func (w *countWriter) Write(p []byte) (int, error) {
+	w.count++
+	return len(p), nil
+}

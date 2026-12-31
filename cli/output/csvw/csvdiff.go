@@ -102,7 +102,8 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 
 	// recs is a slice of length 1, which we reuse for writing records.
 	recs := make([]record.Record, 1)
-	var line []byte
+	// text is a record's CSV. It has more than one line if a value does.
+	var text []byte
 
 	var i int
 	for i = 0; i < len(pairs) && ctx.Err() == nil; i++ {
@@ -111,10 +112,8 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 			recs[0] = pairs[i].Rec1()
 			_ = csv1.WriteRecords(ctx, recs)
 			_ = csv1.Flush(ctx)
-			_, _ = dest.Write(dw.contextPrefix)
-			line, _ = io.ReadAll(buf1)
-			_, _ = dest.Write(line[0 : len(line)-1]) // trim trailing newline
-			_, _ = dest.Write(dw.contextSuffix)      // contains newline
+			text, _ = io.ReadAll(buf1)
+			_ = diffdoc.WriteLines(dest, dw.contextPrefix, text, dw.contextSuffix)
 			buf1.Reset()
 			continue
 		}
@@ -143,10 +142,8 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 			}
 			_ = csv1.WriteRecords(ctx, recs)
 			_ = csv1.Flush(ctx)
-			_, _ = dest.Write(dw.deletePrefix)
-			line, _ = io.ReadAll(buf1)
-			_, _ = dest.Write(line[0 : len(line)-1])
-			_, _ = dest.Write(dw.deleteSuffix)
+			text, _ = io.ReadAll(buf1)
+			_ = diffdoc.WriteLines(dest, dw.deletePrefix, text, dw.deleteSuffix)
 			buf1.Reset()
 		}
 
@@ -161,10 +158,8 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 			}
 			_ = csv2.WriteRecords(ctx, recs)
 			_ = csv2.Flush(ctx)
-			_, _ = dest.Write(dw.insertPrefix)
-			line, _ = io.ReadAll(buf2)
-			_, _ = dest.Write(line[0 : len(line)-1])
-			_, _ = dest.Write(dw.insertSuffix)
+			text, _ = io.ReadAll(buf2)
+			_ = diffdoc.WriteLines(dest, dw.insertPrefix, text, dw.insertSuffix)
 			buf2.Reset()
 		}
 

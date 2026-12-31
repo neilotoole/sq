@@ -330,6 +330,11 @@ func TestUnmarshallYAML_ErrorOmitsContent(t *testing.T) {
 		{"list as string", "location: [postgres://alice:hunter2@db/sakila]\n", "[1:11] cannot unmarshal"},
 		{"overflow", base + "count: 1000\n", "[3:8] cannot unmarshal 1000 into Go value of type int8"},
 		{"duplicate key", base + "driver: mysql\n", `[3:1] mapping key "driver" already defined at [1:1]`},
+		{"stray block sign", "location: |postgres://alice:hunter2@db/sakila\n", `[1:11] invalid header option: "..."`},
+		{
+			"duplicate URL key", "x://alice:hunter2@db: 1\nx://alice:hunter2@db: 2\n",
+			`[2:1] mapping key "..." already defined at [1:1]`,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -343,6 +348,38 @@ func TestUnmarshallYAML_ErrorOmitsContent(t *testing.T) {
 			for e := err; e != nil; e = errors.Unwrap(e) {
 				require.NotContains(t, e.Error(), "hunter2")
 			}
+		})
+	}
+}
+
+// TestUnmarshalYAMLStrict verifies that an unknown field is an error, which
+// names the field, unless it's a URL: that could be a source's location with
+// its key missing.
+func TestUnmarshalYAMLStrict(t *testing.T) {
+	type target struct {
+		Driver string `yaml:"driver"`
+	}
+
+	testCases := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"valid", "driver: postgres\n", ""},
+		{"unknown field", "driver: postgres\ncatalgo: x\n", `[2:1] unknown field "catalgo"`},
+		{"URL as field", "driver: postgres\npostgres://alice:hunter2@db/sakila: x\n", `[2:1] unknown field "..."`},
+		{"URL with quote as field", "postgres://alice:x\"hunter2@db/sakila: x\n", `[1:1] unknown field "..."`},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ioz.UnmarshalYAMLStrict([]byte(tc.yaml), &target{})
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tc.want)
+			require.NotContains(t, fmt.Sprintf("%+v", err), "hunter2")
 		})
 	}
 }
