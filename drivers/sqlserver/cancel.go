@@ -644,7 +644,11 @@ func isEndConversation(toks []string) bool {
 // isReceive returns true if a RECEIVE statement may start at toks[i], which reads messages from a
 // queue and removes them. RECEIVE can also be the name of a column.
 func isReceive(toks []string, i int) bool {
-	if !isPhrase(toks[i:], "RECEIVE") || len(toks) == i+1 || hasWord(toks[i+1:i+2], notAfterReceive) {
+	if !isPhrase(toks[i:], "RECEIVE") || len(toks) == i+1 {
+		return false
+	}
+	// Not with hasWord: a number can come next, as in "RECEIVE $1AS p".
+	if slices.Contains(notAfterReceive, strings.ToUpper(toks[i+1])) {
 		return false
 	}
 	afterNumber := len(toks[i]) > len("RECEIVE") // See isWord.

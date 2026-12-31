@@ -136,7 +136,7 @@ What `sq` prints depends on what you stop:
   writes after that is saved, although the rows aren't.
 - **A [script](#sql-scripts):** the statement that was interrupted, as in `script.sql:4: statement 2
   interrupted (1 completed)`. The changes of statement 2 may have been saved. If the script has a
-  transaction open, the server undoes that instead.
+  transaction open, the server undoes everything since that began.
 - **A query:** `canceled`. `sq` can't tell if a function, or an `OPENQUERY`, writes something, and treats
   it as a query.
 

@@ -80,6 +80,7 @@ func TestMayWrite_KeepsTx(t *testing.T) {
 		{"SELECT CASE a WHEN 1 THEN 2 END conversation", false, true},
 		{"RECEIVE * FROM q", true, true},
 		{"WAITFOR (RECEIVE -priority AS p FROM q), TIMEOUT 100", true, true},
+		{"WAITFOR (RECEIVE $1AS p, * FROM q), TIMEOUT 100", true, true},
 		{"SET NOCOUNT ON RECEIVE TOP (1) * FROM q", true, true},
 		{"WAITFOR (RECEIVE * FROM q), TIMEOUT 1000", true, true},
 		{"SELECT 1RECEIVE a FROM q", true, true},

@@ -212,6 +212,10 @@ type silentProxy struct {
 	// silent is true if the client gets nothing more from the server.
 	silent atomic.Bool
 
+	// onHeld, if it's not nil, is called when the server sends something while silent is true. It
+	// must be set before silent.
+	onHeld func()
+
 	// silentNew is like silent, but only for connections that are opened after it's set.
 	silentNew atomic.Bool
 
@@ -304,6 +308,9 @@ func (p *silentProxy) serve(client net.Conn, addr string) {
 		defer client.Close()
 		for {
 			packet, err := readPacket(server)
+			if err == nil && p.silent.Load() && p.onHeld != nil {
+				p.onHeld()
+			}
 			p.waitWhile(&p.silent)
 			if err == nil {
 				_, err = client.Write(packet)
@@ -587,9 +594,12 @@ func TestCancel_Tx(t *testing.T) {
 
 	t.Run("commit_lost", func(t *testing.T) {
 		pt, _, tx := begin(t)
+		pt.proxy.onHeld = func() { // The server has answered to the COMMIT.
+			<-pt.grace.Interrupted()
+			pt.proxy.disconnect()
+		}
 		pt.proxy.silent.Store(true)
 		isOver := pt.interrupt(t)
-		time.AfterFunc(300*time.Millisecond, pt.proxy.disconnect)
 		start := time.Now()
 		err := tx.Commit()
 		require.Less(t, time.Since(start), proxyCancelLimit)
