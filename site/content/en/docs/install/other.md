@@ -180,7 +180,14 @@ installs the encryption tool, and removes `sqio`.
 If you downloaded the `.deb`, install the new one with `sudo dpkg -i`. It replaces the old one. The
 file is now called `sqio_<version>_linux_<arch>.deb`.
 
-### Older `.deb` files
+To uninstall, remove `sqio`. If `apt upgrade` switched you, you also have an empty package called
+`sq`. Removing only that one leaves the `sq` command in place, but this removes both:
+
+```shell
+$ sudo apt remove sqio
+```
+
+### Older versions
 
 Before v0.62.0, the `.deb` was called `sq`, so on Debian 13, Ubuntu 26.04 and later, `apt upgrade`
 can replace it with Sequoia. If you need an older version, put the package on hold after you install
@@ -191,8 +198,17 @@ $ sudo dpkg -i sq_0.61.0_linux_amd64.deb
 $ sudo apt-mark hold sq
 ```
 
-Do this each time, because `dpkg -i` removes the hold. Before you switch to `sqio`, remove the hold
-yourself. Otherwise, neither the `.deb` nor the install script can replace the old package:
+Do this each time, because `dpkg -i` removes the hold.
+
+The same goes for an older version from our `apt` repository, where it still has the old name:
+
+```shell
+$ sudo apt install sq=0.61.0
+$ sudo apt-mark hold sq
+```
+
+Before you switch to `sqio`, remove the hold yourself. Otherwise, neither the `.deb` nor the install
+script can replace the old package:
 
 ```shell
 $ sudo apt-mark unhold sq
