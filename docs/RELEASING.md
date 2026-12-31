@@ -401,13 +401,55 @@ Our apt repo (Gemfury) also has an empty package called `sq`, version `0.62.0`, 
   [`packages/apt/sq/control`](../packages/apt/sq/control) or in `overrides.deb` in `.goreleaser.yml`.
   `TestDebPackage` checks that they match.
 
-#### Publishing the empty package
+Gemfury makes a new package private until someone changes it. `make release-verify` and the release
+workflow run [`scripts/check-apt-repo.sh`](../scripts/check-apt-repo.sh), which fails if `sqio` isn't
+public, because `install.sh` would then have nothing to install.
 
-This is done once, after the first release that has the `sqio` `.deb`. Until then, people with an
-older install stay on it, and nothing breaks.
+The next two sections are for the first release with this name, and can be removed after that.
 
-1. Check that `sqio` is in our apt repo for both architectures. If the empty package gets there
-   first, apt can't install it.
+#### Before the first release: create `sqio` on Gemfury
+
+Upload v0.61.0 as `sqio`, and make it public. Nobody gets it until `install.sh` looks for `sqio`,
+which starts with the release. Later versions of a public package are public too.
+
+1. Repackage the v0.61.0 `.deb` files. This writes them to `dist-apt/`:
+
+   ```shell
+   mkdir -p dist-apt
+   gh release download v0.61.0 -R neilotoole/sq -p 'sq_*.deb' -D dist-apt
+   docker run --rm -v "$PWD/dist-apt:/debs" -w /debs debian:stable-slim bash -euc '
+     for arch in amd64 arm64; do
+       dpkg-deb -R "sq_0.61.0_linux_$arch.deb" "/tmp/$arch"
+       sed -i -e "s/^Package: sq\$/Package: sqio/" \
+         -e "/^Description:/i Conflicts: sq (<< 0.62.0), sq (>> 0.62.0)" \
+         -e "/^Description:/i Replaces: sq (<< 0.62.0)" "/tmp/$arch/DEBIAN/control"
+       dpkg-deb --root-owner-group -b "/tmp/$arch" "sqio_0.61.0_linux_$arch.deb"
+     done'
+   ```
+
+2. Upload both. `FURY_TOKEN` is a Gemfury push token:
+
+   ```shell
+   for arch in amd64 arm64; do
+     curl -f -F "package=@dist-apt/sqio_0.61.0_linux_$arch.deb" \
+       "https://$FURY_TOKEN@push.fury.io/neilotoole/"
+   done
+   ```
+
+3. On the Gemfury dashboard, select `sqio`, and make it public.
+4. Run `scripts/check-apt-repo.sh`. Then try the new `install.sh` with the real repo, on `amd64` and
+   `arm64`:
+
+   ```shell
+   docker run --rm -v "$PWD/install.sh:/install.sh:ro" debian:stable sh -c 'sh /install.sh && dpkg -l sqio'
+   ```
+
+#### After the first release: publish the empty `sq`
+
+Until this is done, people with an older install stay on it, unless they rerun `install.sh`.
+
+1. Check that the new release's `sqio` is in our apt repo for both architectures. Otherwise, the
+   empty package moves people to the repackaged v0.61.0.
 
    ```shell
    for arch in amd64 arm64; do
@@ -422,13 +464,13 @@ older install stay on it, and nothing breaks.
    scripts/build-apt-sq.sh
    ```
 
-3. Upload it to Gemfury, and not to the GitHub release. `FURY_TOKEN` is a Gemfury push token:
+3. Upload it to Gemfury, and not to the GitHub release:
 
    ```shell
    curl -f -F package=@dist-apt/sq_0.62.0_all.deb "https://$FURY_TOKEN@push.fury.io/neilotoole/"
    ```
 
-   On the package's page on Gemfury, check that it's public.
+   It should be public straight away, because `sq` already is.
 4. Check that the index for each architecture lists `sq` `0.62.0`, with `Depends: sqio` and
    `Homepage: https://sq.io`. Then test the move in containers, on `amd64` and `arm64`. That
    release's `install.sh` now installs `sqio` straight away, so go back to v0.61.0 first:

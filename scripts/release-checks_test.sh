@@ -124,6 +124,23 @@ STUB
 chmod +x "$fixtures/go"
 export BUILD_TAGS="sqlite_vtable sqlite_stat4"
 expect_failure 'set VERSION' bash release-verify.sh
+
+# Our apt repo must have a public sqio package on both architectures.
+cat > "$fixtures/curl" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ $# == 5 && ${*:1:4} == '-fsSL -g --retry 3' ]]
+arch=${5#'https://apt.fury.io/neilotoole/dists/*/*/binary-'}
+cat "$FIXTURES/packages-${arch%/Packages}"
+STUB
+chmod +x "$fixtures/curl"
+expect_failure "can't read our apt repo" bash check-apt-repo.sh
+printf 'Package: sqio\nVersion: 0.62.0\n' | tee "$fixtures/packages-amd64" > "$fixtures/packages-arm64"
+bash check-apt-repo.sh
+printf 'Package: sq\nVersion: 0.62.0\nDepends: sqio\n' > "$fixtures/packages-arm64"
+expect_failure 'no public sqio package for arm64' bash check-apt-repo.sh
+expect_failure 'no public sqio package for arm64' bash release-verify.sh "$version"
+cp "$fixtures/packages-amd64" "$fixtures/packages-arm64"
 [[ $(bash release-verify.sh "$version") == ". release verify $version" ]]
 [[ $(bash release-verify.sh "$version" --markdown) == ". release verify $version --markdown" ]]
 

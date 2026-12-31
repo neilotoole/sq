@@ -856,7 +856,7 @@ Most `apt-*` cases use a local copy of our apt repo instead, which
 cover how an older install, whose package is called `sq`, moves to
 [`sqio`](./RELEASING.md#the-sqio-deb), on each supported Debian and Ubuntu release. They need the repo
 as it was before, during and after the rename. Set `SQ_TEST_IMAGE` to run one on another image, such
-as `debian:11`.
+as `debian:testing`.
 
 Run a case locally with `scripts/test-install-sh.sh CASE` (Docker required; the Arch images are
 amd64 only). `docker pull` the image first to test the current one.
