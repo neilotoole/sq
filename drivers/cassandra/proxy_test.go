@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	sqldriver "database/sql/driver"
 	"encoding/pem"
 	"io"
 	"net"
@@ -173,10 +174,13 @@ func (p *proxy) stall() {
 }
 
 // hasBlocked returns true if a client has sent something that p doesn't forward.
-func (p *proxy) hasBlocked() bool {
+func (p *proxy) hasBlocked() bool { return p.countBlocked() > 0 }
+
+// countBlocked returns the number of connections on which hasBlocked is true.
+func (p *proxy) countBlocked() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.blocked > 0
+	return p.blocked
 }
 
 // stallOnText stops forwarding a connection when a client sends text on it.
@@ -538,6 +542,32 @@ func TestUse_silentServer(t *testing.T) {
 		"SELECT keyspace_name FROM keyspaces WHERE keyspace_name = 'system'").Scan(&name))
 	require.NoError(t, conn.Close())
 	require.Less(t, time.Since(start), 15*time.Second)
+}
+
+// TestUse_closeSilentServer verifies that closing a source takes no longer if a USE statement gave a
+// connection a session of its own. After a canceled write, sq has only a little time left.
+func TestUse_closeSilentServer(t *testing.T) {
+	t.Parallel()
+	th := testh.New(t)
+	loc := cassURL(t, th)
+	p := newProxy(t, loc, nil)
+	loc.Host, loc.RawQuery = p.addr(), "timeout=30s"
+	db := cassandra.OpenCancelLimit(t, loc.String(), time.Second, nil)
+	conn, err := db.Conn(th.Context)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(th.Context, "USE system")
+	require.NoError(t, err)
+
+	// Each session has a connection for statements, and one that it controls the others with. Wait
+	// for the heartbeat of each.
+	p.stall()
+	require.Eventually(t, func() bool { return p.countBlocked() == 4 }, 60*time.Second, 10*time.Millisecond)
+	start := time.Now()
+	_ = conn.Raw(func(any) error { return sqldriver.ErrBadConn }) // Closes conn, as sq does.
+	require.NoError(t, db.Close())
+	took := time.Since(start)
+	require.Greater(t, took, 900*time.Millisecond, "the sessions closed without waiting")
+	require.Less(t, took, 1700*time.Millisecond)
 }
 
 // TestUse_timeout verifies that the error doesn't say that a keyspace doesn't exist

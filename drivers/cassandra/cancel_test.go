@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,13 +195,48 @@ func TestCancel_Hold(t *testing.T) {
 	msgs := make(chan string, 1)
 	grace.SetNotify(func(msg string) { msgs <- msg })
 	p, db := openProxied(t, th, 2*time.Second, grace)
-	go func() { _ = grace.Wait(nil) }()
 
 	query := "ALTER TABLE " + tbl + " ADD a int"
 	err := execCanceled(t, p, query, 0, func(ctx context.Context) error {
+		context.AfterFunc(ctx, func() { _ = grace.Wait(nil) })
 		_, err := db.ExecContext(ctx, query)
 		return err
 	})
 	require.True(t, errz.Has[*driver.CanceledWriteError](err))
-	require.Equal(t, "Waiting for Cassandra to finish the statement", <-msgs)
+	select {
+	case msg := <-msgs:
+		require.Equal(t, "Waiting for Cassandra to finish the statement", msg)
+	default:
+		require.Fail(t, "no message")
+	}
+}
+
+// TestCancel_Sending tests a write that's canceled while the server isn't reading it, and which is
+// too large for the buffers of the network connection.
+func TestCancel_Sending(t *testing.T) {
+	t.Parallel()
+	th := testh.New(t)
+	tbl := createTable(t, th, th.Source(sakila.Cass), "(id int PRIMARY KEY, name text)")
+	p, db := openProxied(t, th, 300*time.Millisecond, nil)
+	require.NoError(t, db.PingContext(th.Context))
+
+	text := "added_" + stringz.Uniq8()
+	p.stallOnText(text)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := db.ExecContext(ctx, "INSERT INTO "+tbl+" (id, name) VALUES (1, ?)", text+strings.Repeat("a", 50<<20))
+		errCh <- err
+	}()
+	require.Eventually(t, p.hasBlocked, 20*time.Second, time.Millisecond)
+	time.Sleep(200 * time.Millisecond) // For the buffers to fill.
+	cancel()
+	select {
+	case err := <-errCh:
+		require.ErrorIs(t, err, context.Canceled)
+		require.True(t, errz.Has[*driver.CanceledWriteError](err))
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "the driver is still waiting")
+	}
 }
