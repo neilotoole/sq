@@ -394,7 +394,12 @@ func writeEdge(buf *strings.Builder, nodes map[string]*node, e edge) {
 // The loops are side by side above the table, where the renderer makes room for
 // them. At the side of the table, their labels could cover other edges. A label
 // is often wider than its loop, so labels for each loop would overlap. Instead,
-// the middle loop has all of them, one above the other.
+// there's one label with all of them, one above the other.
+//
+// The renderer moves a loop's label away from the center of the table, and
+// further if the label is wide. So the label has to be on a loop at the center.
+// If there's an even number of loops, that's an invisible one between the two
+// in the middle.
 func writeLoops(buf *strings.Builder, n *node) {
 	var labels []string
 	for _, e := range n.loops {
@@ -402,10 +407,19 @@ func writeLoops(buf *strings.Builder, n *node) {
 			labels = append(labels, e.Label)
 		}
 	}
+	allLabels := edgeLabel(labels...)
+	middle := len(n.loops) / 2
+	isEven := len(n.loops)%2 == 0
+	if isEven && allLabels != "" {
+		_, left := loopPorts(middle - 1)
+		right, _ := loopPorts(middle)
+		fmt.Fprintf(buf, "    %s:%s:n -> %s:%s:n [dir=none, color=\"transparent\"%s];\n",
+			n.id, left, n.id, right, allLabels)
+	}
 	for i, e := range n.loops {
 		var label string
-		if i == (len(n.loops)-1)/2 {
-			label = edgeLabel(labels...)
+		if i == middle && !isEven {
+			label = allLabels
 		}
 		tail, head := arrowTokens(e.Card)
 		parent, child := loopPorts(i)

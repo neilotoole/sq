@@ -289,7 +289,7 @@ func TestCardinalityParity(t *testing.T) {
 
 // TestSourceDiagram_edgeEnds verifies that each edge joins key columns of its
 // tables, and that every end has a port. Without a port, the edge can cut
-// through another table. A self-reference has no ports.
+// through another table.
 func TestSourceDiagram_edgeEnds(t *testing.T) {
 	column := func(name string) *metadata.Column {
 		return &metadata.Column{Name: name, ColumnType: "INTEGER", Kind: kind.Int}

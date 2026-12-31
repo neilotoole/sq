@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -152,18 +153,31 @@ func TestSVG_threeArrowheads(t *testing.T) {
 }
 
 // TestSVG_selfReferences verifies that each foreign key from a table to itself
-// has its own loop above the table, and that their labels don't overlap.
+// has its own loop above the table, and that one label with all of their names
+// is centered just above the loops.
 func TestSVG_selfReferences(t *testing.T) {
-	// The table would be narrower than its three loops.
-	tbl := &metadata.Table{Name: "emp", FK: &metadata.FKGroup{}}
-	for i, name := range []string{"id", "a", "b", "c"} {
+	for _, tableName := range []string{"emp", strings.Repeat("long_name", 8)} {
+		for numLoops := range 5 {
+			numLoops++
+			t.Run(fmt.Sprintf("%.3s_%d", tableName, numLoops), func(t *testing.T) {
+				testSelfReferences(t, tableName, numLoops)
+			})
+		}
+	}
+}
+
+func testSelfReferences(t *testing.T, tableName string, numLoops int) {
+	t.Helper()
+	tbl := &metadata.Table{Name: tableName, FK: &metadata.FKGroup{}}
+	for i := range numLoops + 1 {
+		name := fmt.Sprintf("c%d", i)
 		tbl.Columns = append(tbl.Columns, &metadata.Column{
-			Name: name, ColumnType: "INT", Kind: kind.Int, PrimaryKey: i == 0, Nullable: name == "a",
+			Name: name, ColumnType: "INT", Kind: kind.Int, PrimaryKey: i == 0, Nullable: i == 1,
 		})
 		if i > 0 {
 			tbl.FK.Outgoing = append(tbl.FK.Outgoing, &metadata.ForeignKey{
-				Name: "emp_" + name + "_fkey", Table: "emp", Columns: []string{name},
-				RefTable: "emp", RefColumns: []string{"id"},
+				Name: "customer_order_previous_version_" + name + "_fkey", Table: tableName, Columns: []string{name},
+				RefTable: tableName, RefColumns: []string{"c0"},
 			})
 		}
 	}
@@ -173,9 +187,9 @@ func TestSVG_selfReferences(t *testing.T) {
 	require.NoError(t, w.TableMetadata(tbl))
 	tables, lines := svgTables(t, buf.String()), svgLines(t, buf.String())
 	require.Len(t, tables, 1)
-	require.Len(t, lines, 3)
+	require.Len(t, lines, numLoops)
 	const arrowheadWidth = 8.8
-	prev := tables[0].min.x
+	prev, top := tables[0].min.x, tables[0].min.y
 	for i, line := range lines {
 		start, end := line[0], line[len(line)-1]
 		require.Greater(t, start.x-prev, arrowheadWidth/2, "loop %d", i)
@@ -183,6 +197,7 @@ func TestSVG_selfReferences(t *testing.T) {
 		prev = end.x
 		for _, p := range line {
 			require.False(t, tables[0].contains(p), "loop %d", i)
+			top = min(top, p.y)
 		}
 	}
 	require.Less(t, prev, tables[0].max.x)
@@ -193,9 +208,11 @@ func TestSVG_selfReferences(t *testing.T) {
 		labels = append(labels, rect{point{x, y}, point{x + parseFloat(t, m[3]), y + parseFloat(t, m[4])}})
 	}
 	require.Len(t, labels, 1, "the loops share a label")
-	require.Less(t, labels[0].max.y, lines[0][0].y)
-	for _, name := range []string{"a", "b", "c"} {
-		require.Contains(t, buf.String(), ">emp_"+name+"_fkey</text>")
+	require.InDelta(t, tables[0].min.x+tables[0].max.x, labels[0].min.x+labels[0].max.x, 2, "the label is centered")
+	require.Less(t, labels[0].max.y, top, "the label covers a loop")
+	require.Greater(t, labels[0].max.y, top-20, "the label is far from the loops")
+	for i := range numLoops {
+		require.Contains(t, buf.String(), fmt.Sprintf(">customer_order_previous_version_c%d_fkey</text>", i+1))
 	}
 }
 
