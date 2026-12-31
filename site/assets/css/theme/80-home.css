@@ -8,18 +8,34 @@
   --sq-home-gap: clamp(32px, 4vw, 56px);
 }
 
-/* The title is one line, the way it's typed. On a phone, sq goes above the query. */
+/* The title is a logo: a large sq, with the tagline close under it. */
 .sq-hero {
-  padding-top: clamp(44px, 6vw, 80px);
+  padding-top: clamp(40px, 5vw, 64px);
 }
 
 .sq-cover {
+  display: grid;
+  justify-items: center;
+  gap: clamp(20px, 2.2vw, 28px);
+}
+
+.sq-cover svg {
+  width: clamp(168px, 19vw, 240px);
+  color: var(--sq-accent);
+}
+
+/* The spaces around the pipe are narrower than a letter, to keep the tagline together. */
+.sq-cover span {
+  padding: 0.32em 0.7em 0.38em;
+  border: 1px solid var(--sq-edge);
+  border-radius: var(--sq-r-box);
+  background: var(--sq-tint);
   font-family: var(--sq-font-mono);
-  /* 19 characters, at 0.54em each, fill the page's width. */
-  font-size: min(7rem, calc((100vw - 2 * var(--sq-gutter)) / 11));
-  font-weight: 640;
-  line-height: 1.1;
-  letter-spacing: -0.06em;
+  font-size: clamp(1.375rem, 2.7vw, 2.125rem);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.045em;
+  word-spacing: -0.22em;
   white-space: nowrap;
 }
 
@@ -421,18 +437,5 @@
   .sq-row {
     grid-template-columns: minmax(0, 1fr);
     padding-block: 36px;
-  }
-}
-
-@media (max-width: 600px) {
-  .sq-cover {
-    /* 15 characters */
-    font-size: calc((100vw - 2 * var(--sq-gutter)) / 8.6);
-  }
-
-  .sq-cover b {
-    display: block;
-    font-size: 1.9em;
-    line-height: 0.95;
   }
 }

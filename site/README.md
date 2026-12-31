@@ -374,17 +374,18 @@ tab. To build the site in another color without editing the file, set `HUGO_PARA
 
 #### Where things are
 
-| Path                                                | What it holds                                                                  |
-| --------------------------------------------------- | ------------------------------------------------------------------------------ |
-| [`10-tokens.css`](assets/css/theme/10-tokens.css)   | Colors, type sizes, corner radii and spacing. Other files use these variables  |
-| [`50-code.css`](assets/css/theme/50-code.css)       | Code blocks, their syntax colors, and terminal recordings                      |
-| [`layouts/partials/theme/`](layouts/partials/theme) | The top bar, footer, docs page, "On this page" rail and search dialog          |
-| [`assets/js/palette.js`](assets/js/palette.js)      | The search dialog                                                              |
-| [`assets/js/docs-rail.js`](assets/js/docs-rail.js)  | Marks the current section in the rail                                          |
-| [`data/docs_nav.toml`](data/docs_nav.toml)          | The groups and order of the docs pages, for the search dialog and `/docs`      |
-| [`assets/js/roll.js`](assets/js/roll.js)            | Rolls the home page's query from one source to the next                        |
-| [`data/formats.toml`](data/formats.toml)            | The query and logos on the home page, and the example for each logo            |
-| [`static/fonts/vendor/`](static/fonts/vendor)       | The fonts, [Geist and Geist Mono](https://vercel.com/font), with their license |
+| Path                                                | What it holds                                                                          |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [`10-tokens.css`](assets/css/theme/10-tokens.css)   | Colors, type sizes, corner radii and spacing. Other files use these variables          |
+| [`50-code.css`](assets/css/theme/50-code.css)       | Code blocks, their syntax colors, and terminal recordings                              |
+| [`layouts/partials/theme/`](layouts/partials/theme) | The top bar, footer, docs page, "On this page" rail and search dialog                  |
+| [`assets/images/sq.svg`](assets/images/sq.svg)      | The `sq` mark, for the home page and the top bar. The site's icon has the same letters |
+| [`assets/js/palette.js`](assets/js/palette.js)      | The search dialog                                                                      |
+| [`assets/js/docs-rail.js`](assets/js/docs-rail.js)  | Marks the current section in the rail                                                  |
+| [`data/docs_nav.toml`](data/docs_nav.toml)          | The groups and order of the docs pages, for the search dialog and `/docs`              |
+| [`assets/js/roll.js`](assets/js/roll.js)            | Rolls the home page's query from one source to the next                                |
+| [`data/formats.toml`](data/formats.toml)            | The query and logos on the home page, and the example for each logo                    |
+| [`static/fonts/vendor/`](static/fonts/vendor)       | The fonts, [Geist and Geist Mono](https://vercel.com/font), with their license         |
 
 #### Find a page
 

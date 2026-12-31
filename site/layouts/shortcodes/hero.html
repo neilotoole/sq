@@ -1,6 +1,6 @@
 {{- /*
-  The top of the home page. The text goes under the title, on the left, and a recording goes next to it,
-  after the "demo" comment.
+  The top of the home page: the sq mark (assets/images/sq.svg) and its tagline. The text goes under them, on
+  the left, and a recording goes next to it, after the "demo" comment.
 
     {{% hero %}}
     What sq is, and how to install it.
@@ -13,7 +13,7 @@
 {{- $parts := split .Inner "<!-- demo -->" -}}
 {{- if ne (len $parts) 2 }}{{ errorf "hero shortcode: needs one <!-- demo --> comment: %s" .Position }}{{ end -}}
 <section class="sq-hero">
-<h1 class="sq-cover"><b>sq</b> .wrangle | .data</h1>
+<h1 class="sq-cover" aria-label="sq .wrangle | .data">{{ (resources.Get "images/sq.svg").Content | safeHTML }}<span>.wrangle <b>|</b> .data</span></h1>
 <div class="sq-hero-body">
 <div class="sq-hero-text">
 

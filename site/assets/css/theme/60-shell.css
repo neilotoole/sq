@@ -42,12 +42,13 @@
 
 .sq-brand-name {
   color: var(--sq-ink);
-  font-family: var(--sq-font-mono);
-  font-size: 1.5rem;
-  font-weight: 700;
   line-height: 1;
-  letter-spacing: -0.06em;
-  text-decoration: none;
+}
+
+/* The version sits on the letters' baseline, and the q goes below it. */
+.sq-brand-name svg {
+  width: 35px;
+  vertical-align: -6.4px;
 }
 
 .sq-brand-version {
