@@ -33,8 +33,8 @@ import (
 
 const (
 	// defaultCancelLimit is how long the driver waits for the server's answer to a write that
-	// was canceled. It must be less than shutdown.HoldLimit. go-mssqldb usually gives up
-	// earlier, after five seconds.
+	// was canceled. It must be less than shutdown.HoldLimit. go-mssqldb has a limit of its own:
+	// five seconds for the rest of the current response, and five more if it has to read another.
 	defaultCancelLimit = 8 * time.Second
 
 	// readCancelLimit is like defaultCancelLimit, but for a statement that saves nothing if
@@ -546,15 +546,23 @@ func (d *driveri) QueryMayWrite(query string, started bool) bool {
 // unknownToken is the token of a batch that sq can't read.
 const unknownToken = "?"
 
-// cancelTokens is like batchTokens, but if sq can't read query, it returns unknownToken, for which
-// mayWrite is true.
+// cancelTokens is like batchTokens, but the name of a variable or a temporary table is one token, such
+// as @update. If sq can't read query, cancelTokens returns unknownToken, for which mayWrite is true.
 func cancelTokens(query string) []string {
 	// The server takes a zero-width space for a space.
 	toks, err := tokens(strings.ReplaceAll(query, "\u200b", " "))
 	if err != nil {
 		return []string{unknownToken}
 	}
-	return toks
+	joined := make([]string, 0, len(toks))
+	for _, tok := range toks {
+		if last := len(joined) - 1; last >= 0 && strings.Trim(joined[last], "@#") == "" {
+			joined[last] += tok
+			continue
+		}
+		joined = append(joined, tok)
+	}
+	return joined
 }
 
 // writeWords are the tokens that a statement has if it writes. A batch can have several statements,
@@ -618,7 +626,7 @@ var (
 	// statement. ON isn't one: a statement can come after SET NOCOUNT ON.
 	notBeforeReceive = []string{
 		"SELECT", "DISTINCT", "BY", "WHERE", "HAVING", "AND", "OR", "NOT", "CASE", "WHEN", "AS",
-		".", ",", "=", "<", ">", "+", "-", "*", "/", "%", "@", "#",
+		".", ",", "=", "<", ">", "+", "-", "*", "/", "%",
 	}
 
 	// notAfterReceive are tokens that can come after the name of a column, but not after the RECEIVE

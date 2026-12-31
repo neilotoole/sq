@@ -98,15 +98,21 @@ func TestCancel(t *testing.T) {
 			wantRows: 1, wantUnknown: true,
 		},
 		{
-			name: "after_result", run: query("SELECT 1 INSERT INTO t VALUES (1) SELECT * FROM locked"),
+			name: "after_result", run: query("SELECT 1 INSERT INTO t VALUES (1) INSERT INTO t SELECT a FROM locked"),
 			wantRows: 1, wantUnknown: true,
 		},
 		{
 			name: "tx",
-			run: func(ctx context.Context, st *scriptTest, conn *sql.Conn) error {
+			run: func(ctx context.Context, st *scriptTest, conn *sql.Conn) (err error) {
 				tx, err := conn.BeginTx(st.th.Context, nil)
-				require.NoError(t, err)
-				defer func() { require.NoError(t, tx.Rollback()) }()
+				if err != nil {
+					return err
+				}
+				defer func() {
+					if rollbackErr := tx.Rollback(); rollbackErr != nil {
+						err = rollbackErr
+					}
+				}()
 				_, err = libsq.ExecSQL(ctx, st.grip, tx, "INSERT INTO t VALUES (1) INSERT INTO t SELECT a FROM locked")
 				return err
 			},
@@ -115,7 +121,9 @@ func TestCancel(t *testing.T) {
 			name: "tx_commits",
 			run: func(ctx context.Context, st *scriptTest, conn *sql.Conn) error {
 				tx, err := conn.BeginTx(st.th.Context, nil)
-				require.NoError(t, err)
+				if err != nil {
+					return err
+				}
 				defer func() { _ = tx.Rollback() }()
 				_, err = libsq.ExecSQL(ctx, st.grip, tx, "INSERT INTO t VALUES (1) COMMIT INSERT INTO t SELECT a FROM locked")
 				return err
@@ -127,7 +135,9 @@ func TestCancel(t *testing.T) {
 			name: "tx_trigger",
 			run: func(ctx context.Context, st *scriptTest, conn *sql.Conn) error {
 				tx, err := conn.BeginTx(st.th.Context, nil)
-				require.NoError(t, err)
+				if err != nil {
+					return err
+				}
 				defer func() { _ = tx.Rollback() }()
 				_, err = libsq.ExecSQL(ctx, st.grip, tx, "INSERT INTO triggers VALUES (1)")
 				return err

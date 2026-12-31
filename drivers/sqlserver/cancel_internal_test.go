@@ -63,6 +63,8 @@ func TestMayWrite_KeepsTx(t *testing.T) {
 		{"SELECT receive, MAX(receive), receive * 2 FROM t WHERE receive IN (1) AND receive > 0", false, true},
 		{"SELECT a, CASE WHEN a = 1 THEN 1 END conversation FROM t", false, true},
 		{"SELECT value, next FROM t", false, true},
+		{"DECLARE @update INT = 1, @commit INT; SELECT @update, @commit, @@ROWCOUNT FROM #insert", false, true},
+		{"SELECT * FROM ##delete WHERE a = @exec", false, true},
 		{"SELECT * FROM t INNER MERGE JOIN u ON a = b OPTION (MERGE JOIN, MERGE UNION)", false, true},
 
 		{"SELECT 1 ADD SIGNATURE TO p BY CERTIFICATE c", true, true},
@@ -78,6 +80,9 @@ func TestMayWrite_KeepsTx(t *testing.T) {
 		{"SELECT 1; END CONVERSATION N'6F9619FF-8B86-D011-B42D-00C04FC964FF'", true, true},
 		{"SELECT 1; END CONVERSATION CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS UNIQUEIDENTIFIER)", true, true},
 		{"SELECT CASE a WHEN 1 THEN 2 END conversation", false, true},
+		{"DECLARE @a INT = 1 DELETE FROM #update WHERE a = @a", true, true},
+		{"SELECT @@ROWCOUNT COMMIT", true, false},
+		{"#p", true, false}, // A call of a temporary procedure.
 		{"RECEIVE * FROM q", true, true},
 		{"WAITFOR (RECEIVE -priority AS p FROM q), TIMEOUT 100", true, true},
 		{"WAITFOR (RECEIVE $1AS p, * FROM q), TIMEOUT 100", true, true},

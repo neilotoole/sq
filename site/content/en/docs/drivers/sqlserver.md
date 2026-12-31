@@ -127,16 +127,18 @@ that was still running has changed nothing: the server undoes what it did.
 
 What `sq` prints depends on what you stop:
 
-- **A write:** `canceled: the write may have been saved`, as above. This includes a transaction that's
-  all in one argument to `sq sql`.
+- **A write:** usually `canceled: the write may have been saved`, as above. This includes a transaction
+  that's all in one argument to `sq sql`. If `sq` knows that nothing was saved, because the server didn't
+  get the statement, it prints only `canceled`. If the write finished before `sq` could stop it, the
+  output can be the same as if you hadn't.
 - **[`--insert`](/docs/output#insert):** `canceled`. It uses a transaction, so no rows are saved. There
   are two cases in which `sq` says that the write may have been saved. If you stop it while the server
   commits that transaction, `sq` waits for the outcome, but the server may not answer in time. And if
   you stop it while a trigger runs, the trigger can have rolled back the transaction itself. What it
   writes after that is saved, although the rows aren't.
 - **A [script](#sql-scripts):** the statement that was interrupted, as in `script.sql:4: statement 2
-  interrupted (1 completed)`. The changes of statement 2 may have been saved. If the script has a
-  transaction open, the server undoes everything since that began.
+  interrupted (1 completed)`. The changes of statement 2 may have been saved. If a transaction is still
+  open at that point, the server undoes everything since that began.
 - **A query:** `canceled`. `sq` can't tell if a function, or an `OPENQUERY`, writes something, and treats
   it as a query.
 
