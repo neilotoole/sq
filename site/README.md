@@ -382,7 +382,8 @@ tab. To build the site in another color without editing the file, set `HUGO_PARA
 | [`assets/js/palette.js`](assets/js/palette.js)      | The search dialog                                                              |
 | [`assets/js/docs-rail.js`](assets/js/docs-rail.js)  | Marks the current section in the rail                                          |
 | [`data/docs_nav.toml`](data/docs_nav.toml)          | The groups and order of the docs pages, for the search dialog and `/docs`      |
-| [`data/formats.toml`](data/formats.toml)            | The logos on the home page and the example for each one                        |
+| [`assets/js/roll.js`](assets/js/roll.js)            | Rolls the home page's query from one source to the next                        |
+| [`data/formats.toml`](data/formats.toml)            | The query and logos on the home page, and the example for each logo            |
 | [`static/fonts/vendor/`](static/fonts/vendor)       | The fonts, [Geist and Geist Mono](https://vercel.com/font), with their license |
 
 #### Find a page
@@ -405,12 +406,15 @@ The home page is Markdown. The `hero`, `formats`, `feature` and `block` shortcod
 [`layouts/shortcodes/`](layouts/shortcodes) lay it out, and a comment at the top of each one says how to
 use it.
 
-The `formats` shortcode shows a row of logos, and an example for the logo that you point at or choose. To
-add one, add an entry to `items` in [`data/formats.toml`](data/formats.toml), and put its logo in
-[`assets/images/logos/`](assets/images/logos) as an SVG that uses `currentColor`. Use the same
-query as the other examples, and its real output. The terminal fits about 17 lines, and scrolls if there
-are more. The database logos are from [Simple Icons](https://simpleicons.org), except the `rqlite` logo, which is from
-[rqlite.io](https://rqlite.io). They're trademarks of their owners.
+The `formats` shortcode shows one query, a row of logos, and an example for the logo that you point at or
+choose. The query's source rolls from one logo to the next, and stops while you point at the section. To add
+a logo, add an entry to `items` in [`data/formats.toml`](data/formats.toml), and put its logo in
+[`assets/images/logos/`](assets/images/logos) as an SVG that uses `currentColor`. Use the same query as the
+other examples, and its real output. The query rolls to the entry's `handle`, `table` and `option`, and the
+build fails if they don't match the example. The terminal fits 19 lines, and scrolls if there are more.
+
+The database logos are from [Simple Icons](https://simpleicons.org), except the `rqlite` logo, which is
+from [rqlite.io](https://rqlite.io). They're trademarks of their owners.
 
 ### Asciinema
 

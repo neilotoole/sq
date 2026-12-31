@@ -1,9 +1,24 @@
-# What sq works with, for the formats shortcode on the home page: a logo for each, and an example to show for
-# it. /docs uses the logos too.
-#
+# What sq works with, for the formats shortcode on the home page: the query that runs on all of it, and a logo
+# and an example for each database and format. /docs uses the logos too.
+
+# The query, after its source. Each step has a few words under it that say what it does, and together they
+# read as a sentence.
+[query]
+source = "All the films"
+steps = [
+  { code = 'where(.rating == "R")', text = "Only R-rated" },
+  { code = "order_by(.length)", text = "Shortest first" },
+  { code = ".title, .length", text = "Title and length" },
+  { code = ".[0:3]", text = "First three" },
+]
+
 # logo is a file in assets/images/logos/. It has one color, currentColor.
 #
-# Every example runs the same query on the Sakila sample database, so that only the address or the output
+# handle and table say where the query gets its data: @handle.table. The table is film if there isn't one here.
+# option is what the command adds to print a format. The page rolls through these, so they have to match the
+# example, and the build checks that they do.
+#
+# Every example runs the same query on the Sakila sample database, so that only the source or the output
 # format changes. Keep it that way when you add one. The output is what sq printed, except that the BigQuery
 # and Databricks queries weren't run: they need an account. Their Sakila data is the same as the others'.
 
@@ -14,12 +29,13 @@ url = "/docs/drivers/postgres"
 link = "Postgres docs"
 title = "Query Postgres"
 text = "Add your database once, then query it by name. `sq` writes the SQL, and Postgres does the work."
+handle = "postgres"
 lang = "text"
 code = '''
-$ sq add 'postgres://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/pg
-@sakila/pg  postgres  sakila@localhost/sakila
+$ sq add 'postgres://sakila:p_ssW0rd@localhost/sakila' --handle @postgres
+@postgres  postgres  sakila@localhost/sakila
 
-$ sq '@sakila/pg.film
+$ sq '@postgres.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
@@ -37,12 +53,13 @@ url = "/docs/drivers/sqlite"
 link = "SQLite docs"
 title = "Query SQLite"
 text = "The address is just the path to the file. The query and its answer are the same as on a server."
+handle = "sqlite"
 lang = "text"
 code = '''
-$ sq add ./sakila.db --handle @sakila/sl3
-@sakila/sl3  sqlite3  sakila.db
+$ sq add ./sakila.db --handle @sqlite
+@sqlite  sqlite3  sakila.db
 
-$ sq '@sakila/sl3.film
+$ sq '@sqlite.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
@@ -60,12 +77,13 @@ url = "/docs/drivers/mysql"
 link = "MySQL docs"
 title = "Query MySQL"
 text = "MySQL has its own quoting and functions, but you don't need to know them. `sq` writes its SQL for you."
+handle = "mysql"
 lang = "text"
 code = '''
-$ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/my
-@sakila/my  mysql  sakila@localhost/sakila
+$ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila' --handle @mysql
+@mysql  mysql  sakila@localhost/sakila
 
-$ sq '@sakila/my.film
+$ sq '@mysql.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
@@ -83,12 +101,13 @@ url = "/docs/drivers/mysql"
 link = "MariaDB docs"
 title = "Query MariaDB"
 text = "MariaDB uses the same driver as MySQL, so its address starts with `mysql://` too."
+handle = "mariadb"
 lang = "text"
 code = '''
-$ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/maria
-@sakila/maria  mysql  sakila@localhost/sakila
+$ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila' --handle @mariadb
+@mariadb  mysql  sakila@localhost/sakila
 
-$ sq '@sakila/maria.film
+$ sq '@mariadb.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
@@ -106,12 +125,13 @@ url = "/docs/drivers/sqlserver"
 link = "SQL Server docs"
 title = "Query SQL Server"
 text = "Put the database after `?database=`. The rest is the same, and `sq` writes the T-SQL."
+handle = "sqlserver"
 lang = "text"
 code = '''
-$ sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila' --handle @sakila/ms
-@sakila/ms  sqlserver  sakila@localhost/sakila
+$ sq add 'sqlserver://sakila:p_ssW0rd@localhost?database=sakila' --handle @sqlserver
+@sqlserver  sqlserver  sakila@localhost/sakila
 
-$ sq '@sakila/ms.film
+$ sq '@sqlserver.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
@@ -129,12 +149,13 @@ url = "/docs/drivers/oracle"
 link = "Oracle docs"
 title = "Query Oracle"
 text = "You don't need to install Oracle's client. Oracle keeps names in capitals, so the headings are too."
+handle = "oracle"
 lang = "text"
 code = '''
-$ sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila/ora
-@sakila/ora  oracle  sakila@localhost:1521/SAKILA
+$ sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @oracle
+@oracle  oracle  sakila@localhost:1521/SAKILA
 
-$ sq '@sakila/ora.film
+$ sq '@oracle.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
@@ -152,12 +173,13 @@ url = "/docs/drivers/clickhouse"
 link = "ClickHouse docs"
 title = "Query ClickHouse"
 text = "Use the same short query on an analytics database. ClickHouse does the filtering and sorting."
+handle = "clickhouse"
 lang = "text"
 code = '''
-$ sq add 'clickhouse://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/ch
-@sakila/ch  clickhouse  sakila@localhost:9000/sakila
+$ sq add 'clickhouse://sakila:p_ssW0rd@localhost/sakila' --handle @clickhouse
+@clickhouse  clickhouse  sakila@localhost:9000/sakila
 
-$ sq '@sakila/ch.film
+$ sq '@clickhouse.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
@@ -175,35 +197,13 @@ url = "/docs/drivers/duckdb"
 link = "DuckDB docs"
 title = "Query DuckDB"
 text = "DuckDB is built into `sq`, so there's nothing else to install. Give it the path to the file."
+handle = "duckdb"
 lang = "text"
 code = '''
-$ sq add ./sakila.duckdb --handle @sakila/duck
-@sakila/duck  duckdb  sakila.duckdb
+$ sq add ./sakila.duckdb --handle @duckdb
+@duckdb  duckdb  sakila.duckdb
 
-$ sq '@sakila/duck.film
-  | where(.rating == "R")
-  | order_by(.length)
-  | .title, .length
-  | .[0:3]'
-title               length
-GROSSE WONDERFUL    49
-CROSSING DIVORCE    50
-MAGNIFICENT CHITTY  53
-'''
-
-[[items]]
-name = "BigQuery"
-logo = "bigquery"
-url = "/docs/drivers/bigquery"
-link = "BigQuery docs"
-title = "Query BigQuery"
-text = "The address is a project and a dataset. `sq` uses your Google login, so there's no password in it."
-lang = "text"
-code = '''
-$ sq add 'bigquery://my-project/sakila' --handle @sakila/bq
-@sakila/bq  bigquery  my-project/sakila
-
-$ sq '@sakila/bq.film
+$ sq '@duckdb.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
@@ -221,13 +221,38 @@ url = "/docs/drivers/databricks"
 link = "Databricks docs"
 title = "Query Databricks"
 text = "The address has your workspace, access token and SQL warehouse. After that, it's one more database."
+handle = "databricks"
 lang = "text"
 code = '''
 $ sq add 'databricks://token:xxxxx@my-workspace.cloud.databricks.com/sql/1.0/warehouses/abc123?catalog=main&schema=sakila' \
-  --handle @sakila/dbx
-@sakila/dbx  databricks  my-workspace/main.sakila
+  --handle @databricks
+@databricks  databricks  my-workspace/main.sakila
 
-$ sq '@sakila/dbx.film
+$ sq '@databricks.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]'
+title               length
+GROSSE WONDERFUL    49
+CROSSING DIVORCE    50
+MAGNIFICENT CHITTY  53
+'''
+
+[[items]]
+name = "BigQuery"
+logo = "bigquery"
+url = "/docs/drivers/bigquery"
+link = "BigQuery docs"
+title = "Query BigQuery"
+text = "The address is a project and a dataset. `sq` uses your Google login, so there's no password in it."
+handle = "bigquery"
+lang = "text"
+code = '''
+$ sq add 'bigquery://my-project/sakila' --handle @bigquery
+@bigquery  bigquery  my-project/sakila
+
+$ sq '@bigquery.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
@@ -244,17 +269,20 @@ logo = "cassandra"
 url = "/docs/drivers/cassandra"
 link = "Cassandra docs"
 title = "Query Cassandra"
-text = "Cassandra has to read the whole table to answer this. `sq` does that only if you allow it."
+text = "Cassandra has to read the whole table to answer this. `sq` does that only if you allow it, which you do once."
+handle = "cassandra"
 lang = "text"
 code = '''
-$ sq add 'cassandra://sakila:p_ssW0rd@localhost/sakila' --handle @sakila/cass
-@sakila/cass  cassandra  sakila@localhost/sakila
+$ sq add 'cassandra://sakila:p_ssW0rd@localhost/sakila' --handle @cassandra
+@cassandra  cassandra  sakila@localhost/sakila
 
-$ sq '@sakila/cass.film
+$ sq config set --src @cassandra driver.cassandra.allow-full-scan true
+
+$ sq '@cassandra.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
-  | .[0:3]' --driver.cassandra.allow-full-scan
+  | .[0:3]'
 title               length
 GROSSE WONDERFUL    49
 CROSSING DIVORCE    50
@@ -268,13 +296,14 @@ url = "/docs/drivers/rqlite"
 link = "rqlite docs"
 title = "Query rqlite"
 text = "`rqlite` runs SQLite on a cluster. This is a single node, so the address turns off cluster discovery."
+handle = "rqlite"
 lang = "text"
 code = '''
 $ sq add 'rqlite://sakila:p_ssW0rd@localhost:4001?disableClusterDiscovery=true' \
-  --handle @sakila/rq
-@sakila/rq  rqlite  sakila@localhost:4001
+  --handle @rqlite
+@rqlite  rqlite  sakila@localhost:4001
 
-$ sq '@sakila/rq.film
+$ sq '@rqlite.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
@@ -292,12 +321,13 @@ url = "/docs/drivers/xlsx"
 link = "Excel docs"
 title = "Query Excel"
 text = "Each sheet in the workbook is a table. This one has a sheet called `film`."
+handle = "excel"
 lang = "text"
 code = '''
-$ sq add ./sakila.xlsx --handle @sakila/xlsx
-@sakila/xlsx  xlsx  sakila.xlsx
+$ sq add ./sakila.xlsx --handle @excel
+@excel  xlsx  sakila.xlsx
 
-$ sq '@sakila/xlsx.film
+$ sq '@excel.film
   | where(.rating == "R")
   | order_by(.length)
   | .title, .length
@@ -314,11 +344,20 @@ logo = "csv"
 url = "/docs/drivers/csv"
 link = "CSV docs"
 title = "Read and write CSV"
-text = "Send `sq` a file, and get CSV back. The table in a CSV file is called `data`."
+text = "Add a file, query it like a table, and get CSV back. The table in a CSV file is called `data`."
+handle = "csv"
+table = "data"
+option = "--csv"
 lang = "text"
 code = '''
-$ sq '.data | where(.rating == "R")
-  | order_by(.length) | .title, .length | .[0:3]' --csv < film.csv
+$ sq add ./film.csv --handle @csv
+@csv  csv  film.csv
+
+$ sq '@csv.data
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]' --csv
 title,length
 GROSSE WONDERFUL,49
 CROSSING DIVORCE,50
@@ -331,11 +370,17 @@ logo = "json"
 url = "/docs/drivers/json"
 link = "JSON docs"
 title = "Read and write JSON"
-text = "Send `sq` a file, and get JSON back. Use `--jsonl` for one object on each line."
+text = "Add a file, query it like a table, and get JSON back. Use `--jsonl` for one object on each line."
+handle = "json"
+table = "data"
+option = "--json"
 lang = "json"
 code = '''
-$ sq '.data | where(.rating == "R")
-  | order_by(.length) | .title, .length | .[0:3]' --json < film.json
+$ sq add ./film.json --handle @json
+@json  json  film.json
+
+$ sq '@json.data | where(.rating == "R")
+  | order_by(.length) | .title, .length | .[0:3]' --json
 [
   {
     "title": "GROSSE WONDERFUL",
@@ -359,10 +404,15 @@ url = "/docs/output#markdown"
 link = "Markdown output"
 title = "Write Markdown"
 text = "Get a table that's ready for a pull request, an issue or your docs. It works with every source."
+handle = "postgres"
+option = "--markdown"
 lang = "markdown"
 code = '''
-$ sq '@sakila/pg.film | where(.rating == "R")
-  | order_by(.length) | .title, .length | .[0:3]' --markdown
+$ sq '@postgres.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]' --markdown
 | title | length |
 | --- | --- |
 | GROSSE WONDERFUL | 49 |
@@ -377,9 +427,11 @@ url = "/docs/output#html"
 link = "HTML output"
 title = "Write HTML"
 text = "Get a complete web page with a table that you can style. Here are the rows of the table."
+handle = "postgres"
+option = "--html"
 lang = "html"
 code = '''
-$ sq '@sakila/pg.film | where(.rating == "R")
+$ sq '@postgres.film | where(.rating == "R")
   | order_by(.length) | .title, .length | .[0:3]' --html | grep -A 13 '<tbody>'
   <tbody>
     <tr>
@@ -404,9 +456,11 @@ url = "/docs/output#xml"
 link = "XML output"
 title = "Write XML"
 text = "Get a record for each row, for a program that needs XML. It works with every source."
+handle = "postgres"
+option = "--xml"
 lang = "xml"
 code = '''
-$ sq '@sakila/pg.film | where(.rating == "R")
+$ sq '@postgres.film | where(.rating == "R")
   | order_by(.length) | .title, .length | .[0:3]' --xml
 <?xml version="1.0"?>
 <records>
@@ -432,10 +486,15 @@ url = "/docs/output#yaml"
 link = "YAML output"
 title = "Write YAML"
 text = "Get a list that's easy to read, and easy to keep in Git next to your config."
+handle = "postgres"
+option = "--yaml"
 lang = "yaml"
 code = '''
-$ sq '@sakila/pg.film | where(.rating == "R")
-  | order_by(.length) | .title, .length | .[0:3]' --yaml
+$ sq '@postgres.film
+  | where(.rating == "R")
+  | order_by(.length)
+  | .title, .length
+  | .[0:3]' --yaml
 - title: GROSSE WONDERFUL
   length: 49
 - title: CROSSING DIVORCE

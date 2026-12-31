@@ -34,18 +34,11 @@ For help, `sq help` is your starting point. And then see the [docs](/docs).
 {{< asciicast src="/casts/home-quick.cast" poster="npt:0:25" rows=17 autoPlay=true speed=3 idleTimeLimit=3 >}}
 {{% /hero %}}
 
-{{% block class="sq-aside" %}}
-
-Let's get this out of the way: `sq` is pronounced _seek_, and its query language, `SLQ`, is
-pronounced _sleek_.
-{{% /block %}}
-
 {{< formats >}}
 
-## One CLI for all your data wrangling
+## One CLI. The same query for every logo below.
 
-Query a database, a spreadsheet or a JSON file the same way, or join one to another. Here's one query on
-each of them: the three shortest R-rated films in the Sakila sample database.
+`sq` is pronounced **"seek"** and `SLQ`, its query language, **"sleek."**
 
 {{< /formats >}}
 

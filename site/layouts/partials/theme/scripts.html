@@ -1,6 +1,6 @@
 {{- /* The site's scripts, as one file. Mermaid and the player for recordings load only where they're used. */ -}}
 {{ $js := slice -}}
-{{ range slice "darkmode" "palette" "docs-rail" "tabs" "copy-code-button" "scrollable" "casts" "instant.page" -}}
+{{ range slice "darkmode" "palette" "docs-rail" "tabs" "roll" "copy-code-button" "scrollable" "casts" "instant.page" -}}
   {{ $js = $js | append (resources.Get (printf "js/%s.js" .) | js.Build (dict "format" "iife")) -}}
 {{ end -}}
 {{ $js = $js | resources.Concat "main.js" -}}

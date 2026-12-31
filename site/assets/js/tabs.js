@@ -12,6 +12,7 @@ for (const tabList of document.querySelectorAll(".sq-tabs [role=tablist]")) {
       other.tabIndex = isShown ? 0 : -1;
       document.getElementById(other.getAttribute("aria-controls")).hidden = !isShown;
     }
+    tab.dispatchEvent(new Event("sq:show", { bubbles: true }));
   };
 
   for (const [i, tab] of tabs.entries()) {
