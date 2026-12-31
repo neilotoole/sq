@@ -458,10 +458,10 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		w.Metadata = mermaidw.NewMetadataWriter(outCfg.out, outCfg.outPr)
 
 	case format.PNGERD:
-		w.Metadata = erdimgw.NewPNGMetadataWriter(outCfg.out, outCfg.outPr)
+		w.Metadata = erdimgw.NewPNGMetadataWriter(outCfg.out, outCfg.errOut, outCfg.outPr)
 
 	case format.SVGERD:
-		w.Metadata = erdimgw.NewSVGMetadataWriter(outCfg.out, outCfg.outPr)
+		w.Metadata = erdimgw.NewSVGMetadataWriter(outCfg.out, outCfg.errOut, outCfg.outPr)
 	default:
 	}
 

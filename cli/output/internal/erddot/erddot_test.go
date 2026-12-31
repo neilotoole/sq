@@ -43,17 +43,17 @@ func TestSourceDiagram(t *testing.T) {
 	got := erddot.SourceDiagram(testTables())
 	require.Equal(t, `digraph erd {
     rankdir=LR;
-    node [shape=plaintext, fontname="Helvetica"];
-    edge [fontname="Helvetica", fontsize=10];
+    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black"];
+    edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];
     "actor" [label=<
-        <table border="0" cellborder="1" cellspacing="0" cellpadding="4">
+        <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
             <tr><td bgcolor="#e8e8e8" colspan="2"><b>actor</b></td></tr>
             <tr><td align="left">actor_id</td><td align="left">INTEGER PK</td></tr>
             <tr><td align="left">first_name</td><td align="left">TEXT</td></tr>
         </table>
     >];
     "film_actor" [label=<
-        <table border="0" cellborder="1" cellspacing="0" cellpadding="4">
+        <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
             <tr><td bgcolor="#e8e8e8" colspan="2"><b>film_actor</b></td></tr>
             <tr><td align="left">actor_id</td><td align="left">INTEGER PK,FK</td></tr>
             <tr><td align="left">film_id</td><td align="left">INTEGER PK</td></tr>
@@ -69,10 +69,10 @@ func TestTableDiagram_focused(t *testing.T) {
 	got := erddot.TableDiagram(tables[1], erddot.Index(tables)) // film_actor
 	require.Equal(t, `digraph erd {
     rankdir=LR;
-    node [shape=plaintext, fontname="Helvetica"];
-    edge [fontname="Helvetica", fontsize=10];
+    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black"];
+    edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];
     "film_actor" [label=<
-        <table border="0" cellborder="1" cellspacing="0" cellpadding="4">
+        <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
             <tr><td bgcolor="#e8e8e8" colspan="2"><b>film_actor</b></td></tr>
             <tr><td align="left">actor_id</td><td align="left">INTEGER PK,FK</td></tr>
             <tr><td align="left">film_id</td><td align="left">INTEGER PK</td></tr>

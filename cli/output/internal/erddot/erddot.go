@@ -1,7 +1,7 @@
 // Package erddot generates Graphviz DOT source describing an
 // entity-relationship diagram from sq table metadata. It returns the bare
-// DOT source (a "digraph") for a renderer such as go-graphviz to rasterize
-// to SVG/PNG; it does not itself render an image.
+// DOT source (a "digraph") for a renderer to draw as SVG or PNG (see package
+// erdimgw); it does not itself render an image.
 //
 // erddot is the Graphviz counterpart to package mermaid: both consume the
 // same schema metadata and share foreign-key cardinality inference via
@@ -90,8 +90,9 @@ func render(entities []*metadata.Table, edges []erdmodel.Edge) string {
 	buf := &strings.Builder{}
 	buf.WriteString("digraph erd {\n")
 	buf.WriteString("    rankdir=LR;\n")
-	buf.WriteString(`    node [shape=plaintext, fontname="Helvetica"];` + "\n")
-	buf.WriteString(`    edge [fontname="Helvetica", fontsize=10];` + "\n")
+	// Set the colors and sizes, instead of relying on the renderer's defaults.
+	buf.WriteString(`    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black"];` + "\n")
+	buf.WriteString(`    edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];` + "\n")
 	for _, t := range withCols {
 		writeEntity(buf, t)
 	}
@@ -110,7 +111,7 @@ func render(entities []*metadata.Table, edges []erdmodel.Edge) string {
 func writeEntity(buf *strings.Builder, t *metadata.Table) {
 	fkCols := erdmodel.FKColumnSet(t)
 	fmt.Fprintf(buf, "    %s [label=<\n", quoteID(t.Name))
-	buf.WriteString("        <table border=\"0\" cellborder=\"1\" cellspacing=\"0\" cellpadding=\"4\">\n")
+	buf.WriteString("        <table color=\"black\" border=\"0\" cellborder=\"1\" cellspacing=\"0\" cellpadding=\"4\">\n")
 	fmt.Fprintf(buf,
 		"            <tr><td bgcolor=\"#e8e8e8\" colspan=\"2\"><b>%s</b></td></tr>\n",
 		escapeLabel(t.Name))

@@ -2,12 +2,17 @@ package erdimgw_test
 
 import (
 	"bytes"
+	"encoding/xml"
+	"errors"
 	"image/png"
+	"io"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/require"
+	"github.com/xo/zuzu/text/humanist"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/erdimgw"
@@ -50,7 +55,7 @@ func newTestSource() *metadata.Source {
 // valid SVG markup carrying the table names.
 func TestSVG_SourceMetadata(t *testing.T) {
 	buf := &bytes.Buffer{}
-	w := erdimgw.NewSVGMetadataWriter(buf, output.NewPrinting())
+	w := erdimgw.NewSVGMetadataWriter(buf, io.Discard, output.NewPrinting())
 	require.NoError(t, w.SourceMetadata(newTestSource(), true))
 
 	out := buf.String()
@@ -66,7 +71,7 @@ func TestSVG_TableMetadata(t *testing.T) {
 	require.NotNil(t, filmActor)
 
 	buf := &bytes.Buffer{}
-	w := erdimgw.NewSVGMetadataWriter(buf, output.NewPrinting())
+	w := erdimgw.NewSVGMetadataWriter(buf, io.Discard, output.NewPrinting())
 	require.NoError(t, w.TableMetadata(filmActor))
 
 	out := buf.String()
@@ -80,7 +85,7 @@ func TestSVG_TableMetadata(t *testing.T) {
 // by golden comparison.
 func TestPNG_SourceMetadata(t *testing.T) {
 	buf := &bytes.Buffer{}
-	w := erdimgw.NewPNGMetadataWriter(buf, output.NewPrinting())
+	w := erdimgw.NewPNGMetadataWriter(buf, io.Discard, output.NewPrinting())
 	require.NoError(t, w.SourceMetadata(newTestSource(), true))
 
 	require.True(t, strings.HasPrefix(buf.String(), "\x89PNG\r\n\x1a\n"),
@@ -97,10 +102,10 @@ func TestPNG_SourceMetadata(t *testing.T) {
 func TestUnsupported(t *testing.T) {
 	for _, newWriter := range map[string]func(*bytes.Buffer) output.MetadataWriter{
 		"png": func(b *bytes.Buffer) output.MetadataWriter {
-			return erdimgw.NewPNGMetadataWriter(b, output.NewPrinting())
+			return erdimgw.NewPNGMetadataWriter(b, io.Discard, output.NewPrinting())
 		},
 		"svg": func(b *bytes.Buffer) output.MetadataWriter {
-			return erdimgw.NewSVGMetadataWriter(b, output.NewPrinting())
+			return erdimgw.NewSVGMetadataWriter(b, io.Discard, output.NewPrinting())
 		},
 	} {
 		buf := &bytes.Buffer{}
@@ -120,7 +125,7 @@ func TestUnsupported(t *testing.T) {
 // returns an error and writes nothing, rather than producing an empty image.
 func TestNothingToRender(t *testing.T) {
 	buf := &bytes.Buffer{}
-	w := erdimgw.NewSVGMetadataWriter(buf, output.NewPrinting())
+	w := erdimgw.NewSVGMetadataWriter(buf, io.Discard, output.NewPrinting())
 
 	src := &metadata.Source{
 		Handle: "@empty", Name: "empty", Driver: drivertype.Type("sqlite3"),
@@ -134,11 +139,7 @@ func TestNothingToRender(t *testing.T) {
 	require.Empty(t, buf.String())
 }
 
-// TestConcurrentRender exercises the package-level renderMu: go-graphviz's
-// WASM runtime isn't safe for concurrent use, so the writer serializes
-// rendering. Driving many renders concurrently (each to its own buffer) must
-// still produce a valid SVG every time. Run under -race, this also guards
-// against a future refactor accidentally dropping the lock.
+// TestConcurrentRender verifies that writers can render at the same time.
 func TestConcurrentRender(t *testing.T) {
 	t.Parallel()
 
@@ -150,7 +151,7 @@ func TestConcurrentRender(t *testing.T) {
 	for i := range goroutines {
 		wg.Go(func() {
 			buf := &bytes.Buffer{}
-			errs[i] = erdimgw.NewSVGMetadataWriter(buf, output.NewPrinting()).
+			errs[i] = erdimgw.NewSVGMetadataWriter(buf, io.Discard, output.NewPrinting()).
 				SourceMetadata(newTestSource(), true)
 			outs[i] = buf.String()
 		})
@@ -162,4 +163,90 @@ func TestConcurrentRender(t *testing.T) {
 		require.Contains(t, outs[i], "<svg")
 		require.Contains(t, outs[i], "film_actor")
 	}
+}
+
+// namedTable returns a table with the given name, and one column.
+func namedTable(name string) *metadata.Table {
+	return &metadata.Table{Name: name, TableType: "table", Columns: []*metadata.Column{
+		{Name: "id", Position: 1, PrimaryKey: true, ColumnType: "INTEGER", Kind: kind.Int},
+	}}
+}
+
+// TestFonts verifies that a character that the built-in font lacks is drawn
+// with the machine's fonts, and that there's a warning if they lack it too.
+func TestFonts(t *testing.T) {
+	// The built-in font lacks this character, but humanist.Font has it.
+	const special = "\u2318"
+
+	machineFonts := fstest.MapFS{"font.ttf": {Data: humanist.Font().Data()}}
+	const wantWarning = "sq: warning: the diagram is missing some characters, " +
+		"because no font on this machine has them\n"
+
+	testCases := []struct {
+		name        string
+		table       string
+		fonts       fstest.MapFS
+		wantSVG     string
+		wantWarning string
+	}{
+		{name: "built_in", table: "\u00e9t\u00e9", fonts: nil, wantSVG: ">\u00e9t\u00e9</text>"},
+		{name: "machine", table: "a" + special, fonts: machineFonts, wantSVG: special},
+		{name: "missing", table: "a" + special, fonts: nil, wantSVG: ">a</text>", wantWarning: wantWarning},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+			require.NoError(t, erdimgw.NewSVGMetadataWriterFonts(out, errOut, tc.fonts).
+				TableMetadata(namedTable(tc.table)))
+			require.Contains(t, out.String(), tc.wantSVG)
+			require.Equal(t, tc.wantWarning, errOut.String())
+
+			out.Reset()
+			errOut.Reset()
+			require.NoError(t, erdimgw.NewPNGMetadataWriterFonts(out, errOut, tc.fonts).
+				TableMetadata(namedTable(tc.table)))
+			_, err := png.Decode(out)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantWarning, errOut.String())
+		})
+	}
+}
+
+// TestSVG_textLength verifies that each text in an SVG has a textLength, so
+// that it fits its cell even if the viewer doesn't have the font.
+func TestSVG_textLength(t *testing.T) {
+	src := newTestSource()
+	src.Tables[0].Columns[1].ColumnType = `enum('a','<b>&"c"')`
+
+	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+	require.NoError(t, erdimgw.NewSVGMetadataWriter(out, errOut, output.NewPrinting()).
+		SourceMetadata(src, true))
+	require.Empty(t, errOut.String())
+
+	var texts []string
+	dec := xml.NewDecoder(out)
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+		el, ok := tok.(xml.StartElement)
+		if !ok || el.Name.Local != "text" {
+			continue
+		}
+		var text struct {
+			Length float64 `xml:"textLength,attr"`
+			Adjust string  `xml:"lengthAdjust,attr"`
+			Text   string  `xml:",chardata"`
+		}
+		require.NoError(t, dec.DecodeElement(&text, &el))
+		require.Positive(t, text.Length, text.Text)
+		require.Equal(t, "spacingAndGlyphs", text.Adjust)
+		texts = append(texts, text.Text)
+	}
+	require.Contains(t, texts, `enum('a','<b>&"c"')`)
+	require.Contains(t, texts, "INTEGER PK,FK")
+	require.Contains(t, texts, "fk_film_actor_actor")
 }
