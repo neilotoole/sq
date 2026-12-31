@@ -319,3 +319,30 @@ func TestDownloadState_sameHandleDifferentOptionsIsolated(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(len(streamBody)), sizeB)
 }
+
+// TestDownloadState_remoteStdinHandle verifies that a remote source that has
+// the reserved stdin handle, as a hand-edited config can give it, can be read,
+// and its size found: its download dir, which keys its download state, is the
+// same each time (#1783).
+func TestDownloadState_remoteStdinHandle(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(streamBody))
+	}))
+	t.Cleanup(srvr.Close)
+
+	fs := newInternalFiles(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	src := &source.Source{Handle: source.StdinHandle, Location: location.Parse(drivertype.CSV, srvr.URL)}
+
+	r, err := fs.NewReader(ctx, src, true)
+	require.NoError(t, err)
+	got, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	require.Equal(t, streamBody, string(got))
+
+	size, err := fs.Filesize(ctx, src)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(streamBody)), size)
+}

@@ -67,7 +67,9 @@ func (fs *Files) CacheDirFor(src *source.Source) (dir string, err error) {
 		return "", errz.Wrapf(err, "cache dir: invalid handle: %s", handle)
 	}
 
-	if handle == source.StdinHandle {
+	// A hand-edited config can give a remote source the stdin handle. It isn't
+	// stdin: its download state is keyed by its dir, which must stay the same.
+	if handle == source.StdinHandle && src.Location.Kind() != location.KindHTTP {
 		handle += "_" + stringz.UniqN(32)
 	}
 
