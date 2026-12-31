@@ -17,6 +17,13 @@
 # have it, those cases fail. The Void, Nix and Homebrew cases only check that
 # sq runs: those packages are updated by others, some time after a release.
 #
+# The apt cases are the exception. Most of them install from a local copy of our
+# apt repo, which scripts/test-apt-repo/repo.py serves as apt.fury.io, because
+# they need the repo as it was before, during and after the .deb was renamed from
+# sq to sqio. The cases that only install (apt-ubuntu*, apt-debian*) use the real
+# repo, once the latest release has an sqio .deb. Before that, they use the local
+# one too. Set SQ_TEST_IMAGE to run an apt case on another Debian or Ubuntu image.
+#
 # The Arch images are amd64 only. On an arm64 machine, Docker runs them under
 # emulation, which sq doesn't support, so run those cases on amd64.
 #
@@ -34,11 +41,24 @@ cases=(
   apt-ubuntu
   apt-ubuntu-22.04
   apt-debian
+  apt-move-debian-12
+  apt-move-debian-13
+  apt-move-ubuntu-22.04
+  apt-move-ubuntu-24.04
+  apt-move-ubuntu-26.04
+  apt-move-old-pin
+  apt-move-install-sh
+  apt-move-only-upgrade
+  apt-deb-by-hand
   apt-older-sq
-  apt-newer-sq
+  apt-newer-sqio
+  apt-held-sq
+  apt-sequoia-after-debian-12
+  apt-sequoia-after-debian-13
   apt-other-sq
   apt-other-sq-unpacked
   apt-repo-down
+  apt-no-sqio
   yum-fedora
   yum-rocky-9
   yum-rocky-8
@@ -130,15 +150,85 @@ echo "moi ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/moi
 run_install() { sudo -u moi /bin/sh -c "$(cat /install.sh)" < /dev/null; }
 '
 
-# The apt cases that install a release .deb first.
-deb_helpers='
+# The apt cases. old_tag is the last release whose .deb is called sq.
+old_tag=v0.61.0
+apt_helpers='
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq && apt-get install -y -qq curl > /dev/null
-# get_deb TAG FILE: download the release .deb for TAG.
-get_deb() {
-  curl -fsSL -o "$2" "https://github.com/neilotoole/sq/releases/download/$1/sq_${1#v}_linux_$(dpkg --print-architecture).deb"
+old_version='"${old_tag#v}"'
+pin=/etc/apt/preferences.d/sq
+
+# state NAME: switch the local repo to a state (see scripts/test-apt-repo/repo.py).
+state() {
+  curl -fsS "https://apt.fury.io/state/$1"
+  apt-get update -qq
+  echo "--- repo state: $1"
+}
+need_curl() { apt-get update -qq && apt-get install -y -qq curl > /dev/null 2>&1; }
+
+# debs: the installed sq and sqio packages, as "sq=1.2.3 sqio=1.2.3".
+debs() {
+  dpkg-query -W -f="\${db:Status-Status} \${Package}=\${Version}\n" sq sqio 2> /dev/null |
+    sed -n "s/^installed //p" | sort | tr "\n" " " | sed "s/ \$//"
+}
+want_debs() { [ "$(debs)" = "$1" ] || fail "want packages: $1; got: $(debs)"; ok "packages: $1"; }
+want_sq() {
+  out=$(sq version) || fail "sq version: exit $?"
+  case "$out" in "sq v$1" | "sq v$1 "*) ok "$out" ;; *) fail "want sq v$1, got: $out" ;; esac
+}
+want_sequoia() {
+  [ "$(dpkg-query -W -f="\${db:Status-Status} \${Homepage}" sq)" = "installed https://sequoia-pgp.org/" ] ||
+    fail "Sequoia is not installed: $(debs)"
+  # Older versions of Sequoia only have --version, and newer ones only "version".
+  { sq version || sq --version; } 2>&1 | grep -qi sequoia || fail "sq is not Sequoia"
+  if dpkg-query -W -f="\${db:Status-Status}" sqio 2> /dev/null | grep -qx installed; then fail "sqio is still installed"; fi
+  ok "Sequoia is installed: $(debs)"
+}
+
+# want_moved VERSION: what install.sh must leave behind. A cleanup or a full
+# upgrade must then change nothing.
+want_moved() {
+  want_debs "sqio=$1"
+  apt-mark showmanual | grep -qx sqio || fail "sqio is not marked as manually installed"
+  printf "Package: sq\nPin: origin apt.fury.io\nPin-Priority: -1\n" > /tmp/want_pin
+  grep -v "^Explanation:" "$pin" | cmp -s - /tmp/want_pin || fail "unexpected pin: $(cat "$pin")"
+  upgrade_all
+  apt-get autoremove -y -qq > /dev/null
+  want_debs "sqio=$1"
+}
+
+# apt upgrade, which can install new packages, and then a full upgrade, which
+# can also remove them.
+upgrade_all() {
+  apt upgrade -y > /tmp/upgrade.log 2>&1 || { cat /tmp/upgrade.log; fail "apt upgrade"; }
+  apt-get dist-upgrade -y > /tmp/upgrade.log 2>&1 || { cat /tmp/upgrade.log; fail "apt-get dist-upgrade"; }
+}
+
+# old_install TAG: install sq with that release'"'"'s own install.sh.
+old_install() {
+  /bin/sh -c "$(cat "/old/install-$1.sh")" < /dev/null > /tmp/old-install.log 2>&1 ||
+    { cat /tmp/old-install.log; fail "install.sh from $1: exit $?"; }
+  want_debs "sq=$old_version"
+  ok "installed with install.sh from $1"
 }
 '
+
+# apt_repo is the repo that an apt case uses: "local", or empty for the real one.
+# apt_state is the local repo's first state. A case can switch to another.
+apt_repo=""
+apt_state=old
+latest_tag() {
+  # The tag that releases/latest redirects to. This needs no API token, so it
+  # isn't rate limited.
+  local url
+  url=$(curl -fsSI -o /dev/null -w '%{redirect_url}' https://github.com/neilotoole/sq/releases/latest)
+  case "${url##*/}" in
+    v[0-9]*) printf '%s\n' "${url##*/}" ;;
+    *)
+      echo "can't find the latest release: $url" >&2
+      return 1
+      ;;
+  esac
+}
 
 docker_args=()
 sq_want=any
@@ -152,51 +242,206 @@ case "$test_case" in
       apt-ubuntu-22.04) image=ubuntu:22.04 ;;
       apt-debian) image=debian:stable ;;
     esac
-    sq_want=latest
-    script='
+    tag=$(latest_tag)
+    if curl -fsSIL -o /dev/null "https://github.com/neilotoole/sq/releases/download/$tag/sqio_${tag#v}_linux_amd64.deb"; then
+      sq_want=$tag
+    else
+      echo "$tag has no sqio .deb, so this uses the local apt repo"
+      apt_repo=local
+      apt_state=later
+      sq_want=v0.63.0
+    fi
+    script="$apt_helpers"'
 install_twice
-[ "$(dpkg-query -W -f="\${Homepage}" sq)" = "https://sq.io" ] || fail "sq package is not ours"
-ok "installed from apt.fury.io"
+want_moved "${SQ_WANT#v}"
+'
+    ;;
+  apt-move-debian-12 | apt-move-debian-13 | apt-move-ubuntu-22.04 | apt-move-ubuntu-24.04 | apt-move-ubuntu-26.04)
+    # An install from our repo, from before the .deb was renamed, through every
+    # state of the repo. First apt moves it to sqio, and then install.sh cleans up.
+    # On Debian 13 and Ubuntu 26.04, Sequoia has a higher version than ours.
+    # software-properties-common depends on "gpg | sq" there, so it mustn't be
+    # removed along with sq.
+    image=${test_case#apt-move-}
+    image=${image%-*}:${image##*-}
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+apt-get install -y -qq --no-install-recommends software-properties-common > /dev/null 2>&1 || echo "no software-properties-common"
+spc=$(dpkg-query -W -f="\${db:Status-Status}" software-properties-common 2> /dev/null || true)
+state old
+old_install '"$old_tag"'
+state gap
+upgrade_all
+want_debs "sq=$old_version"
+state new
+apt-get upgrade -y -qq > /dev/null
+want_debs "sq=$old_version"
+apt upgrade -y
+want_debs "sq=0.62.0 sqio=0.62.0"
+want_sq 0.62.0
+upgrade_all
+want_debs "sq=0.62.0 sqio=0.62.0"
+state later
+upgrade_all
+want_debs "sq=0.62.0 sqio=0.63.0"
+want_sq 0.63.0
+run_install
+want_moved 0.63.0
+want_sq 0.63.0
+[ "$(dpkg-query -W -f="\${db:Status-Status}" software-properties-common 2> /dev/null || true)" = "$spc" ] ||
+  fail "software-properties-common was removed"
+'
+    ;;
+  apt-move-old-pin)
+    # Before v0.58.1, install.sh wrote a pin that only prefers our repo.
+    image=debian:stable
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+state old
+old_install v0.57.0
+state new
+upgrade_all
+want_debs "sq=0.62.0 sqio=0.62.0"
+want_sq 0.62.0
+run_install
+want_moved 0.62.0
+'
+    ;;
+  apt-move-install-sh)
+    # Rerunning install.sh moves an older install by itself, both before the
+    # empty sq is published and after.
+    image=debian:stable
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+for s in gap new; do
+  for tag in v0.57.0 '"$old_tag"'; do
+    state old
+    old_install "$tag"
+    state "$s"
+    run_install
+    want_sq 0.62.0
+    want_moved 0.62.0
+    apt-get purge -y -qq sqio > /dev/null
+    rm -f "$pin" /etc/apt/sources.list.d/sq.list /usr/share/keyrings/sq.gpg /var/lib/apt/lists/apt.fury.io*
+  done
+done
+'
+    ;;
+  apt-move-only-upgrade)
+    # The command in the update notice of the last releases before the rename.
+    image=debian:stable
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+state old
+old_install '"$old_tag"'
+state new
+apt update && apt install -y --only-upgrade sq
+want_debs "sq=0.62.0 sqio=0.62.0"
+want_sq 0.62.0
+'
+    ;;
+  apt-deb-by-hand)
+    # The .deb without our repo: it replaces our old .deb, an upgrade then keeps
+    # it, and dpkg refuses to install it over a newer Sequoia.
+    image=debian:stable
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+state new
+files=https://apt.fury.io/neilotoole/files
+curl -fsS -o /tmp/old.deb "$files/old.deb"
+curl -fsS -o /tmp/sqio.deb "$files/sqio_0.62.0.deb"
+dpkg -i /tmp/old.deb
+want_debs "sq=$old_version"
+dpkg -i /tmp/sqio.deb
+want_debs "sqio=0.62.0"
+upgrade_all
+want_debs "sqio=0.62.0"
+want_sq 0.62.0
+if dpkg -i /tmp/old.deb; then fail "installed the old .deb over sqio"; fi
+want_debs "sqio=0.62.0"
+apt-get remove -y -qq sqio > /dev/null
+apt-get install -y -qq sq > /dev/null
+want_sequoia
+if dpkg -i /tmp/sqio.deb; then fail "installed sqio over Sequoia"; fi
+want_sequoia
 '
     ;;
   apt-older-sq)
-    # An older release's .deb, installed by hand: install.sh must upgrade it.
+    # An older release's .deb, installed by hand: install.sh must replace it.
     image=debian:stable
-    sq_want=latest
-    script="$deb_helpers"'
-get_deb v0.55.0 /tmp/sq.deb
-apt-get install -y -qq /tmp/sq.deb > /dev/null
-ok "installed sq $(dpkg-query -W -f="\${Version}" sq)"
-install_twice
-apt-get upgrade -y -qq > /dev/null
-check_sq
-ok "apt-get upgrade kept sq"
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+curl -fsSL -o /tmp/sq.deb "https://github.com/neilotoole/sq/releases/download/v0.55.0/sq_0.55.0_linux_$(dpkg --print-architecture).deb"
+dpkg -i /tmp/sq.deb
+want_debs "sq=0.55.0"
+state later
+run_install
+want_sq 0.63.0
+want_moved 0.63.0
 '
     ;;
-  apt-newer-sq)
+  apt-newer-sqio)
     # Our .deb with a version newer than our repo's, as when a release .deb is
-    # installed before the repo has it. install.sh must keep it, and a later
-    # apt-get upgrade must not replace it with Sequoia. That needs Sequoia's
-    # version to be higher than ours too (1.3.1 on Debian 13), else apt has
-    # nothing to upgrade to and the case tests nothing, so check that first.
-    # The relabeled version, e.g. 0.56.0+test1, is just above the release.
+    # installed before the repo has it: install.sh must keep it. sqio 0.63.0 is
+    # in the later state, but not in the new one.
     image=debian:stable
-    sq_want=latest
-    script="$deb_helpers"'
-ver="${SQ_WANT#v}+test1"
-seq_ver=$(apt-cache policy sq | awk "/Candidate:/ { print \$2 }")
-dpkg --compare-versions "$seq_ver" gt "$ver" || fail "Sequoia ($seq_ver) is not newer than $ver"
-get_deb "$SQ_WANT" /tmp/sq.deb
-dpkg-deb -R /tmp/sq.deb /tmp/deb
-sed -i "s/^Version: .*/Version: $ver/" /tmp/deb/DEBIAN/control
-dpkg-deb -b /tmp/deb /tmp/sq-relabeled.deb > /dev/null
-apt-get install -y -qq /tmp/sq-relabeled.deb > /dev/null
-ok "installed sq $ver; Sequoia is $seq_ver"
-install_twice
-apt-get upgrade -y -qq > /dev/null
-got=$(dpkg-query -W -f="\${Version} \${Homepage}" sq)
-[ "$got" = "$ver https://sq.io" ] || fail "after apt-get upgrade, sq is: $got"
-ok "apt-get upgrade kept sq $got"
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+state later
+curl -fsS -o /tmp/sqio.deb https://apt.fury.io/neilotoole/files/sqio_0.63.0.deb
+dpkg -i /tmp/sqio.deb
+curl -fsS https://apt.fury.io/state/new
+run_install
+[ "$(apt-cache madison sqio | grep -c .)" = 1 ] || fail "the repo has more than one sqio: $(apt-cache madison sqio)"
+want_sq 0.63.0
+want_moved 0.63.0
+'
+    ;;
+  apt-held-sq)
+    # apt can't replace a held package. install.sh must stop before it changes
+    # anything, and work once the hold is removed.
+    image=debian:stable
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+state old
+old_install '"$old_tag"'
+state new
+apt-mark hold sq
+before=$(cat "$pin" /etc/apt/sources.list.d/sq.list | cksum)
+install_must_fail "The sq package is on hold"
+want_debs "sq=$old_version"
+[ "$(apt-mark showhold)" = sq ] || fail "the hold is gone"
+[ "$(cat "$pin" /etc/apt/sources.list.d/sq.list | cksum)" = "$before" ] || fail "the apt config changed"
+apt-mark unhold sq
+run_install
+want_moved 0.62.0
+'
+    ;;
+  apt-sequoia-after-debian-12 | apt-sequoia-after-debian-13)
+    # After install.sh, "apt install sq" installs Sequoia, and our repo must never
+    # replace it, even where our versions are higher (Debian 12).
+    image=debian:${test_case##*-}
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+state new
+run_install
+want_moved 0.62.0
+apt-get install -y sq
+want_sequoia
+state later
+upgrade_all
+want_sequoia
+install_must_fail "A different sq package is installed"
+want_sequoia
 '
     ;;
   apt-other-sq | apt-other-sq-unpacked)
@@ -223,18 +468,33 @@ ok "Sequoia kept, apt config unchanged"
 '
     ;;
   apt-repo-down)
-    # The key download works, but apt can'"'"'t reach our repo: apt update then
-    # only warns, and Debian'"'"'s own sq (Sequoia) is still installable. An apt
-    # proxy on a closed port blocks apt.fury.io for apt alone; curl ignores it.
+    # The key download works, but apt can't reach our repo: apt update then
+    # only warns. An apt proxy on a closed port blocks apt.fury.io for apt alone;
+    # curl ignores it.
     image=debian:stable
-    script='
+    apt_repo=local
+    script="$apt_helpers"'
 echo "Acquire::https::Proxy::apt.fury.io \"http://127.0.0.1:9\";" > /etc/apt/apt.conf.d/99-block-fury
-install_must_fail "The sq package isn.t available from https://apt.fury.io/neilotoole"
+install_must_fail "The sqio package isn.t available from https://apt.fury.io/neilotoole"
 [ -s /usr/share/keyrings/sq.gpg ] || fail "the key download didn'"'"'t work, so the case tests nothing"
-if [ "$(dpkg-query -W -f="\${db:Status-Status}" sq 2> /dev/null || true)" = installed ]; then
-  fail "an sq package was installed: $(dpkg-query -W -f="\${Version} \${Homepage}" sq)"
-fi
-ok "no sq package installed"
+want_debs ""
+'
+    ;;
+  apt-no-sqio)
+    # Our repo has no sqio: install.sh must leave an older install as it is, with
+    # the pin that stops apt from replacing it with Sequoia.
+    image=debian:stable
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+state old
+old_install '"$old_tag"'
+before=$(cksum < "$pin")
+install_must_fail "The sqio package isn.t available from https://apt.fury.io/neilotoole"
+[ "$(cksum < "$pin")" = "$before" ] || fail "the pin changed"
+upgrade_all
+want_debs "sq=$old_version"
+want_sq "$old_version"
 '
     ;;
   yum-fedora | yum-rocky-9 | yum-rocky-8 | yum-amazonlinux)
@@ -409,20 +669,58 @@ ok "installed with brew"
 esac
 
 if [ "$sq_want" = latest ]; then
-  # The tag that releases/latest redirects to. This needs no API token, so it
-  # isn't rate limited.
-  url=$(curl -fsSI -o /dev/null -w '%{redirect_url}' https://github.com/neilotoole/sq/releases/latest)
-  sq_want=${url##*/}
-  case "$sq_want" in
-    v[0-9]*) ;;
-    *)
-      echo "can't find the latest release: $url" >&2
-      exit 1
-      ;;
-  esac
+  sq_want=$(latest_tag)
 fi
 
-echo "=== $test_case: $image, want sq $sq_want"
+case "$test_case" in
+  apt-*) image=${SQ_TEST_IMAGE:-$image} ;;
+esac
+
+if [ "$apt_repo" = local ]; then
+  # Serve the local apt repo as apt.fury.io, on a network of its own. The test
+  # container trusts its certificate once ca-certificates is installed, which
+  # curl brings in.
+  tmp=$(mktemp -d)
+  name=sq-test-apt-repo-$$
+  # shellcheck disable=SC2329 # Used by trap.
+  cleanup() {
+    docker rm -f "$name" > /dev/null 2>&1 || true
+    docker network rm "$name" > /dev/null 2>&1 || true
+    rm -rf "$tmp"
+  }
+  trap cleanup EXIT
+
+  docker build -q -t sq-test-apt-repo "$repo_root/scripts/test-apt-repo" > /dev/null
+  arch=$(docker run --rm sq-test-apt-repo dpkg --print-architecture)
+  mkdir "$tmp/old" "$tmp/out"
+  curl -fsSL -o "$tmp/old.deb" \
+    "https://github.com/neilotoole/sq/releases/download/$old_tag/sq_${old_tag#v}_linux_$arch.deb"
+  for tag in v0.57.0 "$old_tag"; do
+    curl -fsSL -o "$tmp/old/install-$tag.sh" "https://raw.githubusercontent.com/neilotoole/sq/$tag/install.sh"
+  done
+
+  docker network create "$name" > /dev/null
+  docker run -d --name "$name" --network "$name" --network-alias apt.fury.io \
+    -v "$repo_root:/sq:ro" -v "$tmp/old.deb:/old.deb:ro" -v "$tmp/out:/out" \
+    sq-test-apt-repo python3 /sq/scripts/test-apt-repo/repo.py "$apt_state" > /dev/null
+  for ((i = 0; i < 120; i++)); do
+    [ ! -e "$tmp/out/ca.crt" ] || break
+    [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || break
+    sleep 1
+  done
+  [ -e "$tmp/out/ca.crt" ] || {
+    echo "the local apt repo didn't start:" >&2
+    docker logs "$name" >&2
+    exit 1
+  }
+  docker_args+=(
+    --network "$name"
+    -v "$tmp/out/ca.crt:/usr/local/share/ca-certificates/sq-test.crt:ro"
+    -v "$tmp/old:/old:ro"
+  )
+fi
+
+echo "=== $test_case: $image, want sq $sq_want${apt_repo:+, $apt_repo apt repo}"
 docker run --rm ${docker_args[@]+"${docker_args[@]}"} \
   -v "$install_sh:/install.sh:ro" \
   -e SQ_WANT="$sq_want" \

@@ -124,7 +124,7 @@ It supports these package managers:
 
 | Package Manager | OS / Distribution                    | Architecture    | Installs                                          |
 | --------------- | ------------------------------------ | --------------- | ------------------------------------------------- |
-| `apt`           | Debian-based (Ubuntu etc.)           | `arm64` `amd64` | `sq` from the project's apt repository            |
+| `apt`           | Debian-based (Ubuntu etc.)           | `arm64` `amd64` | `sqio` from the project's apt repository          |
 | `yum`           | RPM-based (Rocky Linux, Fedora etc.) | `arm64` `amd64` | `sq` from the project's yum repository            |
 | `apk`           | Alpine Linux                         | `arm64` `amd64` | the release `.apk` (rerun `install.sh` to update) |
 | `pacman`        | Arch Linux                           | `arm64` `amd64` | the AUR `sq-bin` package                          |
@@ -158,6 +158,38 @@ an error instead. To switch to this project's `sq`, remove the other program, th
 | Alpine         | `apk del sequoia-sq`, or `apk del sq sequoia-sq` if that fails |
 
 To keep both, [download a binary](#binaries) of this project's `sq`, and give it a different name.
+
+## The `sqio` package on Debian and Ubuntu {#sqio}
+
+Debian and Ubuntu have their own `sq` package, which is [Sequoia](#sequoia). So starting with
+v0.62.0, this project's `.deb` package is called `sqio`. The command is still `sq`, and the packages
+for other systems are still called `sq`.
+
+If you installed `sq` with the [install script](#install-script), run the
+[install command](/docs/install#linux) again to switch to `sqio`. `sudo apt update && sudo apt upgrade`
+also switches you, but `apt-get upgrade` doesn't. After you run the install command, `apt install sq`
+installs Sequoia, and removes `sqio`.
+
+If you downloaded the `.deb`, install the new one with `sudo dpkg -i`. It replaces the old one. The
+file is now called `sqio_<version>_linux_<arch>.deb`.
+
+### Older `.deb` files
+
+Before v0.62.0, the `.deb` was called `sq`, so on Debian 13, Ubuntu 26.04 and later, `apt upgrade`
+can replace it with Sequoia. If you need an older version, put the package on hold after you install
+it:
+
+```shell
+$ sudo dpkg -i sq_0.61.0_linux_amd64.deb
+$ sudo apt-mark hold sq
+```
+
+Do this each time, because `dpkg -i` removes the hold. Before you switch to `sqio`, remove the hold
+yourself. Otherwise, neither the `.deb` nor the install script can replace the old package:
+
+```shell
+$ sudo apt-mark unhold sq
+```
 
 ## Homebrew and Scoop notes
 

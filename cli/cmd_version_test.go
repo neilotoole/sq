@@ -308,7 +308,7 @@ func TestCmdVersion_updateCheck_container(t *testing.T) {
 	tr = testrun.New(ctx, t, nil)
 	tr.Run.UpdateChecker.Fetch, _ = fakeFetch("0.60.0")
 	require.NoError(t, tr.Exec("version", "--check", "--text", "--verbose"))
-	require.Contains(t, tr.OutString(), "Upgrade:               sudo apt update && sudo apt install")
+	require.Contains(t, tr.OutString(), "Upgrade:               sudo apt update && sudo apt install --only-upgrade sqio")
 	require.Contains(t, tr.OutString(), "Update check:          off (container)")
 }
 

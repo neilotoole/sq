@@ -152,6 +152,23 @@ nfpms:
         dst: /usr/share/doc/sq/skills/sq/references/
         file_info:
           mode: 0644
+    overrides:
+      deb:
+        # Debian and Ubuntu have an unrelated package called sq (Sequoia, an
+        # OpenPGP tool), so our .deb is called sqio. The command is still sq.
+        # Before v0.62.0, our .deb was called sq too.
+        #
+        # sqio conflicts with every version of sq except 0.62.0: that's an empty
+        # package in our apt repo, which moves older installs to sqio. See
+        # packages/apt/sq/control, which must have the same version. Don't change
+        # 0.62.0 here, or use a template for it, and never publish another .deb
+        # called sq. See "The sqio .deb" in docs/RELEASING.md.
+        package_name: sqio
+        conflicts:
+          - "sq (<< 0.62.0)"
+          - "sq (>> 0.62.0)"
+        replaces:
+          - "sq (<< 0.62.0)"
 
 gemfury:
   # Upload deb and rpm to fury.io. Requires that envar $FURY_TOKEN be set.

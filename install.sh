@@ -59,20 +59,34 @@ if [ -r /etc/debian_version ] && command_exists apt; then
   set -e
   printf "Using apt to install sq...\n\n"
 
-  # Debian and Ubuntu have their own "sq" (Sequoia, an OpenPGP tool). If it's
-  # installed, even partly (e.g. an interrupted install), stop before changing
-  # anything: the pin below would otherwise freeze it, blocking its updates.
+  # Our package is called sqio, because Debian and Ubuntu have their own "sq"
+  # (Sequoia, an OpenPGP tool). Before v0.62.0, ours was called sq too.
+
+  # Whether a package is installed, even partly (e.g. an interrupted install).
+  has_deb() {
+    # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
+    case "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null || true)" in
+      "" | not-installed | config-files) return 1 ;;
+    esac
+  }
+
+  # Stop if Sequoia is installed, because installing sqio would remove it.
   # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
   fail_if_other_sq() {
-    case "$(dpkg-query -W -f='${db:Status-Status}' sq 2>/dev/null || true)" in
-      "" | not-installed | config-files) return 0 ;;
-    esac
+    has_deb sq || return 0
     if [ "$(dpkg-query -W -f='${Homepage}' sq)" != "https://sq.io" ]; then
       printf "A different sq package is installed: %s\n" "$(dpkg-query -W -f='${Package} ${Version} (${Homepage})' sq)" >&2
       exit 1
     fi
   }
   fail_if_other_sq
+
+  # apt won't replace a package that's on hold. Stop before changing anything.
+  # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
+  if has_deb sq && [ "$(dpkg-query -W -f='${db:Status-Want}' sq)" = "hold" ]; then
+    printf "The sq package is on hold, so it can't be replaced with sqio, its new name\n" >&2
+    exit 1
+  fi
 
   apt update -y && apt install -y --no-upgrade curl gpg
 
@@ -90,44 +104,43 @@ if [ -r /etc/debian_version ] && command_exists apt; then
 
   echo "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *" > /etc/apt/sources.list.d/sq.list
 
-  cat <<EOF > /etc/apt/preferences.d/sq
+  # Our repo also has packages called sq: the older releases, and an empty one
+  # that moves older installs to sqio. On older Debian and Ubuntu releases, their
+  # versions are higher than Sequoia's, so without this pin, apt could replace
+  # Sequoia with ours.
+  write_pin() {
+    cat <<EOF > /etc/apt/preferences.d/sq
+Explanation: The package for https://sq.io is called sqio. The sq package is
+Explanation: Sequoia (an OpenPGP tool), so never install it from our repo.
 Package: sq
 Pin: origin apt.fury.io
-Pin-Priority: 501
-
-Explanation: Never install another "sq", such as Debian's and Ubuntu's
-Explanation: Sequoia (an OpenPGP tool), including on a later apt upgrade.
-Package: sq
-Pin: version *
 Pin-Priority: -1
 EOF
+  }
+
+  # If our old sq is installed, keep its pin until sqio has replaced it. That pin
+  # stops apt from replacing it with Sequoia, and this script could still fail.
+  has_deb sq || write_pin
 
   # Separate commands, so set -e stops with apt's error if our repo fails
-  # its signature check, instead of going on to "sq: not found".
+  # its signature check, instead of going on to "sqio: not found".
   apt update -y
 
   # apt update only warns if apt.fury.io was unreachable, so check that our
-  # repo's index is there. sq_version is the newest version it has.
-  sq_version=$(apt-cache madison sq | awk -F'|' '$3 ~ /apt\.fury\.io/ { gsub(/ /, "", $2); print $2; exit }')
-  if [ -z "$sq_version" ]; then
-    printf "The sq package isn't available from https://apt.fury.io/neilotoole\n" >&2
+  # repo's index is there.
+  if ! apt-cache madison sqio | grep "apt\.fury\.io" > /dev/null; then
+    printf "The sqio package isn't available from https://apt.fury.io/neilotoole\n" >&2
     exit 1
   fi
 
+  # Install sqio, and remove our old sq, if it's installed. Naming both in one
+  # command also marks sqio as manually installed, so that apt autoremove keeps
+  # it. If sqio is already installed and is newer than our repo's, such as a
+  # release .deb, apt keeps it. Check for Sequoia again, because "sq-" would
+  # remove it.
   fail_if_other_sq
-  installed_version=""
-  # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
-  if [ "$(dpkg-query -W -f='${db:Status-Status}' sq 2>/dev/null)" = "installed" ]; then
-    installed_version=$(dpkg-query -W -f='${Version}' sq)
-  fi
-
-  # Keep an installed sq that's newer than our repo's, such as a release
-  # .deb: apt would refuse to downgrade it.
-  if [ -n "$installed_version" ] && dpkg --compare-versions "$installed_version" ge "$sq_version"; then
-    printf "sq %s is already installed\n" "$installed_version"
-  else
-    apt install -y sq
-  fi
+  apt install -y sqio sq-
+  write_pin
 
   printf "\n"
   sq version

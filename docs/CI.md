@@ -660,7 +660,7 @@ The certificate expires every year. See
 | GitHub release with archives, packages and checksums, signed and with SLSA provenance ([details](#signed-release-files))                    | `.goreleaser.yml` `release:` | `publish`         | `GH_PAT`                                                                    |
 | Scoop bucket (`neilotoole/sq`), deprecated ([#1446](https://github.com/neilotoole/sq/issues/1446))                                          | `.goreleaser.yml` `scoops:`  | `publish`         | `GH_PAT`                                                                    |
 | apk, deb, rpm, archlinux packages                                                                                                           | `.goreleaser.yml` `nfpms:`   | `publish`         |                                                                             |
-| Gemfury (deb and rpm)                                                                                                                       | `.goreleaser.yml` `gemfury:` | `publish`         | `FURY_TOKEN`                                                                |
+| Gemfury (deb, called [`sqio`](./RELEASING.md#the-sqio-deb), and rpm)                                                                        | `.goreleaser.yml` `gemfury:` | `publish`         | `FURY_TOKEN`                                                                |
 | AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`         | `AUR_PRIVATE_KEY`                                                           |
 | `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish*` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
 
@@ -847,9 +847,16 @@ the distros' own `sq`, nor replaces it. With apt, yum, apk, pacman and xbps, if 
 for the expected error, so it can't pass by failing for another reason. See the script for the
 cases.
 
-The cases install from the real package repos, not this checkout's build, so they also catch
+Most cases install from the real package repos, not this checkout's build, so they also catch
 changes on the repos' side, which is what the weekly run is for. Right after a release, until the
 repos have it, the version checks fail.
+
+Most `apt-*` cases use a local copy of our apt repo instead, which
+[`scripts/test-apt-repo/repo.py`](../scripts/test-apt-repo/repo.py) serves as `apt.fury.io`. They
+cover how an older install, whose package is called `sq`, moves to
+[`sqio`](./RELEASING.md#the-sqio-deb), on each supported Debian and Ubuntu release. They need the repo
+as it was before, during and after the rename. Set `SQ_TEST_IMAGE` to run one on another image, such
+as `debian:11`.
 
 Run a case locally with `scripts/test-install-sh.sh CASE` (Docker required; the Arch images are
 amd64 only). `docker pull` the image first to test the current one.

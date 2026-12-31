@@ -270,6 +270,7 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		sakila-stop-local.sh \
 		scripts/assert-go-test-leaves.sh \
 		scripts/assert-go-test-leaves_test.sh \
+		scripts/build-apt-sq.sh \
 		scripts/build-db-matrix.sh \
 		scripts/build-db-matrix_test.sh \
 		scripts/check-darwin-minos.sh \

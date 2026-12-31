@@ -48,7 +48,8 @@ The script installs `sq` with your system's package manager. For details, see
 
 {{< alert icon="👉" >}}
 Use the script, not `apt install sq` or `dnf install sq` on its own. Ubuntu, Debian and Fedora have a
-different program with the same name.
+[different program](/docs/install/other#sequoia) with the same name. On Ubuntu and Debian, our package
+is called `sqio`. The command is still `sq`.
 {{< /alert >}}
 
 ## Windows
@@ -110,7 +111,7 @@ for breaking changes, which are marked with ☢️. Then use the command for you
 | Platform            | Command                                                                          |
 | ------------------- | -------------------------------------------------------------------------------- |
 | macOS               | `brew upgrade sq`                                                                |
-| Ubuntu, Debian      | `sudo apt update && sudo apt install --only-upgrade sq`                          |
+| Ubuntu, Debian      | `sudo apt update && sudo apt install --only-upgrade sqio`                        |
 | Fedora, Rocky Linux | `sudo dnf upgrade sq`                                                            |
 | Alpine, Arch Linux  | Run the install command again                                                    |
 | Windows             | `scoop update sq`, or as administrator, `scoop update sq --global`               |
@@ -126,8 +127,8 @@ The Linux commands are for `sq` installed with the install command. Otherwise:
 
 On Ubuntu and Debian, run the install command again, instead of the `apt` command, in these cases:
 
-- You last ran the install command before `sq` v0.58.0. Its older `apt` setup can let `apt` replace
-  `sq` with [a different `sq`](/docs/install/other#sequoia).
+- You last ran the install command before `sq` v0.62.0, when the package
+  [was renamed](/docs/install/other#sqio) from `sq` to `sqio`.
 - The `apt` repository from the install command is missing or disabled, for example after you upgrade
   Ubuntu to a new release.
 

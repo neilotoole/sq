@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	yaml "github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/updatecheck"
@@ -15,11 +16,19 @@ import (
 // aptList is the content of sq.list as install.sh writes it.
 const aptList = "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *\n"
 
-// aptPin is the content of the apt pin as install.sh writes it, and aptOldPin
-// is what it wrote before v0.58.0.
+// The content of the apt pin as install.sh writes it (aptPin), as it wrote it
+// from v0.58.1 to v0.61.0 (aptBlockPin), and before that (aptOldPin).
 const (
-	aptOldPin = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: 501\n"
-	aptPin    = aptOldPin + "\nPackage: sq\nPin: version *\nPin-Priority: -1\n"
+	aptPin      = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: -1\n"
+	aptOldPin   = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: 501\n"
+	aptBlockPin = aptOldPin + "\nPackage: sq\nPin: version *\nPin-Priority: -1\n"
+)
+
+// The files that dpkg has for the sqio package, and for the empty sq package
+// that moves older installs to it.
+const (
+	dpkgSqio = "/var/lib/dpkg/info/sqio.list"
+	dpkgSq   = "/var/lib/dpkg/info/sq.list"
 )
 
 // fakeProbe returns a Probe for a host with the given files, as a map of path
@@ -134,40 +143,88 @@ func TestDetectChannel(t *testing.T) {
 			name: "apt", goos: "linux", exe: usrBin,
 			files: map[string]string{
 				"/etc/apt/preferences.d/sq":       aptPin,
-				"/var/lib/dpkg/info/sq.list":      "",
+				dpkgSqio:                          "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
 			want: updatecheck.ChannelApt,
 		},
 		{
-			// Without the pin, apt can replace sq with Sequoia's sq.
-			name: "deb_without_pin", goos: "linux", exe: usrBin,
-			files: map[string]string{"/var/lib/dpkg/info/sq.list": ""},
+			name: "deb_without_repo", goos: "linux", exe: usrBin,
+			files: map[string]string{dpkgSqio: ""},
 			want:  updatecheck.ChannelUnknown,
 		},
 		{
-			// The old pin doesn't rule out Sequoia if apt has no index for the repo.
-			name: "apt_old_pin", goos: "linux", exe: usrBin,
+			// Nothing competes with sqio, so it doesn't need a pin.
+			name: "apt_without_pin", goos: "linux", exe: usrBin,
+			files: map[string]string{dpkgSqio: "", "/etc/apt/sources.list.d/sq.list": aptList},
+			want:  updatecheck.ChannelApt,
+		},
+		{
+			// The empty sq package moved this install to sqio.
+			name: "apt_moved", goos: "linux", exe: usrBin,
 			files: map[string]string{
-				"/etc/apt/preferences.d/sq": aptOldPin, "/var/lib/dpkg/info/sq.list": "",
+				"/etc/apt/preferences.d/sq": aptBlockPin, dpkgSqio: "", dpkgSq: "",
+				"/etc/apt/sources.list.d/sq.list": aptList,
+			},
+			want: updatecheck.ChannelApt,
+		},
+		{
+			// The old pin doesn't rule out Sequoia if apt has no index for the repo.
+			name: "apt_moved_old_pin", goos: "linux", exe: usrBin,
+			files: map[string]string{
+				"/etc/apt/preferences.d/sq": aptOldPin, dpkgSqio: "", dpkgSq: "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
 			want: updatecheck.ChannelAptOldPin,
 		},
 		{
-			name: "apt_old_pin_repo_removed", goos: "linux", exe: usrBin,
-			files: map[string]string{"/etc/apt/preferences.d/sq": aptOldPin, "/var/lib/dpkg/info/sq.list": ""},
+			name: "apt_moved_old_pin_repo_removed", goos: "linux", exe: usrBin,
+			files: map[string]string{"/etc/apt/preferences.d/sq": aptOldPin, dpkgSqio: "", dpkgSq: ""},
 			want:  updatecheck.ChannelAptOldPin,
 		},
 		{
+			// The current pin doesn't protect the empty sq package.
+			name: "apt_moved_current_pin", goos: "linux", exe: usrBin,
+			files: map[string]string{
+				"/etc/apt/preferences.d/sq": aptPin, dpkgSqio: "", dpkgSq: "",
+				"/etc/apt/sources.list.d/sq.list": aptList,
+			},
+			want: updatecheck.ChannelAptOldPin,
+		},
+		{
+			name: "apt_moved_without_pin", goos: "linux", exe: usrBin,
+			files: map[string]string{
+				dpkgSqio: "", dpkgSq: "", "/etc/apt/sources.list.d/sq.list": aptList,
+			},
+			want: updatecheck.ChannelAptOldPin,
+		},
+		{
+			// Once the empty sq package is gone, the old pin has no effect.
+			name: "apt_old_pin", goos: "linux", exe: usrBin,
+			files: map[string]string{
+				"/etc/apt/preferences.d/sq": aptOldPin, dpkgSqio: "",
+				"/etc/apt/sources.list.d/sq.list": aptList,
+			},
+			want: updatecheck.ChannelApt,
+		},
+		{
+			// This sq can't be from our .deb, which is called sqio.
+			name: "deb_other_sq", goos: "linux", exe: usrBin,
+			files: map[string]string{
+				"/etc/apt/preferences.d/sq": aptPin, dpkgSq: "",
+				"/etc/apt/sources.list.d/sq.list": aptList,
+			},
+			want: updatecheck.ChannelUnknown,
+		},
+		{
 			name: "apt_repo_removed", goos: "linux", exe: usrBin,
-			files: map[string]string{"/etc/apt/preferences.d/sq": aptPin, "/var/lib/dpkg/info/sq.list": ""},
+			files: map[string]string{"/etc/apt/preferences.d/sq": aptPin, dpkgSqio: ""},
 			want:  updatecheck.ChannelUnknown,
 		},
 		{
 			name: "apt_repo_commented_out", goos: "linux", exe: usrBin,
 			files: map[string]string{
-				"/etc/apt/preferences.d/sq": aptPin, "/var/lib/dpkg/info/sq.list": "",
+				"/etc/apt/preferences.d/sq": aptPin, dpkgSqio: "",
 				"/etc/apt/sources.list.d/sq.list": "# " + aptList,
 			},
 			want: updatecheck.ChannelUnknown,
@@ -175,7 +232,7 @@ func TestDetectChannel(t *testing.T) {
 		{
 			name: "apt_deb822", goos: "linux", exe: usrBin,
 			files: map[string]string{
-				"/etc/apt/preferences.d/sq": aptPin, "/var/lib/dpkg/info/sq.list": "",
+				"/etc/apt/preferences.d/sq": aptPin, dpkgSqio: "",
 				"/etc/apt/sources.list.d/sq.sources": "Types: deb\nURIs: https://apt.fury.io/neilotoole/\nSuites: *\n",
 			},
 			want: updatecheck.ChannelApt,
@@ -183,7 +240,7 @@ func TestDetectChannel(t *testing.T) {
 		{
 			name: "apt_deb822_disabled", goos: "linux", exe: usrBin,
 			files: map[string]string{
-				"/etc/apt/preferences.d/sq": aptPin, "/var/lib/dpkg/info/sq.list": "",
+				"/etc/apt/preferences.d/sq": aptPin, dpkgSqio: "",
 				"/etc/apt/sources.list.d/sq.sources": "Enabled: no\nTypes: deb\nURIs: https://apt.fury.io/neilotoole/\n",
 			},
 			want: updatecheck.ChannelUnknown,
@@ -196,9 +253,9 @@ func TestDetectChannel(t *testing.T) {
 		{
 			name: "apt_arch_qualified", goos: "linux", exe: usrBin,
 			files: map[string]string{
-				"/etc/apt/preferences.d/sq":        aptPin,
-				"/var/lib/dpkg/info/sq:amd64.list": "",
-				"/etc/apt/sources.list.d/sq.list":  aptList,
+				"/etc/apt/preferences.d/sq":          aptPin,
+				"/var/lib/dpkg/info/sqio:amd64.list": "",
+				"/etc/apt/sources.list.d/sq.list":    aptList,
 			},
 			want: updatecheck.ChannelApt,
 		},
@@ -226,7 +283,7 @@ func TestDetectChannel(t *testing.T) {
 			name: "linux_other_path", goos: "linux", exe: "/usr/local/bin/sq",
 			files: map[string]string{
 				"/etc/apt/preferences.d/sq":       aptPin,
-				"/var/lib/dpkg/info/sq.list":      "",
+				dpkgSqio:                          "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
 			want: updatecheck.ChannelUnknown,
@@ -260,7 +317,7 @@ func TestDetectChannel(t *testing.T) {
 			files: map[string]string{
 				"/.dockerenv":                     "",
 				"/etc/apt/preferences.d/sq":       aptPin,
-				"/var/lib/dpkg/info/sq.list":      "",
+				dpkgSqio:                          "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
 			want: updatecheck.ChannelApt,
@@ -329,7 +386,49 @@ func TestInstallScript(t *testing.T) {
 	require.True(t, ok)
 	pin, _, ok = strings.Cut(pin, "\nEOF\n")
 	require.True(t, ok)
-	require.Contains(t, pin+"\n", "\nPackage: sq\nPin: version *\nPin-Priority: -1\n")
+	require.Contains(t, pin+"\n", "\n"+aptPin)
+	require.Contains(t, string(data), "\n  apt install -y sqio sq-\n")
+}
+
+// TestDebPackage verifies that the .deb has the name that DetectChannel looks
+// for, and that it conflicts with every version of the sq package except the
+// empty one in the sq apt repo, which moves older installs to it. If those
+// versions differ, apt can't move them.
+func TestDebPackage(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join("..", "..", ".goreleaser.yml"))
+	require.NoError(t, err)
+	type override struct {
+		PackageName string   `yaml:"package_name"`
+		Conflicts   []string `yaml:"conflicts"`
+		Replaces    []string `yaml:"replaces"`
+	}
+	type nfpm struct {
+		Overrides map[string]override `yaml:"overrides"`
+	}
+	var cfg struct {
+		NFPMs []nfpm `yaml:"nfpms"`
+	}
+	require.NoError(t, yaml.Unmarshal(data, &cfg))
+	require.Len(t, cfg.NFPMs, 1)
+	require.Len(t, cfg.NFPMs[0].Overrides, 1, "only the .deb is renamed")
+	deb := cfg.NFPMs[0].Overrides["deb"]
+
+	// The version is a literal, because the empty package is only published once.
+	require.Equal(t, "sqio", deb.PackageName)
+	require.Equal(t, []string{"sq (<< 0.62.0)", "sq (>> 0.62.0)"}, deb.Conflicts)
+	require.Equal(t, []string{"sq (<< 0.62.0)"}, deb.Replaces)
+
+	data, err = os.ReadFile(filepath.Join("..", "..", "packages", "apt", "sq", "control"))
+	require.NoError(t, err)
+	control := "\n" + string(data)
+	require.Contains(t, control, "\nPackage: sq\n")
+	require.Contains(t, control, "\nVersion: 0.62.0\n")
+	require.Contains(t, control, "\nArchitecture: all\n")
+	require.Contains(t, control, "\nDepends: sqio\n")
+	// install.sh uses the homepage to tell our sq from Sequoia.
+	require.Contains(t, control, "\nHomepage: https://sq.io\n")
 }
 
 func TestHostProbe(t *testing.T) {
@@ -348,7 +447,7 @@ func TestUpgradeHint(t *testing.T) {
 		updatecheck.ChannelHomebrew:    "brew upgrade sq",
 		updatecheck.ChannelScoop:       "scoop update sq",
 		updatecheck.ChannelScoopGlobal: "scoop update sq --global (as administrator)",
-		updatecheck.ChannelApt:         "sudo apt update && sudo apt install --only-upgrade sq",
+		updatecheck.ChannelApt:         "sudo apt update && sudo apt install --only-upgrade sqio",
 		updatecheck.ChannelAptOldPin:   "run the install command again, see https://sq.io/docs/install",
 		updatecheck.ChannelDNF:         "sudo dnf upgrade sq",
 		updatecheck.ChannelPacman:      "run the install command again, see https://sq.io/docs/install",

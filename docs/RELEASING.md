@@ -381,6 +381,70 @@ inside the zip, breaks Windows updates, and nothing on our side fails. If a chan
 [ScoopInstaller/Main](https://github.com/ScoopInstaller/Main) to update the manifest's
 `autoupdate` block when the release ships.
 
+### The sqio .deb
+
+Debian and Ubuntu have an unrelated package called `sq`
+([Sequoia](https://sequoia-pgp.org/), an OpenPGP tool), so since v0.62.0 our `.deb` is called `sqio`
+([#2569](https://github.com/neilotoole/sq/issues/2569)). The command is still `sq`, and the packages
+for other systems keep that name.
+
+If the name `sq` is taken on another platform, use `sqio` there too. Don't raise our version, for
+example with an epoch, to win over the other package.
+
+Our apt repo (Gemfury) also has an empty package called `sq`, version `0.62.0`, which depends on
+`sqio`. It moves people who installed an older release from our repo, when they next run
+`apt upgrade`. For that to keep working:
+
+- **Never publish another `.deb` called `sq`** with version `0.62.0` or higher. `sqio` conflicts with
+  every `sq` except the empty one, so apt would leave those people on their old version.
+- **Don't delete the empty package**, and don't change `0.62.0` in
+  [`packages/apt/sq/control`](../packages/apt/sq/control) or in `overrides.deb` in `.goreleaser.yml`.
+  `TestDebPackage` checks that they match.
+
+#### Publishing the empty package
+
+This is done once, after the first release that has the `sqio` `.deb`. Until then, people with an
+older install stay on it, and nothing breaks.
+
+1. Check that `sqio` is in our apt repo for both architectures. If the empty package gets there
+   first, apt can't install it.
+
+   ```shell
+   for arch in amd64 arm64; do
+     curl -fsSL -g "https://apt.fury.io/neilotoole/dists/*/*/binary-$arch/Packages" |
+       awk -v RS= '/(^|\n)Package: sqio\n/'
+   done
+   ```
+
+2. Build the package. This writes `dist-apt/sq_0.62.0_all.deb`:
+
+   ```shell
+   scripts/build-apt-sq.sh
+   ```
+
+3. Upload it to Gemfury, and not to the GitHub release. `FURY_TOKEN` is a Gemfury push token:
+
+   ```shell
+   curl -f -F package=@dist-apt/sq_0.62.0_all.deb "https://$FURY_TOKEN@push.fury.io/neilotoole/"
+   ```
+
+   On the package's page on Gemfury, check that it's public.
+4. Check that the index for each architecture lists `sq` `0.62.0`, with `Depends: sqio` and
+   `Homepage: https://sq.io`. Then test the move in containers, on `amd64` and `arm64`. That
+   release's `install.sh` now installs `sqio` straight away, so go back to v0.61.0 first:
+
+   ```shell
+   docker run --rm debian:stable sh -c '
+     apt-get update -qq && apt-get install -y -qq curl
+     sh -c "$(curl -fsSL https://github.com/neilotoole/sq/releases/download/v0.61.0/install.sh)"
+     apt-get install -y --allow-downgrades sq=0.61.0 sqio- && sq version
+     apt upgrade -y
+     dpkg -l sq sqio && sq version'
+   ```
+
+If something is wrong, delete version `0.62.0` of `sq` on Gemfury. People who haven't upgraded yet
+then stay on their old version. For those who have, `sqio` keeps working.
+
 ### Renewing the Apple certificate
 
 The macOS binaries are [signed and notarized](./CI.md#macos-signing-and-notarization) with an Apple
