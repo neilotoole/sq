@@ -5,16 +5,13 @@
 // user to run sq, and sq would fail for everyone else. That includes the user
 // who installs sq with sudo, and then runs it as themselves. So the dir's name
 // includes the user's ID, and [Make] checks that the dir really is the user's.
-//
-// The package is imported by cli/output/erdimgw/internal/gvtemp, whose init
-// func must run early. For that reason, it imports only a few packages from the
-// standard library, and so returns plain errors, not errz errors. See gvtemp
-// before adding an import.
 package usertemp
 
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 // Dir returns the path of the current user's sq temp dir. It's in the system
@@ -31,7 +28,7 @@ func Dir() string {
 func Make() (string, error) {
 	dir := Dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return "", errz.Err(err)
 	}
 	if err := secure(dir, os.Geteuid()); err != nil {
 		return "", err

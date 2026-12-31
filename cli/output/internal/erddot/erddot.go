@@ -90,8 +90,10 @@ func render(entities []*metadata.Table, edges []erdmodel.Edge) string {
 	buf := &strings.Builder{}
 	buf.WriteString("digraph erd {\n")
 	buf.WriteString("    rankdir=LR;\n")
-	// Set the colors and sizes, instead of relying on the renderer's defaults.
-	buf.WriteString(`    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black"];` + "\n")
+	// Set Graphviz's default colors, sizes and margin, because the renderer's
+	// own defaults differ.
+	buf.WriteString(`    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", ` +
+		`margin="0.11,0.055"];` + "\n")
 	buf.WriteString(`    edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];` + "\n")
 	for _, t := range withCols {
 		writeEntity(buf, t)

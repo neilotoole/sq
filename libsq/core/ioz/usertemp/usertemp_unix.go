@@ -3,10 +3,11 @@
 package usertemp
 
 import (
-	"fmt"
 	"os"
 	"strconv"
 	"syscall"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 func dirName() string {
@@ -18,20 +19,20 @@ func dirName() string {
 func secure(dir string, uid int) error {
 	fi, err := os.Lstat(dir)
 	if err != nil {
-		return err
+		return errz.Err(err)
 	}
 	if !fi.IsDir() {
-		return fmt.Errorf("temp dir is not a directory: %s", dir)
+		return errz.Errorf("temp dir is not a directory: %s", dir)
 	}
 	stat, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return fmt.Errorf("temp dir has no owner information: %s", dir)
+		return errz.Errorf("temp dir has no owner information: %s", dir)
 	}
 	if int(stat.Uid) != uid {
-		return fmt.Errorf("temp dir is owned by another user (uid %d): %s", stat.Uid, dir)
+		return errz.Errorf("temp dir is owned by another user (uid %d): %s", stat.Uid, dir)
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
-		return os.Chmod(dir, 0o700) //nolint:gosec // A dir needs the execute bit.
+		return errz.Err(os.Chmod(dir, 0o700)) //nolint:gosec // A dir needs the execute bit.
 	}
 	return nil
 }

@@ -43,7 +43,7 @@ func TestSourceDiagram(t *testing.T) {
 	got := erddot.SourceDiagram(testTables())
 	require.Equal(t, `digraph erd {
     rankdir=LR;
-    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black"];
+    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", margin="0.11,0.055"];
     edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];
     "actor" [label=<
         <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
@@ -69,7 +69,7 @@ func TestTableDiagram_focused(t *testing.T) {
 	got := erddot.TableDiagram(tables[1], erddot.Index(tables)) // film_actor
 	require.Equal(t, `digraph erd {
     rankdir=LR;
-    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black"];
+    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", margin="0.11,0.055"];
     edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];
     "film_actor" [label=<
         <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">

@@ -48,7 +48,7 @@ If a foreign key points to a table in another schema, the diagram leaves it out.
 ## SVG and PNG
 
 `svg-erd` and `png-erd` draw the same image. `sq` has the drawing engine,
-[Graphviz](https://graphviz.org), built in. So you don't need to install anything, and it works
+[zuzu](https://github.com/xo/zuzu), built in. So you don't need to install anything, and it works
 offline.
 
 Each box is a table or a view, with its columns, their types, and `PK` or `FK` for keys. Each line is
@@ -60,11 +60,15 @@ $ sq inspect @sakila/pg -f svg-erd -o sakila.svg
 
 `sq` won't print a PNG to the terminal, so use `--output` (`-o`), or redirect the output to a file.
 
+`sq` has a font built in too. If a name has characters that the font lacks, such as Chinese or
+Japanese, `sq` uses your machine's fonts for them. If those fonts lack them too, `sq` leaves the
+characters out of the image, and prints a warning.
+
 ## Mermaid
 
 [Mermaid](https://mermaid.js.org) is a text format for diagrams. With `mermaid-erd`, you can paste
 the output into a Markdown file, or into the [Mermaid live editor](https://mermaid.live). The layout
-is different from the SVG and PNG images, because Mermaid draws it instead of Graphviz.
+is different from the SVG and PNG images, because Mermaid draws it instead of `sq`.
 
 ```shell
 $ sq inspect @sakila/pg.actor -f mermaid-erd

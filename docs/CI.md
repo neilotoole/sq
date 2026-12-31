@@ -616,16 +616,17 @@ The binaries are signed as `Developer ID Application: Neil O'Toole (KY4LAGE98R)`
 `MACOS_*` secrets are in the [secrets inventory](#secrets-inventory). Without `MACOS_SIGN_P12`, as in
 a local build, GoReleaser skips signing.
 
-Notarization requires the hardened runtime, which restricts what a process can do. `sq` needs two
-exceptions, in [`packages/macos/sq.entitlements`](../packages/macos/sq.entitlements):
+Notarization requires the hardened runtime, which restricts what a process can do. `sq` needs an
+exception, in [`packages/macos/sq.entitlements`](../packages/macos/sq.entitlements):
 
-| Entitlement                        | Why `sq` needs it                                                                                                               |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `allow-unsigned-executable-memory` | `go-graphviz` uses `wazero`, which generates machine code when `sq` starts. Without this, macOS kills `sq` at startup on arm64. |
-| `disable-library-validation`       | DuckDB extensions aren't signed by our team. Without this, they fail to load.                                                   |
+| Entitlement                  | Why `sq` needs it                                                             |
+| ---------------------------- | ----------------------------------------------------------------------------- |
+| `disable-library-validation` | DuckDB extensions aren't signed by our team. Without this, they fail to load. |
 
-A new dependency that generates code or loads libraries may need another one. Keep comments out of
-the entitlements file, because it's embedded in the signature as is.
+A new dependency that generates code or loads libraries may need another one. For example, a
+library that generates machine code, such as a WebAssembly compiler, needs
+`allow-unsigned-executable-memory`: without it, macOS kills `sq` on arm64. Keep comments out of the
+entitlements file, because it's embedded in the signature as is.
 
 GoReleaser fails if Apple rejects a binary or takes over 18 minutes, but not if a missing secret
 makes it skip signing or notarization. So
@@ -890,13 +891,11 @@ Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). T
   results with its base branch's, so both workflows run on every PR: with one missing, it can't
   tell which alerts are new. Both are advisory, so an alert, or a false positive, doesn't block a merge.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
-  dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
-- **OSV Scanner ignore files** (`osv-scanner.toml`, `site/osv-scanner.toml`): advisories that
-  don't affect `sq` or the site build, each with a reason. OSV Scanner, and OpenSSF Scorecard's
-  Vulnerabilities check, apply each file only to the manifests in its own directory. The root
-  file covers `go.mod` and matches the Dependency Review allowlist. The site file covers
-  `site/bun.lock`; its entries expire, so they come back for review (see
-  [`site/AGENTS.md`](../site/AGENTS.md)).
+  dependency changes on PRs. No advisories are allow-listed.
+- **OSV Scanner ignore file** (`site/osv-scanner.toml`): advisories that don't affect the site
+  build, each with a reason. OSV Scanner, and OpenSSF Scorecard's Vulnerabilities check, apply the
+  file only to the manifests in its own directory, so it covers `site/bun.lock` but not `go.mod`.
+  Its entries expire, so they come back for review (see [`site/AGENTS.md`](../site/AGENTS.md)).
 - **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the `sq` module and the
   `tools/*` modules), root Bun packages, `site/` Bun packages, Dockerfiles, and GitHub Actions
   pins. Triage with the [`sq-dependabot`](../.agents/skills/sq-dependabot/) maintainer skill.

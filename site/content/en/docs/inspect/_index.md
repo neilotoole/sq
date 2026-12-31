@@ -418,7 +418,7 @@ country, and each address belongs to a city. You can see both in a
 $ sq inspect @sakila/pg.city -f svg-erd -o city.svg
 ```
 
-{{< figure src="/images/sq_inspect_erd_city.svg" width="902" height="195" alt="The city table, with one line to country, labeled city_country_id_fkey, and one to address, labeled address_city_id_fkey" >}}
+{{< figure src="/images/sq_inspect_erd_city.svg" width="726" height="140" alt="The city table, with one line to country, labeled city_country_id_fkey, and one to address, labeled address_city_id_fkey" >}}
 
 In the YAML and JSON output, they're in the table's `fk` field. The comments here aren't part of the
 output:
