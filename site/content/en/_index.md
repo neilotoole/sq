@@ -16,6 +16,8 @@ like:
 $ sq '@postgres_db | .actor | .first_name, .last_name | .[0:5]'
 ```
 
+<!-- next column -->
+
 ## Installation
 
 {{< tabs name="sq-install" >}}
@@ -28,15 +30,11 @@ $ sq '@postgres_db | .actor | .first_name, .last_name | .[0:5]'
 {{< /tabs >}}
 
 For help, `sq help` is your starting point. And then see the [docs](/docs).
-
-<!-- demo -->
-
-{{< asciicast src="/casts/home-quick.cast" poster="npt:0:25" rows=17 autoPlay=true speed=3 idleTimeLimit=3 >}}
 {{% /hero %}}
 
 {{< formats >}}
 
-## One CLI. The same query for every logo below.
+## One CLI for all your data needs. Same query for every logo below.
 
 `sq` is pronounced **"seek"** and `SLQ`, its query language, **"sleek."**
 
@@ -51,6 +49,19 @@ For help, `sq help` is your starting point. And then see the [docs](/docs).
 Some feature highlights are shown below. For more, see the [docs](/docs),
 including the [query guide](/docs/query), [tutorial](/docs/tutorial) and [cookbook](/docs/cookbook).
 {{% /block %}}
+
+{{% feature %}}
+
+### `sq` in action
+
+A quick tour. [Add](/docs/cmd/add) a Postgres source, [inspect](/docs/inspect) a table and
+[query](/docs/query) it. Then get the results as [JSON or Markdown](/docs/output), and
+insert some of them into a new SQLite database.
+
+<!-- demo -->
+
+{{< asciicast src="/casts/home-quick.cast" poster="npt:0:25" rows=17 autoPlay=true speed=3 idleTimeLimit=3 >}}
+{{% /feature %}}
 
 {{% feature %}}
 

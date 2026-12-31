@@ -46,10 +46,10 @@
 
 .sq-hero-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 39rem);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  gap: 40px;
-  margin-top: clamp(28px, 4vw, 52px);
+  gap: 32px var(--sq-home-gap);
+  margin-top: clamp(28px, 3.4vw, 44px);
 }
 
 .sq-hero-text > * + * {
@@ -79,7 +79,6 @@
 }
 
 .sq-hero-text h2 {
-  margin-top: 36px;
   font-size: var(--sq-text-h3);
 }
 
@@ -123,7 +122,7 @@
 }
 
 .sq-formats {
-  margin-top: clamp(44px, 5vw, 68px);
+  margin-top: clamp(40px, 4.4vw, 56px);
   container-type: inline-size;
 }
 
@@ -167,6 +166,7 @@
 .sq-query {
   --sq-query-size: clamp(0.75rem, 1.35cqw, 1.0625rem);
   --sq-query-ch: calc(0.6 * var(--sq-query-size));
+  --sq-query-mark: calc(2 * var(--sq-query-size));
   display: grid;
   margin: 22px 0 26px;
   padding: 22px 2.1cqw;
@@ -185,7 +185,7 @@
 }
 
 .sq-query ol[data-after] {
-  gap: 1.6cqw;
+  gap: 1.2cqw;
 }
 
 .sq-query ol[hidden] {
@@ -198,7 +198,14 @@
 
 .sq-query ol:not([data-after]) li:first-child {
   /* sq '@databricks.film */
-  min-width: calc(20 * var(--sq-query-ch));
+  min-width: calc(var(--sq-query-mark) + 18 * var(--sq-query-ch));
+}
+
+/* sq starts the line, so it's the mark, larger than the text and on the same baseline. */
+.sq-query-mark svg {
+  width: var(--sq-query-mark);
+  color: var(--sq-accent);
+  vertical-align: calc(-0.183 * var(--sq-query-mark));
 }
 
 .sq-query code {
@@ -229,7 +236,7 @@
 }
 
 .sq-query li:first-child > span {
-  padding-left: calc(4 * var(--sq-query-ch));
+  padding-left: calc(var(--sq-query-mark) + 2 * var(--sq-query-ch));
 }
 
 .sq-query .sq-query-option > span {
@@ -264,11 +271,11 @@
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .sq-logos button {
+  position: relative;
+  isolation: isolate;
   display: grid;
   justify-items: center;
   gap: 12px;
@@ -280,7 +287,7 @@
   font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.2;
-  letter-spacing: -0.012em;
+  letter-spacing: -0.02em;
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -302,13 +309,28 @@
   color: var(--sq-ink);
 }
 
-/* The logo that the query is on: the one that's showing, until the query rolls to the next. */
+/* The logos that the query is on, which is two of them for a join. */
+.sq-logos button::before {
+  content: "";
+  position: absolute;
+  inset: 1px -1px 7px;
+  z-index: -1;
+  border: 1px solid var(--sq-coreline);
+  border-radius: var(--sq-r-box);
+  background: linear-gradient(var(--sq-tint), var(--sq-tint-strong));
+  opacity: 0;
+  transition: opacity var(--sq-dur) var(--sq-ease);
+}
+
+.sq-logos button[data-live]::before {
+  opacity: 1;
+}
+
 .sq-logos button[data-live] {
   color: var(--sq-ink);
 }
 
-.sq-logos button[data-live] svg,
-.sq-logos:not(:has([data-live])) button[aria-selected="true"] svg {
+.sq-logos button[data-live] svg {
   color: var(--sq-accent);
 }
 
@@ -353,7 +375,7 @@
 }
 
 /* On a narrow page, the query is a list. The option goes on the end of the last step. */
-@container (max-width: 860px) {
+@container (max-width: 900px) {
   .sq-query {
     /* The longest join step has 37 characters. */
     --sq-query-size: min(0.875rem, calc((100cqw - 36px) / 22.4));
@@ -422,12 +444,14 @@
     grid-auto-columns: 5.25rem;
     grid-auto-flow: column;
     grid-template-columns: none;
+    overflow-x: auto;
+    scrollbar-width: none;
     margin-inline: calc(-1 * var(--sq-gutter));
     padding-inline: var(--sq-gutter);
   }
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 860px) {
   .sq-hero-body {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -117,7 +117,7 @@ if (query && logos) {
   new IntersectionObserver(([entry]) => pause("hidden", !entry.isIntersecting), {
     threshold: 0.6,
   }).observe(query);
-  // One thing moves at a time: wait while the recording at the top of the page plays (casts.js).
+  // One thing moves at a time: wait while a recording that plays by itself does so (casts.js).
   document.addEventListener("sq:cast", ({ target }) =>
     pause("recording", target.hasAttribute("data-playing")),
   );
