@@ -299,8 +299,8 @@ func TestExpand_UserinfoDetectedByPosition(t *testing.T) {
 		},
 		{
 			name:     "literal at sign in password",
-			template: "postgres://${keyring:user}:a@b${keyring:pw}@host/${keyring:db}",
-			want:     "postgres://al%40ice:a@bp%40ss@host/sakila?sslmode=disable",
+			template: "mysql://${keyring:user}:a@b${keyring:pw}@host/${keyring:db}",
+			want:     "mysql://al%40ice:a@bp%40ss@host/sakila?sslmode=disable",
 		},
 		{
 			name:     "at sign and slashes in query",
@@ -311,6 +311,41 @@ func TestExpand_UserinfoDetectedByPosition(t *testing.T) {
 			name:     "partial percent escape before password placeholder",
 			template: "postgres://alice:%4${keyring:pct}@host/sakila",
 			want:     "postgres://alice:%40%40z@host/sakila",
+		},
+		{
+			name:     "at sign after placeholder in path",
+			template: "postgres://alice:${keyring:pw}@host/${keyring:pw}@b?c",
+			want:     "postgres://alice:p%40ss@host/p@ss@b?c",
+		},
+		{
+			name:     "at sign after placeholder in query",
+			template: "postgres://alice:${keyring:pw}@host?k=${keyring:pw}@b/c",
+			want:     "postgres://alice:p%40ss@host?k=p@ss@b/c",
+		},
+		{
+			name:     "at sign after placeholder in fragment",
+			template: "postgres://alice:${keyring:pw}@host#${keyring:pw}@b?c",
+			want:     "postgres://alice:p%40ss@host#p@ss@b?c",
+		},
+		{
+			name:     "placeholder in scheme",
+			template: "p${keyring:pw}://alice:${keyring:pw}@host/sakila",
+			want:     "pp@ss://alice:p%40ss@host/sakila",
+		},
+		{
+			name:     "no password",
+			template: "postgres://${keyring:user}@host",
+			want:     "postgres://al%40ice@host",
+		},
+		{
+			name:     "no host",
+			template: "postgres://alice:${keyring:pw}@/sakila?host=/tmp",
+			want:     "postgres://alice:p%40ss@/sakila?host=/tmp",
+		},
+		{
+			name:     "file path with double slash and at sign",
+			template: "/tmp//${keyring:pw}@file.csv",
+			want:     "/tmp//p@ss@file.csv",
 		},
 	}
 
