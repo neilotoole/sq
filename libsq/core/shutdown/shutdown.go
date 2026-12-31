@@ -115,6 +115,35 @@ func (g *Grace) Interrupted() <-chan struct{} {
 	return g.interrupted
 }
 
+// OnInterrupt has fn called when the user interrupts sq, or at once if that has happened already.
+// It's for a call that has no context, such as the commit of a transaction. The caller must call
+// stop when that call has ended. After that, fn isn't called, but it may still be running.
+func (g *Grace) OnInterrupt(fn func()) (stop func()) {
+	if g == nil {
+		return func() {}
+	}
+	select {
+	case <-g.interrupted:
+		fn()
+		return func() {}
+	default:
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		select {
+		case <-stopped:
+		case <-g.interrupted:
+			select {
+			case <-stopped:
+			default:
+				fn()
+			}
+		}
+	}()
+	return sync.OnceFunc(func() { close(stopped) })
+}
+
 // Extend returns a context for a request that the server can't be asked to stop, such as a
 // write. If ctx is canceled, the returned context lives on for up to limit, so that the
 // caller can wait for the server's answer, and Extend holds with msg in the meantime: see

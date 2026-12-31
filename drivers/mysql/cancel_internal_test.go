@@ -3,6 +3,7 @@ package mysql
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	sqldriver "database/sql/driver"
 	"encoding/binary"
 	"fmt"
@@ -343,6 +344,105 @@ func TestCancel_Truncate(t *testing.T) {
 	}
 }
 
+// TestCancel_Commit verifies the outcome of a transaction's commit if the user interrupts sq,
+// although the context of the transaction isn't canceled.
+func TestCancel_Commit(t *testing.T) {
+	t.Parallel()
+	const short = 200 * time.Millisecond
+
+	testCases := []struct {
+		name  string
+		on    onCancel
+		limit time.Duration
+
+		// runTime is how long the commit runs if it isn't stopped. If it's zero, the commit
+		// doesn't end by itself.
+		runTime time.Duration
+
+		// before is true if sq is interrupted before the commit starts.
+		before bool
+
+		readOnly    bool
+		wantErr     bool
+		wantUnknown bool
+	}{
+		{name: "stops", on: stops, limit: longLimit, wantErr: true},
+		{name: "completes", on: completes, limit: longLimit},
+		// Without the request for more time, sq would exit before the limit.
+		{name: "no_answer", on: ignores, limit: shutdown.BaseLimit + time.Second, wantErr: true, wantUnknown: true},
+		{name: "conn_lost", on: hangsUp, limit: longLimit, wantErr: true, wantUnknown: true},
+		{name: "session_ended", on: shutsDown, limit: longLimit, wantErr: true, wantUnknown: true},
+		// The server can't be asked to stop the commit, but it still answers.
+		{name: "proxy", on: isProxy, limit: longLimit, runTime: short},
+		{name: "refused", on: refuses, limit: longLimit, runTime: short},
+		{name: "proxy_no_answer", on: isProxy, limit: short, wantErr: true, wantUnknown: true},
+		{name: "read_only", on: ignores, limit: short, readOnly: true, wantErr: true},
+		{name: "not_sent", on: ignores, limit: longLimit, before: true, wantErr: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srvr, grace, g := openCancel(t, tc.on, tc.limit, "")
+			srvr.slowCommit, srvr.runTime = true, tc.runTime
+			tx, err := g.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: tc.readOnly})
+			require.NoError(t, err)
+
+			hardStop := make(chan error, 1)
+			interrupt := func() { hardStop <- grace.Wait(nil) } // As main does.
+			if tc.before {
+				go interrupt()
+				<-grace.Interrupted()
+			} else {
+				go func() {
+					<-srvr.running
+					interrupt()
+				}()
+			}
+
+			start := time.Now()
+			err = tx.Commit()
+			require.Less(t, time.Since(start), longLimit/2)
+			select {
+			case stopErr := <-hardStop:
+				require.Fail(t, "sq would have exited", "%v", stopErr)
+			default:
+			}
+			if !tc.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, tc.wantUnknown, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+			if tc.before {
+				require.Empty(t, srvr.running)
+			}
+			// The connection is closed, so nothing is left of the transaction.
+			require.Zero(t, g.db.Stats().OpenConnections)
+		})
+	}
+}
+
+// TestCancel_CommitNotInterrupted verifies that a commit isn't cut short if the user doesn't
+// interrupt sq, and that later statements on the connection are canceled as usual.
+func TestCancel_CommitNotInterrupted(t *testing.T) {
+	t.Parallel()
+	srvr, _, g := openCancel(t, isProxy, longLimit, "")
+	srvr.slowCommit, srvr.runTime = true, 200*time.Millisecond
+	conn, err := g.db.Conn(t.Context())
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	tx, err := conn.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	<-srvr.running
+
+	srvr.runTime = 0
+	start := time.Now()
+	_, err = conn.ExecContext(srvr.cancelWhenRunning(t), insert)
+	require.True(t, errz.Has[*driver.CanceledWriteError](err))
+	require.Less(t, time.Since(start), longLimit/2)
+}
+
 // TestCancel_Rollback verifies that a slow rollback doesn't keep sq from exiting once the user
 // has interrupted it, and that it's waited for otherwise.
 func TestCancel_Rollback(t *testing.T) {
@@ -561,6 +661,13 @@ type cancelServer struct {
 	rollbackTime time.Duration
 	rollbacks    chan struct{}
 
+	// slowCommit is true if a COMMIT runs until it's stopped too.
+	slowCommit bool
+
+	// runTime is how long a statement runs if it isn't stopped. If it's zero, the statement
+	// doesn't end by itself.
+	runTime time.Duration
+
 	// stallSession is true if the server doesn't end its answer to the query for the ID, except on
 	// the first connection.
 	stallSession bool
@@ -681,7 +788,8 @@ func (s *cancelServer) serve(ctx context.Context, conn *packetConn) {
 			}
 		case cmd[0] != comQuery:
 			return
-		case strings.HasPrefix(query, "SET "), strings.HasPrefix(query, "START TRANSACTION"), query == "COMMIT":
+		case strings.HasPrefix(query, "SET "), strings.HasPrefix(query, "START TRANSACTION"),
+			query == "COMMIT" && !s.slowCommit:
 			conn.send(okPacket(0))
 		case query == "ROLLBACK":
 			s.rollbacks <- struct{}{}
@@ -744,8 +852,15 @@ func (s *cancelServer) run(ctx context.Context, conn *packetConn) bool {
 		conn.send(rowPacket("1"))
 	}
 	s.running <- struct{}{}
+	var ended <-chan time.Time
+	if s.runTime > 0 {
+		ended = time.After(s.runTime)
+	}
 	select {
 	case <-s.killed:
+	case <-ended:
+		conn.send(okPacket(0))
+		return true
 	case <-ctx.Done():
 		return false
 	}

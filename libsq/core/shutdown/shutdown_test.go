@@ -3,6 +3,7 @@ package shutdown_test
 import (
 	"context"
 	"os"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -350,6 +351,31 @@ func TestGrace_Extend(t *testing.T) {
 			<-extended.Done()
 			require.Equal(t, time.Second, time.Since(start))
 		})
+	})
+}
+
+func TestGrace_OnInterrupt(t *testing.T) {
+	var none *shutdown.Grace
+	none.OnInterrupt(func() { require.Fail(t, "never interrupted") })()
+
+	synctest.Test(t, func(t *testing.T) {
+		g := shutdown.New()
+		var calls, stoppedCalls atomic.Int32
+		stop := g.OnInterrupt(func() { calls.Add(1) })
+		g.OnInterrupt(func() { stoppedCalls.Add(1) })()
+		synctest.Wait()
+		require.Zero(t, calls.Load())
+
+		require.Error(t, g.Wait(nil))
+		synctest.Wait()
+		require.Equal(t, int32(1), calls.Load())
+		require.Zero(t, stoppedCalls.Load())
+		stop()
+		stop() // It can be called again.
+
+		// If sq has been interrupted already, fn has been called when OnInterrupt returns.
+		g.OnInterrupt(func() { calls.Add(1) })()
+		require.Equal(t, int32(2), calls.Load())
 	})
 }
 

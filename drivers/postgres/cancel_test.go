@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -66,6 +67,23 @@ func TestCancel(t *testing.T) {
 				_, err := st.grip.SQLDriver().CopyTable(ctx, db,
 					tablefq.New("slow_view"), tablefq.New("u"), true)
 				return err
+			},
+		},
+		{
+			// The trigger runs when the transaction is committed.
+			name: "commit",
+			setup: "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN\n" +
+				"PERFORM " + slow + "; RETURN NULL; END $$;\n" +
+				"CREATE CONSTRAINT TRIGGER tr AFTER INSERT ON t DEFERRABLE INITIALLY DEFERRED\n" +
+				"FOR EACH ROW EXECUTE PROCEDURE f();",
+			write: func(ctx context.Context, _ *scriptTest, db sqlz.DB) error {
+				conn, ok := db.(*sql.Conn)
+				require.True(t, ok)
+				tx, err := conn.BeginTx(ctx, nil)
+				require.NoError(t, err)
+				_, err = tx.ExecContext(ctx, "INSERT INTO t VALUES ('x')")
+				require.NoError(t, err)
+				return tx.Commit()
 			},
 		},
 	}

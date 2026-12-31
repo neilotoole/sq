@@ -2,7 +2,9 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	sqldriver "database/sql/driver"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
@@ -180,6 +183,111 @@ func TestCancel_Begin(t *testing.T) {
 	_, err := g.db.BeginTx(ctx, nil)
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, errz.Has[*driver.CanceledWriteError](err))
+}
+
+// TestCancel_Commit verifies the outcome of a transaction's commit if the user interrupts sq,
+// although the context of the transaction isn't canceled.
+func TestCancel_Commit(t *testing.T) {
+	t.Parallel()
+	const short = 200 * time.Millisecond
+
+	testCases := []struct {
+		name  string
+		on    onCancel
+		limit time.Duration
+
+		// runTime is how long the commit runs if it isn't canceled. If it's zero, the commit
+		// doesn't end by itself.
+		runTime time.Duration
+
+		// before is true if sq is interrupted before the commit starts.
+		before bool
+
+		readOnly     bool
+		wantErr      bool
+		wantUnknown  bool
+		wantRollback bool
+	}{
+		{name: "stops", on: stops, limit: longLimit, wantErr: true},
+		{name: "completes", on: completes, limit: longLimit},
+		// Without the request for more time, sq would exit before the limit.
+		{name: "no_answer", on: ignores, limit: shutdown.BaseLimit + time.Second, wantErr: true, wantUnknown: true},
+		{name: "conn_lost", on: hangsUp, limit: longLimit, wantErr: true, wantUnknown: true},
+		{name: "session_ended", on: shutsDown, limit: longLimit, wantErr: true, wantUnknown: true},
+		{name: "rolls_back", on: rollsBack, limit: longLimit, wantErr: true, wantRollback: true},
+		// The server can't be asked to cancel the commit, but it still answers.
+		{name: "not_supported", on: hasNoKey, limit: longLimit, runTime: short},
+		{name: "not_supported_no_answer", on: hasNoKey, limit: short, wantErr: true, wantUnknown: true},
+		{name: "read_only", on: ignores, limit: short, readOnly: true, wantErr: true},
+		{name: "not_sent", on: ignores, limit: longLimit, before: true, wantErr: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srvr, grace, g := openCancel(t, tc.on, tc.limit)
+			srvr.runTime = tc.runTime
+			tx, err := g.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: tc.readOnly})
+			require.NoError(t, err)
+
+			hardStop := make(chan error, 1)
+			interrupt := func() { hardStop <- grace.Wait(nil) } // As main does.
+			if tc.before {
+				go interrupt()
+				<-grace.Interrupted()
+			} else {
+				go func() {
+					<-srvr.running
+					interrupt()
+				}()
+			}
+
+			start := time.Now()
+			err = tx.Commit()
+			require.Less(t, time.Since(start), longLimit/2)
+			select {
+			case stopErr := <-hardStop:
+				require.Fail(t, "sq would have exited", "%v", stopErr)
+			default:
+			}
+			if tc.before {
+				require.Empty(t, srvr.running)
+			}
+			if !tc.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.Equal(t, tc.wantRollback, errors.Is(err, pgx.ErrTxCommitRollback))
+			require.Equal(t, !tc.wantRollback, errors.Is(err, context.Canceled), "%+v", err)
+			require.Equal(t, tc.wantUnknown, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+		})
+	}
+}
+
+// TestCancel_CommitNotInterrupted verifies that a commit isn't cut short if the user doesn't
+// interrupt sq, and that later statements on the connection are canceled as usual.
+func TestCancel_CommitNotInterrupted(t *testing.T) {
+	t.Parallel()
+	srvr, _, g := openCancel(t, hasNoKey, longLimit)
+	srvr.runTime = 200 * time.Millisecond
+	conn, err := g.db.Conn(t.Context())
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	tx, err := conn.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	<-srvr.running
+
+	srvr.runTime = 0
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-srvr.running
+		cancel()
+	}()
+	start := time.Now()
+	_, err = conn.ExecContext(ctx, "INSERT INTO a SELECT 1")
+	require.True(t, errz.Has[*driver.CanceledWriteError](err))
+	require.Less(t, time.Since(start), longLimit/2)
 }
 
 // TestCancel_Released verifies that nothing is left of a cancellation once the statement
@@ -438,6 +546,7 @@ const (
 	hangsUp   onCancel = "hangs_up"
 	shutsDown onCancel = "shuts_down"
 	hasNoKey  onCancel = "has_no_key" // The client can't make a request.
+	rollsBack onCancel = "rolls_back" // The answer to a COMMIT is that it rolled back.
 	needsData onCancel = "needs_data" // A COPY goes on until the client ends the data.
 )
 
@@ -457,6 +566,10 @@ type cancelServer struct {
 
 	// sendRow is true if the server sends a row before the statement is canceled.
 	sendRow bool
+
+	// runTime is how long a statement runs if it isn't canceled. If it's zero, the statement
+	// doesn't end by itself.
+	runTime time.Duration
 }
 
 // openCancel returns a new cancelServer, and a grip for it with the given limit.
@@ -536,13 +649,16 @@ func (s *cancelServer) serve(t *testing.T, conn net.Conn) {
 		switch {
 		case !ok:
 			return // It's a Terminate.
-		case query.String == "BEGIN" && !s.slowBegin:
+		case strings.HasPrefix(strings.ToUpper(query.String), "BEGIN") && !s.slowBegin &&
+			!strings.Contains(query.String, ";"):
 			txStatus = 'T'
 			be.Send(&pgproto3.CommandComplete{CommandTag: []byte("BEGIN")})
 			continue
 		case strings.HasPrefix(query.String, "SET "):
 			be.Send(&pgproto3.CommandComplete{CommandTag: []byte("SET")})
 			continue
+		case query.String == "commit": // The one of pgx.
+			txStatus = 'I'
 		}
 		if !s.run(t, be, query.String) {
 			return
@@ -576,12 +692,21 @@ func (s *cancelServer) run(t *testing.T, be *pgproto3.Backend, query string) boo
 	}
 	s.running <- struct{}{}
 
+	var ended <-chan time.Time
+	if s.runTime > 0 {
+		ended = time.After(s.runTime)
+	}
 	select {
 	case <-s.canceled:
+	case <-ended:
+		be.Send(&pgproto3.CommandComplete{CommandTag: []byte("COMMIT")})
+		return true
 	case <-t.Context().Done():
 		return false
 	}
 	switch s.on {
+	case rollsBack:
+		be.Send(&pgproto3.CommandComplete{CommandTag: []byte("ROLLBACK")})
 	case stops:
 		be.Send(&pgproto3.ErrorResponse{
 			Severity: "ERROR", Code: errCodeQueryCanceled, Message: "canceling statement due to user request",
