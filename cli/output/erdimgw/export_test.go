@@ -7,6 +7,9 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 )
 
+// LimitGarbage exports limitGarbage.
+var LimitGarbage = limitGarbage
+
 // NewSVGMetadataWriterFonts is like NewSVGMetadataWriter, but uses fonts as the
 // machine's fonts.
 func NewSVGMetadataWriterFonts(out, errOut io.Writer, fonts fs.FS) output.MetadataWriter {

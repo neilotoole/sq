@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image/png"
 	"io"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -95,6 +96,35 @@ func TestPNG_SourceMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, img.Bounds().Dx())
 	require.Positive(t, img.Bounds().Dy())
+}
+
+// TestPNG_restoresGC verifies that drawing a PNG leaves the garbage collector's
+// setting as it was.
+func TestPNG_restoresGC(t *testing.T) {
+	orig := debug.SetGCPercent(100)
+	t.Cleanup(func() { debug.SetGCPercent(orig) })
+
+	for _, percent := range []int{-1, 10, 100, 400} {
+		debug.SetGCPercent(percent)
+		w := erdimgw.NewPNGMetadataWriter(io.Discard, io.Discard, output.NewPrinting())
+		require.NoError(t, w.SourceMetadata(newTestSource(), true))
+		require.Equal(t, percent, debug.SetGCPercent(percent))
+	}
+}
+
+// TestLimitGarbage verifies that the garbage collector runs more often, unless
+// the user already made it run even more often.
+func TestLimitGarbage(t *testing.T) {
+	orig := debug.SetGCPercent(100)
+	t.Cleanup(func() { debug.SetGCPercent(orig) })
+
+	for percent, want := range map[int]int{-1: 20, 10: 10, 100: 20, 400: 20} {
+		debug.SetGCPercent(percent)
+		restore := erdimgw.LimitGarbage()
+		require.Equal(t, want, debug.SetGCPercent(want))
+		restore()
+		require.Equal(t, percent, debug.SetGCPercent(percent))
+	}
 }
 
 // TestUnsupported verifies that operations with no ERD representation return

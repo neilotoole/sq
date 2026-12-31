@@ -18,6 +18,7 @@ import (
 	"image/png"
 	"io"
 	"io/fs"
+	"runtime/debug"
 	"slices"
 
 	"github.com/xo/zuzu"
@@ -156,8 +157,29 @@ func (w *metadataWriter) warn(report zuzu.Report) {
 	}
 }
 
+// limitGarbage makes the garbage collector run more often, until restore is
+// called. It affects the whole process.
+//
+// The pixels of a big PNG can take hundreds of megabytes, and they're in use
+// until the file is written. By default, the garbage collector lets the heap grow
+// to twice what's in use before it runs, so about as much garbage again piles up.
+// With this, the peak for a schema of 200 tables is 1.0GB instead of 1.7GB, and
+// drawing takes slightly longer.
+func limitGarbage() (restore func()) {
+	const percent = 20
+	prev := debug.SetGCPercent(percent)
+	if prev >= 0 && prev < percent {
+		// The user has set GOGC even lower.
+		debug.SetGCPercent(prev)
+	}
+	return func() { debug.SetGCPercent(prev) }
+}
+
 // drawPNG is a drawFunc that returns a PNG.
 func drawPNG(ctx context.Context, chart *zuzu.Chart, opts ...zuzu.RenderOption) ([]byte, zuzu.Report, error) {
+	restoreGC := limitGarbage()
+	defer restoreGC()
+
 	img, report, err := chart.Image(ctx, append(opts, zuzu.WithScale(pngScale))...)
 	if err != nil {
 		return nil, nil, errz.Err(err)
