@@ -42,24 +42,9 @@ jobs:
           sparse-checkout: site
 
       - name: Look up the linked issues and PRs, and publish link-hovercard-data.json
-        id: cards
         uses: neilotoole/link-hovercard@7ee6018e7a38b085deba89aea743a0669cfd5a6c # v0.0.6
         with:
           paths: |
             site/content
             site/layouts
           branch: site-link-hovercard
-
-      # Until the next production deploy, sq.io still gets its cards from the
-      # site-gh-cards branch. After it, delete this step, push-gh-cards.sh and
-      # that branch. This runs even if publishing to site-link-hovercard failed,
-      # because the released site doesn't use that branch yet.
-      - name: Publish gh-cards.json for the released site
-        if: ${{ !cancelled() && steps.cards.outputs.file }}
-        env:
-          FILE: ${{ steps.cards.outputs.file }}
-          GIT_AUTHOR_NAME: github-actions[bot]
-          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-        run: site/scripts/push-gh-cards.sh "${FILE}"
