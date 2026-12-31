@@ -591,6 +591,8 @@ seconds in all. The BigQuery, Postgres, MySQL and rqlite drivers are examples.
 - **If the server can't be asked to stop a write, use `Extend`** instead of `Hold`. It returns a
   context for the request that lives on for a while after Ctrl-C, so that the driver gets the server's
   answer.
+- **Use `Interrupted` for work whose context isn't canceled,** such as a slow rollback, to cut it
+  short when the user interrupts `sq`.
 - **Give the driver's own wait a lower limit,** such as 8 seconds, so that there's time to print the
   outcome.
 - **If the outcome isn't known, return `driver.NewCanceledWriteError`.** `sq` then says that the write

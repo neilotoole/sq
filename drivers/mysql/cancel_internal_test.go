@@ -74,6 +74,13 @@ func TestCancel_Outcome(t *testing.T) {
 		{name: "exec_kill_refused", sql: insert, on: refuses, wantErr: true, wantUnknown: true},
 		{name: "exec_no_id", sql: insert, on: hasNoID, wantErr: true, wantUnknown: true},
 		{name: "exec_other_server", sql: insert, on: isOther, wantErr: true, wantUnknown: true},
+		{name: "exec_proxy", sql: insert, on: isProxy, wantErr: true, wantUnknown: true},
+		{name: "exec_replace_stopped", sql: "CREATE OR REPLACE TABLE a (b INT)", on: stops, wantErr: true, wantUnknown: true},
+		{name: "exec_read_only", sql: insert, params: "?rejectReadOnly=true", on: isReadOnly, wantErr: true},
+		{
+			name: "exec_several_read_only", sql: insert + "; " + insert, params: "?rejectReadOnly=true&multiStatements=true",
+			on: isReadOnly, wantErr: true, wantUnknown: true,
+		},
 		{name: "exec_call_stopped", sql: "CALL a()", on: stops, wantErr: true, wantUnknown: true},
 		{
 			name: "exec_several_stopped", sql: insert + "; SELECT 1", params: "?multiStatements=true",
@@ -118,7 +125,7 @@ func TestCancel_Outcome(t *testing.T) {
 
 			require.Equal(t, tc.wantAffected, affected)
 			wantKills := int64(1)
-			if tc.on == hasNoID || tc.on == isOther || tc.on == completesFirst {
+			if tc.on == hasNoID || tc.on == isOther || tc.on == isProxy || tc.on == completesFirst {
 				wantKills = 0
 			}
 			require.Equal(t, wantKills, srvr.kills.Load())
@@ -315,6 +322,124 @@ func TestCancel_DriverWrites(t *testing.T) {
 	}
 }
 
+// TestCancel_Truncate verifies the outcome of a Truncate that's canceled during its TRUNCATE, which
+// commits by itself.
+func TestCancel_Truncate(t *testing.T) {
+	t.Parallel()
+	for _, on := range []onCancel{completes, stops, ignores} {
+		t.Run(string(on), func(t *testing.T) {
+			t.Parallel()
+			srvr, _, g := openCancel(t, on, shortLimit, "")
+			affected, err := g.drvr.Truncate(srvr.cancelWhenRunning(t), g.src, "a", true)
+			if on == completes {
+				require.NoError(t, err)
+				require.Equal(t, int64(3), affected) // A real server has 0, and Truncate then counts the rows.
+				return
+			}
+			require.ErrorIs(t, err, context.Canceled)
+			require.NotContains(t, err.Error(), "transaction has already")
+			require.Equal(t, on == ignores, errz.Has[*driver.CanceledWriteError](err))
+		})
+	}
+}
+
+// TestCancel_Rollback verifies that a slow rollback doesn't keep sq from exiting once the user
+// has interrupted it, and that it's waited for otherwise.
+func TestCancel_Rollback(t *testing.T) {
+	t.Parallel()
+	const rollbackTime = 2 * rollbackLimit
+	for _, interrupted := range []bool{true, false} {
+		t.Run(strconv.FormatBool(interrupted), func(t *testing.T) {
+			t.Parallel()
+			srvr, grace, g := openCancel(t, stops, longLimit, "")
+			srvr.rollbackTime = rollbackTime
+			hardStop := make(chan error, 1)
+			tx, err := g.db.BeginTx(t.Context(), nil) // As DBWriter does, its context isn't canceled.
+			require.NoError(t, err)
+			_, err = tx.ExecContext(srvr.cancelWhenRunning(t), insert)
+			require.ErrorIs(t, err, context.Canceled)
+			if interrupted {
+				go func() { hardStop <- grace.Wait(nil) }()
+			}
+
+			start := time.Now()
+			require.NoError(t, tx.Rollback())
+			took := time.Since(start)
+			<-srvr.rollbacks
+			if !interrupted {
+				require.GreaterOrEqual(t, took, rollbackTime)
+				return
+			}
+			require.Less(t, took, rollbackTime)
+			select {
+			case err = <-hardStop:
+				require.Fail(t, "sq would have exited", "%v", err)
+			default:
+			}
+		})
+	}
+}
+
+// TestCancel_Limit verifies that the driver waits no longer than its limit, although the server
+// stops answering at an awkward time.
+func TestCancel_Limit(t *testing.T) {
+	t.Parallel()
+	const limit = time.Second
+
+	t.Run("after_statement", func(t *testing.T) {
+		t.Parallel()
+		srvr, _, g := openCancel(t, stallsAfter, limit, "")
+		withConn(t, g, func(c *cancelConn) {
+			start := time.Now()
+			res, err := c.ExecContext(srvr.cancelWhenRunning(t), insert, nil)
+			require.NoError(t, err)
+			affected, err := res.RowsAffected()
+			require.NoError(t, err)
+			require.Equal(t, int64(3), affected)
+			require.Less(t, time.Since(start), 2*limit)
+			require.False(t, c.IsValid())
+		})
+	})
+
+	t.Run("session", func(t *testing.T) {
+		t.Parallel()
+		srvr, _, g := openCancel(t, stops, limit, "")
+		srvr.stallSession = true
+		start := time.Now()
+		_, err := g.db.ExecContext(srvr.cancelWhenRunning(t), insert)
+		require.True(t, errz.Has[*driver.CanceledWriteError](err))
+		require.Less(t, time.Since(start), 3*limit)
+	})
+
+	t.Run("closing_rows", func(t *testing.T) {
+		t.Parallel()
+		srvr, _, g := openCancel(t, ignores, limit, "")
+		srvr.sendRow = true
+		withConn(t, g, func(c *cancelConn) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			rows, err := c.QueryContext(ctx, "SELECT 1", nil)
+			require.NoError(t, err)
+			<-srvr.running
+			time.AfterFunc(200*time.Millisecond, cancel)
+			start := time.Now()
+			require.ErrorIs(t, rows.Close(), context.Canceled) // It reads the rest of the rows.
+			require.Less(t, time.Since(start), 2*limit)
+		})
+	})
+}
+
+func TestGreetingID(t *testing.T) {
+	greeting := append([]byte{0, 0, 0, 0, 10}, "9.0\x00\x01\x02\x03\x04salt"...)
+	id, ok := greetingID(greeting)
+	require.True(t, ok)
+	require.Equal(t, uint32(0x04030201), id)
+	for n := range len(greeting) - len("salt") {
+		_, ok = greetingID(greeting[:n])
+		require.False(t, ok, n)
+	}
+}
+
 // TestStmtEffect tests mayWrite and commitsPartway.
 func TestStmtEffect(t *testing.T) {
 	testCases := []struct {
@@ -358,6 +483,12 @@ func TestStmtEffect(t *testing.T) {
 		{sql: "DROP TABLE a, b", mayWrite: true, partway: true},
 		{sql: "drop database a", mayWrite: true, partway: true},
 		{sql: "CREATE DATABASE a", mayWrite: true},
+		{sql: "CREATE OR REPLACE DATABASE a", mayWrite: true, partway: true},
+		{sql: "create or replace table a as select 1", mayWrite: true, partway: true},
+		{sql: "CREATE OR REPLACE SEQUENCE a", mayWrite: true, partway: true},
+		{sql: "CREATE OR REPLACE VIEW a AS SELECT 1, 2", mayWrite: true},
+		{sql: "CREATE OR REPLACE USER a", mayWrite: true},
+		{sql: "CREATE OR REPLACE USER a, b", mayWrite: true, partway: true},
 		{sql: "CREATE USER a, b", mayWrite: true, partway: true},
 		{sql: "CREATE TABLE a (b INT, c INT)", mayWrite: true},
 		{sql: "ALTER TABLE a ADD b INT, ADD c INT", mayWrite: true},
@@ -385,6 +516,13 @@ const (
 	refuses   onCancel = "refuses"   // It has an error for the KILL.
 	hasNoID   onCancel = "has_no_id" // It has an error for the query for the ID.
 	isOther   onCancel = "is_other"  // The connection for the KILL is to another server.
+	isProxy   onCancel = "is_proxy"  // It has connection IDs of its own.
+
+	// isReadOnly refuses the statement as go-sql-driver's rejectReadOnly expects.
+	isReadOnly onCancel = "is_read_only"
+
+	// stallsAfter is like completes, but the server doesn't answer the next statement.
+	stallsAfter onCancel = "stalls_after"
 
 	// completesFirst is for a statement that completes while the client still connects to
 	// send the KILL.
@@ -418,6 +556,14 @@ type cancelServer struct {
 
 	// sendRow is true if the server sends a row before the statement is canceled.
 	sendRow bool
+
+	// rollbackTime is how long a ROLLBACK takes. The rollbacks channel gets a value for each.
+	rollbackTime time.Duration
+	rollbacks    chan struct{}
+
+	// stallSession is true if the server doesn't end its answer to the query for the ID, except on
+	// the first connection.
+	stallSession bool
 }
 
 // openCancel returns a new cancelServer, and a grip for it with the given limit.
@@ -429,7 +575,7 @@ func openCancel(t *testing.T, on onCancel, limit time.Duration, params string) (
 	require.NoError(t, err)
 	s := &cancelServer{
 		running: make(chan struct{}, 1), killed: make(chan struct{}, 1), ended: make(chan bool, 1),
-		on: on, version: "9.0.0",
+		on: on, version: "9.0.0", rollbacks: make(chan struct{}, 10),
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -500,7 +646,11 @@ func (s *cancelServer) serve(ctx context.Context, conn *packetConn) {
 		<-ctx.Done()
 		return
 	}
-	conn.send(s.greeting(connID))
+	greetingID := connID
+	if s.on == isProxy {
+		greetingID += 100
+	}
+	conn.send(s.greeting(greetingID))
 	if conn.receive() == nil {
 		return
 	}
@@ -531,10 +681,25 @@ func (s *cancelServer) serve(ctx context.Context, conn *packetConn) {
 			}
 		case cmd[0] != comQuery:
 			return
-		case strings.HasPrefix(query, "SET "):
+		case strings.HasPrefix(query, "SET "), strings.HasPrefix(query, "START TRANSACTION"), query == "COMMIT":
 			conn.send(okPacket(0))
+		case query == "ROLLBACK":
+			s.rollbacks <- struct{}{}
+			select {
+			case <-time.After(s.rollbackTime):
+			case <-ctx.Done():
+			}
+			conn.send(okPacket(0))
+		case strings.HasPrefix(query, "SELECT COUNT("):
+			conn.sendHeader(1)
+			conn.send(rowPacket("7"))
+			conn.send(eofPacket())
 		case query == "DO 0":
 			s.absorbs.Add(1)
+			if s.on == stallsAfter {
+				<-ctx.Done()
+				return
+			}
 			conn.send(okPacket(0))
 		case strings.HasPrefix(query, "SELECT CONNECTION_ID()"):
 			if s.on == hasNoID {
@@ -547,6 +712,10 @@ func (s *cancelServer) serve(ctx context.Context, conn *packetConn) {
 			}
 			conn.sendHeader(3)
 			conn.send(rowPacket(strconv.FormatInt(connID, 10), host, s.version))
+			if connID > 1 && s.stallSession {
+				<-ctx.Done()
+				return
+			}
 			conn.send(eofPacket())
 		case strings.HasPrefix(query, "KILL QUERY "):
 			s.kills.Add(1)
@@ -581,7 +750,7 @@ func (s *cancelServer) run(ctx context.Context, conn *packetConn) bool {
 		return false
 	}
 	switch s.on {
-	case completes, completesFirst, completesSilently:
+	case completes, completesFirst, completesSilently, stallsAfter:
 		conn.send(okPacket(3))
 	case hangsUp:
 		return false
@@ -591,7 +760,9 @@ func (s *cancelServer) run(ctx context.Context, conn *packetConn) bool {
 	case ignores:
 		<-ctx.Done()
 		return false
-	case stops, refuses, hasNoID, isOther: // The last three don't get here.
+	case isReadOnly:
+		conn.send(errPacket(1290, "HY000", "The server is running with the --read-only option"))
+	case stops, refuses, hasNoID, isOther, isProxy: // The last four don't get here.
 		conn.send(errPacket(errNumQueryInterrupted, "70100", "Query execution was interrupted"))
 	}
 	return true

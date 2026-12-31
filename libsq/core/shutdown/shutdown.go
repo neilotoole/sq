@@ -47,8 +47,13 @@ type Grace struct {
 	// channel is closed when notify returns.
 	shown map[string]chan struct{}
 
+	// interrupted is closed when Wait is called.
+	interrupted chan struct{}
+
 	// holds are the current holds, oldest first.
 	holds []*hold
+
+	interruptOnce sync.Once
 
 	mu sync.Mutex
 
@@ -64,7 +69,9 @@ type hold struct {
 
 // New returns a new Grace.
 func New() *Grace {
-	return &Grace{changed: make(chan struct{}, 1), shown: map[string]chan struct{}{}}
+	return &Grace{
+		changed: make(chan struct{}, 1), shown: map[string]chan struct{}{}, interrupted: make(chan struct{}),
+	}
 }
 
 // Hold asks for up to HoldLimit, instead of BaseLimit, if sq is interrupted
@@ -96,6 +103,16 @@ func (g *Grace) Hold(msg string) (release func()) {
 			<-shown
 		}
 	})
+}
+
+// Interrupted returns a channel that's closed when the user interrupts sq. It's for work whose
+// context isn't canceled, and that can be cut short, such as rolling back a transaction. The
+// channel of a nil *Grace is nil, so it blocks forever.
+func (g *Grace) Interrupted() <-chan struct{} {
+	if g == nil {
+		return nil
+	}
+	return g.interrupted
 }
 
 // Extend returns a context for a request that the server can't be asked to stop, such as a
@@ -156,6 +173,7 @@ func (g *Grace) SetNotify(fn func(msg string)) {
 // force got a value, because the user interrupted sq again. If the command
 // finishes first, sq exits while Wait is still waiting.
 func (g *Grace) Wait(force <-chan os.Signal) error {
+	g.interruptOnce.Do(func() { close(g.interrupted) })
 	start := time.Now()
 	for {
 		pause, ok := g.next(start)
