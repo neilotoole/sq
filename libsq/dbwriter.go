@@ -925,7 +925,7 @@ func (w *DBWriter) fail(ctx context.Context, tx *sql.Tx, err error) {
 		w.cancelFn()
 	}
 
-	w.addErrs(w.stopInserter(ctx))
+	w.addErrs(w.stopInserter(ctx, err))
 	w.addErrs(w.rollbackTx(ctx, tx))
 }
 
@@ -936,7 +936,7 @@ func (w *DBWriter) fail(ctx context.Context, tx *sql.Tx, err error) {
 func (w *DBWriter) rollback(ctx context.Context, tx *sql.Tx, causeErrs ...error) {
 	w.logRollback(ctx, causeErrs[0])
 	w.checkPanic(causeErrs...)
-	stopErr := w.stopInserter(ctx)
+	stopErr := w.stopInserter(ctx, causeErrs[0])
 	rollbackErr := w.rollbackTx(ctx, tx)
 	w.addErrs(causeErrs...)
 	w.addErrs(stopErr, rollbackErr)
@@ -945,15 +945,22 @@ func (w *DBWriter) rollback(ctx context.Context, tx *sql.Tx, causeErrs ...error)
 // stopInserter stops the batch inserter, and waits for it to finish, before the
 // tx is rolled back (gh1463). It returns an error if the inserter didn't stop in
 // time after a panic. If the inserter panicked, and the writer hadn't yet received
-// that error, stopInserter returns it. It ignores any other error: the write has
-// already failed, and the usual one is the cancellation.
-func (w *DBWriter) stopInserter(ctx context.Context) error {
+// that error, stopInserter returns it.
+//
+// Arg cause is why the write failed. If it was canceled, stopInserter also returns a
+// driver.CanceledWriteError of the inserter: despite the rollback, the insert may have
+// saved something, as when a trigger ends the tx. It ignores any other error: the
+// write has already failed, and the usual one is the cancellation.
+func (w *DBWriter) stopInserter(ctx context.Context, cause error) error {
 	w.biCancel()
 	if w.bi == nil {
 		return nil
 	}
 	errs, overdueErr := w.drainInserter(ctx)
-	errs = slices.DeleteFunc(errs, func(err error) bool { return !errz.Has[*errz.PanicError](err) })
+	canceled := errors.Is(cause, context.Canceled)
+	errs = slices.DeleteFunc(errs, func(err error) bool {
+		return !errz.Has[*errz.PanicError](err) && (!canceled || !errz.Has[*driver.CanceledWriteError](err))
+	})
 	return errz.Combine(append(errs, overdueErr)...)
 }
 

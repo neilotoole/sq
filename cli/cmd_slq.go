@@ -282,6 +282,10 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]any,
 // return an error that the writer reported; and a bare cancellation, which
 // is only the writer stopping because the failed read canceled its ctx.
 // Any other writer error, such as a rollback error, is kept.
+//
+// A driver.CanceledWriteError is kept only if srcErr is a cancellation too.
+// Otherwise, the user would see that the command was canceled, and not why the
+// read failed.
 func joinWriterErr(srcErr, waitErr error) error {
 	if waitErr == nil {
 		return srcErr
@@ -292,7 +296,14 @@ func joinWriterErr(srcErr, waitErr error) error {
 
 	errs := []error{srcErr}
 	for _, err := range errz.Errors(waitErr) {
-		if !errors.Is(srcErr, err) && !isBareCancel(err) {
+		if errors.Is(srcErr, err) {
+			continue
+		}
+		keep := !isBareCancel(err)
+		if errz.Has[*driver.CanceledWriteError](err) {
+			keep = errors.Is(srcErr, context.Canceled)
+		}
+		if keep {
 			errs = append(errs, err)
 		}
 	}

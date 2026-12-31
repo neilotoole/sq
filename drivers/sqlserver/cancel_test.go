@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
@@ -49,9 +50,9 @@ func (st *scriptTest) lockTable(t *testing.T) (isWaiting func() bool) {
 
 	return func() bool {
 		var n int
-		require.NoError(t, st.db.QueryRowContext(st.th.Context,
-			"SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = @p1", id).Scan(&n))
-		return n > 0
+		// It can be called by another goroutine, so it can't use require.
+		return assert.NoError(t, st.db.QueryRowContext(st.th.Context,
+			"SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = @p1", id).Scan(&n)) && n > 0
 	}
 }
 
@@ -214,6 +215,9 @@ type silentProxy struct {
 	// silentNew is like silent, but only for connections that are opened after it's set.
 	silentNew atomic.Bool
 
+	// onNew is called for each connection that's opened while silentNew is true.
+	onNew func()
+
 	// deaf is true if the proxy has stopped reading from the client.
 	deaf atomic.Bool
 
@@ -266,7 +270,10 @@ func (p *silentProxy) on(text string, fn func()) {
 
 func (p *silentProxy) serve(client net.Conn, addr string) {
 	defer client.Close()
-	p.waitWhile(&p.silentNew)
+	if p.silentNew.Load() {
+		p.onNew()
+		p.waitWhile(&p.silentNew)
+	}
 	server, err := net.Dial("tcp", addr)
 	if err != nil {
 		return
@@ -446,6 +453,40 @@ func TestCancel_Connect(t *testing.T) {
 	_, err = db.Conn(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Less(t, time.Since(start), 2*time.Second)
+
+	ctx, cancel = context.WithTimeout(pt.th.Context, 200*time.Millisecond)
+	defer cancel()
+	_, err = db.Conn(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.EqualError(t, err, "SQL Server didn't answer in time: context deadline exceeded")
+}
+
+// TestCancel_Tx_noTranCount verifies that a canceled write in a transaction isn't reported as saved
+// if the server confirms the cancellation, but there's no time left to ask it whether the
+// transaction is still open.
+func TestCancel_Tx_noTranCount(t *testing.T) {
+	pt := newProxyTest(t)
+	grip, db := pt.open()
+	tx, err := db.BeginTx(pt.th.Context, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+
+	ctx, cancel := context.WithCancel(pt.th.Context)
+	defer cancel()
+	var asked atomic.Bool
+	pt.proxy.on("WAITFOR", func() {
+		time.AfterFunc(200*time.Millisecond, func() {
+			pt.proxy.on("@@TRANCOUNT", func() {
+				asked.Store(true)
+				pt.proxy.silent.Store(true)
+			})
+			cancel()
+		})
+	})
+	_, err = libsq.ExecSQL(ctx, grip, tx, "WAITFOR DELAY '00:00:20' INSERT INTO t (b) VALUES (1)")
+	require.True(t, asked.Load())
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
 }
 
 // interrupt has pt.grace act as if the user had interrupted sq. The returned func returns true if sq
@@ -568,6 +609,7 @@ func TestCancel_Closed(t *testing.T) {
 		defer cancel()
 		_, err := db.ExecContext(ctx, "SELECT 1")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "SQL Server didn't answer in time")
 		require.Zero(t, db.Stats().OpenConnections)
 	})
 }
@@ -580,10 +622,8 @@ func TestCancel_Truncate_notSent(t *testing.T) {
 	grip, _ := pt.open()
 	ctx, cancel := context.WithCancel(pt.th.Context)
 	defer cancel()
-	pt.proxy.on("DELETE FROM", func() {
-		pt.proxy.silentNew.Store(true)
-		time.AfterFunc(500*time.Millisecond, cancel)
-	})
+	pt.proxy.onNew = cancel
+	pt.proxy.on("DELETE FROM", func() { pt.proxy.silentNew.Store(true) })
 	_, err := pt.drvr.Truncate(ctx, grip.Source(), "t", true)
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorContains(t, err, "RESEED failed")

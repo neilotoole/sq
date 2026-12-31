@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 // TestJoinWriterErr verifies that joinWriterErr puts the source error first,
@@ -48,6 +49,19 @@ func TestJoinWriterErr(t *testing.T) {
 	partialErr := errz.Wrap(context.Canceled, "insert into t: 1400 rows written")
 	got = joinWriterErr(srcErr, partialErr)
 	require.Equal(t, "source failed; insert into t: 1400 rows written: context canceled", got.Error())
+
+	// If the command was canceled, the writer's error can say that the write may
+	// have been saved. It doesn't hide why the read failed.
+	for _, unknownErr := range []error{
+		driver.NewCanceledWriteError(context.Canceled),
+		driver.NewCanceledWriteError(errz.Wrap(context.Canceled, "connection closed")),
+	} {
+		waitErr := errz.Combine(context.Canceled, unknownErr)
+		got = joinWriterErr(errz.Err(context.Canceled), waitErr)
+		require.True(t, errz.Has[*driver.CanceledWriteError](got))
+		got = joinWriterErr(srcErr, waitErr)
+		require.Equal(t, "source failed", got.Error())
+	}
 
 	// With no source error, a cancellation is the outcome, and is kept.
 	require.ErrorIs(t, joinWriterErr(nil, context.Canceled), context.Canceled)

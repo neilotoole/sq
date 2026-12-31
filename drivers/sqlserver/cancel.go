@@ -106,7 +106,7 @@ func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 			_ = impl.Close()
 			return nil, ctx.Err()
 		}
-		return nil, errz.Wrap(ctx.Err(), err.Error())
+		return nil, c.ctxErr(ctx, err)
 	}
 	if err != nil {
 		return nil, err
@@ -117,6 +117,17 @@ func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 		return nil, errz.Errorf("SQL Server driver: unexpected connection type: %T", impl)
 	}
 	return &conn{Conn: implConn, connector: c, dialer: dialer}, nil
+}
+
+// Close implements sqldriver.Conn.
+func (c *conn) Close() error {
+	if !c.IsValid() {
+		// go-mssqldb may still be reading from the connection. mssql.Conn.Close would let another
+		// connection use the buffer that it reads into.
+		c.dialer.close()
+		return nil
+	}
+	return c.Conn.Close()
 }
 
 // watch is what looks out for the cancellation of a statement.
@@ -208,9 +219,9 @@ func (c *conn) canceledErr(ctx context.Context, w *watch, err error) error {
 		return c.closedErr(ctx, err)
 	}
 	if c.saved(ctx, w.toks(), err) {
-		return driver.NewCanceledWriteError(ctxErr(ctx, err))
+		return driver.NewCanceledWriteError(c.connector.ctxErr(ctx, err))
 	}
-	return ctxErr(ctx, err)
+	return c.connector.ctxErr(ctx, err)
 }
 
 // saved returns true if the statement with toks may have saved something. It was canceled, and
@@ -228,10 +239,14 @@ func (c *conn) saved(ctx context.Context, toks []string, err error) bool {
 		//
 		// This is also done for a transaction of BeginTx, because a trigger can end that, and then
 		// write something.
-		return !c.hasOpenTx(ctx)
-	default:
-		return !c.inTx.Load()
+		count, err := c.tranCount(context.WithoutCancel(ctx))
+		if err == nil {
+			return count == 0
+		}
+		// For example, there was no time left for the answer: see handleCancel.
+		c.connector.log.Debug("Failed to get the number of open transactions", lga.Err, err)
 	}
+	return !c.inTx.Load()
 }
 
 // closedErr returns err, which a statement with ctx ended with. If the driver closed the connection
@@ -240,15 +255,20 @@ func (c *conn) closedErr(ctx context.Context, err error) error {
 	if err == nil || ctx.Err() == nil || !c.dialer.isClosed() {
 		return err
 	}
-	return ctxErr(ctx, err)
+	return c.connector.ctxErr(ctx, err)
 }
 
-// ctxErr returns an error for err that wraps the error of ctx, which has ended.
-func ctxErr(ctx context.Context, err error) error {
+// ctxErr returns an error for err that wraps the error of ctx, which has ended. If ctx had a
+// deadline that has passed, the driver must have closed the connection.
+func (c *connector) ctxErr(ctx context.Context, err error) error {
 	if errors.Is(err, ctx.Err()) {
 		return err
 	}
-	// For example, the connection was closed.
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// The user sees this error, and err only says that the connection was closed.
+		c.log.Debug("SQL Server didn't answer before the deadline", lga.Err, err)
+		return errz.Wrap(ctx.Err(), "SQL Server didn't answer in time")
+	}
 	return errz.Wrap(ctx.Err(), err.Error())
 }
 
@@ -258,18 +278,7 @@ func (c *conn) IsValid() bool {
 	return !c.dialer.isClosed() && c.Conn.IsValid()
 }
 
-// hasOpenTx returns true if the server says that the connection's session has an open transaction.
-// The statement before it was canceled, and so was ctx.
-func (c *conn) hasOpenTx(ctx context.Context) bool {
-	count, err := c.tranCount(context.WithoutCancel(ctx))
-	if err != nil {
-		c.connector.log.Debug("Failed to get the number of open transactions", lga.Err, err)
-		return false
-	}
-	return count > 0
-}
-
-// tranCount returns the number of open transactions.
+// tranCount returns the number of transactions that the connection's session has open.
 func (c *conn) tranCount(ctx context.Context) (count int64, err error) {
 	prepared, err := c.Conn.PrepareContext(ctx, "SELECT @@TRANCOUNT")
 	if err != nil {
@@ -283,7 +292,7 @@ func (c *conn) tranCount(ctx context.Context) (count int64, err error) {
 	if err != nil {
 		return 0, err
 	}
-	defer func() { err = errors.Join(err, result.Close()) }()
+	defer func() { _ = result.Close() }()
 	dest := make([]sqldriver.Value, 1)
 	if len(result.Columns()) != len(dest) {
 		return 0, errz.New("server didn't return the number of open transactions") // See noExecSettings.
@@ -294,6 +303,9 @@ func (c *conn) tranCount(ctx context.Context) (count int64, err error) {
 	if count, ok = dest[0].(int64); !ok {
 		return 0, errz.Errorf("unexpected type of @@TRANCOUNT: %T", dest[0])
 	}
+	// Read the end of the result too. Otherwise, Close asks the server to stop the query, and waits
+	// for the answer. An error doesn't matter anymore.
+	_ = result.Next(dest)
 	return count, nil
 }
 
@@ -466,7 +478,7 @@ func (c *conn) rowsErr(ctx context.Context, err error) error {
 		return err
 	}
 	if errors.Is(ctx.Err(), context.Canceled) {
-		return ctxErr(ctx, err)
+		return c.connector.ctxErr(ctx, err)
 	}
 	return c.closedErr(ctx, err)
 }
@@ -491,13 +503,30 @@ func cancelTokens(query string) []string {
 }
 
 // writeWords are the tokens that a statement has if it writes. A batch can have several statements,
-// with nothing in between, so mayWrite looks for them anywhere.
+// with nothing in between, so mayWrite looks for them anywhere. They're all reserved, so none can be
+// the name of a column, unless that's quoted. For the others, see writePhrases and isReceive.
 var writeWords = []string{
 	"INSERT", "UPDATE", "DELETE", "MERGE", "INTO", "TRUNCATE", "CREATE", "ALTER", "DROP", "EXEC", "EXECUTE",
-	"GRANT", "REVOKE", "DENY", "ENABLE", "DISABLE", "COMMIT", "DBCC", "BACKUP", "RESTORE", "WRITETEXT",
-	"UPDATETEXT", "RECONFIGURE", "SIGNATURE", "SENSITIVITY",
-	"SEND", "RECEIVE", "DIALOG", "CONVERSATION", // Those of Service Broker.
+	"GRANT", "REVOKE", "DENY", "COMMIT", "DBCC", "BACKUP", "RESTORE", "WRITETEXT", "UPDATETEXT", "RECONFIGURE",
+	"ADD",     // As in ADD SIGNATURE and ADD SENSITIVITY CLASSIFICATION.
+	"TRIGGER", // As in ENABLE TRIGGER.
 }
+
+// writePhrases are like writeWords, for statements that have no reserved word of their own.
+var writePhrases = [][]string{
+	{"NEXT", "VALUE", "FOR"}, // Changes a sequence.
+
+	// Those of Service Broker.
+	{"SEND", "ON", "CONVERSATION"},
+	{"BEGIN", "DIALOG"},
+	{"BEGIN", "CONVERSATION"},
+	{"MOVE", "CONVERSATION"},
+	{"GET", "CONVERSATION", "GROUP"},
+	{"END", "CONVERSATION", "@"}, // And not "CASE ... END conversation", which names a column.
+}
+
+// writeVerbs are the first tokens of statements that write, and don't start with one of writeWords.
+var writeVerbs = []string{"ENABLE", "DISABLE", "SEND", "RECEIVE"}
 
 // readVerbs are the first tokens of a batch that only reads, unless it has one of writeWords. Any
 // other word can be the name of a procedure.
@@ -512,17 +541,48 @@ func mayWrite(toks []string) bool {
 	if len(toks) == 0 {
 		return false
 	}
-	return !hasWord(toks[:1], readVerbs) || hasWord(toks, writeWords) || hasNextValue(toks)
-}
-
-// hasNextValue returns true if toks have a NEXT VALUE FOR, which changes a sequence.
-func hasNextValue(toks []string) bool {
-	for i := 1; i < len(toks); i++ {
-		if strings.EqualFold(toks[i], "VALUE") && hasWord(toks[i-1:i], []string{"NEXT"}) {
+	if !hasWord(toks[:1], readVerbs) {
+		return true
+	}
+	for i := range toks {
+		switch rest := toks[i:]; {
+		case isPhrase(rest, "MERGE", "JOIN"), isPhrase(rest, "MERGE", "UNION"):
+			// It's a hint for a query.
+		case hasWord(rest[:1], writeWords), isReceive(toks, i):
 			return true
+		default:
+			if slices.ContainsFunc(writePhrases, func(p []string) bool { return isPhrase(rest, p...) }) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+var (
+	// notBeforeReceive are tokens that can come before the name of a column, but not before a
+	// statement. ON isn't one: a statement can come after SET NOCOUNT ON.
+	notBeforeReceive = []string{
+		"SELECT", "DISTINCT", "BY", "WHERE", "HAVING", "AND", "OR", "NOT", "CASE", "WHEN", "AS",
+		".", ",", "=", "<", ">", "+", "-", "*", "/", "%", "@", "#",
+	}
+
+	// notAfterReceive are tokens that can come after the name of a column, but not after the RECEIVE
+	// of a statement.
+	notAfterReceive = []string{
+		"FROM", "AS", "IS", "IN", "LIKE", "BETWEEN", "NOT", "AND", "OR", "WHERE", "GROUP", "ORDER", "THEN", "ELSE",
+		"END", "ASC", "DESC", "COLLATE", ".", ",", ")", "=", "<", ">", "+", "-", "/", "%", ";",
+	}
+)
+
+// isReceive returns true if a RECEIVE statement may start at toks[i], which reads messages from a
+// queue and removes them. RECEIVE can also be the name of a column.
+func isReceive(toks []string, i int) bool {
+	if !isPhrase(toks[i:], "RECEIVE") || len(toks) == i+1 || hasWord(toks[i+1:i+2], notAfterReceive) {
+		return false
+	}
+	afterNumber := len(toks[i]) > len("RECEIVE") // See isWord.
+	return i == 0 || afterNumber || !hasWord(toks[i-1:i], notBeforeReceive)
 }
 
 // txWords are the tokens of the statements that can begin or end a transaction, or run a statement
@@ -534,18 +594,33 @@ var txWords = []string{
 // keepsTx returns true if the batch with toks runs in one and the same transaction, if one is open
 // before it, or after it. That's not so if a trigger ends the transaction.
 func keepsTx(toks []string) bool {
-	return len(toks) > 0 && (hasWord(toks[:1], readVerbs) || hasWord(toks[:1], writeWords)) &&
-		!hasWord(toks, txWords)
+	return len(toks) > 0 && !hasWord(toks, txWords) &&
+		(hasWord(toks[:1], readVerbs) || hasWord(toks[:1], writeWords) || hasWord(toks[:1], writeVerbs))
 }
 
-// hasWord returns true if toks have one of words, which are in upper case. In T-SQL, a word can come
-// right after a number, as in "SELECT 1INSERT INTO t ...", and the two are one token.
+// hasWord returns true if toks have one of words, which are in upper case.
 func hasWord(toks, words []string) bool {
 	return slices.ContainsFunc(toks, func(tok string) bool {
 		tok = strings.ToUpper(tok)
-		if tok[0] >= '0' && tok[0] <= '9' {
-			return slices.ContainsFunc(words, func(word string) bool { return strings.HasSuffix(tok, word) })
-		}
-		return slices.Contains(words, tok)
+		return slices.ContainsFunc(words, func(word string) bool { return isWord(tok, word) })
 	})
+}
+
+// isPhrase returns true if toks start with words, which are in upper case.
+func isPhrase(toks []string, words ...string) bool {
+	if len(toks) < len(words) {
+		return false
+	}
+	for i, word := range words {
+		if !isWord(strings.ToUpper(toks[i]), word) {
+			return false
+		}
+	}
+	return true
+}
+
+// isWord returns true if tok is word. Both are in upper case. In T-SQL, a word can come right after a
+// number, as in "SELECT 1INSERT INTO t ...", and the two are one token.
+func isWord(tok, word string) bool {
+	return tok == word || (tok[0] >= '0' && tok[0] <= '9' && strings.HasSuffix(tok, word))
 }
