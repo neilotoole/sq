@@ -63,7 +63,7 @@ test("the browser asks only sq.io, for files that exist there", () => {
   expect(src.match(/\bfrom\s*"[^"]*"|\bimport\s*["(].*/g)).toEqual(['from "link-hovercard/core"']);
   const js = read(scriptOf("issue"));
   const sources = JSON.parse(js.match(/sources:(\[[^\]]*"[^\]]*\])/)[1]);
-  expect(sources).toEqual(["/link-cards.json", "/link-cards-saved.json"]);
+  expect(sources).toEqual(["/link-hovercard-data.json", "/link-hovercard-data-saved.json"]);
   expect(redirects).toContain(`\n${sources[0]} https://`);
   const saved = `static${sources[1]}`;
   expect(fs.readFileSync(path.join(site, ".gitignore"), "utf8")).toContain(`\n${saved}\n`);
@@ -95,6 +95,8 @@ test("the browser asks only sq.io, for files that exist there", () => {
 });
 
 test("linkCardsUrl reads the rule in static/_redirects", () => {
-  expect(linkCardsUrl(redirects)).toMatch(/\/site-link-cards\/link-cards\.json$/);
-  expect(() => linkCardsUrl("/version /version.json 200!")).toThrow("no /link-cards.json rule");
+  expect(linkCardsUrl(redirects)).toMatch(/\/site-link-hovercard\/link-hovercard-data\.json$/);
+  expect(() => linkCardsUrl("/version /version.json 200!")).toThrow(
+    "no /link-hovercard-data.json rule",
+  );
 });

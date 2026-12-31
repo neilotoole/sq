@@ -156,7 +156,7 @@ Cache-Control = "public, max-age=300"
 # Without this rule, the default in layouts/index.headers would let a browser keep
 # the last deploy's copy, or a 404, for a year.
 [[headers]]
-for = "/link-cards-saved.json"
+for = "/link-hovercard-data-saved.json"
 [headers.values]
 Cache-Control = "public, max-age=300"
 

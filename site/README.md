@@ -226,24 +226,24 @@ GitHub:
 
 1. Each hour, [`site-link-cards.yml`](../.github/workflows/site-link-cards.yml) looks up every issue
    and PR that `content/` and `layouts/` link to on `master`. It replaces the only commit on the
-   `site-link-cards` branch with the result, `link-cards.json`. If a run fails, the last file stays.
+   `site-link-hovercard` branch with the result, `link-hovercard-data.json`. If a run fails, the last file stays.
    GitHub skips many scheduled runs, so the real gap is often several hours. To update the cards
    now, start the workflow by hand.
-2. A rewrite in `static/_redirects` serves that file at `/link-cards.json`.
-3. Each site build saves a copy as `/link-cards-saved.json`. The page uses it if:
-   - it can't load `/link-cards.json`
+2. A rewrite in `static/_redirects` serves that file at `/link-hovercard-data.json`.
+3. Each site build saves a copy as `/link-hovercard-data-saved.json`. The page uses it if:
+   - it can't load `/link-hovercard-data.json`
    - a link is on the released site but no longer on `master`
-   - the entry in `/link-cards.json` is one that the released script can't show
+   - the entry in `/link-hovercard-data.json` is one that the released script can't show
 
 If neither file has a card for a link, the link works without one. An issue or PR that's no longer
-available on GitHub has a `null` entry in `/link-cards.json`, and gets no card.
+available on GitHub has a `null` entry in `/link-hovercard-data.json`, and gets no card.
 
-A local build has no `/link-cards.json`, so it uses the saved copy. `make site-local` doesn't fetch
+A local build has no `/link-hovercard-data.json`, so it uses the saved copy. `make site-local` doesn't fetch
 one unless you set `SQ_SITE_OFFLINE=0`. To see cards for links you've just added, write the copy
 yourself, and it will be used until the next build that isn't offline:
 
 ```bash
-GITHUB_TOKEN=$(gh auth token) bunx link-hovercard --out static/link-cards-saved.json content layouts
+GITHUB_TOKEN=$(gh auth token) bunx link-hovercard --out static/link-hovercard-data-saved.json content layouts
 ```
 
 ### Commands

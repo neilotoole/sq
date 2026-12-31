@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publish gh-cards.json: replace the site-gh-cards branch with one commit that
 # holds only that file. The released site still gets its cards from there. Delete
-# this after the next production deploy, which uses site-link-cards instead.
+# this after the next production deploy, which uses site-link-hovercard instead.
 #
 # Usage: push-gh-cards.sh FILE
 #

@@ -21,7 +21,7 @@
         "instant.page": "^5.1",
         "katex": "^0.19",
         "lazysizes": "^5.3",
-        "link-hovercard": "^0.0.4",
+        "link-hovercard": "^0.0.6",
         "mermaid": "^11",
         "netlify-cli": "^27.33.0",
         "netlify-plugin-submit-sitemap": "^0.4.0",
@@ -1717,7 +1717,7 @@
 
     "lines-and-columns": ["lines-and-columns@1.2.4", "", {}, "sha512-7ylylesZQ/PV29jhEDl3Ufjo6ZX7gCqJr5F7PKrqc93v7fzSymt1BpwEU8nAUXs8qzzvqhbjhK5QZg6Mt/HkBg=="],
 
-    "link-hovercard": ["link-hovercard@0.0.4", "", { "bin": { "link-hovercard": "bin/link-hovercard.js" } }, "sha512-TsYey5Rhl/qyhasRam1//9HfuYHpkjEXFP30BZpvGOi3lVtxEYjKHGzX9vfmskqhPmrJLPFmAi6k4L2dOD+Zrw=="],
+    "link-hovercard": ["link-hovercard@0.0.6", "", { "bin": { "link-hovercard": "bin/link-hovercard.js" } }, "sha512-lUu8n9BGEgI5P/eqqMQJgI1Jv/NSd9gkef7GVW1Uc+T2HutkxYloMbq3D+PoOiBhgCHDd3JeZ2MwCygnWm0yfw=="],
 
     "locate-path": ["locate-path@8.0.0", "", { "dependencies": { "p-locate": "^6.0.0" } }, "sha512-XT9ewWAC43tiAV7xDAPflMkG0qOPn2QjHqlgX8FOqmWa/rxnyYDulF9T0F7tRy1u+TVTmK/M//6VIOye+2zDXg=="],
 

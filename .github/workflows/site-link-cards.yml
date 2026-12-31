@@ -1,9 +1,10 @@
 # Hourly refresh of the cards that sq.io shows for links to GitHub issues and PRs.
 #
 # Looks up every issue and PR that the site links to, and publishes the result
-# as link-cards.json on the site-link-cards branch. Netlify serves that file at
-# https://sq.io/link-cards.json (site/static/_redirects), so the cards stay
-# current without a site deploy. If a run fails, the last file stays in place.
+# as link-hovercard-data.json on the site-link-hovercard branch. Netlify serves
+# that file at https://sq.io/link-hovercard-data.json (site/static/_redirects),
+# so the cards stay current without a site deploy. If a run fails, the last file
+# stays in place.
 #
 # The branch isn't protected, so unlike site-data-nightly.yml, this needs only
 # the built-in token.
@@ -29,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write # push the site-link-cards branch
+      contents: write # push the site-link-hovercard branch
       issues: read
       pull-requests: read
     steps:
@@ -40,14 +41,14 @@ jobs:
           ref: master
           sparse-checkout: site
 
-      - name: Look up the linked issues and PRs, and publish link-cards.json
+      - name: Look up the linked issues and PRs, and publish link-hovercard-data.json
         id: cards
-        uses: neilotoole/link-hovercard@8248ea58955190dfcc3b265f5e048b6b21296787 # v0.0.4
+        uses: neilotoole/link-hovercard@7ee6018e7a38b085deba89aea743a0669cfd5a6c # v0.0.6
         with:
           paths: |
             site/content
             site/layouts
-          branch: site-link-cards
+          branch: site-link-hovercard
 
       # Until the next production deploy, sq.io still gets its cards from the
       # site-gh-cards branch. After it, delete this step, push-gh-cards.sh and

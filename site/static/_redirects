@@ -5,7 +5,7 @@
 # The data for the cards on links to GitHub issues and PRs. An hourly job
 # (.github/workflows/site-link-cards.yml) updates this file, without a site deploy.
 # This is a rewrite, so Netlify fetches the file, and the browser never contacts GitHub.
-/link-cards.json https://raw.githubusercontent.com/neilotoole/sq/site-link-cards/link-cards.json 200
+/link-hovercard-data.json https://raw.githubusercontent.com/neilotoole/sq/site-link-hovercard/link-hovercard-data.json 200
 
 # Only the root leads to the guide. Schema files and catalogs return JSON.
 /jsonschema/ /docs/jsonschema/ 302
