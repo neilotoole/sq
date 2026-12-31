@@ -71,8 +71,8 @@ type metadataWriter struct {
 // NewPNGMetadataWriter returns an output.MetadataWriter that renders the
 // schema ERD to a PNG image. Warnings are written to errOut. The
 // *output.Printing arg is accepted for call-site consistency with the other
-// metadata writers but is unused: the rendered image carries no sq-side color,
-// redaction, or provenance.
+// metadata writers but is unused: the image has its own fixed colors, and no
+// redaction or provenance.
 func NewPNGMetadataWriter(out, errOut io.Writer, _ *output.Printing) output.MetadataWriter {
 	return &metadataWriter{out: out, errOut: errOut, draw: drawPNG, fonts: system.Fonts()}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math"
 	"regexp"
 	"strconv"
 	"testing"
@@ -57,6 +58,40 @@ func TestSVG_linesAvoidTables(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestSVG_mixedCardinality verifies that the ends of a required and an optional
+// foreign key to the same column are apart. If the end of the optional one were
+// drawn on top of the other, both keys would look optional.
+func TestSVG_mixedCardinality(t *testing.T) {
+	column := func(name string, nullable bool) *metadata.Column {
+		return &metadata.Column{Name: name, ColumnType: "INTEGER", Kind: kind.Int, Nullable: nullable}
+	}
+	src := &metadata.Source{Handle: "@test", Tables: []*metadata.Table{
+		{Name: "language", Columns: []*metadata.Column{column("language_id", false), column("name", false)}},
+		{
+			Name:    "film",
+			Columns: []*metadata.Column{column("language_id", false), column("original_language_id", true)},
+			FK: &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{
+				{Table: "film", Columns: []string{"language_id"}, RefTable: "language", RefColumns: []string{"language_id"}},
+				{
+					Table: "film", Columns: []string{"original_language_id"},
+					RefTable: "language", RefColumns: []string{"language_id"},
+				},
+			}},
+		},
+	}}
+
+	buf := &bytes.Buffer{}
+	w := erdimgw.NewSVGMetadataWriter(buf, io.Discard, output.NewPrinting())
+	require.NoError(t, w.SourceMetadata(src, true))
+
+	lines := svgLines(t, buf.String())
+	require.Len(t, lines, 2)
+	start0, start1 := lines[0][0], lines[1][0]
+	require.InDelta(t, start0.x, start1.x, 1)
+	const arrowheadHeight = 8.8
+	require.Greater(t, math.Abs(start0.y-start1.y), arrowheadHeight)
 }
 
 type point struct{ x, y float64 }
@@ -143,6 +178,7 @@ func svgLines(tb testing.TB, svg string) [][]point {
 			}
 			pos, ctrl = p, nil
 		}
+		require.NotEmpty(tb, line, "the path has no segments")
 		lines = append(lines, line)
 	}
 	return lines

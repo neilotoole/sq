@@ -53,7 +53,8 @@ offline.
 
 Each box is a table or a view, with its columns, their types, and `PK` or `FK` for keys. Each line is
 a foreign key, and joins the key columns of the two tables. If the key has more than one column, the
-line joins the first ones. Views don't have foreign keys, so nothing connects to them.
+line joins one column of each table. A foreign key to the same table is a loop above it. Views don't
+have foreign keys, so nothing connects to them.
 
 ```shell
 $ sq inspect @sakila/pg -f svg-erd -o sakila.svg

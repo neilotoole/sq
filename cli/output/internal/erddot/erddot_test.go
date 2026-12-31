@@ -1,6 +1,7 @@
 package erddot_test
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 
@@ -215,10 +216,10 @@ func TestSourceDiagram_multipleFKsSamePair(t *testing.T) {
 	got := erddot.SourceDiagram(src.Tables)
 
 	require.Contains(t, got,
-		`t1:c1 -> t2:c2 [dir=both, arrowtail=tee, arrowhead=crowodot, label=`)
+		`t1:c1_tee -> t2:c2 [dir=both, arrowtail=tee, arrowhead=crowodot, label=`)
 	require.Contains(t, got, `>fk_film_language</font>`)
 	require.Contains(t, got,
-		`t1:c1 -> t2:c3 [dir=both, arrowtail=teeodot, arrowhead=crowodot, label=`)
+		`t1:c1_teeodot -> t2:c3 [dir=both, arrowtail=teeodot, arrowhead=crowodot, label=`)
 	require.Contains(t, got, `>fk_film_language_original</font>`)
 }
 
@@ -286,9 +287,9 @@ func TestCardinalityParity(t *testing.T) {
 	}
 }
 
-// TestSourceDiagram_edgeEnds verifies that each edge joins the key columns of
-// its tables, and that every end has a port. Without a port, the edge can cut
-// through another table.
+// TestSourceDiagram_edgeEnds verifies that each edge joins key columns of its
+// tables, and that every end has a port. Without a port, the edge can cut
+// through another table. A self-reference has no ports.
 func TestSourceDiagram_edgeEnds(t *testing.T) {
 	column := func(name string) *metadata.Column {
 		return &metadata.Column{Name: name, ColumnType: "INTEGER", Kind: kind.Int}
@@ -305,9 +306,51 @@ func TestSourceDiagram_edgeEnds(t *testing.T) {
 			want: []string{"t1:c2 -> t2:c2"},
 		},
 		{
-			name: "composite_uses_first_column",
+			name: "composite",
 			fks:  []*metadata.ForeignKey{{Columns: []string{"c", "b"}, RefColumns: []string{"y", "x"}}},
 			want: []string{"t1:c2 -> t2:c3"},
+		},
+		{
+			// These two differ only in their second columns.
+			name: "composite_shared_column",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"a", "b"}, RefColumns: []string{"y", "x"}},
+				{Columns: []string{"a", "c"}, RefColumns: []string{"y", "x"}},
+			},
+			want: []string{"t1:c1 -> t2:c2", "t1:c1 -> t2:c3"},
+		},
+		{
+			name: "composite_all_columns_shared",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"a", "b"}, RefColumns: []string{"x", "y"}},
+				{Columns: []string{"b", "a"}, RefColumns: []string{"x", "y"}},
+			},
+			want: []string{"t1:c1 -> t2:c1", "t1:c1 -> t2:c2"},
+		},
+		{
+			// The parent end of an optional key is drawn differently. At the same
+			// place, it would hide the other.
+			name: "mixed_arrowheads",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"b"}, RefColumns: []string{"x"}},
+				{Columns: []string{"nullable"}, RefColumns: []string{"x"}},
+			},
+			want: []string{"t1:c1_tee -> t2:c2", "t1:c1_teeodot -> t2:c4"},
+		},
+		{
+			name: "self_reference",
+			fks:  []*metadata.ForeignKey{{RefTable: "child", Columns: []string{"b"}, RefColumns: []string{"a"}}},
+			want: []string{"t2 -> t2"},
+		},
+		{
+			name: "other_case",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"B"}, RefColumns: []string{"Y"}}},
+			want: []string{"t1:c2 -> t2:c2"},
+		},
+		{
+			name: "other_case_ambiguous",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"b"}, RefColumns: []string{"dUP"}}},
+			want: []string{"t1:t -> t2:c2"},
 		},
 		{
 			// Without the columns, these two would be the same edge.
@@ -332,6 +375,12 @@ func TestSourceDiagram_edgeEnds(t *testing.T) {
 			want: []string{"t1:t -> t2:t"},
 		},
 		{
+			// SQLite reports this if the parent has no primary key.
+			name: "empty_ref_column",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"b"}, RefColumns: []string{""}}},
+			want: []string{"t1:t -> t2:c2"},
+		},
+		{
 			name: "unknown_columns",
 			fks:  []*metadata.ForeignKey{{Columns: []string{"nope"}, RefColumns: []string{"nope"}}},
 			want: []string{"t1:t -> t2:t"},
@@ -341,13 +390,15 @@ func TestSourceDiagram_edgeEnds(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, fk := range tc.fks {
-				fk.Table, fk.RefTable = "child", "parent"
+				fk.Table, fk.RefTable = "child", cmp.Or(fk.RefTable, "parent")
 			}
+			nullable := column("nullable")
+			nullable.Nullable = true
 			got := erddot.SourceDiagram([]*metadata.Table{
-				{Name: "parent", Columns: []*metadata.Column{column("x"), column("y")}},
+				{Name: "parent", Columns: []*metadata.Column{column("x"), column("y"), column("dup"), column("DUP"), column("")}},
 				{
 					Name:    "child",
-					Columns: []*metadata.Column{column("a"), column("b"), column("c")},
+					Columns: []*metadata.Column{column("a"), column("b"), column("c"), nullable},
 					FK:      &metadata.FKGroup{Outgoing: tc.fks},
 				},
 			})
@@ -361,5 +412,20 @@ func TestSourceDiagram_edgeEnds(t *testing.T) {
 			}
 			require.Equal(t, tc.want, ends)
 		})
+	}
+}
+
+// TestSourceDiagram_sameName verifies that each table has its own node, even if
+// two have the same name.
+func TestSourceDiagram_sameName(t *testing.T) {
+	var tables []*metadata.Table
+	for _, name := range []string{"a", "a", "b"} {
+		tables = append(tables, &metadata.Table{
+			Name: name, Columns: []*metadata.Column{{Name: "id", ColumnType: "INTEGER", Kind: kind.Int}},
+		})
+	}
+	got := erddot.SourceDiagram(tables)
+	for _, id := range []string{"t1", "t2", "t3"} {
+		require.Equal(t, 1, strings.Count(got, "    "+id+" [label="), id)
 	}
 }
