@@ -22,6 +22,18 @@ a change that can break a script.
 
 <div class="inspect-changelog">
 
+## Unreleased {#unreleased}
+
+The JSON and YAML output is the same. Only check scripts that read the SVG diagrams.
+
+### All commands
+
+This change affects `sq inspect @sales` and `sq inspect @sales.orders` with `--format svg-erd`
+([Diagrams](/docs/inspect/diagrams)).
+
+- ☢️ The SVG has a new structure. For example, it no longer has a `<g class="node">` element for each
+  table. If your script gets table or column names from the SVG, use `--json` instead. ([#2582])
+
 ## v0.61.0 {#v0-61-0}
 
 This release mostly changes ClickHouse row counts, and how Postgres foreign tables and MariaDB
@@ -453,3 +465,4 @@ each revision.
 [#2510]: https://github.com/neilotoole/sq/pull/2510
 [#2533]: https://github.com/neilotoole/sq/pull/2533
 [#2537]: https://github.com/neilotoole/sq/pull/2537
+[#2582]: https://github.com/neilotoole/sq/pull/2582
