@@ -5,41 +5,53 @@
 
 .sq-home {
   --sq-home-grid: minmax(0, 21rem) minmax(0, 1fr);
-  --sq-home-gap: clamp(32px, 4vw, 56px);
+  --sq-home-gap: clamp(32px, 5vw, 72px);
+  /* Between the sections of the page, and inside each row of one. */
+  --sq-home-space: clamp(64px, 7.5vw, 104px);
+  --sq-home-row: clamp(44px, 5vw, 68px);
 }
 
-/* The title is a logo: a large sq, with the tagline close under it. */
+/*
+ * The title is a logo: the sq mark, then the tagline in a box of the same height. At half of that height, the
+ * tagline's letters are on the same baseline as the mark's. The title is 6.8 times as wide as it's tall.
+ */
 .sq-hero {
-  padding-top: clamp(40px, 5vw, 64px);
+  padding-top: clamp(40px, 5.5vw, 76px);
 }
 
 .sq-cover {
-  display: grid;
-  justify-items: center;
-  gap: clamp(20px, 2.2vw, 28px);
+  --height: min(7.5rem, calc((100vw - 2 * var(--sq-gutter)) / 6.8));
+  display: flex;
+  justify-content: center;
+  gap: calc(0.2 * var(--height));
+  font-size: calc(0.5 * var(--height));
 }
 
 .sq-cover svg {
-  width: clamp(168px, 19vw, 240px);
+  flex: none;
+  width: auto;
+  height: var(--height);
   color: var(--sq-accent);
 }
 
 /* The spaces around the pipe are narrower than a letter, to keep the tagline together. */
 .sq-cover span {
-  padding: 0.32em 0.7em 0.38em;
+  display: flex;
+  align-items: center;
+  height: var(--height);
+  padding: 0.04em 0.66em 0 0.5em;
   border: 1px solid var(--sq-edge);
-  border-radius: var(--sq-r-box);
+  border-radius: calc(0.14 * var(--height));
   background: var(--sq-tint);
   font-family: var(--sq-font-mono);
-  font-size: clamp(1.375rem, 2.7vw, 2.125rem);
   font-weight: 600;
   line-height: 1;
-  letter-spacing: -0.045em;
-  word-spacing: -0.22em;
-  white-space: nowrap;
+  letter-spacing: -0.04em;
+  white-space: pre;
 }
 
 .sq-cover b {
+  margin-inline: -0.18em;
   color: var(--sq-accent);
   font-weight: inherit;
 }
@@ -48,18 +60,22 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  gap: 32px var(--sq-home-gap);
-  margin-top: clamp(28px, 3.4vw, 44px);
+  gap: 40px var(--sq-home-gap);
+  margin-top: clamp(40px, 5vw, 68px);
 }
 
 .sq-hero-text > * + * {
-  margin-top: 24px;
+  margin-top: 20px;
 }
 
 .sq-hero-text > p:first-child {
   color: var(--sq-muted);
   font-size: var(--sq-text-lead);
-  line-height: 1.55;
+  line-height: 1.6;
+}
+
+.sq-hero-text > p + p {
+  color: var(--sq-muted);
 }
 
 /* A command that doesn't fit wraps, so that none of it is hidden. Its next lines start under sq, not under $. */
@@ -83,12 +99,7 @@
 }
 
 .sq-hero-text h2 + * {
-  margin-top: 10px;
-}
-
-.sq-hero-text h2 ~ p {
-  margin-top: 14px;
-  color: var(--sq-muted);
+  margin-top: 12px;
 }
 
 /* A row of the grid. */
@@ -97,7 +108,7 @@
   grid-template-columns: var(--sq-home-grid);
   align-items: start;
   gap: 20px var(--sq-home-gap);
-  padding-block: 44px;
+  padding-block: var(--sq-home-row);
   border-top: 1px solid var(--sq-edge);
 }
 
@@ -108,6 +119,11 @@
 .sq-row :is(h2, h3) {
   margin-bottom: 10px;
   font-size: var(--sq-text-h3);
+}
+
+/* Don't break an option such as --jsonl after its dashes. */
+.sq-row-text code {
+  white-space: nowrap;
 }
 
 .sq-row-text > p + p {
@@ -122,7 +138,7 @@
 }
 
 .sq-formats {
-  margin-top: clamp(40px, 4.4vw, 56px);
+  margin-top: var(--sq-home-space);
   container-type: inline-size;
 }
 
@@ -161,15 +177,16 @@
 /*
  * One query, with a few words under each step. Its source rolls (roll.js), in a space that fits the longest
  * one, so that nothing after it moves. The last step is an option that only some formats need. A join is a
- * second line that takes the first one's place. The type is as large as the longest join allows.
+ * second line that takes the first one's place. The type is as large as the longest join allows, in whole
+ * pixels: the browser moves text to a whole pixel, but not the mark, so they'd be on different lines.
  */
 .sq-query {
-  --sq-query-size: clamp(0.75rem, 1.35cqw, 1.0625rem);
+  --sq-query-size: max(12px, round(down, 1.335cqw, 1px));
   --sq-query-ch: calc(0.6 * var(--sq-query-size));
-  --sq-query-mark: calc(2 * var(--sq-query-size));
+  --sq-query-mark: round(1.035 * var(--sq-query-size), 1px);
   display: grid;
-  margin: 22px 0 26px;
-  padding: 22px 2.1cqw;
+  margin: 28px 0 32px;
+  padding: 30px 2.3cqw;
   border-radius: var(--sq-r-box);
   background: var(--sq-tint);
   overflow: clip;
@@ -178,14 +195,14 @@
 .sq-query ol {
   display: flex;
   grid-area: 1 / 1;
-  gap: 2.5cqw;
+  gap: 2.8cqw;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .sq-query ol[data-after] {
-  gap: 1.2cqw;
+  gap: 1.4cqw;
 }
 
 .sq-query ol[hidden] {
@@ -198,14 +215,15 @@
 
 .sq-query ol:not([data-after]) li:first-child {
   /* sq '@databricks.film */
-  min-width: calc(var(--sq-query-mark) + 18 * var(--sq-query-ch));
+  min-width: calc(1.72 * var(--sq-query-mark) + 18 * var(--sq-query-ch));
 }
 
-/* sq starts the line, so it's the mark, larger than the text and on the same baseline. */
+/* sq starts the line, so it's the mark: as tall as the text's tallest letters, and on the same baseline. */
 .sq-query-mark svg {
-  width: var(--sq-query-mark);
+  width: auto;
+  height: var(--sq-query-mark);
   color: var(--sq-accent);
-  vertical-align: calc(-0.183 * var(--sq-query-mark));
+  vertical-align: round(-0.314 * var(--sq-query-mark), 1px);
 }
 
 .sq-query code {
@@ -227,7 +245,7 @@
 /* Under the step, not under its pipe, or under sq. */
 .sq-query li > span {
   display: block;
-  margin-top: 5px;
+  margin-top: 8px;
   padding-left: calc(2 * var(--sq-query-ch));
   color: var(--sq-muted);
   font-size: var(--sq-text-small);
@@ -236,7 +254,7 @@
 }
 
 .sq-query li:first-child > span {
-  padding-left: calc(var(--sq-query-mark) + 2 * var(--sq-query-ch));
+  padding-left: calc(1.72 * var(--sq-query-mark) + 2 * var(--sq-query-ch));
 }
 
 .sq-query .sq-query-option > span {
@@ -278,8 +296,8 @@
   isolation: isolate;
   display: grid;
   justify-items: center;
-  gap: 12px;
-  padding: 14px 0 16px;
+  gap: 18px;
+  padding: 10px 0 22px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
@@ -309,16 +327,23 @@
   color: var(--sq-ink);
 }
 
-/* The logos that the query is on, which is two of them for a join. */
+/*
+ * The logos that the query is on, which is two of them for a join. The pill is behind the logo and not its
+ * name, because a long name fills its space, and a pill around it would touch the names next to it.
+ */
 .sq-logos button::before {
   content: "";
   position: absolute;
-  inset: 1px -1px 7px;
+  top: 0;
+  left: 50%;
   z-index: -1;
+  width: 54px;
+  height: 52px;
   border: 1px solid var(--sq-coreline);
   border-radius: var(--sq-r-box);
   background: linear-gradient(var(--sq-tint), var(--sq-tint-strong));
   opacity: 0;
+  translate: -50%;
   transition: opacity var(--sq-dur) var(--sq-ease);
 }
 
@@ -336,13 +361,13 @@
 
 /* The terminal stays the same size for every example, so nothing moves when it changes. */
 .sq-example pre.chroma > code {
-  height: 29.875rem;
+  height: 26rem;
   overflow-y: auto;
 }
 
-/* Don't break an option such as --jsonl after its dashes. */
-.sq-example .sq-row-text code {
-  white-space: nowrap;
+/* The next section has its own space above it. */
+.sq-example {
+  padding-bottom: 0;
 }
 
 .sq-example[hidden] {
@@ -350,11 +375,11 @@
 }
 
 .sq-features {
-  margin-top: clamp(56px, 7vw, 96px);
+  margin-top: var(--sq-home-space);
 }
 
 .sq-section-head {
-  padding-bottom: 44px;
+  padding-bottom: var(--sq-home-row);
   text-align: center;
 }
 
@@ -367,7 +392,7 @@
 
 .sq-section-head p {
   max-width: 52rem;
-  margin: 14px auto 0;
+  margin: 18px auto 0;
   color: var(--sq-muted);
   font-size: var(--sq-text-lead);
   line-height: 1.55;
@@ -378,7 +403,7 @@
 @container (max-width: 900px) {
   .sq-query {
     /* The longest join step has 37 characters. */
-    --sq-query-size: min(0.875rem, calc((100cqw - 36px) / 22.4));
+    --sq-query-size: min(14px, round(down, (100cqw - 36px) / 22.4, 1px));
     padding: 8px 18px;
   }
 
@@ -435,7 +460,7 @@
   .sq-logos {
     grid-auto-flow: row;
     grid-template-columns: repeat(10, minmax(0, 1fr));
-    row-gap: 6px;
+    row-gap: 14px;
   }
 }
 
@@ -460,6 +485,5 @@
 @media (max-width: 860px) {
   .sq-row {
     grid-template-columns: minmax(0, 1fr);
-    padding-block: 36px;
   }
 }

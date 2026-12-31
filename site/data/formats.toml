@@ -386,15 +386,12 @@ logo = "json"
 url = "/docs/drivers/json"
 link = "JSON docs"
 title = "Read and write JSON"
-text = "Add a file, query it like a table, and get JSON back. Use `--jsonl` for one object on each line."
+text = "Add a file with `sq add`, query it like a table, and get JSON back. Use `--jsonl` for one object on each line."
 handle = "json"
 table = "data"
 option = "--json"
 lang = "json"
 code = '''
-$ sq add ./film.json --handle @json
-@json  json  film.json
-
 $ sq '@json.data | where(.rating == "R")
   | order_by(.length) | .title, .length | .[0:3]' --json
 [

@@ -9,12 +9,9 @@ images: []
 {{% hero %}}
 `sq` is a free/libre [open-source](https://github.com/neilotoole/sq) data wrangling swiss-army knife
 to inspect, query, join, import, and export data. You could think of `sq`
-as [jq](https://jqlang.github.io/jq/) for databases and documents, facilitating one-liners
-like:
+as [jq](https://jqlang.github.io/jq/) for databases and documents.
 
-```shell
-$ sq '@postgres_db | .actor | .first_name, .last_name | .[0:5]'
-```
+For help, `sq help` is your starting point. And then see the [docs](/docs).
 
 <!-- next column -->
 
@@ -28,8 +25,6 @@ $ sq '@postgres_db | .actor | .first_name, .last_name | .[0:5]'
 
 {{% tab name="more" %}}For Docker, Nix, binaries and more, see [other ways to install](/docs/install/other). For Arch or Alpine Linux, see the [install page](/docs/install#linux).{{% /tab %}}}
 {{< /tabs >}}
-
-For help, `sq help` is your starting point. And then see the [docs](/docs).
 {{% /hero %}}
 
 {{< formats >}}
