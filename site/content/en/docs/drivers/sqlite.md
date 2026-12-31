@@ -174,6 +174,8 @@ content table is missing.
 
 A view can't be read if its query fails. For example, it may read a table that was dropped, or a
 virtual table that can't be read, or it may call a function that fails on one of the values.
+`sq inspect` counts a view's rows, but doesn't read every value, so it can miss an error that only a
+query of the view finds.
 
 [`sq inspect`](/docs/inspect) lists such a table or view with the reason, and prints a warning to `stderr`:
 

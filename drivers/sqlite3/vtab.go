@@ -5,22 +5,28 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	sqlite3 "github.com/mattn/go-sqlite3"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-// This file handles virtual tables that SQLite can't open, because the
-// table's module or tokenizer isn't available in this build of sq, or because
-// the module rejects the table's declaration or data. The error is confined to
-// that table's metadata, so that it doesn't fail inspection of the whole source.
+// This file handles virtual tables and views that SQLite can't read. It can't
+// open a virtual table if the table's module or tokenizer isn't available in
+// this build of sq, or if the module rejects the table's declaration or data. It
+// can't open a view that uses something that's missing, such as a dropped table.
+// Others can be opened, but fail when their rows are read. The error is confined
+// to that table's metadata, so that it doesn't fail inspection of the whole
+// source.
 // See: https://github.com/neilotoole/sq/issues/1693
+// See: https://github.com/neilotoole/sq/issues/2482
 
 // isVTabClause is a SQL condition that's true for a sqlite_master row that
 // describes a virtual table. SQLite normalizes the start of the stored
@@ -130,10 +136,12 @@ func tableNamesJSON(tbls []*metadata.Table) (string, error) {
 // locked database, says nothing about the table, and is returned as an error.
 //
 // It doesn't read any rows, because that can be slow, and the caller may not
-// want a row count.
+// want a row count. That's why it uses EXPLAIN: SQLite prepares the statement,
+// which opens the table, but doesn't run it. A LIMIT 0 isn't enough, because
+// SQLite can evaluate part of a view's query, such as a WITH query that's used
+// twice, before it applies the limit.
 func probeTable(ctx context.Context, db sqlz.DB, schemaName, tblName, ddl, dbType string) (*metadata.Table, error) {
-	// Preparing the statement is enough to make SQLite open the table.
-	rows, err := db.QueryContext(ctx, "SELECT 1 FROM "+stringz.DoubleQuote(tblName)+" LIMIT 0")
+	rows, err := db.QueryContext(ctx, "EXPLAIN SELECT 1 FROM "+stringz.DoubleQuote(tblName))
 	if err == nil {
 		err = rows.Err()
 		sqlz.CloseRows(lg.FromContext(ctx), rows)
@@ -182,12 +190,66 @@ func canBeUnreadable(tblMeta *metadata.Table, err error) bool {
 }
 
 // isUnreadableErr reports whether err has a code that SQLite returns if it can't
-// read a virtual table or view. That's either the generic SQLITE_ERROR, as for
-// "no such module" or "no such table", or SQLITE_CORRUPT_VTAB, if a virtual
-// table's own data is damaged. Codes such as SQLITE_BUSY, SQLITE_IOERR and plain
-// SQLITE_CORRUPT are about the state of the database, not the table.
+// read a virtual table or view, as opposed to one about the state of the
+// database, such as SQLITE_BUSY, SQLITE_IOERR or plain SQLITE_CORRUPT.
 func isUnreadableErr(err error) bool {
 	var sqliteErr sqlite3.Error
-	return errors.As(err, &sqliteErr) &&
-		(sqliteErr.Code == sqlite3.ErrError || sqliteErr.ExtendedCode == sqlite3.ErrCorruptVTab)
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+	switch sqliteErr.Code {
+	case sqlite3.ErrError:
+		// The generic code, as for "no such module" or "no such table".
+		return true
+	case sqlite3.ErrMismatch, sqlite3.ErrTooBig:
+		// A view's query failed on a value: a LIMIT that isn't an integer, or a
+		// string or blob that's too long.
+		return true
+	default:
+		// A virtual table's own data is damaged.
+		return sqliteErr.ExtendedCode == sqlite3.ErrCorruptVTab
+	}
+}
+
+// omitDroppedUnreadable returns tblMetas without any unreadable table that no
+// longer exists. If a virtual table or view is dropped during the scan, SQLite's
+// error doesn't always make clear that it's that table that's missing, rather
+// than one that it reads: see [isNotExistFor]. It may also have been dropped
+// after it was found to be unreadable.
+func omitDroppedUnreadable(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table) ([]*metadata.Table, error) {
+	isUnreadable := func(tblMeta *metadata.Table) bool { return tblMeta.Error != "" }
+	if !slices.ContainsFunc(tblMetas, isUnreadable) {
+		return tblMetas, nil
+	}
+
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type IN ('table', 'view')`)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+	exists := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return nil, errw(err)
+		}
+		exists[name] = true
+	}
+	if err = rows.Err(); err != nil {
+		return nil, errw(err)
+	}
+
+	return slices.DeleteFunc(tblMetas, func(tblMeta *metadata.Table) bool {
+		if !isUnreadable(tblMeta) || exists[tblMeta.Name] {
+			return false
+		}
+		logVanished(ctx, tblMeta.Name)
+		return true
+	}), nil
+}
+
+// logVanished logs that tblName is left out of the metadata of its source,
+// because it was dropped during the scan.
+func logVanished(ctx context.Context, tblName string) {
+	lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting", lga.Table, tblName)
 }

@@ -211,6 +211,12 @@ func TestMetadata_UncountableTables(t *testing.T) {
 		`CREATE VIEW num_abs AS SELECT abs(n) AS a FROM num ORDER BY id DESC`,
 		`CREATE VIEW num_where AS SELECT id FROM num WHERE abs(n) > 0`,
 		`CREATE TRIGGER num_where_ins INSTEAD OF INSERT ON num_where BEGIN SELECT 1; END`,
+		`CREATE VIEW num_with AS WITH w AS (SELECT n, count(*) FROM num WHERE abs(n) > 0 GROUP BY n)
+ SELECT w1.n FROM w AS w1 JOIN w AS w2 ON w1.n = w2.n`,
+		`CREATE VIEW num_mismatch AS SELECT n FROM num LIMIT (SELECT n FROM num WHERE id = 99)`,
+		`CREATE VIEW num_big AS SELECT zeroblob(3000000000) AS z WHERE length(zeroblob(3000000000)) > 0`,
+		`CREATE TRIGGER num_trg AFTER INSERT ON num BEGIN SELECT 1; END`,
+		`CREATE VIEW num_trg AS SELECT n FROM num WHERE abs(n) > 0`,
 		`CREATE TABLE child (id INTEGER PRIMARY KEY, fts_id INTEGER REFERENCES damaged_fts(rowid))`,
 		`DROP TABLE post`,
 		`DROP TABLE damaged_fts_data`,
@@ -230,6 +236,12 @@ func TestMetadata_UncountableTables(t *testing.T) {
 		"damaged_fts": {err: `fts5: corruption found reading blob 10 from table "damaged_fts"`},
 		"num_abs":     {err: overflow},
 		"num_where":   {err: overflow, typed: true},
+		// SQLite runs the WITH query even for LIMIT 0, because it's used twice.
+		"num_with":     {err: overflow, typed: true},
+		"num_mismatch": {err: "datatype mismatch", typed: true},
+		"num_big":      {err: "string or blob too big"},
+		// Another table has a trigger of the same name.
+		"num_trg": {err: overflow, typed: true},
 	}
 
 	testCases := []struct {
@@ -260,7 +272,13 @@ func TestMetadata_UncountableTables(t *testing.T) {
 				} else {
 					require.Equal(t, want.err, got.Error, tblName)
 					require.Empty(t, got.Columns, tblName)
-					require.NotEmpty(t, got.Definition, tblName)
+					require.Contains(t, got.Definition, "CREATE V", tblName) // VIEW or VIRTUAL TABLE.
+				}
+				if got.DBTableType == sqlz.TableTypeView {
+					require.Equal(t, sqlz.TableTypeView, got.TableType, tblName)
+					require.Contains(t, got.ViewDefinition, "CREATE VIEW", tblName)
+				} else {
+					require.Equal(t, sqlz.TableTypeVirtual, got.TableType, tblName)
 				}
 
 				for _, name := range []string{tblName, strings.ToUpper(tblName)} {
@@ -314,4 +332,50 @@ func TestMetadata_UnreadableView_Triggers(t *testing.T) {
 	tblMeta, err := th.TableMetadata(src, "film_ids")
 	require.NoError(t, err)
 	require.Equal(t, view, tblMeta)
+}
+
+// TestMetadata_ReadableView_Relations verifies that inspecting a source, and
+// inspecting its tables by name, give the same metadata for a view and virtual
+// table that a foreign key references in a different case, and for a view that
+// has the same name as a trigger.
+func TestMetadata_ReadableView_Relations(t *testing.T) {
+	th := testh.New(t)
+	src := th.Add(testh.UnreadableVTabSource(t, "@vtab"))
+	for _, stmt := range []string{
+		`CREATE VIEW vw AS SELECT id FROM plain`,
+		`CREATE VIEW broken AS SELECT id FROM plain`,
+		`CREATE VIRTUAL TABLE fts USING fts5(body)`,
+		`CREATE TRIGGER vw AFTER INSERT ON plain BEGIN SELECT 1; END`,
+		`CREATE TABLE child (
+  a INTEGER REFERENCES VW(id),
+  b INTEGER REFERENCES FTS(rowid),
+  c INTEGER REFERENCES BROKEN(id))`,
+		`DROP VIEW broken`,
+		`CREATE TABLE gone (id INTEGER)`,
+		`CREATE VIEW broken AS SELECT id FROM gone`,
+		`DROP TABLE gone`,
+	} {
+		th.ExecSQL(src, stmt)
+	}
+
+	srcMeta, err := th.SourceMetadata(src)
+	require.NoError(t, err)
+	for tblName, wantType := range map[string]string{
+		"vw": sqlz.TableTypeView, "broken": sqlz.TableTypeView, "fts": sqlz.TableTypeVirtual,
+	} {
+		want := srcMeta.Table(tblName)
+		require.Equal(t, wantType, want.TableType)
+		require.NotNil(t, want.FK, tblName)
+		require.Len(t, want.FK.Incoming, 1, tblName)
+		require.Equal(t, tblName, want.FK.Incoming[0].RefTable)
+
+		got, err := th.TableMetadata(src, tblName)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	require.Len(t, srcMeta.Table("vw").Columns, 1)
+
+	child, err := th.TableMetadata(src, "child")
+	require.NoError(t, err)
+	require.Equal(t, srcMeta.Table("child"), child)
 }

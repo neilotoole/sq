@@ -40,6 +40,10 @@ These changes affect `sq inspect @sales.orders` and the `tables` array of `sq in
   [`definition`](/docs/inspect/table#table-definition), and its `row_count` is `-1`. So is a virtual
   table that `sq` can open but not count. Before, `sq inspect @sales` failed, or left out the table or
   view. If you need every table to be readable, check for `error`. ([#2490])
+- SQLite: `sq inspect @sales.orders` now lists [`fk.incoming`](/docs/inspect/table#foreign-keys) for
+  a view or virtual table, as `sq inspect @sales` does. ([#2490])
+- SQLite: a view that has the same name as a trigger now has the right `table_type` and columns.
+  Before, `sq inspect @sales` described it as a trigger. ([#2490])
 
 ## v0.61.0 {#v0-61-0}
 

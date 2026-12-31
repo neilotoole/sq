@@ -318,8 +318,24 @@ func noPKIndexExpr(tblExpr string) string {
 	return "NOT EXISTS (SELECT 1 FROM pragma_index_list(" + tblExpr + ") WHERE origin = 'pk')"
 }
 
-// getTableMetadata returns metadata for tblName in db.
+// getTableMetadata returns metadata for tblName in db. If tblName is a virtual
+// table or view that can't be read, [metadata.Table.Error] is set.
 func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
+	tblMeta, err := getReadableTableMetadata(ctx, db, tblName, counts)
+	if err == nil {
+		return tblMeta, nil
+	}
+	unreadable, unreadableErr := getUnreadableTable(ctx, db, tblName, err)
+	if unreadableErr != nil || unreadable != nil {
+		return unreadable, unreadableErr
+	}
+	return nil, err
+}
+
+// getReadableTableMetadata implements [getTableMetadata] for a table that can be
+// read. If a query of the table fails, it returns the error.
+func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts driver.RowCounts,
 ) (*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 	tblMeta := &metadata.Table{Name: tblName}
@@ -364,10 +380,6 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts dr
 	err := db.QueryRowContext(ctx, query, tblMeta.Name, tblMeta.Name, tblMeta.Name).
 		Scan(&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schema)
 	if err != nil {
-		unreadable, unreadableErr := getUnreadableTable(ctx, db, tblName, err)
-		if unreadableErr != nil || unreadable != nil {
-			return unreadable, unreadableErr
-		}
 		return nil, errw(err)
 	}
 	if !catalogName.Valid || !dbTableType.Valid {
@@ -453,11 +465,6 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts dr
 	}
 
 	if err = populateUntypedColumns(ctx, db, tblMeta); err != nil {
-		// If the rows weren't counted, this is the first query to read any.
-		unreadable, unreadableErr := getUnreadableTable(ctx, db, tblMeta.Name, err)
-		if unreadableErr != nil || unreadable != nil {
-			return unreadable, unreadableErr
-		}
 		return nil, err
 	}
 
@@ -478,22 +485,26 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts dr
 		return nil, err
 	}
 
+	// Any kind of table can be the target of a foreign key declaration: SQLite
+	// doesn't check the target until a row is written.
+	incoming, err := getTableIncomingFKs(ctx, db, tblMeta.Name)
+	if err != nil {
+		return nil, err
+	}
+
 	// pragma_foreign_key_list / pragma_index_list are only meaningful
-	// for real tables — views have no FKs or indexes, and SQLite
+	// for real tables: views have no FKs or indexes, and SQLite
 	// virtual tables (FTS5, r-tree, etc.) can error on these pragmas
 	// depending on the module. Mirror the same guard the source-level
 	// path uses in getAllTableMetadata.
 	if tblMeta.TableType != sqlz.TableTypeTable {
+		tblMeta.FK = metadata.NewFKGroup(nil, incoming)
 		return tblMeta, nil
 	}
 
 	applyTableDDLMetadata(ctx, ddl, tblMeta)
 
 	outgoing, err := getTableForeignKeys(ctx, db, tblMeta.Name)
-	if err != nil {
-		return nil, err
-	}
-	incoming, err := getTableIncomingFKs(ctx, db, tblMeta.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -661,7 +672,7 @@ func getTableForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	const q = `SELECT fkl.id, fkl.seq, COALESCE(m.name, fkl."table"), fkl."from", ` + fkTargetColExpr + `,
   fkl.on_update, fkl.on_delete
 FROM pragma_foreign_key_list(?) AS fkl
-LEFT JOIN sqlite_master AS m ON m.name = fkl."table" COLLATE NOCASE AND m.type = 'table'
+LEFT JOIN sqlite_master AS m ON m.name = fkl."table" COLLATE NOCASE AND m.type IN ('table', 'view')
 ORDER BY fkl.id, fkl.seq`
 
 	rows, err := db.QueryContext(ctx, q, tblName)
@@ -788,23 +799,27 @@ ORDER BY m.name, fkl.id, fkl.seq`
 // [metadata.Table.Error] set.
 func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, counts driver.RowCounts,
 ) ([]*metadata.Table, error) {
-	unopenable, err := getUnopenableTables(ctx, db, schemaName)
+	unopenable, tblMetas, tblDDLs, err := scanTables(ctx, db, schemaName)
+	if err != nil && isUnreadableErr(err) {
+		// One table that can't be opened fails the scan of the others. Concurrent
+		// DDL may have caused that after each table was checked, for example by
+		// dropping a table that a view reads. If so, the next check finds it.
+		unopenable, tblMetas, tblDDLs, err = scanTables(ctx, db, schemaName)
+	}
 	if err != nil {
 		return nil, err
 	}
 
-	excluded, err := tableNamesJSON(unopenable)
-	if err != nil {
-		return nil, err
-	}
-	tblMetas, err := getOpenableTableMetadata(ctx, db, schemaName, excluded, counts)
-	if err != nil {
+	if tblMetas, err = completeTableMetadata(ctx, db, tblMetas, tblDDLs, counts); err != nil {
 		return nil, err
 	}
 
 	if len(unopenable) > 0 {
 		tblMetas = append(tblMetas, unopenable...)
 		slices.SortFunc(tblMetas, func(a, b *metadata.Table) int { return cmp.Compare(a.Name, b.Name) })
+	}
+	if tblMetas, err = omitDroppedUnreadable(ctx, db, tblMetas); err != nil {
+		return nil, err
 	}
 
 	// Batch-fetch all triggers in a single round-trip (replaces N per-table
@@ -820,13 +835,31 @@ func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, cou
 	return tblMetas, nil
 }
 
-// getOpenableTableMetadata implements [getAllTableMetadata], except for
-// triggers, for the tables that can be opened. Arg excluded is a JSON array of
-// the names of the others. They're left out because any one of them would fail
-// the query that reads the columns of all tables.
-func getOpenableTableMetadata(ctx context.Context, db sqlz.DB, schemaName, excluded string,
-	counts driver.RowCounts,
-) ([]*metadata.Table, error) {
+// scanTables returns the tables of db in two groups: those that can't be opened,
+// and the others with their columns. It also returns the declaration of each
+// table in the second group, by name.
+func scanTables(ctx context.Context, db sqlz.DB, schemaName string,
+) (unopenable, openable []*metadata.Table, ddls map[string]string, err error) {
+	if unopenable, err = getUnopenableTables(ctx, db, schemaName); err != nil {
+		return nil, nil, nil, err
+	}
+	excluded, err := tableNamesJSON(unopenable)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if openable, ddls, err = readTableColumns(ctx, db, schemaName, excluded); err != nil {
+		return nil, nil, nil, err
+	}
+	return unopenable, openable, ddls, nil
+}
+
+// readTableColumns returns metadata for each table that can be opened, with only
+// its name, type and columns set, and the declaration of each table, by name.
+// Arg excluded is a JSON array of the names of the tables that can't be opened.
+// They're left out because any one of them would fail the query that reads the
+// columns of all tables.
+func readTableColumns(ctx context.Context, db sqlz.DB, schemaName, excluded string,
+) (tblMetas []*metadata.Table, tblDDLs map[string]string, err error) {
 	log := lg.FromContext(ctx)
 	// This query returns a row for each column of each table,
 	// order by table name then col id (ordinal).
@@ -856,13 +889,12 @@ SELECT m.name as table_name, m.type, p.cid, p.name, p.type, p.'notnull' as 'notn
 COALESCE(m.sql, '') AS table_ddl,
 ` + noPKIndexExpr("m.name") + ` AS no_pk_index
 FROM sqlite_master AS m JOIN pragma_table_xinfo(m.name) AS p
-WHERE m.name NOT IN (SELECT value FROM json_each(?))
+WHERE m.type IN ('table', 'view') AND m.name NOT IN (SELECT value FROM json_each(?))
 ORDER BY m.name, p.cid
 `
 
+	tblDDLs = make(map[string]string)
 	var (
-		tblMetas        []*metadata.Table
-		tblDDLs         = make(map[string]string)
 		curTblName      string
 		curTblType      string
 		curTblDDL       string
@@ -872,7 +904,7 @@ ORDER BY m.name, p.cid
 
 	rows, err := db.QueryContext(ctx, query, excluded)
 	if err != nil {
-		return nil, errw(err)
+		return nil, nil, errw(err)
 	}
 
 	for rows.Next() {
@@ -881,7 +913,7 @@ ORDER BY m.name, p.cid
 		select {
 		case <-ctx.Done():
 			sqlz.CloseRows(log, rows)
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		default:
 		}
 
@@ -907,7 +939,7 @@ ORDER BY m.name, p.cid
 		)
 		if err != nil {
 			sqlz.CloseRows(log, rows)
-			return nil, errw(err)
+			return nil, nil, errw(err)
 		}
 		col.Position++ // cid counts from 0; see getTableMetadata.
 
@@ -963,9 +995,20 @@ ORDER BY m.name, p.cid
 	err = rows.Err()
 	sqlz.CloseRows(log, rows)
 	if err != nil {
-		return nil, errw(err)
+		return nil, nil, errw(err)
 	}
 
+	return tblMetas, tblDDLs, nil
+}
+
+// completeTableMetadata sets the fields of tblMetas that [readTableColumns]
+// doesn't, except for triggers, and returns tblMetas without any table that was
+// dropped since its columns were read. Arg tblDDLs has the declaration of each
+// table, by name.
+func completeTableMetadata(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, tblDDLs map[string]string,
+	counts driver.RowCounts,
+) ([]*metadata.Table, error) {
+	var err error
 	if tblMetas, err = setTblRowCounts(ctx, db, tblMetas, tblDDLs, counts); err != nil {
 		return nil, err
 	}
@@ -975,17 +1018,21 @@ ORDER BY m.name, p.cid
 	// (FK.Incoming) is handled at the Source level by metadata.LinkForeignKeys.
 	kept := tblMetas[:0]
 	for _, tblMeta := range tblMetas {
-		// The DDL was captured from m.sql during the bulk scan above,
-		// so no additional round-trip is needed here.
+		if tblMeta.Error != "" {
+			kept = append(kept, tblMeta)
+			continue
+		}
+
+		// The DDL was captured from m.sql during the bulk scan, so no additional
+		// round-trip is needed here.
 		ddl := tblDDLs[tblMeta.Name]
 
 		if err = populateUntypedColumns(ctx, db, tblMeta); err != nil {
 			switch {
-			case isNotExistFor(err, tblMeta.Name):
+			case isVanished(tblMeta, err):
 				// The table was dropped by concurrent DDL after it was counted.
 				// Omit it, as for a table that vanishes before its count.
-				lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting",
-					lga.Table, tblMeta.Name)
+				logVanished(ctx, tblMeta.Name)
 			case canBeUnreadable(tblMeta, err):
 				// If the rows weren't counted, this is the first query to read any.
 				kept = append(kept, newUnreadableTable(tblMeta.Name, tblMeta.FQName, tblMeta.DBTableType, ddl, err))
@@ -1036,6 +1083,18 @@ func isNotExistFor(err error, tblName string) bool {
 	return ok && nfe.Name != "" && nfe.Name == tblName
 }
 
+// isVanished reports whether err, from a query that reads only tblMeta, means
+// that tblMeta was dropped. For a virtual table or view whose name SQLite's error
+// doesn't give in a usable form, such as "a.b", it returns false, and
+// [omitDroppedUnreadable] finds out whether the table still exists.
+func isVanished(tblMeta *metadata.Table, err error) bool {
+	if tblMeta.TableType == sqlz.TableTypeTable {
+		// An ordinary table doesn't read other tables.
+		return errz.Has[*driver.NotExistError](err)
+	}
+	return isNotExistFor(err, tblMeta.Name)
+}
+
 // setTblRowCounts sets the row count of each of tblMetas, and returns tblMetas
 // without any table that vanished since its columns were read: a dropped table
 // must not appear in the results with a nonsensical count, and the caller's
@@ -1071,9 +1130,8 @@ func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table
 		case countErr == nil:
 			tblMeta.RowCount = rowCounts[i].count
 			kept = append(kept, tblMeta)
-		case isNotExistFor(countErr, tblMeta.Name):
-			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting",
-				lga.Table, tblMeta.Name)
+		case isVanished(tblMeta, countErr):
+			logVanished(ctx, tblMeta.Name)
 		case canBeUnreadable(tblMeta, countErr):
 			kept = append(kept, newUnreadableTable(tblMeta.Name, tblMeta.FQName, tblMeta.DBTableType,
 				ddls[tblMeta.Name], countErr))
