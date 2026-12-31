@@ -223,6 +223,9 @@ type silentProxy struct {
 
 	mu sync.Mutex // For the fields below.
 
+	// clients are the connections of the clients.
+	clients []net.Conn
+
 	// onText is called once, when the client sends a packet with text.
 	onText func()
 	text   []byte
@@ -258,6 +261,15 @@ func (p *silentProxy) waitWhile(cond *atomic.Bool) {
 	}
 }
 
+// disconnect closes the connections of the clients.
+func (p *silentProxy) disconnect() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, client := range p.clients {
+		_ = client.Close()
+	}
+}
+
 // on has fn called when the client sends a packet with text.
 func (p *silentProxy) on(text string, fn func()) {
 	p.mu.Lock()
@@ -270,6 +282,9 @@ func (p *silentProxy) on(text string, fn func()) {
 
 func (p *silentProxy) serve(client net.Conn, addr string) {
 	defer client.Close()
+	p.mu.Lock()
+	p.clients = append(p.clients, client)
+	p.mu.Unlock()
 	if p.silentNew.Load() {
 		p.onNew()
 		p.waitWhile(&p.silentNew)
@@ -454,7 +469,7 @@ func TestCancel_Connect(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Less(t, time.Since(start), 2*time.Second)
 
-	ctx, cancel = context.WithTimeout(pt.th.Context, 200*time.Millisecond)
+	ctx, cancel = context.WithTimeout(pt.th.Context, time.Second)
 	defer cancel()
 	_, err = db.Conn(ctx)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -570,6 +585,20 @@ func TestCancel_Tx(t *testing.T) {
 		require.Equal(t, int64(1), pt.rowCount(t))
 	})
 
+	t.Run("commit_lost", func(t *testing.T) {
+		pt, _, tx := begin(t)
+		pt.proxy.silent.Store(true)
+		isOver := pt.interrupt(t)
+		time.AfterFunc(300*time.Millisecond, pt.proxy.disconnect)
+		start := time.Now()
+		err := tx.Commit()
+		require.Less(t, time.Since(start), proxyCancelLimit)
+		require.ErrorIs(t, err, context.Canceled)
+		require.True(t, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+		require.False(t, isOver())
+		require.Equal(t, int64(1), pt.rowCount(t))
+	})
+
 	t.Run("commit_late", func(t *testing.T) {
 		pt, _, tx := begin(t)
 		pt.proxy.silent.Store(true)
@@ -619,14 +648,17 @@ func TestCancel_Closed(t *testing.T) {
 func TestCancel_Truncate_notSent(t *testing.T) {
 	pt := newProxyTest(t)
 	pt.src.Options = options.Options{driver.OptConnMaxIdle.Key(): 0}
-	grip, _ := pt.open()
+	grip, db := pt.open()
+	_, err := db.ExecContext(pt.th.Context, "INSERT INTO t (b) VALUES (1)")
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(pt.th.Context)
 	defer cancel()
 	pt.proxy.onNew = cancel
 	pt.proxy.on("DELETE FROM", func() { pt.proxy.silentNew.Store(true) })
-	_, err := pt.drvr.Truncate(ctx, grip.Source(), "t", true)
+	_, err = pt.drvr.Truncate(ctx, grip.Source(), "t", true)
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorContains(t, err, "RESEED failed")
+	require.Zero(t, pt.rowCount(t))
 	require.True(t, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
 }
 

@@ -285,7 +285,8 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]any,
 //
 // A driver.CanceledWriteError is kept only if srcErr is a cancellation too.
 // Otherwise, the user would see that the command was canceled, and not why the
-// read failed.
+// read failed. But a libsq.PartialWriteError is always kept, because it says
+// which rows were written.
 func joinWriterErr(srcErr, waitErr error) error {
 	if waitErr == nil {
 		return srcErr
@@ -300,7 +301,7 @@ func joinWriterErr(srcErr, waitErr error) error {
 			continue
 		}
 		keep := !isBareCancel(err)
-		if errz.Has[*driver.CanceledWriteError](err) {
+		if errz.Has[*driver.CanceledWriteError](err) && !errz.Has[*libsq.PartialWriteError](err) {
 			keep = errors.Is(srcErr, context.Canceled)
 		}
 		if keep {

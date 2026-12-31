@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 )
@@ -62,6 +63,14 @@ func TestJoinWriterErr(t *testing.T) {
 		got = joinWriterErr(srcErr, waitErr)
 		require.Equal(t, "source failed", got.Error())
 	}
+
+	// The report of the rows written is kept, whatever its cause.
+	reportErr := errz.Err(&libsq.PartialWriteError{
+		Cause: driver.NewCanceledWriteError(context.Canceled), Table: "t", Written: 1400, Unconfirmed: 7,
+	})
+	got = humanizeError(joinWriterErr(srcErr, reportErr))
+	require.Equal(t, "source failed; insert into t: 1400 rows written; 7 rows in an unconfirmed batch: context canceled",
+		got.Error())
 
 	// With no source error, a cancellation is the outcome, and is kept.
 	require.ErrorIs(t, joinWriterErr(nil, context.Canceled), context.Canceled)

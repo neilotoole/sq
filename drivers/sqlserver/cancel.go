@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	mssql "github.com/microsoft/go-mssqldb"
 
@@ -50,8 +52,12 @@ type netDialer struct {
 	// conns has all the network connections. There can be more than one if the server's name has
 	// several addresses, or if the server redirects the client to another one.
 	conns  []net.Conn
-	mu     sync.Mutex // For conns and closed.
+	mu     sync.Mutex // For conns, closed and hasTCP.
 	closed bool
+
+	// hasTCP is true if there has been a connection to a server. A connection for UDP is only for
+	// looking up the port of a named instance.
+	hasTCP bool
 }
 
 func newNetDialer(keepAlive time.Duration) *netDialer {
@@ -72,6 +78,7 @@ func (d *netDialer) DialContext(ctx context.Context, network, addr string) (net.
 		return nil, net.ErrClosed
 	}
 	d.conns = append(d.conns, conn)
+	d.hasTCP = d.hasTCP || strings.HasPrefix(network, "tcp")
 	return conn, nil
 }
 
@@ -83,6 +90,14 @@ func (d *netDialer) close() {
 	for _, conn := range d.conns {
 		_ = conn.Close()
 	}
+}
+
+// hasCut returns true if err only says that close has closed a connection to a server.
+func (d *netDialer) hasCut(err error) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// go-mssqldb doesn't always wrap the error, so this goes by its text.
+	return d.closed && d.hasTCP && strings.Contains(err.Error(), net.ErrClosed.Error())
 }
 
 // isClosed returns true if close was called.
@@ -106,7 +121,7 @@ func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 			_ = impl.Close()
 			return nil, ctx.Err()
 		}
-		return nil, c.ctxErr(ctx, err)
+		return nil, c.connectErr(ctx, dialer, err)
 	}
 	if err != nil {
 		return nil, err
@@ -117,6 +132,18 @@ func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 		return nil, errz.Errorf("SQL Server driver: unexpected connection type: %T", impl)
 	}
 	return &conn{Conn: implConn, connector: c, dialer: dialer}, nil
+}
+
+// connectErr returns the error to report for err, which connecting with dialer ended with after ctx
+// had ended. If err says what was wrong, such as that the server's name wasn't found, that's kept.
+func (c *connector) connectErr(ctx context.Context, dialer *netDialer, err error) error {
+	if dialer.hasCut(err) {
+		return c.ctxErr(ctx, err)
+	}
+	if errors.Is(err, ctx.Err()) {
+		return err
+	}
+	return errz.Wrap(ctx.Err(), err.Error())
 }
 
 // Close implements sqldriver.Conn.
@@ -262,8 +289,8 @@ func (c *conn) closedErr(ctx context.Context, err error) error {
 	return c.connector.ctxErr(ctx, err)
 }
 
-// ctxErr returns an error for err that wraps the error of ctx, which has ended. If ctx had a
-// deadline that has passed, the driver must have closed the connection.
+// ctxErr returns an error for err that wraps the error of ctx, which has ended. If that's because a
+// deadline has passed, the driver must have closed the connection to the server.
 func (c *connector) ctxErr(ctx context.Context, err error) error {
 	if errors.Is(err, ctx.Err()) {
 		return err
@@ -367,7 +394,30 @@ func (t *tx) Commit() error {
 	if cut {
 		return driver.NewCanceledWriteError(err)
 	}
+	if err != nil && t.conn.connector.isInterrupted() && !isAnswer(err) {
+		// For example, the connection was lost while sq waited for the outcome.
+		return driver.NewCanceledWriteError(errz.Wrap(context.Canceled, err.Error()))
+	}
 	return t.conn.canceledErr(t.ctx, w, err)
+}
+
+// isInterrupted returns true if the user has interrupted sq.
+func (c *connector) isInterrupted() bool {
+	select {
+	case <-c.grace.Interrupted():
+		return true
+	default:
+		return false
+	}
+}
+
+// isAnswer returns true if err, which a COMMIT ended with, means that nothing was committed.
+func isAnswer(err error) bool {
+	if errors.Is(err, sqldriver.ErrBadConn) {
+		return true // The server didn't get the COMMIT.
+	}
+	// The server closes the connection after a ServerError, which also holds an Error.
+	return errz.Has[mssql.Error](err) && !errz.Has[mssql.ServerError](err)
 }
 
 // Rollback implements sqldriver.Tx. It can take as long as the changes did. If the user interrupts
@@ -499,7 +549,8 @@ const unknownToken = "?"
 // cancelTokens is like batchTokens, but if sq can't read query, it returns unknownToken, for which
 // mayWrite is true.
 func cancelTokens(query string) []string {
-	toks, err := tokens(query)
+	// The server takes a zero-width space for a space.
+	toks, err := tokens(strings.ReplaceAll(query, "\u200b", " "))
 	if err != nil {
 		return []string{unknownToken}
 	}
@@ -526,7 +577,6 @@ var writePhrases = [][]string{
 	{"BEGIN", "CONVERSATION"},
 	{"MOVE", "CONVERSATION"},
 	{"GET", "CONVERSATION", "GROUP"},
-	{"END", "CONVERSATION", "@"}, // And not "CASE ... END conversation", which names a column.
 }
 
 // writeVerbs are the first tokens of statements that write, and don't start with one of writeWords.
@@ -552,7 +602,7 @@ func mayWrite(toks []string) bool {
 		switch rest := toks[i:]; {
 		case isPhrase(rest, "MERGE", "JOIN"), isPhrase(rest, "MERGE", "UNION"):
 			// It's a hint for a query.
-		case hasWord(rest[:1], writeWords), isReceive(toks, i):
+		case hasWord(rest[:1], writeWords), isReceive(toks, i), isEndConversation(rest):
 			return true
 		default:
 			if slices.ContainsFunc(writePhrases, func(p []string) bool { return isPhrase(rest, p...) }) {
@@ -572,12 +622,24 @@ var (
 	}
 
 	// notAfterReceive are tokens that can come after the name of a column, but not after the RECEIVE
-	// of a statement.
+	// of a statement. A minus sign isn't one: a statement can have "RECEIVE -priority AS p".
 	notAfterReceive = []string{
 		"FROM", "AS", "IS", "IN", "LIKE", "BETWEEN", "NOT", "AND", "OR", "WHERE", "GROUP", "ORDER", "THEN", "ELSE",
-		"END", "ASC", "DESC", "COLLATE", ".", ",", ")", "=", "<", ">", "+", "-", "/", "%", ";",
+		"END", "ASC", "DESC", "COLLATE", ".", ",", ")", "=", "<", ">", "/", "%", ";",
+	}
+
+	// afterColName are tokens that can come after the name that a query gives to a column.
+	afterColName = []string{
+		"FROM", "WHERE", "GROUP", "HAVING", "ORDER", "UNION", "EXCEPT", "INTERSECT", "OPTION", "FOR", ",", ")", ";",
 	}
 )
+
+// isEndConversation returns true if toks may start with an END CONVERSATION statement, which has the
+// conversation's handle next. A query can have the same two words, as in "CASE ... END conversation",
+// which gives a name to a column.
+func isEndConversation(toks []string) bool {
+	return isPhrase(toks, "END", "CONVERSATION") && len(toks) > 2 && !hasWord(toks[2:3], afterColName)
+}
 
 // isReceive returns true if a RECEIVE statement may start at toks[i], which reads messages from a
 // queue and removes them. RECEIVE can also be the name of a column.
@@ -624,7 +686,12 @@ func isPhrase(toks []string, words ...string) bool {
 }
 
 // isWord returns true if tok is word. Both are in upper case. In T-SQL, a word can come right after a
-// number, as in "SELECT 1INSERT INTO t ...", and the two are one token.
+// number, as in "SELECT 1INSERT INTO t ...", and the two are one token. The number can start with a
+// currency sign.
 func isWord(tok, word string) bool {
-	return tok == word || (tok[0] >= '0' && tok[0] <= '9' && strings.HasSuffix(tok, word))
+	if tok == word {
+		return true
+	}
+	first, _ := utf8.DecodeRuneInString(tok)
+	return (unicode.IsDigit(first) || unicode.Is(unicode.Sc, first)) && strings.HasSuffix(tok, word)
 }

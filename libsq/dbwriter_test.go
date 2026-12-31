@@ -191,6 +191,7 @@ func (d unknownInsertDriver) NewBatchInsert(ctx context.Context, _ string, _ *sq
 		defer close(errCh)
 		close(d.started)
 		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond) // The DBWriter then sees the cancellation before this error.
 		errCh <- driver.NewCanceledWriteError(ctx.Err())
 	}()
 	munge := func(record.Record) error { return d.mungeErr }
