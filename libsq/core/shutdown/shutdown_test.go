@@ -300,6 +300,14 @@ func TestGrace_Extend(t *testing.T) {
 		})
 	})
 
+	t.Run("stop_twice", func(t *testing.T) {
+		_, _, extended, cancel, stop := setup(t.Context())
+		defer cancel()
+		stop()
+		stop()
+		require.ErrorIs(t, extended.Err(), context.Canceled)
+	})
+
 	t.Run("stop_waits_for_message", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			g, _, _, cancel, stop := setup(t.Context())

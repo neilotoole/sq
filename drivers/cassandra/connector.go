@@ -36,6 +36,7 @@ type connector struct {
 	session *gocql.Session
 	mu      sync.Mutex
 	closed  bool
+	closing sync.WaitGroup // The sessions that are being closed.
 
 	// cancelLimit is how long to wait for the outcome of a write that was canceled.
 	cancelLimit time.Duration
@@ -119,11 +120,15 @@ func isKeyspaceMissing(ctx context.Context, session *gocql.Session, keyspace str
 
 // closeSession closes session, but doesn't wait for long. If a server has stopped
 // answering, gocql waits for the location's timeout, which can be minutes.
-func closeSession(session *gocql.Session) {
+func closeSession(session *gocql.Session) { waitClosed(session.Close) }
+
+// waitClosed calls fn, which closes sessions or waits for that, but returns after closeTimeout at
+// the latest.
+func waitClosed(fn func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		session.Close()
+		fn()
 	}()
 	select {
 	case <-done:
@@ -131,7 +136,7 @@ func closeSession(session *gocql.Session) {
 	}
 }
 
-// closeTimeout limits how long closeSession waits. Together with defaultCancelLimit, it must be less
+// closeTimeout limits how long waitClosed waits. Together with defaultCancelLimit, it must be less
 // than shutdown.HoldLimit, or else there's no time to report the outcome of a canceled write.
 const closeTimeout = time.Second
 
@@ -170,11 +175,24 @@ func (c *connector) Close() error {
 	defer c.mu.Unlock()
 	c.closed = true
 	if c.session != nil {
-		closeSession(c.session)
+		c.closing.Go(c.session.Close)
 		c.session = nil
 	}
+	waitClosed(c.closing.Wait)
 	c.log.close()
 	return nil
+}
+
+// closeLater closes session in the background. Close waits for it, but for all sessions together,
+// it waits no longer than for one.
+func (c *connector) closeLater(session *gocql.Session) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		go session.Close()
+		return
+	}
+	c.closing.Go(session.Close)
 }
 
 // sqlDriver implements driver.Driver, which driver.Connector requires.
@@ -258,7 +276,7 @@ func (c *conn) ResetSession(context.Context) error {
 
 func (c *conn) useShared() {
 	if c.session != c.shared {
-		closeSession(c.session)
+		c.connector.closeLater(c.session)
 		c.session, c.keyspace = c.shared, c.cfg.Keyspace
 	}
 }
@@ -350,9 +368,13 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 		r.iter = nil
 		return err
 	})
-	if err != nil || len(r.cols) == 0 {
+	if err != nil {
 		cancel()
-		return r, queryErr(query, err)
+		return nil, queryErr(query, err)
+	}
+	if len(r.cols) == 0 {
+		cancel()
+		return r, nil
 	}
 	r.cells, r.dest = newCells(r.cols)
 	for range skip {

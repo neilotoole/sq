@@ -10,8 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -238,6 +238,8 @@ func TestFailover_Unconfirmed(t *testing.T) {
 			},
 			{"not_json", respond(http.StatusOK, "<html>"), "failed: invalid response"},
 			{"no_results", respond(http.StatusOK, "{}"), "failed: invalid response: no results"},
+			{"null_results", respond(http.StatusOK, `{"results":null}`), "failed: invalid response: no results"},
+			{"bad_results", respond(http.StatusOK, `{"results":{}}`), "failed: invalid response: json: cannot unmarshal"},
 		} {
 			t.Run(send.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -401,16 +403,15 @@ func TestWriteGuard_Reconnect(t *testing.T) {
 			t.Parallel()
 			errFailed := errors.New("failed")
 			guard := &writeGuard{inner: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				trace := httptrace.ContextClientTrace(req.Context())
-				trace.GetConn("")
-				trace.GotConn(httptrace.GotConnInfo{Reused: true})
+				_, _ = io.ReadAll(req.Body)
 				if reconnect {
-					trace.GetConn("")
+					_, err := req.GetBody()
+					require.NoError(t, err)
 				}
 				return nil, errFailed
 			})}
 			err := guard.write(t.Context(), func() error {
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost", nil)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost", strings.NewReader("a"))
 				require.NoError(t, err)
 				_, err = guard.RoundTrip(req)
 				return err

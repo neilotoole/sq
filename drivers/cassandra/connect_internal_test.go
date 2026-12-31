@@ -212,6 +212,10 @@ func TestErrors(t *testing.T) {
 			wantRetry: gocql.Rethrow, wantClass: driver.ExecErrRejected,
 		},
 		{
+			name: "already-exists", err: serverError{code: gocql.ErrCodeAlreadyExists},
+			wantRetry: gocql.Rethrow, wantClass: driver.ExecErrRejected,
+		},
+		{
 			name: "write-timeout", err: serverError{code: gocql.ErrCodeWriteTimeout},
 			wantRetry: gocql.Retry, wantClass: driver.ExecErrUnconfirmed,
 		},

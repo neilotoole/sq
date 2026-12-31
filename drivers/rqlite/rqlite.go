@@ -326,32 +326,45 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		return affected, enrichConnError(errw(err), src)
 	}
 
-	if reset {
-		defer func() {
-			// The rows are gone, but "canceled" alone would say that nothing was changed.
-			if err != nil && errors.Is(ctx.Err(), context.Canceled) && !errz.Has[*driver.CanceledWriteError](err) {
-				err = driver.NewCanceledWriteError(errz.Wrap(ctx.Err(), err.Error()))
-			}
-		}()
-		seqProbe := "SELECT COUNT(name) FROM " + sl3shared.MasterTable(d.schema) +
-			" WHERE type='table' AND name='sqlite_sequence'"
-		var seqCount int64
-		if err = db.QueryRowContext(ctx, seqProbe).Scan(&seqCount); err != nil {
-			return affected, enrichConnError(errw(err), src)
-		}
-		if seqCount > 0 {
-			// sqlite_sequence holds the table's stored name, which may differ
-			// in case from tbl (gh1311).
-			//nolint:gosec // G202: SequenceTable quotes the schema
-			seqReset := "UPDATE " + sl3shared.SequenceTable(d.schema) +
-				" SET seq = 0 WHERE name = ? COLLATE NOCASE"
-			if _, err = db.ExecContext(ctx, seqReset, tbl); err != nil {
-				return affected, enrichConnError(errw(err), src)
-			}
+	if !reset {
+		return affected, nil
+	}
+	err = d.resetSequence(ctx, db, tbl)
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		// The rows are gone, so finish the job, even if ctx was canceled meanwhile. It does no harm
+		// to reset the counter twice.
+		resetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCancelLimit)
+		defer cancel()
+		if err = d.resetSequence(resetCtx, db, tbl); err != nil {
+			// "Canceled" alone would say that nothing was changed.
+			return affected, driver.NewCanceledWriteError(errz.Wrap(ctx.Err(), err.Error()))
 		}
 	}
-
+	if err != nil {
+		return affected, enrichConnError(errw(err), src)
+	}
 	return affected, nil
+}
+
+// resetCancelLimit is how long Truncate has to reset the table's counter if it was canceled. It
+// comes on top of defaultCancelLimit, and the two together must be less than shutdown.HoldLimit.
+const resetCancelLimit = time.Second
+
+// resetSequence resets the AUTOINCREMENT counter of tbl, if it has one.
+func (d *driveri) resetSequence(ctx context.Context, db sqlz.DB, tbl string) error {
+	seqProbe := "SELECT COUNT(name) FROM " + sl3shared.MasterTable(d.schema) +
+		" WHERE type='table' AND name='sqlite_sequence'"
+	var seqCount int64
+	if err := db.QueryRowContext(ctx, seqProbe).Scan(&seqCount); err != nil || seqCount == 0 {
+		return err
+	}
+	// sqlite_sequence holds the table's stored name, which may differ
+	// in case from tbl (gh1311).
+	//nolint:gosec // G202: SequenceTable quotes the schema
+	seqReset := "UPDATE " + sl3shared.SequenceTable(d.schema) +
+		" SET seq = 0 WHERE name = ? COLLATE NOCASE"
+	_, err := db.ExecContext(ctx, seqReset, tbl)
+	return err
 }
 
 // ValidateSource implements driver.Driver. Guards both the driver

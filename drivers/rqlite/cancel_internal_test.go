@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,18 +130,20 @@ func TestCancel_Query(t *testing.T) {
 	for name, send := range map[string]func(ctx context.Context, db *sql.DB, query string) error{
 		"query": viaQuery, "script": viaScript,
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			c, db := newFakeCluster(t, time.Minute, time.Minute)
-			ctx, cancel := context.WithCancel(t.Context())
-			c.setFirst(func(w http.ResponseWriter, r *http.Request) bool {
-				cancel()
-				return hang(w, r)
+		for _, query := range []string{"SELECT 1", "EXPLAIN DELETE FROM t"} {
+			t.Run(name+"/"+query, func(t *testing.T) {
+				t.Parallel()
+				c, db := newFakeCluster(t, time.Minute, time.Minute)
+				ctx, cancel := context.WithCancel(t.Context())
+				c.setFirst(func(w http.ResponseWriter, r *http.Request) bool {
+					cancel()
+					return hang(w, r)
+				})
+				err := send(ctx, db, query)
+				require.ErrorIs(t, err, context.Canceled)
+				require.False(t, errz.Has[*driver.CanceledWriteError](err))
 			})
-			err := send(ctx, db, "SELECT 1")
-			require.ErrorIs(t, err, context.Canceled)
-			require.False(t, errz.Has[*driver.CanceledWriteError](err))
-		})
+		}
 	}
 }
 
@@ -149,7 +153,6 @@ func TestCancel_NotSent(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	guard := &writeGuard{cancelLimit: time.Minute, inner: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		httptrace.ContextClientTrace(req.Context()).GetConn("")
 		cancel()
 		select {
 		case <-req.Context().Done():
@@ -159,7 +162,7 @@ func TestCancel_NotSent(t *testing.T) {
 		return nil, req.Context().Err()
 	})}
 	err := guard.write(ctx, func() error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost", nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost", strings.NewReader("a"))
 		require.NoError(t, err)
 		_, err = guard.RoundTrip(req)
 		return err
@@ -191,36 +194,157 @@ func TestCancel_Hold(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	ctx, cancel := context.WithCancel(t.Context())
+	got := make(chan string, 1)
 	c.setFirst(func(w http.ResponseWriter, _ *http.Request) bool {
 		cancel()
 		go func() { _ = grace.Wait(nil) }()
-		require.Equal(t, "Waiting for rqlite to finish the write", <-msgs)
+		select {
+		case msg := <-msgs:
+			got <- msg
+		case <-time.After(5 * time.Second): // Hold has the message shown after half a second.
+			got <- "no message"
+		}
 		_, _ = io.WriteString(w, `{"results":[{"rows_affected":1}]}`)
 		return true
 	})
 	require.NoError(t, viaExec(ctx, db, "INSERT INTO t VALUES (1)"))
+	require.Equal(t, "Waiting for rqlite to finish the write", <-got)
 }
 
-// TestCancel_Truncate tests that the error says that rows may be gone, if Truncate is canceled
-// after it deleted them.
+// TestCancel_NotSent_connected tests that a canceled write isn't sent if the transport has a
+// connection already, whenever the cancellation comes.
+func TestCancel_NotSent_connected(t *testing.T) {
+	t.Parallel()
+	var got atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err == nil {
+			got.Add(1)
+		}
+		_, _ = io.WriteString(w, `{"results":[{"rows_affected":1}]}`)
+	}))
+	defer server.Close()
+	transport := &http.Transport{}
+	defer transport.CloseIdleConnections()
+
+	// post sends a write. It calls before ahead of that, and gotConn once there's a connection.
+	post := func(ctx context.Context, before, gotConn func()) error {
+		guard := &writeGuard{cancelLimit: time.Minute, inner: transport}
+		return guard.write(ctx, func() error {
+			traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+				GotConn: func(httptrace.GotConnInfo) { gotConn() },
+			})
+			req, err := http.NewRequestWithContext(traced, http.MethodPost, server.URL, strings.NewReader("[]"))
+			if err != nil {
+				return err
+			}
+			before()
+			resp, err := guard.RoundTrip(req)
+			if err != nil {
+				return err
+			}
+			return resp.Body.Close()
+		})
+	}
+	nop := func() {}
+	for range 200 {
+		require.NoError(t, post(t.Context(), nop, nop)) // This leaves an idle connection.
+		got.Store(0)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		err := post(ctx, cancel, nop)
+		require.ErrorIs(t, err, context.Canceled)
+		require.False(t, errz.Has[*driver.CanceledWriteError](err))
+		require.Zero(t, got.Load())
+
+		// Now the cancellation comes just before the request is sent. If the driver noticed in
+		// time, the node doesn't get it. If not, the driver waits for the answer.
+		ctx, cancel = context.WithCancel(t.Context())
+		err = post(ctx, nop, cancel)
+		if err == nil {
+			require.Equal(t, int32(1), got.Load())
+			continue
+		}
+		require.ErrorIs(t, err, context.Canceled)
+		require.False(t, errz.Has[*driver.CanceledWriteError](err))
+		require.Zero(t, got.Load())
+	}
+}
+
+// TestCancel_NotSent_retry tests that a write that's canceled isn't sent if the transport tries
+// again by itself.
+func TestCancel_NotSent_retry(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	guard := &writeGuard{cancelLimit: time.Minute, inner: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		_, err := io.ReadAll(req.Body) // The first try sends it.
+		require.NoError(t, err)
+		cancel()
+		time.Sleep(50 * time.Millisecond)
+		require.NoError(t, req.Context().Err())
+		_, err = req.GetBody()
+		return nil, err
+	})}
+	err := guard.write(ctx, func() error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost", strings.NewReader("a"))
+		require.NoError(t, err)
+		_, err = guard.RoundTrip(req)
+		return err
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, errz.Has[*driver.CanceledWriteError](err))
+}
+
+// TestCancel_Truncate tests a Truncate that's canceled during one of its statements. Once the rows
+// are gone, it finishes the job.
 func TestCancel_Truncate(t *testing.T) {
 	t.Parallel()
-	c := &fakeCluster{}
-	server := c.addNode(t)
-	src := &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite,
-		"rqlite://"+strings.TrimPrefix(server.URL, "http://")+"?disableClusterDiscovery=true")}
-	ctx, cancel := context.WithCancel(t.Context())
-	c.setFirst(func(w http.ResponseWriter, r *http.Request) bool {
-		if r.URL.Path == "/db/execute" {
-			return false
-		}
-		cancel()
-		return hang(w, r)
-	})
-	affected, err := (&driveri{log: lgt.New(t)}).Truncate(ctx, src, "t", true)
-	require.Equal(t, int64(1), affected)
-	require.ErrorIs(t, err, context.Canceled)
-	require.True(t, errz.Has[*driver.CanceledWriteError](err))
+	for _, tc := range []struct {
+		name        string
+		cancelOn    int  // The number of the statement.
+		hangs       bool // If true, the node doesn't answer that statement, or any later one.
+		wantUnknown bool
+	}{
+		{name: "delete", cancelOn: 1},
+		{name: "probe", cancelOn: 2},
+		{name: "update", cancelOn: 3},
+		{name: "reset_hangs", cancelOn: 2, hangs: true, wantUnknown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := &fakeCluster{}
+			server := c.addNode(t)
+			src := &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite,
+				"rqlite://"+strings.TrimPrefix(server.URL, "http://")+"?disableClusterDiscovery=true")}
+			ctx, cancel := context.WithCancel(t.Context())
+			var count atomic.Int32
+			c.setFirst(func(w http.ResponseWriter, r *http.Request) bool {
+				n := int(count.Add(1))
+				if n == tc.cancelOn {
+					cancel()
+					time.Sleep(50 * time.Millisecond)
+				}
+				return tc.hangs && n >= tc.cancelOn && hang(w, r)
+			})
+			start := time.Now()
+			affected, err := (&driveri{log: lgt.New(t)}).Truncate(ctx, src, "t", true)
+			require.Equal(t, int64(1), affected)
+			if tc.wantUnknown {
+				require.ErrorIs(t, err, context.Canceled)
+				require.True(t, errz.Has[*driver.CanceledWriteError](err))
+				require.Less(t, time.Since(start), 5*time.Second)
+				return
+			}
+			require.NoError(t, err)
+			// The last statement is the one that resets the counter.
+			require.Equal(t, "/db/execute", c.got[0][len(c.got[0])-1])
+			require.GreaterOrEqual(t, len(c.got[0]), 3)
+		})
+	}
+}
+
+// TestCancelLimits tests that there's time to report the outcome of a canceled Truncate.
+func TestCancelLimits(t *testing.T) {
+	require.Less(t, defaultCancelLimit+resetCancelLimit, shutdown.HoldLimit)
 }
 
 func TestQueryMayWrite(t *testing.T) {

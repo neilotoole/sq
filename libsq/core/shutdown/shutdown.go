@@ -103,7 +103,8 @@ func (g *Grace) Hold(msg string) (release func()) {
 // caller can wait for the server's answer, and Extend holds with msg in the meantime: see
 // [Grace.Hold]. If ctx has a deadline, the returned context has the same one.
 //
-// The caller must call stop when the request has ended. After that, msg isn't shown.
+// The caller must call stop when the request has ended. After that, msg isn't shown. The stop
+// func can be called more than once.
 func (g *Grace) Extend(ctx context.Context, limit time.Duration, msg string) (
 	extended context.Context, stop func(),
 ) {
@@ -128,12 +129,12 @@ func (g *Grace) Extend(ctx context.Context, limit time.Duration, msg string) (
 			cancel()
 		}
 	})
-	return extended, func() {
+	return extended, sync.OnceFunc(func() {
 		cancel()
 		if !unwatch() {
 			<-handled
 		}
-	}
+	})
 }
 
 // SetNotify sets the function that shows the message of a hold to the user. It's

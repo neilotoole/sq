@@ -75,7 +75,8 @@ func isRejected(err error) bool {
 		return false
 	}
 	switch reqErr.Code() {
-	case gocql.ErrCodeInvalid, gocql.ErrCodeSyntax, gocql.ErrCodeUnauthorized, gocql.ErrCodeConfig:
+	case gocql.ErrCodeInvalid, gocql.ErrCodeSyntax, gocql.ErrCodeUnauthorized, gocql.ErrCodeConfig,
+		gocql.ErrCodeAlreadyExists:
 		return true
 	default:
 		return false

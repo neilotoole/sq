@@ -14,6 +14,10 @@ import (
 // canceled. It must be less than shutdown.HoldLimit.
 const defaultCancelLimit = 8 * time.Second
 
+// sendingLimit is how long conn.write waits for gocql to notice that the statement's context is
+// done.
+const sendingLimit = 100 * time.Millisecond
+
 // write calls fn, which sends query with the context that it gets, and returns when the server
 // has answered.
 //
@@ -21,6 +25,8 @@ const defaultCancelLimit = 8 * time.Second
 // answer, and the server completes the statement. So if query may write, write goes on waiting,
 // for up to connector.cancelLimit. If there's still no answer, or it leaves the outcome open, the
 // error is a driver.CanceledWriteError.
+//
+// Then fn may still be running, so if there's an error, the caller must not use what fn writes to.
 func (c *conn) write(ctx context.Context, query string, fn func(context.Context) error) error {
 	if !mayWrite(query) {
 		return fn(ctx)
@@ -38,7 +44,24 @@ func (c *conn) write(ctx context.Context, query string, fn func(context.Context)
 
 	sendCtx, stop := c.connector.grace.Extend(ctx, c.connector.cancelLimit,
 		"Waiting for Cassandra to finish the statement")
-	err := fn(sendCtx)
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		done <- errz.Guard(c.connector.log.log, "send Cassandra statement", func() error { return fn(sendCtx) })
+	}()
+	var err error
+	select {
+	case err = <-done:
+	case <-sendCtx.Done():
+		// This ends fn too, unless gocql is still sending the statement, which it does without
+		// regard to sendCtx. That can take long if the statement is large, and the server has
+		// stopped reading.
+		select {
+		case err = <-done:
+		case <-time.After(sendingLimit):
+			err = errz.Err(sendCtx.Err())
+		}
+	}
 	stop()
 	if err != nil && errors.Is(ctx.Err(), context.Canceled) &&
 		classifyExecErr(err, true) == driver.ExecErrUnconfirmed {
