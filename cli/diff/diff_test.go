@@ -838,6 +838,46 @@ func TestDiff_Data_TextMultilineValue(t *testing.T) {
 	}
 }
 
+// TestDiff_Data_TextColumnWidths verifies that the text format gives both sides
+// the same column widths if the tables have the same columns, so that a changed
+// value is easy to compare. If the columns differ, each side has its own widths.
+func TestDiff_Data_TextColumnWidths(t *testing.T) {
+	const (
+		ddl         = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT, w TEXT)`
+		ddlRenamed  = `CREATE TABLE t (id INTEGER PRIMARY KEY, v2 TEXT, w TEXT)`
+		insertLeft  = `INSERT INTO t VALUES (1,'a','x'),(2,'b','x')`
+		insertRight = `INSERT INTO t VALUES (1,'a','x'),(2,'wider','x')`
+	)
+
+	testCases := []struct {
+		name     string
+		ddlRight string
+		want     []string
+	}{
+		{
+			name:     "same_columns",
+			ddlRight: ddl,
+			want:     []string{" 1  a      x", "-2  b      x", "+2  wider  x"},
+		},
+		{
+			name:     "renamed_column",
+			ddlRight: ddlRenamed,
+			want:     []string{" 1  a  x", "-2  b  x", "+2  wider  x"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiff(t, ddl, tc.ddlRight, insertLeft, insertRight, "--format", "text")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+			lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+			require.Greater(t, len(lines), 3)
+			require.Equal(t, tc.want, lines[3:])
+		})
+	}
+}
+
 // TestDiff_Data_TextLongValue verifies that the text format prints a row that's
 // longer than the scan buffer limit, and the rows after it. The writer used to
 // read the rendered rows with a scanner, which stopped at such a row.
