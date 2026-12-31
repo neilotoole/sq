@@ -7,6 +7,7 @@ import (
 	sqldriver "database/sql/driver"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -614,9 +615,17 @@ func newRecordFuncForDuckDB(log *slog.Logger, recMeta record.Meta) driver.NewRec
 
 			// ---- floats ----
 			case float32:
-				rec[i] = coerceDuckDBFloat(recMeta, i, float64(v))
+				var err error
+				rec[i], err = coerceDuckDBFloat(recMeta, i, float64(v))
+				if err != nil {
+					return nil, err
+				}
 			case float64:
-				rec[i] = coerceDuckDBFloat(recMeta, i, v)
+				var err error
+				rec[i], err = coerceDuckDBFloat(recMeta, i, v)
+				if err != nil {
+					return nil, err
+				}
 
 			// ---- DECIMAL (duckdb.Decimal → shopspring decimal.Decimal) ----
 			case duckdbdriver.Decimal:
@@ -709,12 +718,15 @@ func newRecordFuncForDuckDB(log *slog.Logger, recMeta record.Meta) driver.NewRec
 // the other drivers. DuckDB still computed the value in float, so it can carry
 // float drift; this is the same tradeoff accepted for sqlite3/rqlite. Otherwise
 // the column defaults to float and the value is returned unchanged.
-func coerceDuckDBFloat(recMeta record.Meta, i int, v float64) any {
+func coerceDuckDBFloat(recMeta record.Meta, i int, v float64) (any, error) {
 	if recMeta[i].Kind() == kind.Decimal {
-		return decimal.NewFromFloat(v)
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return nil, errz.Errorf("duckdb: cannot convert %v to decimal for column {%s}", v, recMeta[i].Name())
+		}
+		return decimal.NewFromFloat(v), nil
 	}
 	record.SetKindIfUnknown(recMeta, i, kind.Float)
-	return v
+	return v, nil
 }
 
 // CreateTable implements driver.SQLDriver.
