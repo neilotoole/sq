@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -55,6 +56,167 @@ func (db dropBeforeColumnMetadata) BeginTx(ctx context.Context, _ *sql.TxOptions
 		return nil, errz.Err(err)
 	}
 	return nil, &pgconn.PgError{Severity: "ERROR", Code: "XX000", Message: "could not open relation with OID 12345"}
+}
+
+// TestMetadata_VanishedBeforeColumnRead verifies the metadata of a table or
+// materialized view that's dropped after it was looked up, but before its
+// columns are read. The column query then returns no rows and no error, so the
+// relation must be read again, to tell it from one that has no columns (#2574).
+//
+//   - dropped: a scan of the source leaves out the relation, and a lookup of
+//     the relation itself returns the usual not-found error.
+//   - recreated: the relation is returned as it now is.
+//   - no_columns: Postgres allows a relation with no columns. It's kept.
+func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
+	t.Parallel()
+
+	const tblName = "probe"
+
+	testCases := []struct {
+		name   string
+		create string
+		// drop is executed just before the first read of the relation's columns,
+		// and recreate just after it. Either can be empty.
+		drop, recreate string
+		// wantFound is whether the relation is found, and wantCols is its columns.
+		wantFound bool
+		wantCols  []string
+	}{
+		{
+			name:   "table/dropped",
+			create: "CREATE TABLE probe (id int)",
+			drop:   "DROP TABLE probe",
+		},
+		{
+			name:      "table/recreated",
+			create:    "CREATE TABLE probe (id int)",
+			drop:      "DROP TABLE probe",
+			recreate:  "CREATE TABLE probe (a text, b text)",
+			wantFound: true,
+			wantCols:  []string{"a", "b"},
+		},
+		{
+			name:      "table/no_columns",
+			create:    "CREATE TABLE probe ()",
+			wantFound: true,
+		},
+		{
+			name:   "matview/dropped",
+			create: "CREATE MATERIALIZED VIEW probe AS SELECT 1 AS id",
+			drop:   "DROP MATERIALIZED VIEW probe",
+		},
+		{
+			name:      "matview/no_columns",
+			create:    "CREATE MATERIALIZED VIEW probe AS SELECT",
+			wantFound: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		for countsName, counts := range map[string]driver.RowCounts{
+			"counts": driver.WithRowCounts, "no_counts": driver.NoRowCounts,
+		} {
+			t.Run(tc.name+"/"+countsName, func(t *testing.T) {
+				t.Parallel()
+
+				th, src, drvr, _, db := testh.NewWith(t, sakila.Pg)
+				ctx := th.Context
+
+				// newScanDB returns a DB for a new schema that has the relation.
+				newScanDB := func(t *testing.T) (*source.Source, *columnReadHookDB) {
+					t.Helper()
+					schema := stringz.UniqSuffix("inspect_vanished")
+					require.NoError(t, drvr.CreateSchema(ctx, db, schema))
+					t.Cleanup(func() { require.NoError(t, drvr.DropSchema(ctx, db, schema)) })
+
+					scanSrc := src.Clone()
+					scanSrc.Handle += "_" + schema
+					scanSrc.Schema = schema
+					scanDB := th.OpenDB(scanSrc)
+					_, err := scanDB.ExecContext(ctx, tc.create)
+					require.NoError(t, err)
+
+					return scanSrc, &columnReadHookDB{DB: scanDB, before: tc.drop, after: tc.recreate}
+				}
+
+				requireTable := func(t *testing.T, tbl *metadata.Table) {
+					t.Helper()
+					require.NotNil(t, tbl)
+					require.Equal(t, tblName, tbl.Name)
+					var gotCols []string
+					for _, col := range tbl.Columns {
+						gotCols = append(gotCols, col.Name)
+					}
+					require.Equal(t, tc.wantCols, gotCols)
+				}
+
+				t.Run("source", func(t *testing.T) {
+					scanSrc, hookDB := newScanDB(t)
+					md, err := postgres.GetSourceMetadata(ctx, scanSrc, hookDB, false, counts)
+					require.NoError(t, err)
+					if !tc.wantFound {
+						require.Empty(t, md.Tables, "the dropped relation should be left out")
+						return
+					}
+					require.Len(t, md.Tables, 1)
+					requireTable(t, md.Tables[0])
+				})
+
+				t.Run("table", func(t *testing.T) {
+					_, hookDB := newScanDB(t)
+					tbl, err := postgres.GetTableMetadata(ctx, hookDB, tblName, counts)
+					if !tc.wantFound {
+						require.Error(t, err)
+						require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+						require.Nil(t, tbl)
+						return
+					}
+					require.NoError(t, err)
+					requireTable(t, tbl)
+				})
+			})
+		}
+	}
+}
+
+// columnReadHookDB executes a statement just before the first read of a
+// relation's columns, and another before the next call to QueryContext. For a
+// table, that's the query for its constraints. Only the column queries use a
+// transaction, so BeginTx marks the read. It isn't safe for concurrent use, so a
+// scan must have only one relation.
+type columnReadHookDB struct {
+	*sql.DB
+	before, after string
+	colsRead      bool
+}
+
+func (db *columnReadHookDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	if err := db.execOnce(ctx, &db.before); err != nil {
+		return nil, err
+	}
+	db.colsRead = true
+	tx, err := db.DB.BeginTx(ctx, opts)
+	return tx, errz.Err(err)
+}
+
+func (db *columnReadHookDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if db.colsRead {
+		if err := db.execOnce(ctx, &db.after); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := db.DB.QueryContext(ctx, query, args...)
+	return rows, errz.Err(err)
+}
+
+// execOnce executes *stmt, unless it's empty, and then empties it.
+func (db *columnReadHookDB) execOnce(ctx context.Context, stmt *string) error {
+	if *stmt == "" {
+		return nil
+	}
+	_, err := db.ExecContext(ctx, *stmt)
+	*stmt = ""
+	return errz.Err(err)
 }
 
 func TestSourceMetadata_MissingDefinitions(t *testing.T) {

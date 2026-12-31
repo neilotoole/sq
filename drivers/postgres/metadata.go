@@ -481,7 +481,28 @@ ORDER BY table_name`
 	return tblNames, nil
 }
 
+// getTableMetadata returns the metadata of the table, view or materialized view
+// tblName. If there's no such relation, the error is a driver.NotExistError.
+//
+// If the relation is dropped after readTableMetadata looks it up, but before it
+// reads the columns, the column query returns no rows and no error. A relation
+// that exists can have no columns too, as with "CREATE TABLE t ()". So if there
+// are no columns, the relation is read again, once: if it's gone, that returns
+// the not-found error, and if it was dropped and re-created, that returns the
+// new one (#2574).
 func getTableMetadata(ctx context.Context, db txDB, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
+	tblMeta, err := readTableMetadata(ctx, db, tblName, counts)
+	if err != nil || len(tblMeta.Columns) > 0 {
+		return tblMeta, err
+	}
+	return readTableMetadata(ctx, db, tblName, counts)
+}
+
+// readTableMetadata reads the metadata of the relation tblName, for
+// getTableMetadata. The queries aren't atomic: if the relation is dropped
+// before its columns are read, it's returned with no columns.
+func readTableMetadata(ctx context.Context, db txDB, tblName string, counts driver.RowCounts,
 ) (*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
@@ -605,12 +626,12 @@ func getRowCount(ctx context.Context, db sqlz.DB, schma, tblName string, counts 
 
 // getMatviewMetadata builds a *metadata.Table for a materialized view from
 // pg_catalog. Matviews are absent from information_schema, so this is the
-// fallback path from getTableMetadata. It first confirms that name actually is
+// fallback path from readTableMetadata. It first confirms that name actually is
 // a matview (returning the canonical not-found error otherwise) and resolves
 // its OID on the bound name, and only then runs the detail query against that
 // OID, and counts the rows. Passing the OID (rather than a
 // quote_ident($1)::regclass text lookup) pins the relation resolved in Step A
-// regardless of search_path, mirroring getTableMetadata's pg_class JOIN. Only
+// regardless of search_path, mirroring readTableMetadata's pg_class JOIN. Only
 // the row count's FROM identifier is interpolated (see getRowCount), and only
 // after Step A confirms name is a real matview.
 func getMatviewMetadata(ctx context.Context, db txDB, name string, counts driver.RowCounts,
@@ -662,7 +683,7 @@ WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
 
-	// Step C: the row count. As in getTableMetadata, the name is qualified with
+	// Step C: the row count. As in readTableMetadata, the name is qualified with
 	// the schema resolved in Step A, so that a same-named pg_temp relation
 	// can't shadow the matview.
 	rowCount, err := getRowCount(ctx, db, schema, name, counts)

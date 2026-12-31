@@ -29,6 +29,7 @@ import (
 var (
 	GetSourceMetadata     = getSourceMetadata
 	GetTableColumnNames   = getTableColumnNames
+	GetTableMetadata      = getTableMetadata
 	IsErrRelationNotExist = isErrRelationNotExist
 	StableReadSetting     = stableReadSetting
 	WithEmptySearchPath   = withEmptySearchPath
