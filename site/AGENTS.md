@@ -205,8 +205,8 @@ checksums in `scripts/install-lychee.sh` together. Rust and Cargo are not requir
 - Nightly ([`site-data-nightly.yml`](../.github/workflows/site-data-nightly.yml), 07:00 UTC)
   regenerates `site/data/github.toml`; a push triggers Site CI only (no deploy).
   Requires `SITE_DATA_PUSH_TOKEN` (admin PAT with Contents read/write).
-- Hourly ([`site-gh-cards.yml`](../.github/workflows/site-gh-cards.yml)) updates the data for the
-  [cards on GitHub links](#cards-on-github-links), on the `site-gh-cards` branch. It doesn't deploy
+- Hourly ([`site-link-cards.yml`](../.github/workflows/site-link-cards.yml)) updates the data for the
+  [cards on GitHub links](#cards-on-github-links), on the `site-link-cards` branch. It doesn't deploy
   the site.
 
 **Third-party scripts and CSP:** when adding scripts in
@@ -362,8 +362,9 @@ To show the source instead, nest the block in a `markdown` block, as above.
 
 A link to a GitHub issue or PR, in any public repo, shows a preview card when a reader hovers over
 it or tabs to it. Write an ordinary Markdown link. A new link gets its card within about an hour of
-reaching `master`. `assets/js/gh-cards.js` shows the cards. See
-[GitHub link cards](README.md#github-link-cards) for where the data comes from.
+reaching `master`. [`link-hovercard`](https://github.com/neilotoole/link-hovercard) shows the cards,
+and `assets/js/link-cards.js` sets it up. See [GitHub link cards](README.md#github-link-cards) for
+where the data comes from.
 
 ### Asciinema Terminal Recordings
 
