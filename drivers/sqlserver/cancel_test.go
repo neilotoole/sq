@@ -272,10 +272,11 @@ func (p *silentProxy) serve(client net.Conn, addr string) {
 		return
 	}
 	defer server.Close()
-	defer context.AfterFunc(p.ctx, func() {
+	stop := context.AfterFunc(p.ctx, func() {
 		_ = client.Close()
 		_ = server.Close()
-	})()
+	})
+	defer stop()
 
 	p.workers.Go(func() {
 		defer client.Close()

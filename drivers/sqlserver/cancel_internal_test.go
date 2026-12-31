@@ -1,8 +1,10 @@
 package sqlserver
 
 import (
+	"context"
 	"testing"
 
+	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/stretchr/testify/require"
 )
 
@@ -64,4 +66,18 @@ func TestMayWrite_KeepsTx(t *testing.T) {
 			require.False(t, d.QueryMayWrite(tc.batch, false))
 		})
 	}
+}
+
+// TestConn_saved_unconfirmed verifies that the driver sends no query for the state of the
+// transaction unless the server has confirmed the cancellation. The query could wait forever.
+func TestConn_saved_unconfirmed(t *testing.T) {
+	c := &conn{dialer: newNetDialer(0)} // It has no mssql.Conn, so a query would panic.
+	toks := cancelTokens("INSERT INTO t VALUES (1)")
+	err := mssql.Error{Message: "failed"}
+	require.True(t, c.saved(t.Context(), toks, err))
+	c.inTx.Store(true)
+	require.False(t, c.saved(t.Context(), toks, err))
+
+	c.dialer.close()
+	require.False(t, c.saved(t.Context(), toks, context.Canceled))
 }
