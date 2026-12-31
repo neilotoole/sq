@@ -57,15 +57,41 @@ test("a page without one doesn't", () => {
 });
 
 test("the browser asks only sq.io, for files that exist there", () => {
+  // The package's main module looks cards up on GitHub, but its core doesn't
+  // unless asked to.
+  const src = fs.readFileSync(path.join(site, "assets/js/link-cards.js"), "utf8");
+  expect(src.match(/\bfrom\s*"[^"]*"|\bimport\s*["(].*/g)).toEqual(['from "link-hovercard/core"']);
   const js = read(scriptOf("issue"));
   const sources = JSON.parse(js.match(/sources:(\[[^\]]*"[^\]]*\])/)[1]);
   expect(sources).toEqual(["/link-cards.json", "/link-cards-saved.json"]);
   expect(redirects).toContain(`\n${sources[0]} https://`);
   const saved = `static${sources[1]}`;
   expect(fs.readFileSync(path.join(site, ".gitignore"), "utf8")).toContain(`\n${saved}\n`);
-  expect(fs.readFileSync(path.join(site, "scripts/gen-site-data.js"), "utf8")).toContain(
-    `"${path.basename(saved)}"`,
+
+  // Run the site build's generator on a copy, with a fetch that has only the cards.
+  const copy = path.join(dir, "site");
+  for (const file of [
+    "data/github.toml",
+    "scripts/gen-site-data.js",
+    "scripts/version-fetch.js",
+    "static/_redirects",
+  ]) {
+    fs.cpSync(path.join(site, file), path.join(copy, file));
+  }
+  const data = { version: 1, cards: { "a/b#1": { type: "issue", state: "open", title: "A" } } };
+  const preload = path.join(copy, "fetch.js");
+  fs.writeFileSync(
+    preload,
+    `globalThis.fetch = async (url) =>
+      String(url) === ${JSON.stringify(linkCardsUrl(redirects))}
+        ? Response.json(${JSON.stringify(data)})
+        : Response.error();`,
   );
+  const args = ["--preload", preload, path.join(copy, "scripts/gen-site-data.js")];
+  const env = { ...process.env, SQ_SITE_OFFLINE: "0" };
+  const run = spawnSync(process.execPath, args, { env, encoding: "utf8" });
+  expect(run.stderr).not.toContain("GitHub link cards");
+  expect(JSON.parse(fs.readFileSync(path.join(copy, saved), "utf8"))).toEqual(data);
 });
 
 test("linkCardsUrl reads the rule in static/_redirects", () => {

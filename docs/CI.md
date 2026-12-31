@@ -120,7 +120,7 @@ All times UTC.
 
 | Time                      | Workflow                   | What                                                                                     |
 | ------------------------- | -------------------------- | ---------------------------------------------------------------------------------------- |
-| :17 every hour            | Site GitHub cards (hourly) | look up the GitHub issues and PRs that sq.io links to, and publish the card data         |
+| :17 every hour            | Site link cards (hourly)   | look up the GitHub issues and PRs that sq.io links to, and publish the card data         |
 | 02:41 Sunday              | Fuzz                       | each `libsq` fuzz target for five minutes                                                |
 | 04:00 daily except Monday | DB integration (scheduled) | full-suite coverage plus DB coverage at the version bookends                             |
 | 05:00 Monday              | DB integration (scheduled) | full-suite coverage plus DB coverage at every version, and Databricks and BigQuery tests |

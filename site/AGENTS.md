@@ -361,7 +361,7 @@ To show the source instead, nest the block in a `markdown` block, as above.
 ### Cards on GitHub links
 
 A link to a GitHub issue or PR, in any public repo, shows a preview card when a reader hovers over
-it or tabs to it. Write an ordinary Markdown link. A new link gets its card within about an hour of
+it or tabs to it. Write an ordinary Markdown link. A new link gets its card within a few hours of
 reaching `master`. [`link-hovercard`](https://github.com/neilotoole/link-hovercard) shows the cards,
 and `assets/js/link-cards.js` sets it up. See [GitHub link cards](README.md#github-link-cards) for
 where the data comes from.

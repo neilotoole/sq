@@ -111,7 +111,7 @@ pass "/install.sh resolves to a shell script"
 # the site-link-cards branch, and the copy that the build saves. The links work
 # without them, so only warn.
 for path in /link-cards.json /link-cards-saved.json; do
-	if curl -fsS --max-time 20 "${BASE_URL}${path}" | jq -e '.cards | length > 0' >/dev/null; then
+	if curl -fsS --max-time 20 "${BASE_URL}${path}" | jq -e '.version == 1 and any(.cards[]; . != null)' >/dev/null; then
 		pass "${path} has GitHub link cards"
 	else
 		warn "${path} has no GitHub link cards"

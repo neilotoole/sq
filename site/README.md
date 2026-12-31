@@ -227,6 +227,8 @@ GitHub:
 1. Each hour, [`site-link-cards.yml`](../.github/workflows/site-link-cards.yml) looks up every issue
    and PR that `content/` and `layouts/` link to on `master`. It replaces the only commit on the
    `site-link-cards` branch with the result, `link-cards.json`. If a run fails, the last file stays.
+   GitHub skips many scheduled runs, so the real gap is often several hours. To update the cards
+   now, start the workflow by hand.
 2. A rewrite in `static/_redirects` serves that file at `/link-cards.json`.
 3. Each site build saves a copy as `/link-cards-saved.json`. The page uses it if:
    - it can't load `/link-cards.json`
