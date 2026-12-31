@@ -171,7 +171,7 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 					_, err := scanDB.ExecContext(ctx, tc.create)
 					require.NoError(t, err)
 
-					return scanSrc, &columnReadHookDB{DB: scanDB, before: tc.drop, after: tc.recreate}
+					return scanSrc, &columnReadHookDB{DB: scanDB, t: t, before: tc.drop, after: tc.recreate}
 				}
 
 				requireTable := func(t *testing.T, tbl *metadata.Table, hookDB *columnReadHookDB) {
@@ -243,8 +243,11 @@ BEGIN PERFORM 1 FROM no_such_table; RETURN true; END; $$; `
 		// beforeCount is executed after the columns are read, but before the rows
 		// are counted, and afterCount after they're first counted.
 		beforeCount, afterCount string
+		// failCheck makes the check for whether the relation still exists fail.
+		failCheck bool
 		// wantType is the relation's type, or empty if it shouldn't be found.
 		wantType string
+		wantCol  string
 		wantRows int64
 		// lookupFails is whether a lookup of the relation itself returns an error
 		// that doesn't name it. A scan of the source tries again.
@@ -254,7 +257,13 @@ BEGIN PERFORM 1 FROM no_such_table; RETURN true; END; $$; `
 			name:     "view_reads_missing_table",
 			create:   brokenView,
 			wantType: sqlz.TableTypeView,
+			wantCol:  "id",
 			wantRows: -1,
+		},
+		{
+			name:      "check_fails",
+			create:    brokenView,
+			failCheck: true,
 		},
 		{
 			name:        "table_dropped",
@@ -275,8 +284,9 @@ BEGIN PERFORM 1 FROM no_such_table; RETURN true; END; $$; `
 			name:        "replaced_after_count",
 			create:      "CREATE TABLE probe (id int)",
 			beforeCount: "DROP TABLE probe",
-			afterCount:  "CREATE TABLE probe AS SELECT 1 AS id",
-			wantType:    sqlz.TableTypeTable,
+			afterCount:  "CREATE MATERIALIZED VIEW probe AS SELECT 1 AS new_id",
+			wantType:    sqlz.TableTypeMaterializedView,
+			wantCol:     "new_id",
 			wantRows:    1,
 			lookupFails: true,
 		},
@@ -298,7 +308,10 @@ BEGIN PERFORM 1 FROM no_such_table; RETURN true; END; $$; `
 				scanSrc := src.Clone()
 				scanSrc.Handle += "_" + schema
 				scanSrc.Schema = schema
-				hookDB := &columnReadHookDB{DB: th.OpenDB(scanSrc), after: tc.beforeCount, afterCount: tc.afterCount}
+				hookDB := &columnReadHookDB{
+					DB: th.OpenDB(scanSrc), t: t,
+					after: tc.beforeCount, afterCount: tc.afterCount, failCheck: tc.failCheck,
+				}
 				_, err := hookDB.ExecContext(ctx, tc.create)
 				require.NoError(t, err)
 				return scanSrc, hookDB
@@ -311,12 +324,24 @@ BEGIN PERFORM 1 FROM no_such_table; RETURN true; END; $$; `
 				require.Equal(t, tc.wantType, tbl.TableType)
 				require.Equal(t, tc.wantRows, tbl.RowCount)
 				require.Len(t, tbl.Columns, 1)
-				require.Equal(t, "id", tbl.Columns[0].Name)
+				require.Equal(t, tc.wantCol, tbl.Columns[0].Name)
+			}
+
+			// requireCheckFailed requires that err is the error from the check. It
+			// must not be a not-found error, or a scan would leave out the relation.
+			requireCheckFailed := func(t *testing.T, err error) {
+				t.Helper()
+				require.ErrorContains(t, err, "division by zero")
+				require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 			}
 
 			t.Run("source", func(t *testing.T) {
 				scanSrc, hookDB := newScanDB(t)
 				md, err := postgres.GetSourceMetadata(ctx, scanSrc, hookDB, false, driver.WithRowCounts)
+				if tc.failCheck {
+					requireCheckFailed(t, err)
+					return
+				}
 				require.NoError(t, err)
 				if tc.wantType == "" {
 					require.Empty(t, md.Tables, "the dropped relation should be left out")
@@ -331,6 +356,9 @@ BEGIN PERFORM 1 FROM no_such_table; RETURN true; END; $$; `
 				tbl, err := postgres.GetTableMetadata(ctx, hookDB, "probe", driver.WithRowCounts)
 				require.Equal(t, 1, hookDB.rowCounts)
 				switch {
+				case tc.failCheck:
+					requireCheckFailed(t, err)
+					require.Nil(t, tbl)
 				case tc.lookupFails:
 					requireNotExist(t, err, "")
 					require.True(t, postgres.IsErrRelationNotExist(err), "a scan should try again")
@@ -366,12 +394,18 @@ func requireNotExist(t *testing.T, err error, name string) {
 //     sooner, as for a materialized view.
 //   - afterCount: after the first query that counts rows, if it fails.
 //
+// If failCheck is true, the first query after a failed count fails too, with a
+// division by zero.
+//
 // It also tracks the queries that count rows. It isn't safe for concurrent use,
 // so a scan must have only one relation.
 type columnReadHookDB struct {
 	*sql.DB
+	t             *testing.T
 	before, after string
 	afterCount    string
+	failCheck     bool
+	countFailed   bool
 	colsRead      bool
 	rowCounts     int  // The number of queries that counted rows.
 	countedLast   bool // Whether the latest query counted rows.
@@ -401,17 +435,24 @@ func (db *columnReadHookDB) QueryContext(ctx context.Context, query string, args
 func (db *columnReadHookDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	db.countedLast = strings.HasPrefix(query, "SELECT COUNT(*) FROM ")
 	if !db.countedLast {
+		if db.failCheck && db.countFailed {
+			db.countFailed = false
+			return db.DB.QueryRowContext(ctx, "SELECT 1/0")
+		}
 		return db.DB.QueryRowContext(ctx, query, args...)
 	}
 	db.rowCounts++
+	// QueryRowContext can't return an error of its own. This can be called on
+	// another goroutine, so it can't use require.
 	if err := db.execOnce(ctx, &db.after); err != nil {
-		panic(err)
+		db.t.Errorf("before the count: %v", err)
 	}
 	row := db.DB.QueryRowContext(ctx, query, args...)
 	if row.Err() != nil {
 		// The query failed, so it doesn't hold a lock on the relation.
+		db.countFailed = true
 		if err := db.execOnce(ctx, &db.afterCount); err != nil {
-			panic(err)
+			db.t.Errorf("after the count: %v", err)
 		}
 	}
 	return row

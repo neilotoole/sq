@@ -602,9 +602,10 @@ AND t.table_name = $1`
 //
 //   - The database isn't in a state in which it can read rel (see
 //     errCodeNotInPrerequisiteState).
-//   - Another relation doesn't exist, such as a table that's read by a function
-//     that a view calls. Postgres doesn't track what a function reads, so such a
-//     table can be dropped (#2581).
+//   - Another relation that rel reads doesn't exist. For example, rel is a view
+//     that calls a function that reads a dropped table, because Postgres doesn't
+//     track what a function reads (#2581). Or rel is a postgres_fdw foreign table
+//     whose table on the other server is gone.
 //
 // Failing instead would fail the scan of the whole source because of one
 // relation, or leave it out.
@@ -647,9 +648,11 @@ func getRowCount(ctx context.Context, db sqlz.DB, rel relation, counts driver.Ro
 //
 //   - If rel exists, it returns nil.
 //   - If rel is gone, it returns a driver.NotExistError that names it.
-//   - Otherwise, it returns queryErr. Then a scan of the source tries again (see
-//     loadWithRetry). That's if there's now another relation with rel's name, or
-//     if the check failed.
+//   - If there's now another relation with rel's name, it returns queryErr. Then
+//     a scan of the source tries again (see loadWithRetry).
+//   - If the check fails, it returns the check's error. That must not be
+//     queryErr: if a scan's last try fails with that, the scan takes rel to be
+//     gone, and leaves it out.
 func checkRelationExists(ctx context.Context, db sqlz.DB, rel relation, queryErr error) error {
 	const query = `SELECT c.oid FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -661,11 +664,7 @@ WHERE n.nspname = $1 AND c.relname = $2`
 	case errors.Is(err, sql.ErrNoRows):
 		return driver.NewNotExistError(errz.Errorf("table {%s} not found", rel.name), rel.name)
 	case err != nil:
-		if ctx.Err() != nil {
-			return errw(err)
-		}
-		lg.FromContext(ctx).Warn("Check whether table exists", lga.Table, rel.name, lga.Err, err)
-		return errw(queryErr)
+		return errw(err)
 	case oid != rel.oid:
 		return errw(queryErr)
 	default:

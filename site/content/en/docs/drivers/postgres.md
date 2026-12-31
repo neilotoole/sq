@@ -146,7 +146,9 @@ error for the unknown count.
 
 `sq` treats a [foreign table](https://www.postgresql.org/docs/current/ddl-foreign-data.html) as a
 table. To count its rows, `sq inspect` has to read them from the other server or file, which can be
-slow. If the server isn't available, or the file is missing, `sq inspect` stops with an error.
+slow. If the server isn't available, or the file is missing, `sq inspect` stops with an error. If the
+server is available, but its table is gone, the foreign table is listed with a
+[`row_count`](/docs/inspect/table#table-row_count) of `-1`, which means unknown.
 
 [`sq diff`](/docs/diff) also counts the rows by default. To compare only the structure of the tables,
 use `--schema`. That doesn't read the foreign table's data, so it works even if the server isn't
@@ -169,7 +171,7 @@ available.
 
 ### Per-table fields
 
-| Field       | Source                                                                                                                                                                                           |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `row_count` | live `SELECT COUNT(*)`, or `-1` if Postgres can't read the rows, as for a [materialized view](#materialized-views) that isn't filled, or a view that calls a function that reads a missing table |
-| `size`      | `pg_total_relation_size('tbl')` — table data plus its indexes and TOAST segments                                                                                                                 |
+| Field       | Source                                                                                                                                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `row_count` | live `SELECT COUNT(*)`, or `-1` if a [materialized view](#materialized-views) isn't filled, or if a table that Postgres has to read for the count is missing. Other errors, such as a permission error, make `sq inspect` fail |
+| `size`      | `pg_total_relation_size('tbl')` — table data plus its indexes and TOAST segments                                                                                                                                               |
