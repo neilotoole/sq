@@ -234,7 +234,8 @@ func TestSVG_textLength(t *testing.T) {
 // characters they have.
 func TestSVG_names(t *testing.T) {
 	for _, name := range []string{
-		`a\`, `a\b`, `\N`, `"q"`, `it's`, `<b>x</b>`, `&amp;`, `&#65;`, `]]>`, `{a|b}`, `a:b`, `node`, `-1.5`, `//c`, `#c`, `$x^2$`,
+		`a\`, `a\b`, `\N`, `"q"`, `it's`, `<b>x</b>`, `&amp;`, `&#65;`, `]]>`,
+		`{a|b}`, `a:b`, `node`, `-1.5`, `//c`, `#c`, `$x^2$`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			parent := namedTable(name)
