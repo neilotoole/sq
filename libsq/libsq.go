@@ -654,14 +654,14 @@ func writeResult(ctx context.Context, grip driver.Grip, rows *sql.Rows, recw Rec
 		// for reuse on the next call to rows.Scan.
 		rec, convErr := recFromScanRowFn(scanRow)
 		if convErr != nil {
-			return nil, convErr
+			return nil, errz.Wrapf(convErr, "query against %s", grip.Source().Handle)
 		}
 
 		// Note: ultimately we should be able to ditch this
 		//  check when we have more confidence in the codebase.
 		if i, validErr := record.Valid(rec); validErr != nil {
-			return nil, errz.Wrapf(validErr, "column [%d] (%s): unacceptable munged type %T",
-				i, recMeta[i].Name(), rec[i])
+			return nil, errz.Wrapf(validErr, "query against %s: column [%d] (%s): unacceptable munged type %T",
+				grip.Source().Handle, i, recMeta[i].Name(), rec[i])
 		}
 
 		if check != nil {
