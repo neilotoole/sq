@@ -31,7 +31,7 @@ This change affects `sq inspect @sales.orders` and the `tables` array of `sq ins
 
 - Postgres: a view that calls a function that reads a missing table is now listed, with a
   [`row_count`](/docs/inspect/table#table-row_count) of `-1`, which means unknown. Before,
-  `sq inspect @sales` left it out, and inspecting the view itself failed. ([#2581])
+  `sq inspect @sales` left it out, and inspecting the view itself failed. ([#2583])
 
 ## v0.61.0 {#v0-61-0}
 
@@ -464,4 +464,4 @@ each revision.
 [#2510]: https://github.com/neilotoole/sq/pull/2510
 [#2533]: https://github.com/neilotoole/sq/pull/2533
 [#2537]: https://github.com/neilotoole/sq/pull/2537
-[#2581]: https://github.com/neilotoole/sq/issues/2581
+[#2583]: https://github.com/neilotoole/sq/pull/2583
