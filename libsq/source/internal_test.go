@@ -14,28 +14,28 @@ import (
 // (nil source, invalid handle) that are shadowed by earlier guards when
 // reached via the public VerifyIntegrity path.
 func TestValidSource(t *testing.T) {
-	require.Error(t, validSource(nil))
+	require.Error(t, ValidSource(nil))
 
 	// Invalid handle.
-	require.Error(t, validSource(&Source{
+	require.Error(t, ValidSource(&Source{
 		Handle:   "bad-handle",
 		Location: location.Parse(drivertype.SQLite, "/tmp/x.db"),
 	}))
 
 	// Empty location.
-	require.Error(t, validSource(&Source{
+	require.Error(t, ValidSource(&Source{
 		Handle:   "@x",
 		Location: location.Parse(drivertype.SQLite, ""),
 	}))
 
 	// Unknown driver type.
-	require.Error(t, validSource(&Source{
+	require.Error(t, ValidSource(&Source{
 		Handle:   "@x",
 		Location: location.Parse(drivertype.None, "/tmp/x.db"),
 	}))
 
 	// Valid.
-	require.NoError(t, validSource(&Source{
+	require.NoError(t, ValidSource(&Source{
 		Handle:   "@x",
 		Location: location.Parse(drivertype.SQLite, "/tmp/x.db"),
 	}))

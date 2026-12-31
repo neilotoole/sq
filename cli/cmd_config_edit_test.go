@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -179,6 +180,9 @@ func TestCmdConfigEdit_Invalid(t *testing.T) {
 		wantSaved []string
 		// wantKept is what the file that's kept must contain.
 		wantKept []string
+		// repeat is the number of times that the last of edits runs, if more
+		// than once.
+		repeat int
 	}{
 		{
 			name: "fixed", terminal: true,
@@ -228,6 +232,87 @@ func TestCmdConfigEdit_Invalid(t *testing.T) {
 			wantKept: []string{badKey},
 		},
 		{
+			// The editor replaces the file with one that others can read.
+			name: "replaced_file", args: []string{"@data"}, terminal: true,
+			edits: []string{
+				`cp "$0" "$0.new"; echo "  ` + badKey + `" >> "$0.new"; chmod 644 "$0.new"; mv "$0.new" "$0"`,
+				`cp "$0" "$0.new"; chmod 644 "$0.new"; mv "$0.new" "$0"`,
+			},
+			wantErr:  "invalid config key: conn.max-opeen",
+			wantKept: []string{badKey, "hunter2"},
+		},
+		{
+			name: "read_only_file", terminal: true,
+			edits: []string{
+				`echo "` + badKey + `" >> "$0"; chmod 400 "$0"`,
+				`sed "s/opeen/open/" "$0" > "$0.new" && mv "$0.new" "$0"`,
+			},
+			wantSaved: []string{"conn.max-open: 4"},
+		},
+		{
+			// The file can't be written again, so the first one is kept.
+			name: "reopen_fails", terminal: true,
+			edits:    []string{`echo "` + badKey + `" >> "$0"; chmod 500 "$TMPDIR"`},
+			wantErr:  "invalid config key: conn.max-opeen",
+			wantKept: []string{badKey},
+		},
+		{
+			name: "deleted_on_reopen", terminal: true,
+			edits:    []string{`echo "` + badKey + `" >> "$0"`, `rm "$0"`},
+			wantErr:  "no such file",
+			wantKept: []string{badKey},
+		},
+		{
+			name: "deleted", terminal: true,
+			edits:   []string{`rm "$0"`},
+			wantErr: "no such file",
+		},
+		{
+			// An editor that's a script can make a new mistake each time.
+			name: "never_valid", terminal: true, repeat: 10,
+			edits:    []string{`echo "` + badValue + `" >> "$0"`},
+			wantErr:  "conn.max-open",
+			wantKept: []string{badValue},
+		},
+		{
+			name: "bom", terminal: true,
+			edits: []string{
+				`{ printf "\357\273\277"; cat "$0"; echo "conn.max-open: 4"; } > "$0.new" && mv "$0.new" "$0"`,
+			},
+			wantSaved: []string{"conn.max-open: 4"},
+		},
+		{
+			name: "bom_source", args: []string{"@data"}, terminal: true,
+			edits: []string{
+				`{ printf "\357\273\277"; cat "$0"; echo "  conn.max-open: 4"; } > "$0.new" && mv "$0.new" "$0"`,
+			},
+			wantSaved: []string{"conn.max-open: 4"},
+		},
+		{
+			name: "bom_only", args: []string{"@data"}, terminal: true,
+			edits: []string{`{ printf "\357\273\277"; cat "$0"; } > "$0.new" && mv "$0.new" "$0"`},
+		},
+		{
+			// The comment about the first error must go, although its line
+			// endings changed.
+			name: "crlf_on_reopen", terminal: true,
+			edits: []string{
+				`echo "` + badKey + `" >> "$0"`,
+				`sed "s/opeen: 4/open: many/" "$0" | awk "{ printf \"%s\\r\\n\", \$0 }" > "$0.new" && mv "$0.new" "$0"`,
+				`test "$(grep -c "NOT SAVED" "$0")" = 1 && sed "s/many/4/" "$0" > "$0.new" && mv "$0.new" "$0"`,
+			},
+			wantSaved: []string{"conn.max-open: 4"},
+		},
+		{
+			name: "empty_location", args: []string{"@data"}, terminal: true,
+			edits: []string{
+				`sed "s/^location:.*/location:/" "$0" > "$0.new" && mv "$0.new" "$0"`,
+				`sed "s/^location:.*/location: postgres:\/\/bob@localhost\/sakila/" "$0" > "$0.new" && mv "$0.new" "$0"`,
+			},
+			wantNotice: []string{"# NOT SAVED: @data: location is empty\n"},
+			wantSaved:  []string{"location: postgres://bob@localhost/sakila"},
+		},
+		{
 			name:     "no_terminal",
 			edits:    []string{`echo "` + badValue + `" >> "$0"`},
 			wantErr:  "conn.max-open",
@@ -252,14 +337,22 @@ func TestCmdConfigEdit_Invalid(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "reopen_fails" && os.Getuid() == 0 {
+				t.Skip("The root user can write to a read-only directory.")
+			}
 			t.Cleanup(cli.SetConfigEditIsTerminalForTest(func(io.Writer) bool { return tc.terminal }))
 
 			// The editor saves what it opens as 1.open, 2.open, etc., and
 			// runs 1.sh, 2.sh, etc. It fails if there's no script left.
 			dir, tmpDir := tu.TempDir(t), tu.TempDir(t)
 			t.Setenv("TMPDIR", tmpDir)
+			t.Cleanup(func() { _ = os.Chmod(tmpDir, 0o700) })
 			t.Setenv("SQ_TEST_EDIT_DIR", dir)
-			for i, edit := range tc.edits {
+			edits := tc.edits
+			for len(edits) < tc.repeat {
+				edits = append(edits, tc.edits[len(tc.edits)-1])
+			}
+			for i, edit := range edits {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, strconv.Itoa(i+1)+".sh"), []byte(edit), 0o600))
 			}
 			script := filepath.Join(dir, "editor.sh")
@@ -284,7 +377,7 @@ exec sh -c "$(cat "$d/$n.sh" || echo exit 99)" "$1"
 
 			opened, globErr := filepath.Glob(filepath.Join(dir, "*.open"))
 			require.NoError(t, globErr)
-			require.Len(t, opened, len(tc.edits), "times that the editor opened")
+			require.Len(t, opened, len(edits), "times that the editor opened")
 			if len(tc.wantNotice) > 0 {
 				got, readErr := os.ReadFile(filepath.Join(dir, "2.open"))
 				require.NoError(t, readErr)
@@ -357,4 +450,36 @@ func TestCmdConfigEdit_ErrorLine(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	require.Equal(t, "catalgo: x", lines[len(lines)-1])
 	require.Contains(t, lines[1], "# NOT SAVED: ["+strconv.Itoa(len(lines))+":1] unknown field")
+}
+
+// TestCmdConfigEdit_SaveFails verifies that sq config edit keeps the edited
+// text if the config can't be saved, and that the message for the user has the
+// file's path.
+func TestCmdConfigEdit_SaveFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("The test editor is a POSIX shell command.")
+	}
+	if os.Getuid() == 0 {
+		t.Skip("The root user can write to a read-only directory.")
+	}
+
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
+	require.True(t, ok)
+	cfgDir, tmpDir := filepath.Dir(store.Path), tu.TempDir(t)
+	t.Setenv("TMPDIR", tmpDir)
+	t.Setenv("SQ_TEST_EDIT_DIR", cfgDir)
+	t.Setenv("SQ_EDITOR", `sh -c 'echo "conn.max-open: 4" >> "$0"; chmod 500 "$SQ_TEST_EDIT_DIR"'`)
+	t.Cleanup(func() { _ = os.Chmod(cfgDir, 0o700) })
+
+	err := tr.Exec("config", "edit")
+	require.Error(t, err)
+	kept, globErr := filepath.Glob(filepath.Join(tmpDir, "*.yml"))
+	require.NoError(t, globErr)
+	require.Len(t, kept, 1)
+	require.Contains(t, errz.HumanMessage(err), kept[0])
+	require.Contains(t, errz.HumanMessage(err), "isn't writable")
+	data, readErr := os.ReadFile(kept[0])
+	require.NoError(t, readErr)
+	require.Contains(t, string(data), "conn.max-open: 4")
 }

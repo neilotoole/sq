@@ -20,10 +20,12 @@ including which options apply to the source's driver.
 
 If the edited text isn't valid, for example because an option name is misspelled, `sq` doesn't save
 it. It opens the editor again, with your text and the error at the top. Fix the problem and save, or
-close the file unchanged to stop. If you stop, `sq` keeps your text in the temporary file, and prints
-the file's path. When you edit a source, that file includes any password that's in its location, so
-delete it when you no longer need it. In a script, where `stdin` isn't a terminal, `sq` doesn't open
-the editor again.
+close the file unchanged to stop. `sq` also stops if `stdin` isn't a terminal, or if the editor has
+opened 10 times.
+
+When it stops, `sq` keeps your text in a temporary file, and prints the file's path. If you were
+editing a source, that file includes any password that's in its location, so delete the file when you
+no longer need it.
 
 When you edit a source, `sq` rejects an option that doesn't apply to it, such as a base-only option
 or another driver's, and leaves the config unchanged. The source may already have such an option,

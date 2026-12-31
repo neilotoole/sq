@@ -330,6 +330,21 @@ func TestApplySourceEdit(t *testing.T) {
 			wantErr: `unknown field "ingest.sample-size"`,
 		},
 		{
+			name: "rename_with_empty_location",
+			edit: func(text string) string {
+				text = strings.Replace(text, "@data", "@data2", 1)
+				return strings.Replace(text, "location: /tmp/data.csv", "location:", 1)
+			},
+			wantErr: "@data2: location is empty",
+		},
+		{
+			name: "empty_driver",
+			edit: func(text string) string {
+				return strings.Replace(text, "driver: csv", "driver:", 1)
+			},
+			wantErr: "@data: driver type is empty or unknown",
+		},
+		{
 			name: "rename_with_bad_value",
 			edit: func(text string) string {
 				text = strings.Replace(text, "@data", "@data2", 1)

@@ -36,12 +36,17 @@ type configEdit struct {
 	before []byte
 }
 
+// configEditMaxOpens is the number of times that sq config edit opens the
+// editor for one edit. The limit is for an editor that's a script, which could
+// make a new mistake each time without end.
+const configEditMaxOpens = 10
+
 // run opens the editor, applies the edited text, and saves the config. If
 // the text isn't valid and stdin is a terminal, run opens the editor again
 // with the user's text and the error in a comment at the top, until the text
-// is valid, or the user closes the reopened file unchanged. Without a
-// terminal, the editor is likely to be a script that would do the same again,
-// so run doesn't reopen it.
+// is valid, the user closes the reopened file unchanged, or the editor has
+// opened configEditMaxOpens times. If stdin isn't a terminal, there's probably
+// no user to fix the text, so run doesn't reopen it.
 //
 // If the edit fails, the temporary file is kept, and the error has its path,
 // so that the user's changes aren't lost. The file is deleted if the edit is
@@ -49,44 +54,54 @@ type configEdit struct {
 func (e configEdit) run(ctx context.Context, ru *run.Run) error {
 	log := lg.FromContext(ctx)
 
-	// CreateTemp makes a file that only the user can read. The text can have
-	// a source's password.
-	f, err := os.CreateTemp("", e.fname+"*.yml")
+	path, err := e.writeTemp(e.before)
 	if err != nil {
 		return errz.Wrap(err, e.desc)
 	}
-	path := f.Name()
 	keep := false
+	remove := func() {
+		removeErr := os.Remove(path) //nolint:gosec // path is from writeTemp
+		lg.WarnIfError(log, "Delete editor temp file", errz.Err(removeErr))
+	}
 	defer func() {
 		if !keep {
-			lg.WarnIfError(log, "Delete editor temp file", errz.Err(os.Remove(path)))
+			remove()
 		}
 	}()
-	if err = f.Close(); err != nil {
-		return errz.Wrap(err, e.desc)
-	}
 
+	// fail keeps the file, and returns err with its path. The editor may have
+	// replaced the file with one that other users can read.
 	fail := func(err error) error {
 		keep = true
-		return errz.Wrapf(err, "%s: not saved: edited text is in %s", e.desc, path)
+		chmodErr := os.Chmod(path, 0o600) //nolint:gosec // path is from writeTemp
+		lg.WarnIfError(log, "Set permissions of editor temp file", errz.Err(chmodErr))
+		return errz.WrapHuman(err, e.desc+": not saved: edited text is in "+path)
 	}
 
 	ed := shelleditor.NewDefaultEditor(editorEnvs...)
 	opened, notice := e.before, ""
-	for {
-		if err = os.WriteFile(path, opened, 0o600); err != nil { //nolint:gosec // path is from os.CreateTemp
-			return errz.Wrap(err, e.desc)
-		}
-
+	for opens := 1; ; opens++ {
 		launchErr := ed.Launch(path)
 		var after []byte
-		if after, err = os.ReadFile(path); err != nil {
+		if after, err = os.ReadFile(path); err != nil { //nolint:gosec // path is from writeTemp
 			if launchErr != nil {
 				err = launchErr
+			}
+			if _, statErr := os.Stat(path); statErr == nil { //nolint:gosec // path is from writeTemp
+				return fail(err)
+			}
+			// The editor deleted the file.
+			keep = true
+			if notice != "" {
+				if newPath, writeErr := e.writeTemp(opened); writeErr == nil {
+					path = newPath
+					return fail(err)
+				}
 			}
 			return errz.Wrap(err, e.desc)
 		}
 
+		after = normalizeEditedText(after)
 		text := bytes.Replace(after, []byte(notice), nil, 1)
 		changed := !bytes.Equal(configEditBody(e.before), configEditBody(text))
 		switch {
@@ -101,16 +116,25 @@ func (e configEdit) run(ctx context.Context, ru *run.Run) error {
 
 		// Apply the text with the notice, so that a line number in an error
 		// is that of the file.
-		err = e.apply(after)
-		if err == nil {
+		if err = e.apply(after); err == nil {
 			break
 		}
 
-		if !configEditIsTerminal(ru.Stdin) || (notice != "" && bytes.Equal(after, opened)) {
+		if !configEditIsTerminal(ru.Stdin) || opens == configEditMaxOpens ||
+			(notice != "" && bytes.Equal(after, opened)) {
 			return fail(err)
 		}
 		log.Debug("Edit config: invalid, reopening editor", lga.Err, err)
 		opened, notice = e.addNotice(text, err)
+
+		// Write the text to a new file, and only then delete the old one, so
+		// that a failure to write it can't lose the user's text.
+		newPath, writeErr := e.writeTemp(opened)
+		if writeErr != nil {
+			return fail(errz.Combine(err, writeErr))
+		}
+		remove()
+		path = newPath
 	}
 
 	// TODO: if --verbose, show diff
@@ -120,6 +144,34 @@ func (e configEdit) run(ctx context.Context, ru *run.Run) error {
 
 	log.Debug("Edit config: changes saved", lga.Path, ru.ConfigStore.Location())
 	return nil
+}
+
+// writeTemp writes text to a new temporary file, and returns its path. Only
+// the user can read the file, because the text can have a source's password.
+// If it returns an error, there's no file.
+func (e configEdit) writeTemp(text []byte) (path string, err error) {
+	f, err := os.CreateTemp("", e.fname+"*.yml")
+	if err != nil {
+		return "", errz.Err(err)
+	}
+
+	_, err = f.Write(text)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", errz.Err(err)
+	}
+	return f.Name(), nil
+}
+
+// normalizeEditedText returns text, as saved by an editor, without a leading
+// byte order mark, which the YAML decoder would read as part of the first
+// line, and with each line ending as a newline.
+func normalizeEditedText(text []byte) []byte {
+	text = bytes.TrimPrefix(text, []byte("\uFEFF"))
+	return bytes.ReplaceAll(text, []byte("\r\n"), []byte("\n"))
 }
 
 // addNotice returns text with a comment about err, the error from applying

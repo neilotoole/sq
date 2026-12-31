@@ -308,6 +308,12 @@ func applySourceEdit(ctx context.Context, ru *run.Run, src *source.Source, befor
 		return err
 	}
 
+	// Saving the config checks this too, but the edit must be valid before
+	// it's applied. The same goes for Process below.
+	if err = source.ValidSource(src2); err != nil {
+		return err
+	}
+
 	if err = checkEditedOptionKeys(ru.OptionsRegistry, src2.Options); err != nil {
 		return err
 	}
@@ -316,8 +322,6 @@ func applySourceEdit(ctx context.Context, ru *run.Run, src *source.Source, befor
 		return err
 	}
 
-	// Saving the config does this too, but the edit must be valid before
-	// it's applied.
 	if src2.Options, err = ru.OptionsRegistry.Process(src2.Options); err != nil {
 		return err
 	}
