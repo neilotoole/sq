@@ -124,6 +124,19 @@ func TestCancel(t *testing.T) {
 						return n > 0
 					}
 
+					// The server answers a statement just before its process list shows the
+					// connection as idle.
+					waitIdle := func() {
+						t.Helper()
+						for deadline := time.Now().Add(10 * time.Second); isRunning(); {
+							require.True(t, time.Now().Before(deadline), "statement didn't stop")
+							time.Sleep(20 * time.Millisecond)
+						}
+					}
+
+					// Otherwise, the query of connID could be taken for the write.
+					waitIdle()
+
 					ctx, cancel := context.WithCancel(st.th.Context)
 					defer cancel()
 					errCh := make(chan error, 1)
@@ -141,7 +154,9 @@ func TestCancel(t *testing.T) {
 					}
 					require.ErrorIs(t, err, context.Canceled)
 					require.Equal(t, tc.wantUnknown, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
-					require.False(t, isRunning())
+
+					// If the statement hadn't stopped, it would still be waiting for the lock.
+					waitIdle()
 
 					// Without the lock, the statement would complete now, if it hadn't stopped.
 					require.NoError(t, tx.Rollback())
