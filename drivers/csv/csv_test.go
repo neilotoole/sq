@@ -664,6 +664,86 @@ func TestIngest_LateValue(t *testing.T) {
 	}
 }
 
+// TestIngest_BoolFilter verifies that a filter on a boolean column matches,
+// however the file spells true and false (#2552).
+func TestIngest_BoolFilter(t *testing.T) {
+	testCases := []struct {
+		name        string
+		yes, no     string
+		firstActive string // The active value of the first row, if not blank.
+		args        []string
+	}{
+		{name: "lower", yes: "true", no: "false"},
+		{name: "upper", yes: "TRUE", no: "FALSE"},
+		{name: "title", yes: "True", no: "False"},
+		{name: "lower_letter", yes: "t", no: "f"},
+		{name: "upper_letter", yes: "T", no: "F"},
+		{name: "yes_no", yes: "yes", no: "no"},
+		{name: "y_n", yes: "Y", no: "N"},
+		{name: "on_off", yes: "on", no: "off"},
+		{name: "mixed", yes: "TRUE", no: "n"},
+		{name: "mixed_with_digits", yes: "1", no: "false"},
+		// With a sample of one row, the column's kind changes to bool later.
+		{name: "late_after_blank", yes: "yes", no: "F", args: []string{"--ingest.sample-size=1"}},
+		{name: "late_after_int", yes: "yes", no: "F", firstActive: "1", args: []string{"--ingest.sample-size=1"}},
+		{name: "blank_not_null", yes: "yes", no: "F", args: []string{"--driver.csv.empty-as-null=false"}},
+	}
+
+	for ext, sep := range map[string]string{"csv": ",", "tsv": "\t"} {
+		for _, tc := range testCases {
+			t.Run(tu.Name(ext, tc.name), func(t *testing.T) {
+				rows := [][]string{
+					{"name", "active"}, {"x", tc.firstActive}, {"a", tc.yes}, {"b", tc.no}, {"c", tc.yes}, {"d", ""},
+				}
+				var sb strings.Builder
+				for _, row := range rows {
+					sb.WriteString(strings.Join(row, sep) + "\n")
+				}
+				fp := filepath.Join(tu.TempDir(t), "data."+ext)
+				require.NoError(t, os.WriteFile(fp, []byte(sb.String()), 0o600))
+
+				ctx := context.Background()
+				tr := testrun.New(ctx, t, nil).Hush()
+				require.NoError(t, tr.Exec("add", fp, "--handle", "@bool_filter", "--ingest.header"))
+				for _, arg := range tc.args {
+					key, val, _ := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+					tr = testrun.New(ctx, t, tr)
+					require.NoError(t, tr.Exec("config", "set", "--src", "@bool_filter", key, val))
+				}
+
+				query := func(q string) string {
+					tr = testrun.New(ctx, t, tr).Hush()
+					require.NoError(t, tr.Exec("--csv", "--header=false", "@bool_filter.data | "+q))
+					return strings.Join(strings.Fields(tr.Out.String()), " ")
+				}
+
+				wantTrue := "a c"
+				wantSum := "2"
+				if tc.firstActive == "1" {
+					wantTrue, wantSum = "x a c", "3"
+				}
+				require.Equal(t, wantTrue, query("where(.active == true) | .name"))
+				require.Equal(t, wantTrue, query("where(.active) | .name"))
+				require.Equal(t, "b", query("where(.active == false) | .name"))
+				require.Equal(t, "b", query("where(!.active) | .name"))
+				require.Equal(t, wantSum, query("sum(.active)"))
+			})
+		}
+	}
+}
+
+// TestIngest_LateValueBoolSpelling verifies that if a value after the sample
+// changes a boolean column to text, the earlier values keep the spelling that
+// they have in the file, other than those such as "yes" that were converted.
+func TestIngest_LateValueBoolSpelling(t *testing.T) {
+	const content = "a\nTRUE\nF\nTrue\n0\nf\nmaybe\n"
+	for _, sampleSize := range []int{0, 1} {
+		kinds, data := ingestCSVKindsData(t, content, sampleSize)
+		require.Equal(t, []kind.Kind{kind.Text}, kinds)
+		require.Equal(t, [][]string{{"TRUE"}, {"F"}, {"True"}, {"0"}, {"f"}, {"maybe"}}, data)
+	}
+}
+
 // TestIngest_LateValueBlankNotNull verifies that with empty-as-null off, a
 // column of blanks that widens to int after the sample holds null for each
 // blank, as when every row is sampled. Otherwise the blanks, inserted while

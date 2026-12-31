@@ -493,7 +493,7 @@ func TestLive_DestColumns(t *testing.T) {
 	}
 	require.Equal(t, want, cols)
 
-	tbl, err := grip.TableMetadata(th.Context, "dest")
+	tbl, err := grip.TableMetadata(th.Context, "dest", driver.WithRowCounts)
 	require.NoError(t, dbxfixture.Redact(err))
 	coll := tbl.Column("c_coll")
 	require.NotNil(t, coll)

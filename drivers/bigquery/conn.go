@@ -70,7 +70,9 @@ func (c *conn) BeginTx(context.Context, sqldriver.TxOptions) (sqldriver.Tx, erro
 // Ping implements driver.Pinger. It reads the dataset's metadata, which is
 // free. As in connector.open, a dataset that doesn't exist isn't an error.
 func (c *conn) Ping(ctx context.Context) error {
-	_, err := c.connector.checkDataset(ctx, c.connector.client)
+	_, err := quick(ctx, c.connector.waits, func(ctx context.Context) (string, error) {
+		return c.connector.checkDataset(ctx, c.connector.client)
+	})
 	return err
 }
 
@@ -162,7 +164,7 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 			c.connector.cancelQuery(ctx, label, sentAt)
 			return nil, errz.Err(ctx.Err())
 		}
-		if httpCode(err) == 0 && isRetryable(err) {
+		if isNetworkErr(err) {
 			// The network failed, perhaps after the query was sent.
 			warnMayBeRunning(ctx, q, err)
 		}
@@ -222,7 +224,7 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []sqldriver.N
 	q.JobID = newJobID()
 	w := c.connector.waits
 	w.longPoll = c.connector.longPoll
-	st, err := w.runJob(ctx, c.connector.client, q.JobID, q.Run)
+	st, err := c.connector.runWrite(ctx, w, q.JobID, q.Run)
 	if err != nil {
 		return nil, err
 	}

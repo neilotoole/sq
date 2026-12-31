@@ -312,7 +312,7 @@ func TestDriver_QuotedView_RowCount_MSSQL(t *testing.T) {
 		_, _ = db.ExecContext(th.Context, `DROP VIEW IF EXISTS `+qView)
 	})
 
-	md, err := grip.TableMetadata(th.Context, viewName)
+	md, err := grip.TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err, "view metadata must load for a quoted view name")
 	require.Equal(t, viewName, md.Name)
 	require.Equal(t, int64(2), md.RowCount, "row count must load via the COUNT_BIG(*) fallback")
@@ -356,7 +356,7 @@ func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
 
 	// Source-wide path: the scan succeeds, and the broken view stays visible
 	// with an unknown row count.
-	md, err := grip.SourceMetadata(th.Context, false)
+	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err,
 		"source scan must tolerate a view with binding errors (error 4413)")
 
@@ -371,7 +371,7 @@ func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
 	require.Equal(t, int64(-1), foundView.RowCount, "unknown row count for a broken view")
 
 	// Per-table path: same behavior.
-	tblMd, err := grip.TableMetadata(th.Context, viewName)
+	tblMd, err := grip.TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err,
 		"per-table metadata must tolerate a view with binding errors (error 4413)")
 	require.Equal(t, viewName, tblMd.Name)
@@ -429,7 +429,7 @@ func TestDriver_AlterTable_QuotedIdentifier_MSSQL(t *testing.T) {
 		"AlterTableRename must escape quoted names")
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(newName)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, newName)
+	md, err := th.Open(src).TableMetadata(th.Context, newName, driver.WithRowCounts)
 	require.NoError(t, err, "renamed quoted table must load")
 	require.Equal(t, newName, md.Name)
 	require.Len(t, md.Columns, 3, "expected c\"1b, id, c\"2 after the alters")

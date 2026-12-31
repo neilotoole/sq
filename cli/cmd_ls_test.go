@@ -241,14 +241,13 @@ func TestExpandRevealMatrix(t *testing.T) {
 		},
 		{
 			// Shape B: the placeholder is embedded in the password field of a
-			// URL. Without --expand the redactor masks the password position
-			// (the placeholder text is consumed along with the credential).
-			// With --reveal the raw location is shown verbatim. With
+			// URL. Without --expand the placeholder is shown, because it isn't
+			// a secret. With --reveal the raw location is shown verbatim. With
 			// --expand the env var is resolved and then the password redacted
 			// (or shown with --reveal).
 			shape:      "B_composition_env",
 			loc:        composeLoc,
-			none:       []string{"postgres://alice:" + redactedPass + "@db/sakila"},
+			none:       []string{composeLoc},
 			reveal:     []string{composeLoc},
 			expand:     []string{"postgres://alice:" + redactedPass + "@db/sakila"},
 			revealExpd: []string{"postgres://alice:" + envPass + "@db/sakila"},

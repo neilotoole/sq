@@ -16,7 +16,18 @@ what is compared:
 | `--overview` | source metadata, without schema       | `overview.go`  |
 | `--dbprops`  | database/server properties            | `dbprops.go`   |
 | `--schema`   | table structure, optionally row count | `schema.go`    |
+| `--counts`   | row count of each table               | `schema.go`    |
 | `--data`     | row values                            | `tabledata.go` |
+
+With `--schema`, `--counts` adds the row count to the structure, and an unknown count is left out.
+Without `--schema`, the counts have their own diff, and an unknown count is an error. That error is
+returned after the other differs finish, so that it doesn't cancel them (see `unknownCounts`). The
+data differs, for example, can run at the same time, with `--counts --data`.
+
+Rows are counted only if the diff compares the counts, because counting can be slow, or fail. Every
+differ that reads a table's metadata asks for it with `Config.rowCounts`, even if it doesn't use the
+count, so that they share the cached metadata, and each table is counted once at most. The overview
+never needs the counts.
 
 The metadata modes render each side to YAML (`render.go`) and diff the text. `--data` is
 different: it streams rows from both tables and compares them record by record. Most of the

@@ -20,7 +20,7 @@ import (
 // did parse one, it would connect to 127.0.0.1:1, which is closed. The locations that it would read
 // another way are in TestConnInput_Errors, which doesn't connect.
 func TestLocationErrors(t *testing.T) {
-	const prefix = "invalid source location for @h"
+	const prefix = "source @h: invalid clickhouse location"
 	const base = "clickhouse://alice@127.0.0.1:1/sakila"
 	testCases := []loccorpus.ErrorCase{
 		{Location: base + "?http_proxy=http://bob:hunter2/proxy", Want: prefix + ": invalid param {http_proxy}"},

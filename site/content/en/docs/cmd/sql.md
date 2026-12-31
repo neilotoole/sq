@@ -155,18 +155,25 @@ output if you redirect it to a file. If there are none, the summary goes to `std
 
 What separates the results depends on the [format](/docs/output):
 
-| Format              | Several results                                      |
-| ------------------- | ---------------------------------------------------- |
-| `--json`            | Each is an array of its own. The summary is JSON too |
-| `--yaml`            | Separated by `---`                                   |
-| `--html` or `--xml` | Each is a document of its own                        |
-| `--xlsx`            | An error: the file can hold only one result          |
+| Format              | Several results                                         |
+| ------------------- | ------------------------------------------------------- |
+| `--json`            | Each is an array of its own. The summary is JSON too    |
+| `--yaml`            | Separated by `---`                                      |
+| `--html` or `--xml` | Each is a document of its own                           |
+| `--xlsx`            | Each is a worksheet: `data`, `data2`, `data3` and so on |
 
 The number of affected rows is what the database reports. It includes rows that the script then
 rolls back. On most databases, it leaves out the rows that a procedure changes.
 
 If you pipe the output to a command that exits early, such as `head`, the script stops when it next
 has output to write. Statements without output still run until then.
+
+With `--xlsx`, `sq` writes the file once the script ends. Until then, the results are held in
+memory, and every statement runs even if the output can't be written.
+
+If a statement fails, `stdout` still gets an XLSX file if there are any results. Its last worksheet
+can be incomplete. With `--output`, no file is written, unless it's a named pipe or a device. Those
+work like `stdout`.
 
 ### Errors and transactions
 

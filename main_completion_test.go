@@ -20,6 +20,9 @@ const envarRunMain = "SQ_TEST_RUN_MAIN"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(envarRunMain) != "" {
+		if os.Getenv(envarStubHold) != "" {
+			execute = executeStub
+		}
 		main()
 		os.Exit(0)
 	}

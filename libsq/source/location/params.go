@@ -16,13 +16,13 @@ const (
 )
 
 // ClassifyParam returns the class of a param of driver typ. Case doesn't matter. It
-// returns ParamUnlisted if typ has no grammar.
+// returns ParamUnlisted if it doesn't know the param.
 func ClassifyParam(typ drivertype.Type, key string) ParamClass {
 	return paramClasses[typ][strings.ToLower(key)]
 }
 
 // paramClasses has the class of each known param, by its name in lower case, for each
-// driver that has a grammar.
+// driver that has any.
 var paramClasses = map[drivertype.Type]map[string]ParamClass{ //nolint:exhaustive
 	// Param "options" isn't here, because it can set anything.
 	drivertype.Pg: {

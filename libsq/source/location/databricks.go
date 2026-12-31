@@ -482,7 +482,7 @@ var dbxCloudDomains = []string{
 	".azuredatabricks.net",
 }
 
-// shortDatabricks returns the short form of a parsed databricks:// location,
+// joinDatabricks returns the short form of a parsed databricks:// location,
 // "[user@]workspace[:port][/catalog[.schema]]":
 //
 //   - The user is shown only if it isn't the PAT user "token".
@@ -499,24 +499,8 @@ var dbxCloudDomains = []string{
 // the catalog and schema are escaped by dbxEscapeName, and a non-printing
 // character in the host is percent-encoded, so no part can move a boundary or
 // split the line.
-func shortDatabricks(u *url.URL) string {
-	// Trim the port from u.Host rather than use u.Hostname, which drops the
-	// brackets of an IPv6 address.
-	host, port := u.Host, u.Port()
-	switch {
-	case port != "":
-		host = strings.TrimSuffix(host, ":"+port)
-	case strings.HasSuffix(host, "]:") || strings.Count(host, ":") == 1:
-		// An empty port. Leave the colons of an unbracketed IPv6 address.
-		host = strings.TrimSuffix(host, ":")
-	}
-	q := dbxQuery(u.RawQuery)
-	return joinDatabricks(url.QueryEscape(u.User.Username()), dbxEscapeHost(host), port,
-		dbxEscapeName(q["catalog"]), dbxEscapeName(q["schema"]))
-}
-
-// joinDatabricks returns what shortDatabricks does, from the parts, which are escaped already.
-// Any of them other than host can be empty.
+//
+// The arguments are escaped already. Any of them other than host can be empty.
 func joinDatabricks(user, host, port, catalog, schema string) string {
 	sb := strings.Builder{}
 	if user != "" && user != dbxPATUser {
@@ -556,7 +540,7 @@ func joinDatabricks(user, host, port, catalog, schema string) string {
 	return sb.String()
 }
 
-// shortDatabricks is like the function shortDatabricks, for text, which p was parsed from. What
+// shortDatabricks returns the short form of text, which p was parsed from. What
 // display masks in a part is masked here too.
 func (p parsed) shortDatabricks(text string) string {
 	const mask = "xxxxx"

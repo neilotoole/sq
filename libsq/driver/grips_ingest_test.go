@@ -37,7 +37,8 @@ func TestGrips_OpenIngest_stdinCacheDir(t *testing.T) {
 		}
 		return scratch, func() error { return nil }, nil
 	}
-	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, testh.ScratchEngine{NewSourceFn: newSource})
+	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil,
+		driver.ScratchEngines{Ingest: testh.ScratchEngine{NewSourceFn: newSource}})
 	t.Cleanup(func() { require.NoError(t, gs.Close()) })
 
 	src := &source.Source{

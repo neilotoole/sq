@@ -115,11 +115,9 @@ past drivers shipped without some of them. Work through the list.
      `short` (which `Loc.Short` uses), and in `parseSourceLoc` in
      [`cli/complete_location_suggestions.go`](../cli/complete_location_suggestions.go). `bigquery`
      has them too: dburl knows the scheme, but can't parse a project such as `example.com:my-proj`.
-   - `redactRaw` handles file DB paths separately and uses `net/url` for network URLs,
-     including SQL schemes in `dbSchemes` and registered dburl aliases. Check that
-     `Loc.Display` handles the new driver's location syntax.
-   - Add any new secret-bearing query parameter to `IsSecretQueryParam`, which drives masking,
-     redaction and completion's secret stripping.
+   - `sq` rejects a location that the driver's grammar can't read, before it calls the driver. A
+     driver with no grammar gets that of a document, which rejects a URL that isn't HTTP. So with no
+     grammar, `mydb://h/d` gives `invalid location: unsupported scheme`.
    - A parse error must not show any part of the location that could hold a password, and neither
      must the error it wraps ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's
      paths leaking them). `net/url` errors quote the whole URL, and their cause can quote part of a
@@ -552,10 +550,51 @@ whether a failed `CREATE TABLE` may still have created the table (`driver.ExecEr
 A driver with its own batch inserter reports an unconfirmed batch through
 `BatchInsert.WithUnconfirmed`, as ClickHouse and BigQuery do.
 
+A driver with its own batch inserter must also report a panic. If the inserter's goroutine closes
+`ErrCh` without an error, the writer takes it that every record was inserted, and commits. So run
+the goroutine's work with `driver.RunBatchInsert`, which sends the panic on `ErrCh` as an
+`errz.PanicError` before it closes the channel. It sends a panic while inserting before it cleans
+up, because the cleanup may never return. It sends a panic in the cleanup too, unless it has already
+sent one. It can't recover a panic in another goroutine that the inserter starts, nor count the rows
+of the batch that panicked. For those, call `errz.Guard` yourself: Cassandra guards the goroutine of
+each row, and ClickHouse guards the batch's `Send`, so that its rows count as unconfirmed. Recover
+inside the func passed to `sql.Conn.Raw`, not outside it: after a panic, `Raw` waits for the
+transaction to end, as DuckDB's `rawConn` explains.
+
+Some database drivers, such as pgx, do their own scanning. If one panics in `Row.Scan` or
+`Rows.Scan`, `database/sql` never releases its lock on the rows, and closing them blocks forever.
+`Row.Scan` closes them itself. So in anything that a write calls, such as `TableExists`, read a
+single row with `sqlz.ScanRow`, and a single column with `sqlz.RowsScanColumn`.
+
+After a panic, `DBWriter` waits a limited time for each step that ends the write: the inserter
+stops, the transaction rolls back, and the connection closes. If a step takes longer, the write
+returns an error, and that step and the later ones carry on in the background. The connection stays
+open until they finish. If the inserter was still writing, any row that it might yet write counts as
+unconfirmed.
+
 A server that caps the combined size of a statement's parameters, whatever their count, needs
 `driver.BatchByteLimiter`: `MaxBatchParamBytes` gives the budget and `ParamSize` each value's
 size, and `DefaultNewBatchInsert` splits batches to stay under it. A single row over the budget
 fails before it's sent. `MaxBatchValues` alone counts values, not bytes.
+
+#### After Ctrl-C
+
+Ctrl-C cancels the command's context, and `sq` exits 2 seconds later if the command hasn't
+finished. That can be too short to cancel a statement on the server, or to find out whether a write
+was saved. [`shutdown.Grace`](../libsq/core/shutdown/shutdown.go) lets a driver ask for up to 10
+seconds in all. The BigQuery, Postgres and MySQL drivers are examples.
+
+- **Get it from `Provider.Shutdown`,** a field that's set where the driver is registered, in
+  `cli/run.go`. It can be nil.
+- **Call `Hold` before the statement starts,** with a message such as `Waiting for BigQuery to confirm
+  the write`, and release it when the outcome is known.
+- **Give the driver's own wait a lower limit,** such as 8 seconds, so that there's time to print the
+  outcome.
+- **If the outcome isn't known, return `driver.NewCanceledWriteError`.** `sq` then says that the write
+  may have been saved, instead of only `canceled`. If a write can run as a query, such as `INSERT ...
+  RETURNING`, implement `driver.QueryWriteDetector` too.
+- **If the server says that it canceled the statement, return an error that wraps
+  `context.Canceled`,** and not only the server's own error. Otherwise, `sq` reports a failure.
 
 #### Rows affected
 
@@ -613,8 +652,8 @@ or `Schema` ([#652](https://github.com/neilotoole/sq/issues/652),
 #### Secret placeholders
 
 At `sq add`, `ValidateSource` may receive a location that still holds `${...}` secret
-references, such as `${env:PGPASS}`, or that is one whole reference, such as `${keyring:...}`
-from `sq add --store keyring`. Find references with `src.Location.Refs()` rather than looking for
+references, such as `${env:PGPASS}`, or `${keyring:...}` from `sq add --store keyring`. It can also be
+one whole reference. Find references with `src.Location.Refs()` rather than looking for
 `${`, since `$${` is an escape. Then either skip the checks that need the resolved text, as
 ClickHouse and rqlite do, or validate the template with each reference replaced by a stand-in, as
 Databricks and BigQuery do, deferring a whole-location reference to connect time. Otherwise
@@ -631,9 +670,10 @@ can mask only the text that it knows is secret, so a driver has to do these itse
 - **Parse the location before connecting,** with the library's own parser. Then you can tell a
   parsing error from the errors that come later.
 - **Never show the library's parsing error.** It can quote any piece of the location, such as the
-  part of a password after an unescaped `@`. If the driver has a
-  [grammar](./LOCATIONS.md#adding-a-grammar), return `driver.LocationError` instead, as below.
-  Otherwise, return a fixed message. Don't wrap the library's error.
+  part of a password after an unescaped `@`. Return
+  `driver.LocationError` instead, as below. Don't wrap the library's error. `sq` checks the location
+  against the driver's [grammar](./LOCATIONS.md#rejected-locations) first, but the library can
+  reject more than that, such as the value of a param.
 - **Add the password that the library reads to `Provider.Scrubber`.** It can come from outside the
   location, such as from an envar or a password file. Leave it out if it's the same as the user, a
   host, the database or the driver's name, because an error has to be able to name those. Set the
@@ -663,7 +703,7 @@ func locationError(src *source.Source, err error) error {
 - The strings at the end are errors of the library that have fixed text, with nothing from the
   location in them.
 
-The error starts with `invalid source location for @h`. What follows is the first of these that
+The error starts with, for example, `source @h: invalid mysql location`. What follows is the first of these that
 applies:
 
 | If                                                                                  | Reason                                  |
@@ -745,7 +785,9 @@ These are optional, and only some drivers need them:
     nil otherwise. For a single statement, `sq` calls `QueryArgs` only if `Classify` sets
     `StmtClass.QueryArgs`, for a query that doesn't work without the options.
     `StmtClass.QueryAlone` is for a statement whose rows aren't printed in a script, but are for a
-    single statement, such as Databricks's `SET`.
+    single statement, such as Databricks's `SET`. `StmtClass.Uncounted` is for a query that can
+    change rows without a count of them, such as a block in MariaDB. If it has no results, `sq` then
+    prints `rows affected: unsupported`, and not a false `0`.
   - `IsPartial` is for a dialect where a statement can have semicolons in its body that the rules
     split at, unless the script says otherwise. MySQL's returns true for the start of a
     `CREATE PROCEDURE` with a `BEGIN ... END` body, which needs `DELIMITER` in a script. `sq` then
@@ -827,8 +869,8 @@ is ingested into. The document source's own overrides don't apply there, so don'
 `driver.DefaultQualifyTable` with it.
 
 The name is only for queries. A driver's methods that change a table, such as `DropTable`, get a plain
-name. If the table's schema has to be in the SQL, the driver adds it, as Postgres, SQL Server and DuckDB
-do.
+name. If the table's schema has to be in the SQL, the driver adds it, as Postgres, SQL Server, DuckDB,
+SQLite and rqlite do.
 
 #### Engines without SQL
 

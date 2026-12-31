@@ -1369,6 +1369,13 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 	if qm.Joins, err = insp.FindJoins(); err != nil {
 		return nil, err
 	}
+	if inner != nil {
+		for _, join := range qm.Joins {
+			if err = join.BindSharedName(); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if len(qm.Joins) > 0 && qm.Table == nil && qm.Inner == nil {
 		return nil, errz.New(msgJoinWithoutTable)
 	}

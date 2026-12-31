@@ -1,4 +1,3 @@
-//nolint:dupl
 package diff
 
 import (
@@ -10,6 +9,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -21,7 +21,8 @@ func diffOverview(ctx context.Context, cfg *Config, src1, src2 *source.Source, d
 	var err error
 	defer func() { doc.Seal(err) }()
 
-	md1, md2, err := cfg.Run.MDCache.SourceMetaPair(ctx, src1, src2)
+	// The overview has the number of tables, but not of their rows.
+	md1, md2, err := cfg.Run.MDCache.SourceMetaPair(ctx, src1, src2, driver.NoRowCounts)
 	if err != nil {
 		return
 	}

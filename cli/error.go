@@ -26,6 +26,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 // PrintError is the centralized function for printing
@@ -196,6 +197,8 @@ func humanizeError(err error) error {
 		err = errz.New("sql: " + scriptErr.Report())
 	case errors.Is(err, context.Canceled) && isScriptErr && scriptErr.Completed() > 0:
 		err = errz.New("sql: " + scriptErr.Report() + ": canceled")
+	case errz.Has[*driver.CanceledWriteError](err):
+		err = errz.New("canceled: the write may have been saved")
 	case errors.Is(err, context.Canceled):
 		err = errz.New("canceled")
 	case errors.Is(err, context.DeadlineExceeded):

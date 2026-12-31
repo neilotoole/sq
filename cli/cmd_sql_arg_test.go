@@ -3,6 +3,7 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -97,6 +98,133 @@ func TestCmdSQL_Arg(t *testing.T) {
 		require.NoError(t, tr.Reset().Exec("sql", "--csv", "SET threads = 2; FROM t; DELETE FROM t RETURNING a"))
 		require.Equal(t, "a\n1\na\n1\n", tr.Out.String())
 	})
+}
+
+// TestCmdSQL_Arg_Block verifies that a block with semicolons in it, which MySQL's own
+// client would need DELIMITER for, has all its results printed. Only MariaDB can run one
+// without a procedure.
+func TestCmdSQL_Arg_Block(t *testing.T) {
+	t.Parallel()
+	const createTemp = "CREATE TEMPORARY TABLE tmp(a INT); INSERT INTO tmp VALUES (1), (2); "
+
+	for _, tc := range []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{"begin", "BEGIN NOT ATOMIC SELECT 1 AS a; SELECT 2 AS b; END", "a\n1\nb\n2\n"},
+		{"begin_semicolon", "/* c; */ BEGIN NOT ATOMIC SELECT 1 AS a; SELECT 2 AS b; END;", "a\n1\nb\n2\n"},
+		{"variable_end", "BEGIN NOT ATOMIC SET @end = 1; SELECT @end AS a; SELECT 2 AS b; END", "a\n1\nb\n2\n"},
+		{"if", "IF 1 = 1 THEN SELECT 1 AS a; SELECT 2 AS b; END IF", "a\n1\nb\n2\n"},
+		{"for", "FOR i IN 1..2 DO SELECT i AS a; END FOR", "a\n1\na\n2\n"},
+		{
+			"set_statement", "SET STATEMENT max_statement_time=60 FOR BEGIN NOT ATOMIC SELECT 1 AS a; SELECT 2 AS b; END",
+			"a\n1\nb\n2\n",
+		},
+		{
+			"changes_and_result", "BEGIN NOT ATOMIC " + createTemp + "DELETE FROM tmp WHERE a = 1; SELECT a FROM tmp; END",
+			"a\n2\n",
+		},
+		// The driver can't get both the results and the number of affected rows.
+		{"no_results", "BEGIN NOT ATOMIC " + createTemp + "END", "rows affected: unsupported\n"},
+		{"no_results_if", "IF 1 = 1 THEN " + createTemp + "END IF", "rows affected: unsupported\n"},
+		{
+			"no_results_set_statement",
+			"SET STATEMENT max_statement_time=60 FOR BEGIN NOT ATOMIC " + createTemp + "END",
+			"rows affected: unsupported\n",
+		},
+		{
+			"no_results_comment_before",
+			"/* c */ SET STATEMENT max_statement_time=60 FOR BEGIN NOT ATOMIC " + createTemp + "END",
+			"rows affected: unsupported\n",
+		},
+		{
+			"no_results_comment_in",
+			"SET /* c */ STATEMENT max_statement_time=60 FOR BEGIN NOT ATOMIC " + createTemp + "END",
+			"rows affected: unsupported\n",
+		},
+		// These aren't blocks, even though they have a semicolon.
+		{"set", "SET @a = ';'", "0 rows affected\n"},
+		{
+			"set_statement_into", "SET STATEMENT max_statement_time=60 FOR SELECT 1 INTO @a",
+			"rows affected: unsupported\n",
+		},
+		{
+			"set_statement_parens", "SET STATEMENT max_statement_time=60 FOR (SELECT 1) INTO @a",
+			"rows affected: unsupported\n",
+		},
+		{"set_statement_set", "SET STATEMENT max_statement_time=60 FOR SET @a = ';'", "0 rows affected\n"},
+		{
+			"set_statement_create",
+			"SET STATEMENT max_statement_time=60 FOR CREATE TEMPORARY TABLE tmp AS SELECT ';' AS a LIMIT 0",
+			"0 rows affected\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.Maria))
+			require.NoError(t, tr.Exec("sql", "--csv", tc.sql))
+			require.Equal(t, tc.want, tr.Out.String())
+			require.Empty(t, tr.ErrOut.String())
+		})
+	}
+
+	t.Run("fails", func(t *testing.T) {
+		t.Parallel()
+		th := testh.New(t)
+		tr := testrun.New(th.Context, t, nil).Hush().Add(*th.Source(sakila.Maria))
+		err := tr.Exec("sql", "--csv",
+			"BEGIN NOT ATOMIC SELECT 1 AS a; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'boom'; END")
+		require.ErrorContains(t, err, "boom")
+		require.Equal(t, "a\n1\n", tr.Out.String())
+	})
+}
+
+// TestCmdSQL_Arg_Unsplit verifies that all the results are printed even if sq can't
+// split the SQL. With NO_BACKSLASH_ESCAPES, the server doesn't agree with sq on where a
+// string ends.
+func TestCmdSQL_Arg_Unsplit(t *testing.T) {
+	t.Parallel()
+	const query = `SELECT 'x\' AS a; SELECT 2 AS b`
+
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			src := th.Source(handle).Clone()
+			loc := src.Location.Reveal()
+			sep := "?"
+			if strings.Contains(loc, "?") {
+				sep = "&"
+			}
+			src.Location = src.Location.WithText(loc + sep + "multiStatements=true&sql_mode=NO_BACKSLASH_ESCAPES")
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+
+			require.NoError(t, tr.Exec("sql", "--csv", query))
+			require.Equal(t, "a\nx\\\nb\n2\n", tr.Out.String())
+
+			require.NoError(t, tr.Reset().Exec("sql", "--xlsx", query))
+			require.Equal(t, []xlsxSheet{
+				{"data", [][]string{{"a"}, {`x\`}}},
+				{"data2", [][]string{{"b"}, {"2"}}},
+			}, readXLSX(t, tr.Out.Bytes()))
+
+			require.ErrorContains(t, tr.Reset().Exec("sql", "--csv", query+"; SELECT nope"), "nope")
+			require.Equal(t, "a\nx\\\nb\n2\n", tr.Out.String())
+		})
+	}
+}
+
+// TestCmdSQL_Arg_UnsplitNoResults verifies that sq doesn't say that no rows are affected
+// if it can't split the SQL, and gets no results. The comment isn't closed.
+func TestCmdSQL_Arg_UnsplitNoResults(t *testing.T) {
+	t.Parallel()
+	tr := newArgRun(t, newScriptRun(t))
+	require.NoError(t, tr.Exec("sql", "SELECT 1; INSERT INTO t VALUES (2) /* c"))
+	require.Equal(t, "rows affected: unsupported\n", tr.Out.String())
+	require.NoError(t, tr.Reset().Exec("sql", "--csv", "SELECT a FROM t"))
+	require.Equal(t, "a\n1\n2\n", tr.Out.String())
 }
 
 func TestCmdSQL_Arg_Errors(t *testing.T) {

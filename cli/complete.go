@@ -294,7 +294,9 @@ func completeIngestDriverType(cmd *cobra.Command, args []string, toComplete stri
 // then "driver.csv.delim" won't be offered.
 func completeOptKey(cmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	ru := getRun(cmd)
-	keys := ru.OptionsRegistry.Keys()
+	opts := ru.OptionsRegistry.VisibleOpts(ru.Config.Options)
+	allKeys := lo.Map(opts, func(opt options.Opt, _ int) string { return opt.Key() })
+	keys := allKeys
 
 	if cmdFlagChanged(cmd, flag.ConfigSrc) {
 		// If using with --src, then we only want to show the opts
@@ -309,7 +311,7 @@ func completeOptKey(cmd *cobra.Command, _ []string, toComplete string) ([]string
 			return nil, cobra.ShellCompDirectiveError
 		}
 
-		opts := filterOptionsForSrc(src.Type(), ru.OptionsRegistry.Opts()...)
+		opts = filterOptionsForSrc(src.Type(), opts...)
 		keys = lo.Map(opts, func(item options.Opt, _ int) string {
 			return item.Key()
 		})
@@ -328,7 +330,7 @@ func completeOptKey(cmd *cobra.Command, _ []string, toComplete string) ([]string
 	if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
 		// At this stage, we have to offer all opts, because the user
 		// input could become: $ sq config set -D ingest.header --src @csv
-		return ru.OptionsRegistry.Keys(), cobra.ShellCompDirectiveDefault
+		return allKeys, cobra.ShellCompDirectiveDefault
 	}
 
 	keys = lo.Filter(keys, func(item string, _ int) bool {

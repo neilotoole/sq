@@ -216,6 +216,10 @@ var (
 // TblColSelectorNode models the TABLE.COLUMN selector, e.g. actor.first_name.
 type TblColSelectorNode struct {
 	*SelectorNode
+
+	// joinTbl, if set, is the joined table that has the column. It's set only
+	// for a selector that expandJoinCol adds. See JoinTable.
+	joinTbl *TblSelectorNode
 	tblName string
 	colName string
 }
@@ -254,7 +258,18 @@ func newTblColSelectorNode(selNode *SelectorNode) (*TblColSelectorNode, error) {
 
 // TblName returns the table name, e.g. actor.
 func (n *TblColSelectorNode) TblName() string {
+	if n.joinTbl != nil {
+		return n.joinTbl.TblAliasOrName()
+	}
 	return n.tblName
+}
+
+// JoinTable returns the joined table that has the column, or nil if the
+// selector only names its table, as every selector in the query text does. The
+// table is known even if another table has the same name, or if it's given an
+// alias after the query is parsed, as in a cross-source join.
+func (n *TblColSelectorNode) JoinTable() *TblSelectorNode {
+	return n.joinTbl
 }
 
 // ColName returns the column name, e.g. first_name.

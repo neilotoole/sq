@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"time"
+
+	"github.com/samber/lo"
 
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -93,18 +96,6 @@ type JoinRead struct {
 	*plannedRead
 }
 
-// FromGrip returns the grip of the source that's read.
-func (r JoinRead) FromGrip() driver.Grip { return r.fromGrip }
-
-// FromTbl returns the table's name in SQL for its source.
-func (r JoinRead) FromTbl() tablefq.T { return r.fromTbl }
-
-// ToTbl returns the name that the final query has for the table.
-func (r JoinRead) ToTbl() tablefq.T { return r.toTbl }
-
-// IsNative returns true if the source's driver planned the read.
-func (r JoinRead) IsNative() bool { return r.isNative }
-
 // JoinEngineFunc is a joinEngine for testing.
 type JoinEngineFunc func(ctx context.Context, scratch *driver.Scratch, reads []JoinRead) (driver.Grip, error)
 
@@ -118,11 +109,16 @@ func (f JoinEngineFunc) open(ctx context.Context, scratch *driver.Scratch, reads
 
 // CopyJoinReads copies reads to scratch, as copyEngine does.
 func CopyJoinReads(ctx context.Context, scratch *driver.Scratch, reads []JoinRead) (driver.Grip, error) {
-	plannedReads := make([]*plannedRead, len(reads))
-	for i := range reads {
-		plannedReads[i] = reads[i].plannedRead
-	}
-	return copyEngine{}.open(ctx, scratch, plannedReads)
+	return copyEngine{}.open(ctx, scratch, plannedReads(reads))
+}
+
+// LoadJoinReads loads reads into scratch as sq does.
+func LoadJoinReads(ctx context.Context, scratch *driver.Scratch, reads []JoinRead) (driver.Grip, error) {
+	return newJoinEngine(scratch.Engine()).open(ctx, scratch, plannedReads(reads))
+}
+
+func plannedReads(reads []JoinRead) []*plannedRead {
+	return lo.Map(reads, func(read JoinRead, _ int) *plannedRead { return read.plannedRead })
 }
 
 // ExecSLQWithJoinEngine is like ExecSLQ, but if the query executes on a scratch
@@ -145,3 +141,6 @@ func ExecSLQWithJoinEngine(ctx context.Context, qc *QueryContext, query string, 
 func NewCopyTableHook(engine driver.ScratchEngine, tbl tablefq.T) DBWriterPreWriteHook {
 	return newJoinDestTableHook(engine, tbl)
 }
+
+// SetPanicWait sets how long w waits for the database driver after a panic.
+func (w *DBWriter) SetPanicWait(d time.Duration) { w.panicWait = d }

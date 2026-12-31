@@ -18,80 +18,6 @@ import (
 // This file has the rules for which parts of a location are secret, and so are masked in
 // errors and logs. In display.go are the rules for which parts of it are shown.
 
-// HasSecret returns true if there's a password or other secret in l's text. If that's the text
-// in sq.yml, the secret is in that file.
-//
-// It's anything that Display masks, except for a placeholder, an empty password, part of a
-// file's path, such as "/data/10:30@home.csv", or an ordinary param of a file or its URL, such as
-// "?schema=main" or "?page=2". For a driver that has a grammar, Display also masks some other text
-// that isn't a secret, because it can't tell, and then HasSecret returns true too.
-func (l Loc) HasSecret() bool {
-	d := l.data()
-	if p, ok := d.parse(); ok {
-		if p.syntax == syntaxFile || p.syntax == syntaxHTTP {
-			return p.fileHasSecret()
-		}
-		if p.err == nil && p.hasTail() {
-			// Display masks all that follows a placeholder at the start, even if it's only the
-			// name of the database, as in "${env:BASE}/sakila".
-			return Parse(p.typ, p.withStart(d.text[p.prefix:])).HasSecret()
-		}
-		return p.masked() || slices.ContainsFunc(p.secrets(), func(pt part) bool {
-			// Part of a user is masked only in case a placeholder has the ":" before a password.
-			return (pt.kind != partUser || p.isTokenUser(pt.span)) &&
-				pt.start < pt.end && !isPlaceholders(p.shape[pt.start:pt.end])
-		})
-	}
-
-	mask := d.secretMask()
-	if mask == nil {
-		return false
-	}
-
-	// Look for the mask in the result. Don't compare it with the text, because masking can also
-	// escape parts of a URL.
-	const masked = "xxxxx"
-	text := strings.ReplaceAll(d.text, masked, "yyyyy")
-	// An empty password is masked too.
-	if before, after, ok := strings.Cut(text, ":@"); ok && !passwordGoesOn(after) {
-		text = before + "@" + after
-	}
-	if d.resolved {
-		return strings.Contains(mask(text, nil), masked)
-	}
-	return strings.Contains(withPlaceholdersPreserved(withoutPasswordRefs(text), mask), masked)
-}
-
-// fileHasSecret is HasSecret for a file, or its URL. The path of a file never counts, even if
-// display masks all of the location because of it, unless it's the URL of something else. The
-// username in a URL doesn't count if the password is a placeholder, because then it isn't a token.
-func (p *parsed) fileHasSecret() bool {
-	if p.err == nil && p.prefix > 0 {
-		p.prefix = 0
-		p.err = p.parseFile() // Display masks the params too, so they aren't in p yet.
-	}
-	if p.err != nil || p.syntax == syntaxHTTP && p.masked() {
-		return true
-	}
-	passwordRef := slices.ContainsFunc(p.parts, func(pt part) bool {
-		return pt.kind == partPassword && isPlaceholders(p.shape[pt.start:pt.end])
-	})
-	return slices.ContainsFunc(p.secrets(), func(pt part) bool {
-		switch pt.kind { //nolint:exhaustive
-		case partPath:
-			return false
-		case partParam:
-			return p.isSecretFileParam(pt)
-		case partUser:
-			return !passwordRef
-		case partPassword:
-			return pt.start < pt.end && !passwordRef
-		default:
-			return true
-		}
-	})
-}
-
 // isSecretFileParam returns true if pt, a param of a file or its URL that display masks, probably
 // has a secret in it. Display masks each param that sq doesn't know, but most are ordinary, such as
 // "?schema=main". So is one with an empty value, such as "?page=".
@@ -115,115 +41,6 @@ func (p parsed) canRegister(pt part) bool {
 	return p.isSecretFileParam(pt) || len(p.value(pt)) >= minLen
 }
 
-// withStart returns tail, which follows the placeholders that the location starts with, as if they
-// are the start of a URL, or of a keyword string if tail continues one. A BigQuery location
-// needs a dataset, so one is added if tail doesn't have the "/" before it.
-func (p parsed) withStart(tail string) string {
-	next := tail[0]
-	switch {
-	case p.typ == drivertype.Pg && strings.IndexByte(pgSpace, next) >= 0:
-		return "host=h" + tail
-	case p.typ == drivertype.MSSQL && next == ';':
-		return "server=h" + tail
-	case next == '&': // The URL has params already.
-		tail = "?" + tail[1:]
-	}
-	start := string(p.typ) + "://h"
-	if path, _, _ := strings.Cut(p.shape[p.prefix:], "?"); p.typ == drivertype.BigQuery &&
-		!strings.Contains(path, "/") {
-		start += "/d"
-	}
-	if urlGrammars[p.typ].needsPort && strings.IndexByte("/?#&", next) >= 0 {
-		start += ":1"
-	}
-	return start + tail
-}
-
-// secretMask returns the func that masks the text's secrets, for a driver that has no grammar.
-// It's nil if the text is the path of a document, which has no secrets.
-func (d locData) secretMask() func(text string, sentinels []string) string {
-	scheme, _, _ := strings.Cut(d.text, ":")
-	isAbs := filepath.IsAbs(d.text) || strings.HasPrefix(d.text, "/")
-	switch typ := string(d.typ); {
-	case isFileDBScheme(typ), d.typ == drivertype.None && (isFileDBScheme(scheme) || isAbs):
-		return maskSecretQueryParams // It's the path of a file, but it can have params.
-	case d.typ == drivertype.None:
-		return redactRaw
-	case !slices.Contains(dbSchemes, typ) && !hasURLScheme(d.text):
-		return nil
-	case isAbs:
-		// A server's keyword string that "sq add" took for a path: see isFpath. Display doesn't
-		// mask the password in it.
-		return redactBestEffortDisplay
-	default:
-		return redactRaw
-	}
-}
-
-// passwordGoesOn returns true if text, which follows the "@" after what could be all of a URL's
-// password, has the end of the password in it. For example, in "alice:@hunter2@h/d", the
-// password is "@hunter2".
-func passwordGoesOn(text string) bool {
-	if end := strings.IndexAny(text, "/?#"); end >= 0 {
-		text = text[:end]
-	}
-	return strings.Contains(text, "@")
-}
-
-// withoutPasswordRefs returns text without the placeholders that are masked because of where
-// they are, and not because there's a secret with them:
-//
-//   - A password that's only placeholders, with the ":" before it. In an HTTP URL, the username
-//     goes too, because it's masked in case it's a token, but here it isn't one.
-//   - The quotes or braces around a value that's only placeholders.
-//
-// For example, "mysql://alice:${env:PW}@h" becomes "mysql://alice@h".
-func withoutPasswordRefs(text string) string {
-	refs, err := secret.RefSpans(text)
-	if err != nil {
-		return text
-	}
-	var out string
-	pos := 0
-	for i := 0; i < len(refs); i++ {
-		start, end := refs[i][0], refs[i][1]
-		for i+1 < len(refs) && refs[i+1][0] == end {
-			i++
-			end = refs[i][1]
-		}
-		before, after := text[pos:start], text[end:]
-		if before == "" || after == "" {
-			continue
-		}
-		switch last := len(before) - 1; before[last:] + after[:1] {
-		case ":@":
-			if passwordGoesOn(after[1:]) {
-				continue
-			}
-			out = withoutHTTPUser(out + before[:last])
-			pos = end
-		case "{}", `""`, "''":
-			out += before[:last] + text[start:end]
-			pos = end + 1
-		}
-	}
-	return out + text[pos:]
-}
-
-// withoutHTTPUser returns text, which is a URL up to the end of its username, without the
-// username if it's an HTTP URL.
-func withoutHTTPUser(text string) string {
-	if !hasHTTPScheme(text) {
-		return text
-	}
-	scheme, user, _ := strings.Cut(text, "://")
-	literal, err := secret.ReplaceRefs(user, func(int, secret.Ref) string { return "" })
-	if err != nil || strings.ContainsAny(literal, ":/?#@") {
-		return text
-	}
-	return scheme + "://"
-}
-
 // RegisterSecrets adds the secrets in l, which is resolved, to s. Arg refValues has the value of
 // each placeholder in the location that l was resolved from.
 //
@@ -236,10 +53,8 @@ func withoutHTTPUser(text string) string {
 // Display shows it, or if it's too ordinary to be a secret.
 func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	d := l.data()
-	p, ok := d.parse()
-	if ok {
-		d.typ = p.typ // It can be known from the scheme.
-	}
+	p := d.parse()
+	d.typ = p.typ // It can be known from the scheme.
 	shown := newShownText(l)
 	ambiguous := l.Ambiguous()
 
@@ -255,8 +70,7 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 	}
 
 	var names []string
-	switch {
-	case ok && ambiguous:
+	if ambiguous {
 		names = []string{string(p.typ)}
 		if p.typ != drivertype.Pg {
 			values = append(values, p.secretValues(d.text, shown)...)
@@ -266,17 +80,9 @@ func (l Loc) RegisterSecrets(s *secret.Scrubber, refValues []string) {
 		} else {
 			values = append(values, p.ambiguousSecrets(d.text)...)
 		}
-	case ok:
+	} else {
 		names = p.names()
 		values = append(values, p.secretValues(d.text, shown)...)
-	case ambiguous:
-		// Not d.names, because ParseFields can take part of the password for the host or name.
-		names = []string{string(d.typ)}
-		values = append(values, d.maskedSecrets(shown)...)
-		values = append(values, d.ambiguousSecrets()...)
-	default:
-		names = d.names()
-		values = append(values, d.maskedSecrets(shown)...)
 	}
 	if p.typ == drivertype.ClickHouse || p.typ == drivertype.Rqlite { // They can use HTTP.
 		// Without the hosts, because net/url rejects a list of hosts that have ports.
@@ -321,12 +127,6 @@ func newShownText(l Loc) shownText {
 func (t shownText) has(v string) bool {
 	v = strings.TrimSpace(v) // As the scrubber does.
 	return secret.HasWord(t[0], v) || secret.HasWord(t[1], v)
-}
-
-// hasLogin returns true if password is in the text as the password of a login.
-func (t shownText) hasLogin(password string) bool {
-	login := ":" + password + "@"
-	return strings.Contains(t[0], login) || strings.Contains(t[1], login)
 }
 
 // names returns the values in p that aren't masked, even if a secret is the same: the
@@ -531,39 +331,21 @@ func pieces(typ drivertype.Type, text string) []string {
 // dropParamNames returns text without the name of each param that sq knows, which can have a
 // space in it.
 func dropParamNames(typ drivertype.Type, text string) string {
-	names := paramNameRegex
-	isKnown := func(name string) bool { return slices.Contains(paramNames, strings.ToLower(name)) }
-	if paramClasses[typ] != nil {
-		names = classifiedNameRegex
-		isKnown = func(name string) bool { return ClassifyParam(typ, strings.TrimSpace(name)) != ParamUnlisted }
-	}
-	return names.ReplaceAllStringFunc(text, func(match string) string {
+	return paramNameRegex.ReplaceAllStringFunc(text, func(match string) string {
 		delim, name := "", match[:len(match)-1]
 		if strings.IndexByte("?&;", match[0]) >= 0 {
 			delim, name = name[:1], name[1:]
 		}
-		if isKnown(decodeEscapes(strings.ReplaceAll(name, "+", " "))) {
+		name = strings.TrimSpace(decodeEscapes(strings.ReplaceAll(name, "+", " ")))
+		if ClassifyParam(typ, name) != ParamUnlisted {
 			return delim
 		}
 		return match
 	})
 }
 
-// classifiedNameRegex matches the name of a param or field, with the characters around it, for a
-// driver that has a grammar. For the others, paramNameRegex matches the name of a URL's param.
-var (
-	classifiedNameRegex = regexp.MustCompile(`(?:^|[?&;])[^?&;=]*=`)
-	paramNameRegex      = regexp.MustCompile(`[?&][^?&=]*=`)
-)
-
-// paramNames has the names of params, in lower case, for the drivers that have no grammar: what
-// each driver's ConnParams returns, and the common names of the params for a login. An error can
-// quote these. Any other name could be part of a password, as in "alice:pa?ss=word@h". When a
-// driver gets a grammar, take its names out.
-var paramNames = []string{
-	// Login.
-	"database", "fedauth", "password", "pwd", "server", "uid", "user", "user id", "userid", "username",
-}
+// paramNameRegex matches the name of a param or field, with the characters around it.
+var paramNameRegex = regexp.MustCompile(`(?:^|[?&;])[^?&;=]*=`)
 
 // isOrdinary returns true if value is only punctuation, a boolean, or a number of up to three
 // digits, or if it's empty. Such a value is unlikely to be a secret, and masking it would make
@@ -629,52 +411,6 @@ func loginPasswords(typ drivertype.Type, text string, isURL bool) []string {
 // then any other hosts, each with a port, as in "5432,db2:5433".
 var portRegex = regexp.MustCompile(`^\d+(?:,(?:\[[^\[\],]*\]|[^:,\[\]]+):\d+)*$`)
 
-// names is like parsed.names, for a driver that has no grammar.
-func (d locData) names() []string {
-	names := []string{string(d.typ)}
-	if fields, err := ParseFields(d.text); err == nil {
-		names = append(names, fields.User, fields.Hostname, fields.Name)
-	}
-	return names
-}
-
-// maskedSecrets returns the passwords and secret params that Display masks in a URL or a file
-// path, for a driver that has no grammar. Each is as it's typed, and as net/url decodes it.
-// A login is also as HTTP sends it. Display also masks the username of an HTTP URL, and the
-// password in a keyword string, but those aren't here yet.
-func (d locData) maskedSecrets(shown shownText) []string {
-	var values []string
-	logins := redactRawUserinfoSpans(d.text)
-	for _, sp := range logins {
-		password := d.text[sp[0]:sp[1]]
-		// The pattern for a file path also matches the "1" in "mysql://alice:hunter2:1@h".
-		inside := slices.ContainsFunc(logins, func(other [2]int) bool {
-			return other != sp && other[0] <= sp[0] && sp[1] <= other[1]
-		})
-		if !inside && !shown.hasLogin(password) {
-			values = append(values, password, decodeEscapes(password))
-		}
-	}
-	for _, sp := range secretQueryAndFragmentSpans(d.text, nil, hasURLScheme(d.text)) {
-		value := d.text[sp[0]:sp[1]]
-		if d.text[sp[0]-1] != '=' { // A param with no "=", such as "?1" or "?tls".
-			name := decodeEscapes(strings.ReplaceAll(value, "+", " "))
-			if isOrdinary(name) || slices.Contains(paramNames, strings.ToLower(name)) {
-				continue
-			}
-		}
-		// To net/url, a "#" ends the value, but another library can take it for part of it.
-		beforeHash, _, _ := strings.Cut(value, "#")
-		for _, typed := range []string{value, beforeHash} {
-			decoded := decodeEscapes(strings.ReplaceAll(typed, "+", " "))
-			values = append(values, typed, decoded)
-			values = append(values, urlPasswords(d.typ, typed)...)
-			values = append(values, urlPasswords(d.typ, decoded)...)
-		}
-	}
-	return append(values, d.httpLogins()...)
-}
-
 // httpLogins returns the logins in a URL as an HTTP client sends them, because a server or
 // proxy can quote the header.
 func (d locData) httpLogins() []string {
@@ -739,16 +475,4 @@ func (d locData) duckDBProxyLogins() []string {
 // basicAuth returns a login as it is in the header of an HTTP request.
 func basicAuth(user, password string) string {
 	return base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
-}
-
-// ambiguousSecrets returns every piece of a URL that could be part of the password, for a
-// driver that has no grammar.
-func (d locData) ambiguousSecrets() []string {
-	_, rest, _ := strings.Cut(d.text, "://")
-	var values []string
-	for _, text := range []string{rest, decodeEscapes(rest)} {
-		_, text, _ = strings.Cut(text, ":")
-		values = append(values, ambiguousPieces(d.typ, text)...)
-	}
-	return values
 }

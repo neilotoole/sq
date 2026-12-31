@@ -205,6 +205,9 @@ checksums in `scripts/install-lychee.sh` together. Rust and Cargo are not requir
 - Nightly ([`site-data-nightly.yml`](../.github/workflows/site-data-nightly.yml), 07:00 UTC)
   regenerates `site/data/github.toml`; a push triggers Site CI only (no deploy).
   Requires `SITE_DATA_PUSH_TOKEN` (admin PAT with Contents read/write).
+- Hourly ([`site-gh-cards.yml`](../.github/workflows/site-gh-cards.yml)) updates the data for the
+  [cards on GitHub links](#cards-on-github-links), on the `site-gh-cards` branch. It doesn't deploy
+  the site.
 
 **Third-party scripts and CSP:** when adding scripts in
 [`layouts/partials/head/custom-head.html`](layouts/partials/head/custom-head.html), update
@@ -336,6 +339,31 @@ command page whose only heading is "Reference". Don't set `toc: false`.
 Section pages (`_index.md`) render through `layouts/docs/list.html`, which shows the TOC only
 when the page sets `toc: true`. Set it on any section page with headings, such as
 `/docs/drivers`.
+
+### Mermaid diagrams
+
+A `mermaid` code block becomes a diagram, as it does on GitHub:
+
+````markdown
+```mermaid
+flowchart LR
+  A[CSV] --> B[(Scratch DB)]
+```
+````
+
+The browser draws it, in the site's light or dark theme. Only a page with a diagram loads
+[Mermaid](https://mermaid.js.org), which adds about 225 KB for a simple flowchart or ER diagram. If
+the block has a syntax error, the build still succeeds, but the page shows the source and logs an
+error to the browser console. So look at each new diagram in the local site.
+
+To show the source instead, nest the block in a `markdown` block, as above.
+
+### Cards on GitHub links
+
+A link to a GitHub issue or PR, in any public repo, shows a preview card when a reader hovers over
+it or tabs to it. Write an ordinary Markdown link. A new link gets its card within about an hour of
+reaching `master`. `assets/js/gh-cards.js` shows the cards. See
+[GitHub link cards](README.md#github-link-cards) for where the data comes from.
 
 ### Asciinema Terminal Recordings
 

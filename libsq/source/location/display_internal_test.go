@@ -31,7 +31,7 @@ var displayPostgresTests = []struct {
 	},
 	{
 		"postgres://alice:${env:PW}@h/d",
-		"postgres://alice:xxxxx@h/d", "alice@h/d", "postgres://alice:${env:PW}@h/d", false,
+		"postgres://alice:${env:PW}@h/d", "alice@h/d", "postgres://alice:${env:PW}@h/d", false,
 	},
 	{
 		"postgres://${env:U}hunter2@h/d",
@@ -115,7 +115,7 @@ var displayPostgresTests = []struct {
 	},
 	{
 		"postgres://IAM%3Aalice:${env:PW}@h/d",
-		"postgres://IAM%3Aalice:xxxxx@h/d", "IAM%3Aalice@h/d", "postgres://IAM%3Aalice:${env:PW}@h/d", false,
+		"postgres://IAM%3Aalice:${env:PW}@h/d", "IAM%3Aalice@h/d", "postgres://IAM%3Aalice:${env:PW}@h/d", false,
 	},
 
 	// The value of a safe param has a login in it. pgx quotes the user, host and
@@ -491,7 +491,7 @@ func checkSymbols(t *testing.T, typ drivertype.Type, format string) {
 // isParamName returns true if piece is between a delimiter of params, or of the
 // fields of a keyword string, and "=".
 func isParamName(typ drivertype.Type, text, piece string) bool {
-	switch p, _ := (locData{typ: typ, text: text}).parse(); {
+	switch p := (locData{typ: typ, text: text}).parse(); {
 	case p.isSQLServerKeywords():
 		return strings.Contains(text, ";"+piece+"=")
 	case Scheme(text) != "" || strings.HasPrefix(text, "//"):

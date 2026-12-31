@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/flag"
-	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -265,6 +264,7 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 
 	start := time.Now()
 	res, err := libsq.ExecStmt(ctx, grip, arg.stmt, scriptRecordWriterFunc(ctx, ru))
+	err = scriptDone(ctx, ru, err)
 	switch {
 	case errors.Is(err, libsq.ErrStmtClass):
 		lg.FromContext(ctx).Debug("SQL input can't be run like a statement of a script", lga.Err, err)
@@ -274,8 +274,11 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	case err != nil:
 		return err
 	case res.Results > 0:
+		// It can have changed something too.
+		ru.DataWritten = arg.block || res.Affected > 0
 		return nil
 	default:
+		ru.DataWritten = true
 		return ru.Writers.StmtExec.StmtExecuted(ctx, fromSrc, res.Affected, time.Since(start))
 	}
 }
@@ -290,6 +293,9 @@ type sqlArg struct {
 
 	// several is true if there's more than one statement.
 	several bool
+
+	// block is true if stmt has other statements in its body, such as a block in MariaDB.
+	block bool
 
 	// unsplit is true if it's not known what statements there are. There can be several
 	// even so, if it's only the later ones that aren't known.
@@ -311,7 +317,14 @@ func splitSQLArg(drvr driver.SQLDriver, input string) (arg sqlArg, err error) {
 	// Check all of it before any of it runs.
 	for stmt := arg.stmt; err == nil; {
 		if support.IsPartial != nil && support.IsPartial(stmt) {
-			return sqlArg{several: arg.several, unsplit: true}, nil
+			if arg.several {
+				return sqlArg{several: true, unsplit: true}, nil
+			}
+			// Run it as one statement, with semicolons in its body. Don't trim it: in MySQL,
+			// a nonbreaking space can be part of a name.
+			arg.stmt.Lead, arg.stmt.Text = "", input
+			arg.block = true
+			return arg, nil
 		}
 		if stmt, err = splitter.Next(); err == nil {
 			arg.several = true
@@ -363,17 +376,18 @@ func execSQLUnsplit(ctx context.Context, ru *run.Run, fromSrc *source.Source, gr
 			affected = dialect.RowsAffectedUnsupported
 		}
 
+		ru.DataWritten = true
 		return ru.Writers.StmtExec.StmtExecuted(ctx, fromSrc, affected, elapsed)
 	}
 
-	// This is a query, use QuerySQL
-	recw := output.NewRecordWriterAdapter(ctx, ru.Writers.Record)
-	err = libsq.QuerySQL(ctx, grip, nil, recw, nil, stmt)
-	if err != nil {
+	// It can have several results, for example if it has several statements.
+	start := time.Now()
+	results, err := libsq.QueryResults(ctx, grip, stmt, scriptRecordWriterFunc(ctx, ru))
+	if err = scriptDone(ctx, ru, err); err != nil || results > 0 {
 		return err
 	}
-	_, err = recw.Wait() // Stop for the writer to finish processing
-	return err
+	ru.DataWritten = true
+	return ru.Writers.StmtExec.StmtExecuted(ctx, fromSrc, dialect.RowsAffectedUnsupported, time.Since(start))
 }
 
 // checkReadOnlyEscape returns an error if stmt could write to a database, although
@@ -559,5 +573,6 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),
 		lga.Count, affected, lga.Elapsed, elapsed)
 
+	ru.DataWritten = true
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
 }

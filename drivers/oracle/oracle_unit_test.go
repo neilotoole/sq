@@ -291,7 +291,7 @@ func TestDriveri_MalformedLocation(t *testing.T) {
 // TestConnInput_Errors checks the error for a location that the library can't parse, or that it would read
 // with another host or port than it seems to have. It doesn't connect.
 func TestConnInput_Errors(t *testing.T) {
-	const prefix = "invalid source location for @h"
+	const prefix = "source @h: invalid oracle location"
 	testCases := []loccorpus.ErrorCase{
 		{Location: "oracle://a:12?hunter2@127.0.0.1:1/d", Want: prefix},
 		{Location: "oracle://a:pw@h/d", Want: prefix + ": host has no port at byte 15"},

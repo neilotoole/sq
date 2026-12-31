@@ -22,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -184,7 +185,7 @@ func TestBuildCreateTableStmt(t *testing.T) {
 		},
 	}
 
-	got := buildCreateTableStmt(tblDef)
+	got := buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef)
 
 	require.Contains(t, got, `CREATE TABLE "actor"`)
 	require.Contains(t, got, `"actor_id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL`)
@@ -195,17 +196,17 @@ func TestBuildCreateTableStmt(t *testing.T) {
 
 func TestBuildUpdateStmt(t *testing.T) {
 	t.Run("with where", func(t *testing.T) {
-		got, err := buildUpdateStmt("actor", []string{"first_name", "last_name"}, "actor_id = ?")
+		got, err := buildUpdateStmt(tablefq.New("actor"), []string{"first_name", "last_name"}, "actor_id = ?")
 		require.NoError(t, err)
 		require.Equal(t, `UPDATE "actor" SET "first_name" = ?, "last_name" = ? WHERE actor_id = ?`, got)
 	})
 	t.Run("no where", func(t *testing.T) {
-		got, err := buildUpdateStmt("actor", []string{"first_name"}, "")
+		got, err := buildUpdateStmt(tablefq.New("actor"), []string{"first_name"}, "")
 		require.NoError(t, err)
 		require.Equal(t, `UPDATE "actor" SET "first_name" = ?`, got)
 	})
 	t.Run("no cols errors", func(t *testing.T) {
-		_, err := buildUpdateStmt("actor", nil, "")
+		_, err := buildUpdateStmt(tablefq.New("actor"), nil, "")
 		require.ErrorContains(t, err, "no columns")
 	})
 }
@@ -329,7 +330,7 @@ func TestBuildCreateTableStmt_ForeignKey(t *testing.T) {
 			}},
 		},
 	}
-	got := buildCreateTableStmt(tblDef)
+	got := buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef)
 	require.Contains(t, got, `CONSTRAINT "film_actor_actor_id_actor_actor_id_fk"`)
 	require.Contains(t, got, `ON DELETE CASCADE ON UPDATE CASCADE`)
 	require.Contains(t, got, `ON DELETE RESTRICT ON UPDATE SET NULL`)
@@ -501,12 +502,12 @@ func Test_grip_MetadataEnrichment(t *testing.T) {
 	}
 	g := &grip{db: db, src: src}
 
-	_, err := g.SourceMetadata(context.Background(), false)
+	_, err := g.SourceMetadata(context.Background(), false, driver.WithRowCounts)
 	var discErr *DiscoveryError
 	require.True(t, errors.As(err, &discErr),
 		"SourceMetadata must route errors through enrichConnError, got: %v", err)
 
-	_, err = g.TableMetadata(context.Background(), "actor")
+	_, err = g.TableMetadata(context.Background(), "actor", driver.WithRowCounts)
 	require.True(t, errors.As(err, &discErr),
 		"TableMetadata must route errors through enrichConnError, got: %v", err)
 }
@@ -965,7 +966,7 @@ func TestMetadataForeignKeysAndIndexes(t *testing.T) {
 	}
 
 	// Single-table path: parent should have incoming FK, unique constraint, and indexes.
-	parentMeta, err := getTableMetadata(ctx, db, "parent")
+	parentMeta, err := getTableMetadata(ctx, db, "parent", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, parentMeta.FK)
 	require.Empty(t, parentMeta.FK.Outgoing)
@@ -992,7 +993,7 @@ func TestMetadataForeignKeysAndIndexes(t *testing.T) {
 	require.True(t, foundNameIdx, "expected idx_parent_name in parent indexes")
 
 	// Single-table path: child should have outgoing FK and index.
-	childMeta, err := getTableMetadata(ctx, db, "child")
+	childMeta, err := getTableMetadata(ctx, db, "child", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, childMeta.FK)
 	require.Len(t, childMeta.FK.Outgoing, 1)
@@ -1004,7 +1005,7 @@ func TestMetadataForeignKeysAndIndexes(t *testing.T) {
 
 	// Bulk path + LinkForeignKeys: source metadata should populate both outgoing and incoming FKs,
 	// unique constraints, and indexes for tables while skipping views cleanly.
-	allTables, err := getAllTableMetadata(ctx, db, "main")
+	allTables, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
 	require.NoError(t, err)
 
 	srcMeta := &metadata.Source{Tables: allTables}
@@ -1058,7 +1059,7 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 		require.NoError(t, err, stmt)
 	}
 
-	allTables, err := getAllTableMetadata(ctx, db, "main")
+	allTables, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
 	require.NoError(t, err)
 	metadata.LinkForeignKeys(lg.FromContext(ctx), &metadata.Source{Tables: allTables})
 	bulk := map[string]*metadata.Table{}
@@ -1075,7 +1076,7 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 		{"orphan", "", []string{"missing_id"}, []string{""}},
 	}
 	for _, tc := range testCases {
-		single, err := getTableMetadata(ctx, db, tc.child)
+		single, err := getTableMetadata(ctx, db, tc.child, driver.WithRowCounts)
 		require.NoError(t, err)
 		for _, tbl := range []*metadata.Table{single, bulk[tc.child]} {
 			require.NotNil(t, tbl.FK)
@@ -1087,7 +1088,7 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 		if tc.parent == "" {
 			continue
 		}
-		single, err = getTableMetadata(ctx, db, tc.parent)
+		single, err = getTableMetadata(ctx, db, tc.parent, driver.WithRowCounts)
 		require.NoError(t, err)
 		for _, tbl := range []*metadata.Table{single, bulk[tc.parent]} {
 			require.NotNil(t, tbl.FK)
@@ -1143,7 +1144,7 @@ func TestMetadata_QueryCount(t *testing.T) {
 		}
 
 		cdb := &countingDB{DB: db}
-		all, err := getAllTableMetadata(ctx, cdb, "main")
+		all, err := getAllTableMetadata(ctx, cdb, "main", driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Len(t, all, tables+1)
 		for _, tbl := range all[1:] {
@@ -1154,7 +1155,7 @@ func TestMetadata_QueryCount(t *testing.T) {
 		}
 		srcQueries, cdb.queries = cdb.queries, 0
 
-		tbl, err := getTableMetadata(ctx, cdb, "t0")
+		tbl, err := getTableMetadata(ctx, cdb, "t0", driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Len(t, tbl.Indexes, indexes+1)
 		return srcQueries, cdb.queries
@@ -1197,12 +1198,12 @@ func TestMetadata_BulkMatchesSingleTable(t *testing.T) {
 		require.NoError(t, err, stmt)
 	}
 
-	all, err := getAllTableMetadata(ctx, db, "main")
+	all, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, all, 5)
 	metadata.LinkForeignKeys(lg.FromContext(ctx), &metadata.Source{Tables: all})
 	for _, bulk := range all {
-		single, err := getTableMetadata(ctx, db, bulk.Name)
+		single, err := getTableMetadata(ctx, db, bulk.Name, driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Equal(t, single.FK, bulk.FK, bulk.Name)
 		require.Equal(t, single.UniqueConstraints, bulk.UniqueConstraints, bulk.Name)
@@ -1239,11 +1240,11 @@ func TestMetadataForeignKeys_CaseInsensitive(t *testing.T) {
 		require.NoError(t, err, stmt)
 	}
 
-	allTables, err := getAllTableMetadata(ctx, db, "main")
+	allTables, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
 	require.NoError(t, err)
 	srcMeta := &metadata.Source{Tables: allTables}
 	metadata.LinkForeignKeys(lg.FromContext(ctx), srcMeta)
-	single, err := getTableMetadata(ctx, db, "Parent")
+	single, err := getTableMetadata(ctx, db, "Parent", driver.WithRowCounts)
 	require.NoError(t, err)
 
 	for _, parent := range []*metadata.Table{single, srcMeta.Table("parent")} {
@@ -1265,8 +1266,8 @@ func TestMetadataForeignKeys_CaseInsensitive(t *testing.T) {
 // made the primary key of a table that has none (gh2296).
 func TestBuildCreateTableStmt_EmptyColName(t *testing.T) {
 	tblDef := schema.NewTable("data", []string{"", "a"}, []kind.Kind{kind.Int, kind.Int})
-	require.NotContains(t, buildCreateTableStmt(tblDef), "PRIMARY KEY")
+	require.NotContains(t, buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef), "PRIMARY KEY")
 
 	tblDef.PKColName = "a"
-	require.Contains(t, buildCreateTableStmt(tblDef), `"a" INTEGER PRIMARY KEY`)
+	require.Contains(t, buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef), `"a" INTEGER PRIMARY KEY`)
 }

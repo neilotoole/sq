@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -57,7 +58,7 @@ const scratchConnParams = "?_synchronous=OFF&_journal_mode=MEMORY"
 
 var _ driver.ScratchEngine = ScratchEngine{}
 
-// ScratchEngine implements driver.ScratchEngine. It's the engine that sq uses.
+// ScratchEngine implements driver.ScratchEngine. It's the default engine.
 type ScratchEngine struct{}
 
 // NewSource implements driver.ScratchEngine. The fpath arg must be an absolute
@@ -92,11 +93,14 @@ func (ScratchEngine) NewSource(ctx context.Context, fpath string) (src *source.S
 	return src, clnup, nil
 }
 
+// QueryDriver implements driver.ScratchEngine.
+func (ScratchEngine) QueryDriver(drvr driver.SQLDriver) driver.SQLDriver { return drvr }
+
 // CreateCopyTable implements driver.ScratchEngine. A column of kind.Unknown has
 // no declared type, so SQLite stores each value as it is. With a declared type,
 // it could change the text '001' to the number 1, or the reverse. See gh1629.
 func (ScratchEngine) CreateCopyTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-	return execCreateTable(ctx, db, buildCreateTableStmtWithUntypedUnknown(tblDef, true))
+	return execCreateTable(ctx, db, buildCreateTableStmtWithUntypedUnknown(tablefq.New(tblDef.Name), tblDef, true))
 }
 
 // Literal implements driver.ScratchEngine.
@@ -150,3 +154,7 @@ func (ScratchEngine) Holds(_ kind.Kind, val any) bool {
 		return true
 	}
 }
+
+// ChecksCopies implements driver.ScratchEngine. It returns false, because sq has
+// always let SQLite change some values. For example, it stores NaN as NULL.
+func (ScratchEngine) ChecksCopies() bool { return false }

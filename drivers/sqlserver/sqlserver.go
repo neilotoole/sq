@@ -205,6 +205,8 @@ func (d *driveri) Renderer() *render.Renderer {
 
 	// Custom functions for SQLServer-specific stuff.
 	r.Range = renderRange
+	r.PredicateValue = renderPredicateValue
+	r.ValueCondition = renderValueCondition
 	r.PreRender = append(r.PreRender, preRender)
 
 	r.FunctionNames[ast.FuncNameSchema] = "SCHEMA_NAME"
@@ -566,7 +568,7 @@ WHERE name = @p1 AND schema_id = ` + synonymSchema + `
 ) AS matches`
 
 	var count int64
-	if err := db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+	if err := sqlz.ScanRow(ctx, db, query, args, &count); err != nil {
 		return false, errw(err)
 	}
 

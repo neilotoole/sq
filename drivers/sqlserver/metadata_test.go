@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/drivers/sqlserver"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
@@ -43,7 +44,7 @@ func TestInspect_CheckConstraints_SQLServer(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, tblName)
+	md, err := th.Open(src).TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.CheckConstraints, 1,
 		"expected exactly one check constraint")
@@ -80,7 +81,7 @@ AS BEGIN
 END`)
 	require.NoError(t, err)
 
-	md, err := th.Open(src).TableMetadata(th.Context, tblName)
+	md, err := th.Open(src).TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.Triggers, 1)
 	tr := md.Triggers[0]
@@ -134,7 +135,7 @@ func TestInspect_HiddenDefinitions_SQLServer(t *testing.T) {
 	}
 
 	t.Run("table", func(t *testing.T) {
-		md, err := th.Open(src).TableMetadata(th.Context, tblName)
+		md, err := th.Open(src).TableMetadata(th.Context, tblName, driver.WithRowCounts)
 		require.NoError(t, err)
 		requireNames(t, md)
 		require.NotEmpty(t, md.CheckConstraints[0].Clause)
@@ -142,7 +143,7 @@ func TestInspect_HiddenDefinitions_SQLServer(t *testing.T) {
 	})
 
 	t.Run("source", func(t *testing.T) {
-		srcMeta, err := th.Open(src).SourceMetadata(th.Context, false)
+		srcMeta, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 		require.NoError(t, err)
 		md := srcMeta.Table(tblName)
 		require.NotNil(t, md)
@@ -162,13 +163,15 @@ func TestInspect_HiddenDefinitions_SQLServer(t *testing.T) {
 	t.Run("select_only_user_table", func(t *testing.T) {
 		var catalog string
 		require.NoError(t, userDB.QueryRowContext(th.Context, "SELECT DB_NAME()").Scan(&catalog))
-		md, err := sqlserver.GetTableMetadata(th.Context, userDB, catalog, "dbo", tblName, "BASE TABLE", true)
+		md, err := sqlserver.GetTableMetadata(
+			th.Context, userDB, catalog, "dbo", tblName, "BASE TABLE", true, driver.WithRowCounts,
+		)
 		require.NoError(t, err)
 		requireHidden(t, md)
 	})
 
 	t.Run("select_only_user_source", func(t *testing.T) {
-		srcMeta, err := sqlserver.GetSourceMetadata(th.Context, src, userDB, false)
+		srcMeta, err := sqlserver.GetSourceMetadata(th.Context, src, userDB, false, driver.WithRowCounts)
 		require.NoError(t, err)
 		md := srcMeta.Table(tblName)
 		require.NotNil(t, md)
@@ -240,12 +243,14 @@ func TestInspect_UnreadableView_SQLServer(t *testing.T) {
 	// Impersonate the login, not the user: SQL Server confines an impersonated
 	// user to the database, so reading outside it fails with a different error.
 	userDB := openAs(t, src, "LOGIN", user)
-	srcMeta, err := sqlserver.GetSourceMetadata(th.Context, src, userDB, false)
+	srcMeta, err := sqlserver.GetSourceMetadata(th.Context, src, userDB, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	for _, name := range views {
 		fromSrc := srcMeta.Table(name)
 		require.NotNil(t, fromSrc, name)
-		fromTbl, err := sqlserver.GetTableMetadata(th.Context, userDB, srcMeta.Catalog, "dbo", name, "VIEW", true)
+		fromTbl, err := sqlserver.GetTableMetadata(
+			th.Context, userDB, srcMeta.Catalog, "dbo", name, "VIEW", true, driver.WithRowCounts,
+		)
 		require.NoError(t, err, name)
 		for _, md := range []*metadata.Table{fromSrc, fromTbl} {
 			require.Equal(t, int64(-1), md.RowCount, name)
@@ -284,13 +289,13 @@ func TestInspect_ViewCountError_SQLServer(t *testing.T) {
 	}
 
 	grip := th.Open(src)
-	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	fromSrc := srcMeta.Table(viewName)
 	require.NotNil(t, fromSrc, "view must appear in source metadata")
 	require.Equal(t, int64(-1), fromSrc.RowCount, "unknown row count for an uncountable view")
 
-	fromTbl, err := grip.TableMetadata(th.Context, viewName)
+	fromTbl, err := grip.TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, int64(-1), fromTbl.RowCount, "unknown row count for an uncountable view")
 }
@@ -330,7 +335,7 @@ func TestInspect_PartitionedIndexColumns_SQLServer(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	md, err := th.Open(src).TableMetadata(th.Context, tblName)
+	md, err := th.Open(src).TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	got := map[string][]string{}
 	for _, idx := range md.Indexes {
@@ -440,7 +445,7 @@ func TestInspect_ViewInsteadOfTrigger_SQLServer(t *testing.T) {
 	require.NoError(t, err)
 	// Dropping the view drops its INSTEAD OF triggers automatically.
 
-	md, err := th.Open(src).TableMetadata(th.Context, viewName)
+	md, err := th.Open(src).TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, md.Triggers,
 		"INSTEAD OF trigger must appear in per-table view inspect")
@@ -481,7 +486,7 @@ func TestInspect_ViewDefinition_SQLServer(t *testing.T) {
 		_, _ = db.ExecContext(th.Context, `DROP VIEW `+viewName)
 	})
 
-	md, err := th.Open(src).TableMetadata(th.Context, viewName)
+	md, err := th.Open(src).TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, md.ViewDefinition,
 		"view must have a non-empty ViewDefinition")
@@ -517,7 +522,7 @@ func TestForeignKey_CompositeOrdering_SQLServer(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, child)
+	md, err := th.Open(src).TableMetadata(th.Context, child, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 1)
@@ -554,7 +559,7 @@ func TestForeignKey_OnDeleteOnUpdate_SQLServer(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, child)
+	md, err := th.Open(src).TableMetadata(th.Context, child, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.FK.Outgoing, 1)
 	fk := md.FK.Outgoing[0]
@@ -592,7 +597,7 @@ func TestForeignKey_SameCatalog_SQLServer(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, child)
+	md, err := th.Open(src).TableMetadata(th.Context, child, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.FK.Outgoing, 1)
 	fk := md.FK.Outgoing[0]
@@ -645,9 +650,9 @@ func TestInspect_KeysAndUniqueConstraints_SQLServer(t *testing.T) {
 	th.Add(override)
 	grip := th.Open(override)
 
-	single, err := grip.TableMetadata(th.Context, tblName)
+	single, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
-	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, srcMeta.Tables, 1)
 

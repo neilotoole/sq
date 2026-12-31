@@ -531,17 +531,6 @@ jobs:
           # base commit (github.event.pull_request.base.sha).
           fetch-depth: 0
 
-      # On a release tag, fail within seconds if CHANGELOG.md has no section
-      # for the version or the section references an undefined [#N]. db-release
-      # and publish wait on lint, so neither starts. The notes go to the run
-      # summary for review.
-      - name: Check release notes
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
-          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
-
       - name: ShellCheck
         run: make lint-shell
 
@@ -567,13 +556,14 @@ jobs:
         run: |
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
           # dedup stubs docker on PATH), the release notes generator, the docker-publish
-          # script, the Repology check (stubs gh), the CPE check, and the check that named Go
-          # tests passed.
+          # script, the ClickHouse source script (stubs regctl), the Repology check (stubs gh),
+          # the CPE check, and the check that named Go tests passed.
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
           bash scripts/release-notes_test.sh
           bash scripts/release-checks_test.sh
           bash scripts/docker-publish_test.sh
+          bash scripts/publish-clickhouse-source_test.sh
           bash scripts/docker-sbom_test.sh
           bash scripts/repology-check_test.sh
           bash scripts/cpe-check_test.sh
@@ -687,7 +677,7 @@ jobs:
           exit 1
 
   ci-ok:
-    # The required status check for master's branch protection. Requiring
+    # The required status check in the master ruleset. Requiring
     # this one job, not each job it needs, means a PR that skips them (a
     # Markdown or site-only PR, or test-windows-full on most PRs) still gets a
     # result, and jobs can be added or renamed without changing the settings.
@@ -736,6 +726,10 @@ jobs:
         uses: ./.github/actions/setup-go
 
       - name: GoReleaser (build darwin binaries)
+        # The build takes about 5 minutes, and notarization up to 18 for each of
+        # the two binaries. GoReleaser sets no time limit on its request to
+        # Apple's timestamp server, so without this a stall could last hours.
+        timeout-minutes: 50
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser-pro
@@ -745,6 +739,13 @@ jobs:
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+          # Signing and notarization: see "macOS signing and notarization" in
+          # docs/CI.md.
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
 
       # Fails if the binaries' declared minimum macOS version (minos) differs
       # from Go's, so a runner image bump can't silently change it (#1435).
@@ -756,6 +757,12 @@ jobs:
             exit 1
           fi
           scripts/check-darwin-minos.sh "${bins[@]}"
+
+      # GoReleaser doesn't fail if a missing secret makes it skip signing or
+      # notarization.
+      - name: Check signature and notarization
+        timeout-minutes: 10
+        run: scripts/check-darwin-signature.sh dist-darwin/*/sq
 
       - name: Upload assets (darwin)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -869,6 +876,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Fail within seconds if CHANGELOG.md has no section for the version or
+      # the section references an undefined [#N]. The db-release* and publish
+      # jobs wait on this job, so none of them start. Keep this step before Set
+      # up Go, which is slower and which the script doesn't need. The notes go
+      # to the run summary for review.
+      - name: Check release notes
+        shell: bash
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Set up Go
         uses: ./.github/actions/setup-go
 
@@ -883,23 +901,27 @@ jobs:
 
   db-release:
     # Every engine at every supported version, gating publish and
-    # docker-publish (gh #1133). Legs run in parallel, so this adds roughly
-    # 12 minutes of wall clock to a release, more when the legs queue behind
-    # the other release jobs (the account runs at most 20 jobs at once).
-    # fail-fast is off inside db-integration.yml, so one flaky leg can be
-    # rerun alone. Wait for lint and schema verification before starting the matrix.
+    # docker-publish (gh #1133). Legs run in parallel and take about 13 minutes
+    # in all, more when they queue behind the other release jobs (the account
+    # runs at most 40 jobs at once). fail-fast is off inside
+    # db-integration.yml, so one flaky leg can be rerun alone.
+    #
+    # Waits for release-verify, which checks the release notes and the schema
+    # release, but not for lint. These are the last tests that publish waits
+    # for, and waiting for lint started them about 6 minutes later (gh #2520).
+    # publish and docker-publish still need lint.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, release-verify]
+    needs: [release-verify]
     uses: ./.github/workflows/db-integration.yml
     with:
       selection: '{"*":["all"]}'
 
   db-release-databricks:
     # Databricks gates the release too, beside db-release (gh #698). It is
-    # hosted, so not part of the sakiladb matrix. Waits for lint and schema verification like
-    # db-release.
+    # hosted, so not part of the sakiladb matrix. Waits for release-verify, not
+    # lint, like db-release.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, release-verify]
+    needs: [release-verify]
     uses: ./.github/workflows/db-databricks.yml
     secrets:
       SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
@@ -907,7 +929,7 @@ jobs:
   db-release-bigquery:
     # BigQuery gates the release as Databricks does (gh #85).
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, release-verify]
+    needs: [release-verify]
     permissions:
       contents: read
       id-token: write # db-bigquery.yml signs in to Google with it.
@@ -1164,10 +1186,11 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Publish the source artifact before the full image tag becomes public.
+      # This reuses the last release's archive if its inputs haven't changed.
       - name: Publish ClickHouse sources (ghcr.io)
         if: env.DOCKER_VARIANT == 'full'
         run: |
-          # The hosted runner needs room for both the checkout and archive.
+          # A full pack needs room for both the checkout and archive.
           # The Android and .NET SDKs are unused by this job.
           if [ "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -lt $((20 * 1024 * 1024)) ]; then
             sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet

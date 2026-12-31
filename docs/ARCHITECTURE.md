@@ -115,7 +115,7 @@ classDiagram
             +SQLDriver() SQLDriver
             +BackingSource() *Source, bool
             +QualifyTable(tblName) tablefq.T
-            +SourceMetadata(ctx, noSchema) *metadata.Source
+            +SourceMetadata(ctx, noSchema, counts) *metadata.Source
             +Close() error
         }
 
@@ -492,9 +492,11 @@ The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go),
   drivers ingest into (`OpenIngest`), and those that execute queries, such as cross-source joins
   (`NewScratch`).
 - **`ScratchEngine`** is a type of database that `sq` can use for its scratch databases. It
-  supplies the database's source, creates the tables that rows are copied to, writes a value as SQL,
-  and says whether a column can hold a value exactly. `sq` uses SQLite's, `sqlite3.ScratchEngine`.
-  DuckDB has one too, which only tests use so far.
+  supplies the database's source and driver, creates the tables that rows are copied to, writes a
+  value as SQL, and says whether a column can hold a value exactly. SQLite and DuckDB have one each,
+  `sqlite3.ScratchEngine` and `duckdb.ScratchEngine`. `driver.ScratchEngines` says which one is used
+  for ingesting documents, and which one for executing queries. Both are SQLite's by default. The
+  [`join.engine`](#the-joinengine-option) option changes the second.
 
 Every driver `sq` ships is registered with the `driver.Registry` in `FinishRunInit`, in
 [`cli/run.go`](../cli/run.go), which is the definitive list. SQL drivers' providers take only a
@@ -521,8 +523,9 @@ ingest it. `SLQ2SQL`, which is behind `--render-sql`, returns the SQL from the p
 `ExecSLQ` executes the plan:
 
 1. If the target is a scratch database, a [`joinEngine`](../libsq/join_engine.go) creates it, with
-   each read available as a table. `sq` has one engine, `copyEngine`, which copies the rows. The
-   interface leaves room for an engine that attaches a source's file instead.
+   each read available as a table. There are two: `copyEngine`, for SQLite, copies the rows of every
+   read. `attachEngine`, for DuckDB, attaches what it can, and copies the rest: see
+   [below](#the-joinengine-option).
 2. It executes the statements that have to come before the query on the same connection, if any. Some
    are the caller's, such as those that start a transaction for `sq diff`. Others are from rendering
    the query, such as MySQL's that set a variable. If planning needed that connection to check a
@@ -544,13 +547,82 @@ set:
 - `FunctionNames`, to rename an SLQ function: Postgres maps `schema()` to `current_schema` and
   `catalog()` to `current_database`; MySQL maps `schema()` to `DATABASE`.
 - `FunctionOverrides`, to render a function itself. SQLite and rqlite have no real schema
-  concept, so both render `schema()` as a SQL fragment,
-  `(SELECT name FROM pragma_database_list ORDER BY seq limit 1)`. Overrides also harmonize
-  results across engines: `avg()` is cast to a float and `sum()` to a decimal where the native
-  return type would differ ([#594](https://github.com/neilotoole/sq/issues/594),
+  concept, so both render `schema()` as a SQL fragment: SQLite as
+  `(SELECT name FROM pragma_database_list ORDER BY seq limit 1)`, and rqlite, whose only schema
+  is `main`, as `(SELECT 'main')`. Overrides also harmonize results across engines:
+  `avg()` is cast to a float and `sum()` to a decimal where the native return type would differ ([#594](https://github.com/neilotoole/sq/issues/594),
   [#839](https://github.com/neilotoole/sq/issues/839)).
 - `FunctionResultKinds` and `QuoteString`: see
   [DRIVERS.md](./DRIVERS.md#optional-hooks).
+
+### The `join.engine` option
+
+`driver.OptJoinEngine` is the engine of the join DB and the ephemeral DB: `sqlite` (the default) or
+`duckdb`. Documents are still ingested into SQLite with either.
+
+DuckDB is there to be compared with SQLite, and isn't ready for users, so the option is hidden. It
+has the tag `options.TagHidden`: `sq config set` and `sq config get` accept it, as does the
+`--join.engine` flag of `sq` and `sq slq`, but `sq config ls`, `sq config edit` and shell completion show it
+only if it's set. Help and the published schemas never do, so an editor that checks `sq.yml` against its
+schema marks the option as an error. `sq` still accepts it.
+
+A `ScratchEngine` that also implements `driver.TableAttacher` can read a table where it is, instead
+of copying it. DuckDB's does so for the tables of a DuckDB source: it attaches the source's file
+read-only, and creates a view with the name that the query has for the table. It copies these:
+
+- A table in a file that's open for writing, such as that of the `--insert` destination. DuckDB
+  doesn't attach a file that the same process has open for writing.
+- A view, or a table with a generated column, because its values can depend on the connection.
+- A table with a column that `viewColumn` can't convert to the type that a copy has. That's so for a
+  list, array, struct, map, union, JSON, `INTERVAL`, `BIT`, `BIGNUM`, `TIMETZ` or `TIMESTAMP_NS` column,
+  a `DECIMAL` that doesn't fit in `DECIMAL(38,9)`, and any type that `sq` doesn't know.
+- A table of a source whose location has params other than `access_mode`.
+- A table that DuckDB returns an error for. `sq` logs a warning.
+
+A query has the same result with an attached table as with a copy of it. So the view converts each
+column to the type that the column has in a copy: an integer to `BIGINT`, an enum to `VARCHAR`, and a
+`TIMESTAMP WITH TIME ZONE` to a `TIMESTAMP` in UTC. If a column kept its type, DuckDB would convert the
+other side of a comparison to that type. For example, the text `1.501` would match a `DECIMAL(5,2)` of
+`1.50`. The differences are in values that a copy can't hold, and that fail the query if the table is copied:
+
+- A `HUGEINT` with more than 29 digits is an error only if the query uses its column.
+- The date or timestamp `infinity`, a timestamp after the year 294246, and the `TIME` value `24:00:00`
+  aren't errors. `sq` shows and inserts them as it does for a query on the source, except that the
+  `infinity` of a `TIMESTAMP_S` or `TIMESTAMP_MS` is that of a `TIMESTAMP`.
+
+DuckDB's `rowid` also isn't available for an attached table.
+
+`sq` attaches what's at the file's path when the join starts. If another process replaces the file
+after `sq` opens the source, an attached table is from the new file, and a copied one is from the old.
+
+DuckDB's columns have strict types, and SQLite's don't. This is what each does with a copied value
+that doesn't fit:
+
+| Value                                                                 | SQLite                  | DuckDB         |
+| --------------------------------------------------------------------- | ----------------------- | -------------- |
+| Number or boolean in a column of unknown or mixed type                | Kept as it is           | Stored as text |
+| Binary data in a column of any other type, or of unknown type         | Kept as it is           | Error          |
+| Time with nanoseconds, with a UTC offset (time of day), or `24:00:00` | Copied without checking | Error          |
+| Text that isn't a date or a time in a column of that type             | Copied without checking | Error          |
+| Decimal with more digits than the column has                          | Copied without checking | Error          |
+
+The errors come from `ScratchEngine.Holds`, which is checked for each value that's copied if the
+engine's `ChecksCopies` is true. DuckDB's returns false for any value that it doesn't know the
+column to hold. For SQLite, `ChecksCopies` is false, and only the rows that a
+`driver.TableReadPlanner` reads are checked.
+
+DuckDB's defaults for a query also differ from SQLite's. `ScratchEngine.QueryDriver` returns the driver
+for a database that executes a query, and DuckDB's changes two of them:
+
+- **Nulls:** a null sorts first in ascending order, and last in descending order, as on SQLite.
+  DuckDB's own default is always last.
+- **Text functions:** `contains`, `startswith`, `endswith`, `like` and their case-insensitive forms
+  take a column of any type, and use its text. For a decimal, that's without the zeros at the end.
+
+These apply only to the join DB and the ephemeral DB, and not to a DuckDB source. Other differences
+remain. For example, `7 / 2` is `3` on SQLite and `3.5` on DuckDB. [#2353](https://github.com/neilotoole/sq/issues/2353)
+lists them. The shared query tests in `libsq/query_test.go` run each query that executes on a join DB
+on both engines, and fail if the rows differ and the test case doesn't say why (`joinEngineDiff`).
 
 ### Pipeline planning and name resolution
 

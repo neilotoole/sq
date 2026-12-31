@@ -1295,7 +1295,8 @@ func TestQuery_string_ilike(t *testing.T) {
 // give the right result on either side of a comparison. Most render as a
 // comparison themselves, so without parentheses, SQLite and rqlite grouped
 // true = "first_name" LIKE 'AN%' from the left, and returned the wrong rows.
-// ClickHouse and Oracle returned the wrong rows or an error. SQL Server can't compare the result of one: see #2380.
+// ClickHouse and Oracle returned the wrong rows or an error. SQL Server can't
+// compare the result of one at all, unless it's converted to a bit.
 func TestQuery_string_operand(t *testing.T) {
 	t.Parallel()
 

@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -47,7 +48,7 @@ func (d *plannerDriver) DriverFor(drivertype.Type) (driver.Driver, error) { retu
 // Open implements driver.Driver.
 func (d *plannerDriver) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	src = src.Clone()
-	src.Location = src.Location.WithType(drivertype.SQLite)
+	src.Location = location.ParseLiteral(drivertype.SQLite, "sqlite3://"+src.Location.Reveal())
 	grip, err := d.SQLDriver.Open(ctx, src, mode)
 	if err != nil {
 		return nil, err
@@ -202,12 +203,13 @@ func newPlannerContextWithEngine(t *testing.T, drvr *plannerDriver, engine drive
 	reg.AddProvider(drivertype.SQLite, sl3)
 	reg.AddProvider(drivertype.DuckDB, th.Registry().ProviderFor(drivertype.DuckDB))
 	reg.AddProvider(plannerType, drvr)
-	grips := driver.NewGrips(reg, th.Files(), secret.NewRegistry(), engine)
+	grips := driver.NewGrips(reg, th.Files(), secret.NewRegistry(),
+		driver.ScratchEngines{Ingest: sqlite3.ScratchEngine{}, Join: engine})
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 
 	src := th.Source(sakila.SL3).Clone()
 	src.Handle = "@pl"
-	src.Location = src.Location.WithType(plannerType)
+	src.Location = location.Parse(plannerType, strings.TrimPrefix(src.Location.Reveal(), "sqlite3://"))
 	coll := &source.Collection{}
 	require.NoError(t, coll.Add(src))
 	require.NoError(t, coll.Add(th.Source(sakila.SL3)))

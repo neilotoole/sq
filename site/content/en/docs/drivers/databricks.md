@@ -234,7 +234,7 @@ sq: insert @sakila/dbx.big failed: insert into big: 0 rows written; the table ma
 ### Tables that `sq` creates
 
 When `--insert` creates the destination table, it types each column by its
-[kind](/docs/detect#kinds):
+[kind](/docs/source/detect#kinds):
 
 | Kind       | Databricks type |
 | ---------- | --------------- |
@@ -499,7 +499,7 @@ table or schema fails: `sq inspect` reads Unity Catalog's `information_schema`, 
 
 ## Type mapping
 
-`sq` maps Databricks types to [kinds](/docs/detect#kinds) as follows:
+`sq` maps Databricks types to [kinds](/docs/source/detect#kinds) as follows:
 
 | Databricks type                                    | Kind       |
 | -------------------------------------------------- | ---------- |
@@ -644,7 +644,9 @@ $ sq inspect --json @sakila/dbx.film_list | jq '{name, table_type, row_count}'
 table, including a count for a Delta table, so diffing two sources with many tables runs many more
 statements than inspecting them.
 
-When one side's row count is unknown, the diff leaves out the row count on both sides.
+When one side's [row count](#row-counts) is unknown, the diff leaves out the row count on both sides.
+But if you use [`--counts`](/docs/diff#compare-row-counts) without `--schema`, an unknown count is an
+error.
 
 ### Constraints
 

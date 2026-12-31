@@ -296,8 +296,10 @@ func (p *pipeline) plan() *queryPlan {
 		reads:         p.staged,
 		sql:           p.targetSQL,
 		noTableHandle: p.noTableHandle,
-		joinEngine:    copyEngine{},
 		query:         sqlQuery{rc: p.rc, text: p.targetSQL, hideSQL: len(p.qc.Args) > 0},
+	}
+	if p.target.scratch != nil {
+		plan.joinEngine = newJoinEngine(p.target.scratch.Engine())
 	}
 	if p.tableRead != nil {
 		// The values are args of the statement, and not part of its text.

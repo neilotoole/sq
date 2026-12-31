@@ -143,7 +143,7 @@ const (
 // all removed. For a listed table, not found is reported as an error, rather
 // than treating the table as empty. The same applies to a table whose source's
 // table names couldn't be fetched: a missing table can't be told apart from a
-// listed table that can't be read. See [diffTableData], [diffTableSchema] and
+// listed table that can't be read. See [diffTableData], [diffTableMeta] and
 // [errTableNoMeta].
 //
 // In a source diff, a table is listed if its exact name is in the side's table
@@ -336,7 +336,7 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 	// and we fall back to the legacy positional alignment.
 	var pkColNames []string
 	var md1, md2 *metadata.Table
-	r1, r2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
+	r1, r2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2, cfg.rowCounts())
 	if mdErr == nil {
 		md1, md2 = r1.Meta, r2.Meta
 		if names, ok := pkMergeKey(md1, md2); ok {
@@ -378,7 +378,7 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 			// too, such as when the first failure canceled it. A side that
 			// isn't sorted doesn't need its metadata.
 			tableMeta := func(td source.Table) (*metadata.Table, error) {
-				r, err := cfg.Run.MDCache.TableMeta(ctx, td)
+				r, err := cfg.Run.MDCache.TableMeta(ctx, td, cfg.rowCounts())
 				return r.Meta, err
 			}
 			if sr1.OrderByColumns {

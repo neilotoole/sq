@@ -232,6 +232,11 @@ type driveri struct {
 
 	// scrubber is Provider.Scrubber.
 	scrubber *secret.Scrubber
+
+	// keepJoinUseNulls is true if the location of the source that the driver was
+	// opened for sets join_use_nulls. SLQ queries then leave the setting alone:
+	// see renderOuterJoinNulls. It's set only on the driver of an open source.
+	keepJoinUseNulls bool
 }
 
 // ConnParams implements driver.SQLDriver. It returns the ClickHouse-specific
@@ -608,6 +613,9 @@ func placeholders(numCols, numRows int) string {
 // is required.
 func (d *driveri) Renderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
+	if !d.keepJoinUseNulls {
+		r.Render = renderOuterJoinNulls(r.Render)
+	}
 	r.SelectAliasesFirst = true
 	r.QuoteString = quoteString
 	r.FunctionNames[ast.FuncNameSchema] = "currentDatabase"
@@ -664,6 +672,13 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
 	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, src.Handle)
 
+	_, opts, _, err := connLocation(src)
+	if err != nil {
+		return nil, err
+	}
+	drvr := &driveri{log: d.log, scrubber: d.scrubber}
+	_, drvr.keepJoinUseNulls = opts.Settings[settingJoinUseNulls]
+
 	db, err := d.doOpen(ctx, src)
 	if err != nil {
 		return nil, err
@@ -674,7 +689,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 		return nil, err
 	}
 
-	g := &grip{log: d.log, db: db, src: src, drvr: d}
+	g := &grip{log: d.log, db: db, src: src, drvr: drvr}
 	g.semver.Prime(ver)
 	return g, nil
 }
@@ -940,7 +955,7 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 // empty_result_for_aggregation_by_empty_set setting.
 func rowExists(ctx context.Context, db sqlz.DB, query string, args ...any) (bool, error) {
 	var n int64
-	err := db.QueryRowContext(ctx, query, args...).Scan(&n)
+	err := sqlz.ScanRow(ctx, db, query, args, &n)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return false, nil

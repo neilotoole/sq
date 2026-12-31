@@ -99,6 +99,12 @@ func OptCaching(enable bool) Option {
 	}
 }
 
+// OptJoinEngine sets the engine of the databases that execute joins. The default
+// is SQLite.
+func OptJoinEngine(engine driver.ScratchEngine) Option {
+	return func(h *Helper) { h.joinEngine = engine }
+}
+
 // OptNoLog disables the test logger.
 func OptNoLog() Option {
 	return func(h *Helper) {
@@ -119,7 +125,9 @@ type Helper struct {
 	files     *files.Files
 	grips     *driver.Grips
 	secretReg *secret.Registry
-	run       *run.Run
+	// joinEngine is set by OptJoinEngine.
+	joinEngine driver.ScratchEngine
+	run        *run.Run
 
 	coll     *source.Collection
 	srcCache map[string]*source.Source
@@ -165,8 +173,9 @@ func New(tb testing.TB, opts ...Option) *Helper { //nolint:thelper
 	tu.RegisterTempDirCleanup(tb)
 
 	h := &Helper{
-		T:       tb,
-		Cleanup: cleanup.New(),
+		T:          tb,
+		Cleanup:    cleanup.New(),
+		joinEngine: sqlite3.ScratchEngine{},
 	}
 
 	ctx, cancelFn := context.WithCancel(context.Background())
@@ -232,7 +241,8 @@ func (h *Helper) init() {
 		// Helper.Source (for harness helpers that bypass Grips, e.g. the
 		// file-copy logic and openNew).
 		h.secretReg = newSecretRegistry()
-		h.grips = driver.NewGrips(h.registry, h.files, h.secretReg, sqlite3.ScratchEngine{})
+		h.grips = driver.NewGrips(h.registry, h.files, h.secretReg,
+			driver.ScratchEngines{Ingest: sqlite3.ScratchEngine{}, Join: h.joinEngine})
 		h.Cleanup.AddC(h.grips)
 
 		h.registry.AddProvider(drivertype.SQLite, &sqlite3.Provider{Log: h.Log()})
@@ -1373,7 +1383,7 @@ func (h *Helper) SourceMetadata(src *source.Source) (*metadata.Source, error) {
 		return nil, err
 	}
 
-	return grip.SourceMetadata(h.Context, false)
+	return grip.SourceMetadata(h.Context, false, driver.WithRowCounts)
 }
 
 // TableMetadata returns metadata for src's table.
@@ -1383,7 +1393,7 @@ func (h *Helper) TableMetadata(src *source.Source, tbl string) (*metadata.Table,
 		return nil, err
 	}
 
-	return grip.TableMetadata(h.Context, tbl)
+	return grip.TableMetadata(h.Context, tbl, driver.WithRowCounts)
 }
 
 // DiffDB fails the test if it leaves src's tables different from how it
@@ -1446,7 +1456,7 @@ func (h *Helper) diffDBSnapshot(ctx context.Context, src *source.Source) ([]diff
 	}
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
-	md, err := grip.SourceMetadata(ctx, false)
+	md, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	if err != nil {
 		return nil, err
 	}

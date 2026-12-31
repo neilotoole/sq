@@ -98,7 +98,8 @@ func newRemoteIngester(cacheDir, tmpDir string) (context.Context, *files.Files, 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchEngine(nil))
+	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil,
+		driver.ScratchEngines{Ingest: newScratchEngine(nil)})
 	return ctx, fs, gs, nil
 }
 
@@ -174,7 +175,8 @@ func newIngestTester(t *testing.T) *ingestTester {
 	it.fs = fs
 
 	engine := newScratchEngine(func(name string) { it.dbPaths = append(it.dbPaths, name) })
-	it.gs = driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, engine)
+	it.gs = driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil,
+		driver.ScratchEngines{Ingest: engine})
 	t.Cleanup(func() { require.NoError(t, it.gs.Close()) })
 
 	csvPath := filepath.Join(tu.TempDir(t, "data"), "data.csv")
@@ -723,7 +725,8 @@ func newDownloadCacheIngester(t *testing.T, cacheDir string, dlCache bool, onCre
 	fs, err := files.New(ctx, optReg, noopLock, tu.TempDir(t, "temp"), cacheDir)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, fs.Close()) })
-	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchEngine(onCreate))
+	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil,
+		driver.ScratchEngines{Ingest: newScratchEngine(onCreate)})
 	t.Cleanup(func() { require.NoError(t, gs.Close()) })
 	return ctx, fs, gs
 }

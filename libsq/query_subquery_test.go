@@ -704,10 +704,11 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			// The where reads the subquery's length, not the projection's
 			// length alias, which follows it.
-			name:         "range-where-before-shadowing-alias",
-			in:           `@sakila | .film | order_by(.film_id) | .[0:10] | where(.length > 100) | .title, .length / 60:length`,
-			wantRecCount: 4,
-			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "AFFAIR PREJUDICE")},
+			name:           "range-where-before-shadowing-alias",
+			in:             `@sakila | .film | order_by(.film_id) | .[0:10] | where(.length > 100) | .title, .length / 60:length`,
+			wantRecCount:   4,
+			joinEngineDiff: "division drops the fraction on SQLite, and not on DuckDB",
+			sinkFns:        []SinkTestFunc{assertSinkCellValue(0, 0, "AFFAIR PREJUDICE")},
 		},
 		{
 			// The ordering that moves out of the subquery sorts on its
@@ -2290,10 +2291,11 @@ func TestQuery_subquery(t *testing.T) {
 			// The order_by names rownum()'s own result column: the rows can't
 			// be numbered in the order of their numbers, so the window has no
 			// ordering.
-			name:         "unique-rownum-order-by-rownum-range",
-			in:           `@sakila | .actor | .first_name, .actor_id | unique | rownum():rn, .actor_id | order_by(.rn) | .[0:3]`,
-			wantRecCount: 3,
-			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"), assertSinkCellString(2, 0, "3")},
+			name:           "unique-rownum-order-by-rownum-range",
+			in:             `@sakila | .actor | .first_name, .actor_id | unique | rownum():rn, .actor_id | order_by(.rn) | .[0:3]`,
+			wantRecCount:   3,
+			joinEngineDiff: "the rows that are numbered have no order",
+			sinkFns:        []SinkTestFunc{assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"), assertSinkCellString(2, 0, "3")},
 		},
 		{
 			// The order_by names its columns with their tables, so the
@@ -4746,16 +4748,14 @@ func TestQuery_subquery(t *testing.T) {
 			// doesn't replace that one, whose having would lose its column:
 			// it reads the range's SELECT as a subquery. Postgres and SQL
 			// Server don't allow an alias in HAVING.
-			name:                   "aggregate-having-order-by-range-projection-of-key",
-			in:                     `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | having(.n > 40) | order_by(.customer_id) | .[0:3] | .customer_id`,
-			minDBVersion:           groupAliasMinVersion,
-			wantErrBelowMinVersion: aliasError("HAVING", "N"),
+			name: "aggregate-having-order-by-range-projection-of-key",
+			in:   `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | having(.n > 40) | order_by(.customer_id) | .[0:3] | .customer_id`,
 			override: driverMap{
-				drivertype.Oracle: `SELECT "CUSTOMER_ID" FROM (SELECT "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING "N" > 40 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID"`,
+				drivertype.Oracle: `SELECT "CUSTOMER_ID" FROM (SELECT "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING (count(*)) > 40 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID"`,
 			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.MySQL,
-				drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.ClickHouse, drivertype.Oracle, drivertype.Pg, drivertype.MSSQL,
 			},
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{

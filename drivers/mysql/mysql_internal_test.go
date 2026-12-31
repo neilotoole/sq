@@ -133,8 +133,10 @@ func TestDBTypeNameFromKind(t *testing.T) {
 
 func TestCanonicalTableType(t *testing.T) {
 	require.Equal(t, sqlz.TableTypeTable, canonicalTableType("BASE TABLE"))
+	require.Equal(t, sqlz.TableTypeTable, canonicalTableType("SYSTEM VERSIONED"))
 	require.Equal(t, sqlz.TableTypeView, canonicalTableType("VIEW"))
 	require.Equal(t, "", canonicalTableType("SYSTEM VIEW"))
+	require.Equal(t, "", canonicalTableType("SEQUENCE"))
 	require.Equal(t, "", canonicalTableType(""))
 }
 

@@ -15,8 +15,8 @@ import (
 var paramEscaper = strings.NewReplacer("+", "%20", "%24", "$")
 
 // WithDatabase returns a copy of l, a URL, that names database name. Any param
-// that names a database is unchanged. It returns an error if l isn't a URL, doesn't
-// parse, or has a placeholder, or if there's no grammar for its driver.
+// that names a database is unchanged. It returns an error if l isn't a Postgres URL,
+// doesn't parse, or has a placeholder.
 func (l Loc) WithDatabase(name string) (Loc, error) {
 	p, err := l.parseForEdit()
 	if err != nil {
@@ -73,12 +73,24 @@ func (l Loc) EditParams(edit func(key, value string) (string, bool), add ...stri
 	return l.WithText(text), nil
 }
 
+// WithoutLogin returns a copy of l without the user and password before its host. It returns l if
+// that's not a URL, or doesn't parse. Its params can still have a secret.
+func (l Loc) WithoutLogin() Loc {
+	d := l.data()
+	p := d.parse()
+	if p.err != nil || !p.userinfo {
+		return l
+	}
+	at := strings.LastIndexByte(p.shape[p.authority.start:p.authority.end], '@')
+	return l.WithText(d.text[:p.authority.start] + d.text[p.authority.start+at+1:])
+}
+
 // parseForEdit returns the parts of l, or an error if l can't be edited. The error
 // doesn't quote l.
 func (l Loc) parseForEdit() (parsed, error) {
-	p, ok := l.data().parse()
+	p := l.data().parse()
 	switch {
-	case !ok || p.syntax != syntaxPostgresURL:
+	case p.syntax != syntaxPostgresURL:
 		return parsed{}, errz.New("can't change location: not a Postgres URL")
 	case len(p.refs) > 0:
 		return parsed{}, errz.New("can't change location: it has a placeholder")

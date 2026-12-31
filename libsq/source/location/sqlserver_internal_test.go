@@ -323,8 +323,7 @@ func TestParseSQLServer(t *testing.T) {
 			[]bool{false, true, false, true, false, false},
 		},
 	} {
-		p, ok := locData{typ: drivertype.MSSQL, text: tc.text}.parse()
-		require.True(t, ok)
+		p := locData{typ: drivertype.MSSQL, text: tc.text}.parse()
 		require.Nil(t, p.err, tc.text)
 		require.NoError(t, checkSpans(p), tc.text)
 		require.Equal(t, tc.want, partStrings(p, tc.text), tc.text)

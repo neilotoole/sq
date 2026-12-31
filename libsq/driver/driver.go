@@ -170,9 +170,14 @@ type SQLDriver interface {
 	// the standard multi-row INSERT approach. Drivers requiring custom
 	// insertion logic (e.g. ClickHouse's native Batch API, or DuckDB's
 	// Appender) implement their own method using the lower-level
-	// NewBatchInsert constructor. The src
-	// arg provides access to the source DSN, which some drivers need
-	// to open native connections. Batch size is computed internally
+	// NewBatchInsert constructor. If the inserter's goroutine panics, it
+	// must report that on ErrCh before it closes ErrCh, because the caller
+	// takes a closed ErrCh to mean that every record was inserted, and
+	// commits. It should send any error only once its counts are final: see
+	// RunBatchInsert.
+	//
+	// The src arg provides access to the source DSN, which some drivers
+	// need to open native connections. Batch size is computed internally
 	// by each driver.
 	NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn, db sqlz.DB,
 		src *source.Source, destTbl string, destColNames []string,
@@ -298,6 +303,26 @@ const (
 	ExecErrUnconfirmed
 )
 
+// CanceledWriteError is the error of a statement that was canceled, if the driver
+// can't tell whether its changes were saved. A driver returns it instead of a bare
+// [context.Canceled], which the user sees as "canceled", and may take to mean that
+// nothing was saved. Use [NewCanceledWriteError] to create one.
+type CanceledWriteError struct {
+	cause error
+}
+
+// NewCanceledWriteError returns a CanceledWriteError for cause, which should be, or
+// wrap, [context.Canceled].
+func NewCanceledWriteError(cause error) error {
+	return errz.Err(&CanceledWriteError{cause: cause}, errz.Skip(1))
+}
+
+// Error implements error. The text is that of the cause.
+func (e *CanceledWriteError) Error() string { return e.cause.Error() }
+
+// Unwrap returns the cause.
+func (e *CanceledWriteError) Unwrap() error { return e.cause }
+
 // ExecErrClassifier classifies err, the error of a batch insert's
 // statement. Arg submitted reports whether the statement was handed to the
 // database driver for execution, so that the server may have received it.
@@ -356,6 +381,17 @@ type InsertConnPreparer interface {
 	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
 }
 
+// IngestBoolConverter is an optional interface implemented by a SQLDriver whose
+// boolean columns store a string such as "true" as text, instead of converting
+// it to a boolean. A document source's booleans are ingested as strings, and a
+// filter such as "where(.active == true)" doesn't match text.
+type IngestBoolConverter interface {
+	// ConvertIngestBools converts the text in the named boolean columns of tbl
+	// to booleans. Each text value is one that strconv.ParseBool accepts.
+	// Other values, including null and the empty string, stay as they are.
+	ConvertIngestBools(ctx context.Context, db sqlz.DB, tbl string, colNames []string) error
+}
+
 // ReadOnlyConflictDetector is an optional interface implemented by
 // drivers whose location syntax can explicitly demand write access,
 // contradicting a read-only request. The canonical example is DuckDB's
@@ -399,6 +435,21 @@ type ReadOnlyEscapeDetector interface {
 	// This protects against mistakes. It's no guarantee for SQL that's meant to
 	// get around it.
 	DetectReadOnlyEscape(loc location.Loc, stmt string) (escape string, err error)
+}
+
+// QueryWriteDetector is an optional interface implemented by a driver that runs some
+// SQL as a query, although it can write, and that can't tell whether the write was
+// saved if the query is canceled. For example, that's so for BigQuery's CALL, and for
+// Postgres's INSERT ... RETURNING. If such a query is canceled, its error is a
+// CanceledWriteError.
+type QueryWriteDetector interface {
+	// QueryMayWrite is called for a query that was canceled. It returns true if query,
+	// which can have more than one statement, isn't known to only read. It isn't run.
+	//
+	// Arg started is true if the query had started to return its result. If it's
+	// false, the driver returned an error for the query. If that error always says
+	// whether the write was saved, QueryMayWrite can return false.
+	QueryMayWrite(query string, started bool) bool
 }
 
 // ReadOnlyReopener is an optional interface implemented by a driver whose

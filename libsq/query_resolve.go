@@ -543,6 +543,12 @@ func (r *resolver) orderKey(sel ast.Node, beforeProj bool) (orderKey, bool) {
 // where payment's columns aren't known, the GROUP BY leaves it to the
 // database, as a single SELECT does.
 //
+// In a having, a name that isn't a group key's, in any case, is that of the
+// result column with that alias, wherever the having is written, though the
+// table can have a column of the name too. For example, amount is the average in
+//
+//	.payment | .staff_id, avg(.amount):amount | group_by(.staff_id) | having(.amount > 4)
+//
 // A having filters the groups, so a name of it that isn't a result column's
 // is a group key: see havingKeyRef. Any other name that could be either is a
 // result column's, such as an aggregate's alias.
@@ -671,6 +677,12 @@ func (r *resolver) queryGroupRef(sel *ast.ColSelectorNode, beforeProj, having bo
 		}
 	}
 
+	if having && result >= 0 && r.sc == nil && isRenamed(r.qm.Cols[result]) && len(r.keySelectors(name)) == 0 {
+		// A column of that name isn't a group key, so it has no single value in
+		// a group. SQLite would use the value of any row.
+		return colRef{kind: refResult, result: result}
+	}
+
 	if !having && result < 0 {
 		result = r.aggregateNamedFold(name)
 	}
@@ -719,6 +731,12 @@ func (r *resolver) queryGroupRef(sel *ast.ColSelectorNode, beforeProj, having bo
 	default:
 		return colRef{}
 	}
+}
+
+// isRenamed returns true if the result column col has an alias, and isn't just a
+// column selected under its own name.
+func isRenamed(col ast.ResultColumn) bool {
+	return col.Alias() != "" && col.Alias() != selectorColName(col)
 }
 
 // aggregates returns true if the result column col holds an aggregate
@@ -778,14 +796,24 @@ func (r *resolver) resultTakes(name string) bool {
 // unknownNames returns the names, without a table, in the query's group_by and
 // having that a result column has too, and that the query doesn't show to be
 // those of columns that it reads: the keys of the group_by, the names of the
-// having that a key's column has, and the names in the arguments of the having's
-// functions, which mean the input's columns if it has them. Any other name of the
-// having is a result column's: see groupRef. The names differ by more than case.
+// having that a key's column has, the names in the arguments of the having's
+// functions, and the names in the expression of a result column that the having
+// names. The last two mean the input's columns if it has them. Any other name of
+// the having is a result column's: see groupRef. The names differ by more than
+// case.
 func (r *resolver) unknownNames() []string {
 	var names []string
 	add := func(name string) {
 		if !slices.ContainsFunc(names, func(s string) bool { return strings.EqualFold(s, name) }) {
 			names = append(names, name)
+		}
+	}
+	// Each of sels means the input's column of the name, if there's one.
+	addInputs := func(sels []*ast.ColSelectorNode) {
+		for _, sel := range sels {
+			if _, known := r.inputColOf(sel); !known && r.resultTakes(sel.ColName()) {
+				add(sel.ColName())
+			}
 		}
 	}
 	if r.qm.GroupBy != nil {
@@ -803,14 +831,25 @@ func (r *resolver) unknownNames() []string {
 				len(r.keysNamed(name)) == 0 && len(r.keySelectors(name)) > 0 {
 				add(name)
 			}
-		}
-		for _, sel := range argSelectors(r.qm.Having) {
-			if _, known := r.inputColOf(sel); !known && r.resultTakes(sel.ColName()) {
-				add(sel.ColName())
+			if ref.kind == refResult {
+				addInputs(r.havingExprSelectors(ref.result))
 			}
 		}
+		addInputs(argSelectors(r.qm.Having))
 	}
 	return names
+}
+
+// havingExprSelectors returns the column selectors without a table in result
+// column i, if a HAVING that names the column has its expression instead: see
+// pipeline.renderRef. A database that prefers a result column in the whole of a
+// HAVING gets the alias of a result column that's only a selector.
+func (r *resolver) havingExprSelectors(i int) []*ast.ColSelectorNode {
+	col := r.qm.Cols[i]
+	if r.qm.resultColsFirst && selectorColName(col) != "" {
+		return nil
+	}
+	return append(bareSelectors(col), argSelectors(col)...)
 }
 
 // ambiguousKeys returns the tables of two group keys that a name of the query's

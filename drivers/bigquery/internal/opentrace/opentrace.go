@@ -21,7 +21,8 @@ import (
 	"time"
 )
 
-// The steps of opening a source. Each is a request.
+// The steps of opening a source. Each is a request, or one try of it: if the driver gives up
+// on a stalled TLS handshake, the next try is another step.
 const (
 	// StepGitHubToken gets the job's ID token from GitHub, in a workflow.
 	StepGitHubToken = "github-token"
@@ -89,7 +90,7 @@ type Trace struct {
 	mu     sync.Mutex
 }
 
-// step is a request.
+// step is a request, or one try of it.
 type step struct {
 	name   string
 	phases []phase
@@ -186,7 +187,7 @@ type Summary struct {
 	Total  time.Duration
 }
 
-// Step is a request.
+// Step is a request, or one try of it.
 type Step struct {
 	Name   string
 	Phases []Phase

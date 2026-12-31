@@ -176,7 +176,8 @@ optional alias. Role (table vs. column vs. table-column) is decided by
 position via the narrowing passes.
 
 **`join`**: `join(.film, .actor.id == .film.id)`. Maps to `JOIN ... ON
-...`. Seven join types, each with a short alias (`left_join` / `ljoin`),
+...`. If the condition is only a column, such as `.film_id` or `.film.film_id`, the column is
+compared in two tables: `expandJoinCol` rewrites the form with a table name. Seven join types, each with a short alias (`left_join` / `ljoin`),
 including `cross_join`; `NATURAL JOIN` is excluded by design.
 
 **`where`**: `where(.id > 10)`. Maps to `WHERE`. Also spelled
@@ -525,7 +526,9 @@ Things that have bitten contributors, beyond those covered above:
   `!x` renders as `NOT (x)`, since only some databases have `!` (MySQL does,
   as a synonym for `NOT`; Postgres doesn't). SQL Server, and Oracle before
   23ai, apply `NOT` only to a predicate, so `!.bit_col` renders as
-  `("bit_col") = 0` on both (`Renderer.LogicalNot`). ClickHouse and Oracle have
+  `("bit_col") = 0` on both (`Renderer.LogicalNot`). Similarly, SQL Server
+  accepts only a predicate as a condition, so `.bit_col && .a > 1` renders as
+  `"bit_col" <> 0 AND "a" > 1` there (`Renderer.ValueCondition`). ClickHouse and Oracle have
   no `~` operator, so `~x` renders as `bitNot(x)` and `-(x)-1` there
   (`Renderer.BitwiseNot`). MySQL's `~` returns an unsigned integer, so `~x`
   renders as `CAST(~(x) AS SIGNED)`, to match the other databases. The

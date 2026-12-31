@@ -25,7 +25,6 @@ import (
 	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
-	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -272,7 +271,11 @@ func validateAddArgs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = checkAddPlaceholder(cmd, loc); err != nil {
+	check := checkAddLocation
+	if !location.IsKnownDriver(driverFlagType(cmd)) {
+		check = checkAddPlaceholder // The config, which can define the driver, isn't loaded.
+	}
+	if _, err = check(cmd, loc); err != nil {
 		return err
 	}
 	if !cmdFlagChanged(cmd, flag.AddStore) {
@@ -284,12 +287,63 @@ func validateAddArgs(cmd *cobra.Command, args []string) error {
 	}
 	if store == flag.AddStoreKeyring {
 		typ := driverFlagType(cmd)
-		if typ == drivertype.None && location.IsSQL(loc) {
-			typ = drivertype.Type(location.Scheme(loc))
+		if typ == drivertype.None {
+			typ = typeForKeyringCheck(loc)
+		}
+		// The path of a database is absolute when its secrets are moved.
+		if loc, err = location.MungeTemplateForDriver(typ, loc); err != nil {
+			return err
 		}
 		return validateKeyringLocation(location.Parse(typ, loc), cmdFlagIsSetTrue(cmd, flag.PasswordPrompt))
 	}
 	return nil
+}
+
+// typeForKeyringCheck returns the driver to read loc as, to check whether it has a secret, before
+// its driver is detected. The path of a file is read as a SQLite database, which can have params.
+func typeForKeyringCheck(loc string) drivertype.Type {
+	switch {
+	case location.IsSQL(loc):
+		return drivertype.Type(location.Scheme(loc))
+	case strings.HasPrefix(loc, string(drivertype.DuckDB)+":"):
+		return drivertype.DuckDB
+	case location.KindOf(secret.Unescape(loc)) == location.KindFile,
+		strings.HasPrefix(loc, string(drivertype.SQLite)+":"):
+		return drivertype.SQLite
+	default:
+		return drivertype.None
+	}
+}
+
+// checkAddLocation returns an error if sq can't read loc, or if loc has a
+// placeholder and a flag that can't be used with one. See checkAddPlaceholder,
+// whose result it returns. A location with a placeholder is checked when that's
+// resolved. The error doesn't quote loc.
+func checkAddLocation(cmd *cobra.Command, loc string) (hasPlaceholder bool, err error) {
+	if hasPlaceholder, err = checkAddPlaceholder(cmd, loc); err != nil || hasPlaceholder {
+		return hasPlaceholder, err
+	}
+	return false, location.Parse(driverFlagType(cmd), loc).Err()
+}
+
+// checkDriverType returns an error if there's no driver for typ.
+func checkDriverType(ru *run.Run, typ drivertype.Type) error {
+	if ru.DriverRegistry.ProviderFor(typ) == nil {
+		return errz.Errorf("unsupported driver type {%s}", source.RedactArg(typ.String()))
+	}
+	return nil
+}
+
+// checkResolvedLocation returns an error if sq can't read resolved, the value of a location that has
+// a placeholder. The error doesn't quote it.
+func checkResolvedLocation(typ drivertype.Type, resolved string) error {
+	if typ == drivertype.Databricks { // It can have other forms until it's munged.
+		var err error
+		if resolved, err = location.MungeForDriver(typ, resolved); err != nil {
+			return err
+		}
+	}
+	return location.ParseLiteral(typ, resolved).Err()
 }
 
 // checkAddPlaceholder returns true if loc has a placeholder. That points at an
@@ -325,26 +379,20 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	// ru.Config is config as loaded at startup, and checks against it only
 	// serve to fail early.
 
-	// keyringRollbackID is set non-empty by applyPassword when (and only
-	// when) --store keyring mints a fresh keyring entry. If anything in
-	// this function later returns an error before the config is
-	// persisted, the deferred cleanup deletes that orphan. After
-	// ConfigStore.Save succeeds, the placeholder is committed to YAML
-	// and we MUST NOT delete the entry — doing so would leave a
-	// dangling reference. The id is cleared at that point.
-	var keyringRollbackID string
+	// Until the source is saved, nothing refers to the keyring entries that are added for it, so
+	// they're deleted if there's an error. After that, they must stay.
+	var entries newKeyringEntries
 	defer func() {
-		if err != nil && keyringRollbackID != "" {
-			if delErr := keyring.NewStore().Delete(ctx, keyringRollbackID); delErr != nil {
-				// Rollback failed: the user may have an orphan keyring
-				// entry they can't easily find (orphan-listing is
-				// pending — see #715). Log so the failure is at least
-				// recoverable from debug output.
-				lg.FromContext(ctx).Warn("Failed to roll back keyring entry on sq add error",
-					lga.Path, keyringRollbackID, lga.Err, delErr)
-			}
+		if err != nil {
+			entries.rollBack(ctx)
 		}
 	}()
+
+	if typ := driverFlagType(cmd); typ != drivertype.None {
+		if err = checkDriverType(ru, typ); err != nil {
+			return err // The location can't be checked without the driver.
+		}
+	}
 
 	loc := wrapBareSecretURI(strings.TrimSpace(args[0]))
 	// Check placeholder syntax on the location as typed. The Databricks
@@ -362,6 +410,10 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		// A server's connection string, such as "host=db user=alice", isn't a path.
 		loc = location.Abs(loc)
 	}
+	hasPlaceholder, err := checkAddLocation(cmd, loc)
+	if err != nil {
+		return err
+	}
 	typedLoc := loc
 	handle, err := handleForAdd(cmd, ru.Config.Collection, loc)
 	if err != nil {
@@ -376,10 +428,6 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	hasPlaceholder, err := checkAddPlaceholder(cmd, loc)
-	if err != nil {
-		return err
-	}
 	if hasPlaceholder {
 		// Resolve relative ${file:...} paths against the current working
 		// directory. The file resolver itself only accepts absolute paths
@@ -400,8 +448,14 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if ru.DriverRegistry.ProviderFor(typ) == nil {
-		return errz.Errorf("unsupported driver type {%s}", typ)
+	if err = checkDriverType(ru, typ); err != nil {
+		return err
+	}
+	if !hasPlaceholder {
+		// Check it again, now that the driver is known, and before it's changed.
+		if err = location.Parse(typ, loc).Err(); err != nil {
+			return err
+		}
 	}
 
 	// Check the option flags as soon as the driver type is known, so that an
@@ -435,11 +489,16 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		}
 
 		// Apply password: store in keyring or inline, per flags and config.
-		// keyringRollbackID is set when --store keyring mints a new entry;
-		// the deferred cleanup at the top of execSrcAdd undoes it on err.
-		if loc, keyringRollbackID, err = applyPassword(ctx, cmd, ru, typ, loc); err != nil {
+		if loc, err = applyPassword(ctx, cmd, ru, typ, loc, &entries); err != nil {
 			return err
 		}
+	} else if secret.OptSecretsStore.Get(options.FromContext(ctx)) == flag.AddStoreKeyring {
+		// There can be a secret next to the placeholder.
+		var moved location.Loc
+		if moved, err = entries.moveSecrets(ctx, location.Parse(typ, loc)); err != nil {
+			return err
+		}
+		loc = moved.Reveal()
 	}
 
 	src, err := newSource(
@@ -475,11 +534,8 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	if !cmdFlagIsSetTrue(cmd, flag.SkipVerify) {
 		// Typically we want to ping the source before adding it.
 		// But, sometimes not, for example if a source is temporarily offline.
-		// Resolve secret placeholders first: with --store keyring we just
-		// wrote the full DSN to keyring and src.Location holds a
-		// ${keyring:...} placeholder; the driver can't ping that literal
-		// string. Same expansion is needed for ${env:...}, ${file:...},
-		// or any composition form.
+		// Resolve secret placeholders first, including those that --store
+		// keyring put in src.Location: the driver can't ping a template.
 		var pingSrc *source.Source
 		pingSrc, err = driver.ResolveSourceSecrets(ctx, ru.SecretRegistry, src)
 		if err != nil {
@@ -498,19 +554,10 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		}
 	}
 
-	if err = saveAddedSource(cmd, src, typedLoc, keyringRollbackID); err != nil {
+	if err = saveAddedSource(cmd, src, typedLoc, entries.ids); err != nil {
 		return err
 	}
-	// Placeholder is now persisted to YAML; the keyring entry it
-	// references is no longer rollback-eligible — deleting it would
-	// leave a dangling ${keyring:<id>} in the saved config.
-	keyringRollbackID = ""
-
-	if hasPlaceholder && src.Location.HasSecret() &&
-		secret.OptSecretsStore.Get(options.FromContext(ctx)) == flag.AddStoreKeyring {
-		_, _ = fmt.Fprintf(ru.ErrOut, "sq: warning: %s: location has both a secret and a placeholder, "+
-			"so the secret is saved in sq.yml, not in the keyring\n", src.Handle)
-	}
+	entries.ids = nil // sq.yml refers to them now.
 
 	if src, err = ru.Config.Collection.Get(src.Handle); err != nil {
 		return err
@@ -548,17 +595,28 @@ func pingAddedSource(ctx context.Context, ru *run.Run, drvr driver.Driver, src *
 // because another process may have taken the handle, or changed the active
 // group, since sq add started.
 //
-// Arg keyringID is the keyring entry that was created for src, or empty.
-func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID string) error {
+// Arg newIDs has the ID of each keyring entry that sq add created for src.
+func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc string, newIDs []string) error {
 	return lockUpdateConfig(cmd, func(cfg *config.Config) error {
 		// With both --skip-verify and --driver, sq add never reads an entry that
 		// the user refers to, so the entry doesn't need to exist. An entry that
 		// sq add created always does.
 		neverRead := cmdFlagIsSetTrue(cmd, flag.SkipVerify) && cmdFlagChanged(cmd, flag.AddDriver)
-		if keyringID != "" || !neverRead {
-			if err := requireKeyringEntries(cmd.Context(), src.Location); err != nil {
+		ids := newIDs
+		if !neverRead {
+			refs, err := src.Location.Refs() // This includes newIDs.
+			if err != nil {
 				return err
 			}
+			ids = nil
+			for _, ref := range refs {
+				if ref.Scheme == "keyring" {
+					ids = append(ids, ref.Path)
+				}
+			}
+		}
+		if err := requireKeyringEntries(cmd.Context(), ids); err != nil {
+			return err
 		}
 
 		if !cmdFlagChanged(cmd, flag.Handle) {
@@ -594,27 +652,20 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 	})
 }
 
-// requireKeyringEntries returns an error if loc refers to a keyring entry that
+// requireKeyringEntries returns an error if any of the keyring entries in ids
 // doesn't exist. Until a source that refers to an entry is saved, the entry
 // looks like an orphan to "sq config keyring prune", which could have deleted
 // it since sq add created or verified it. Call requireKeyringEntries with the
 // config lock held: prune takes the lock too, so it can't delete the entry
 // between the check and the save.
-func requireKeyringEntries(ctx context.Context, loc location.Loc) error {
-	refs, err := loc.Refs()
-	if err != nil {
-		return err
-	}
-	for _, ref := range refs {
-		if ref.Scheme != "keyring" {
-			continue
-		}
-		ok, err := keyring.NewStore().Exists(ctx, ref.Path)
+func requireKeyringEntries(ctx context.Context, ids []string) error {
+	for _, id := range ids {
+		ok, err := keyring.NewStore().Exists(ctx, id)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return errz.Errorf("keyring entry was deleted before the source was saved: %s", ref.Path)
+			return errz.Errorf("keyring entry was deleted before the source was saved: %s", id)
 		}
 	}
 	return nil
@@ -697,24 +748,20 @@ func resolveSecretStore(cmd *cobra.Command, opts options.Options) (string, error
 }
 
 // applyPassword handles secret storage for sq add. It reads any
-// prompted or piped password, then either writes the full DSN to the
-// OS keyring (replacing src.Location with a bare "${keyring:<id>}"
-// placeholder, per Form B) or splices the password inline into loc.
-// The mode is determined by the --store flag, falling back to the
-// secrets.store config option.
+// prompted or piped password, and adds it to loc. Then, if secrets are
+// to be stored in the OS keyring, it moves each secret in loc there, and
+// returns loc with a placeholder for each. The entries are added to
+// entries, which the caller must roll back if there's an error.
 //
-// Returns (newLoc, keyringID, err). keyringID is non-empty only when
-// the --store keyring path executed and a fresh keyring entry was
-// minted; callers must roll it back via keyring.Delete if subsequent
-// steps before the config is persisted fail. For the inline path,
-// keyringID is "" and there is nothing to clean up.
-func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ drivertype.Type, loc string) (
-	newLoc, keyringID string, err error,
-) {
+// The --store flag says where secrets are stored, falling back to the
+// secrets.store config option.
+func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ drivertype.Type, loc string,
+	entries *newKeyringEntries,
+) (newLoc string, err error) {
 	var store string
 	store, err = resolveSecretStore(cmd, options.FromContext(ctx))
 	if err != nil {
-		return loc, "", err
+		return loc, err
 	}
 	useKeyring := store == flag.AddStoreKeyring
 	storeExplicit := cmdFlagChanged(cmd, flag.AddStore)
@@ -723,10 +770,10 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ dri
 	var passwd []byte
 	if cmdFlagIsSetTrue(cmd, flag.PasswordPrompt) {
 		if location.IsServer(typ) && !location.Parse(typ, loc).IsURL() {
-			return loc, "", errz.Errorf("--%s requires a URL location", flag.PasswordPrompt)
+			return loc, errz.Errorf("--%s requires a URL location", flag.PasswordPrompt)
 		}
 		if passwd, err = readPassword(ctx, ru); err != nil {
-			return loc, "", err
+			return loc, err
 		}
 		if typ == drivertype.Databricks {
 			// A Databricks location without credentials gets user "token",
@@ -744,8 +791,11 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ dri
 	// credentials, e.g. ./data.csv or postgres://alice@db/sakila),
 	// fall through to inline. The user's intent is "add this source";
 	// the keyring default shouldn't reject passwordless adds.
-	if useKeyring && (storeExplicit || len(passwd) > 0 || location.Parse(typ, loc).HasSecret()) {
-		return applyKeyring(ctx, ru, typ, loc, passwd)
+	if useKeyring {
+		_, hasSecret, moveErr := previewKeyringMove(location.Parse(typ, loc))
+		if storeExplicit || len(passwd) > 0 || hasSecret || moveErr != nil {
+			return applyKeyring(ctx, ru, typ, loc, passwd, entries)
+		}
 	}
 
 	if len(passwd) > 0 {
@@ -754,14 +804,12 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ dri
 		// placeholder template in which '$$' means a literal '$', so
 		// escape it; the connect path (ResolveSourceSecrets) unescapes.
 		// Escape before WithPassword: '$' is never percent-encoded in
-		// userinfo, so the '$$' pairs survive URL encoding intact. The
-		// keyring path above needs no escaping: keyring slots hold
-		// literal values that Registry.Expand splices raw.
+		// userinfo, so the '$$' pairs survive URL encoding intact.
 		if loc, err = location.WithPassword(loc, secret.Escape(string(passwd))); err != nil {
-			return loc, "", err
+			return loc, err
 		}
 	}
-	return loc, "", nil
+	return loc, nil
 }
 
 // mungeLocationForType applies driver-specific location munging for
@@ -925,13 +973,13 @@ func resolveDriverType(
 		if err != nil {
 			return "", errz.Wrapf(err,
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
-				redactUntyped(loc), flag.AddDriver, flag.SkipVerify)
+				location.Parse(drivertype.None, loc).String(), flag.AddDriver, flag.SkipVerify)
 		}
 		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
 			// Show a generic error with the redacted template.
-			shown := redactUntyped(loc)
+			shown := location.Parse(drivertype.None, loc).String()
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
@@ -939,6 +987,12 @@ func resolveDriverType(
 					"or pass --%s",
 				shown, shown, flag.AddDriver,
 			)
+		}
+		if err = checkDriverType(ru, typ); err != nil {
+			return "", err
+		}
+		if err = checkResolvedLocation(typ, resolved); err != nil {
+			return "", err
 		}
 		return typ, nil
 	}
@@ -967,19 +1021,6 @@ func resolveDriverType(
 		return "", errz.Errorf("unable to determine driver type: use --%s flag", flag.AddDriver)
 	}
 	return typ, nil
-}
-
-// redactUntyped returns loc as an error can show it if sq doesn't know its driver. With no driver
-// type, the location package can miss part of a password, unless loc is a URL. So this masks all
-// of any other text that can have a login in it, which has a "=" or "@".
-func redactUntyped(loc string) string {
-	if location.Scheme(loc) == "" {
-		text, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "" })
-		if err != nil || strings.ContainsAny(text, "=@") {
-			return "xxxxx"
-		}
-	}
-	return location.Parse(drivertype.None, loc).String()
 }
 
 // driverTypeFromResolved infers a driver type from a placeholder's
@@ -1027,112 +1068,60 @@ func driverTypeFromResolved(
 // to it, from --password: a preview can check for that flag without reading the
 // password. The error doesn't show loc.
 func validateKeyringLocation(loc location.Loc, hasPassword bool) error {
-	if !hasPassword && !loc.HasSecret() {
+	_, hasSecret, err := previewKeyringMove(loc)
+	switch {
+	case err != nil:
+		return err
+	case hasPassword:
+		if !isURLLocation(loc.Reveal()) {
+			return errz.Errorf("--%s %s requires a URL location", flag.AddStore, flag.AddStoreKeyring)
+		}
+	case !hasSecret:
 		return errz.Errorf(
 			"--%s %s requires a password or other secret in the location, or --%s",
 			flag.AddStore, flag.AddStoreKeyring, flag.PasswordPrompt,
 		)
 	}
-	if err := checkMalformedLocation(loc); err != nil {
-		return err
-	}
-	if hasPassword && !isURLLocation(loc.Reveal()) {
-		return errz.Errorf("--%s %s requires a URL location", flag.AddStore, flag.AddStoreKeyring)
-	}
 	return nil
 }
 
-// checkMalformedLocation returns an error if loc's driver can't parse it. In the
-// keyring, a malformed location is hard to find and fix. The error says what's wrong,
-// but doesn't quote loc, because any part of it could be the password.
-func checkMalformedLocation(loc location.Loc) error {
-	switch loc.Type() { //nolint:exhaustive // the rest are checked with net/url
-	case drivertype.Pg:
-		// Postgres accepts some URLs that net/url doesn't, such as one with several hosts.
-		return loc.Err()
-	case drivertype.SQLite, drivertype.DuckDB:
-		return nil // It's a path, so "%" is only a character.
-	}
-	text := loc.Reveal()
-	if scheme, _, ok := strings.Cut(text, "://"); !ok || strings.ContainsAny(scheme, "=;/ ") {
-		return nil // It isn't a URL, but a param of a keyword string can be one.
-	}
-	if _, err := url.Parse(text); err != nil {
-		return errz.Wrap(httpz.URLErrorReason(err), "malformed location")
-	}
-	return nil
-}
-
-// applyKeyring writes the resolved DSN to the OS keyring at a fresh
-// opaque ID and returns "${keyring:<id>}" as the new Location.
+// applyKeyring adds passwd to loc, if there is one, and moves each secret in
+// loc to the OS keyring. It returns loc with a placeholder for each. The
+// entries are added to entries, which the caller must roll back if there's an
+// error.
 //
-// Preconditions enforced here (per the Form B contract):
-//   - loc must not be malformed.
-//   - A secret must be available. Either:
-//     (a) loc already has one, in which case it is stored
-//     verbatim; or
-//     (b) passwd is non-empty (the caller has read -p / piped stdin),
-//     in which case it is spliced into loc's userinfo before storage,
-//     and loc must have a host.
-//
-// No prompting fallback. An earlier version called readPassword
-// silently when neither (a) nor (b) held; that path hung non-interactive
-// callers and produced incomplete keyring entries on /dev/null-style
-// stdin. Require the user to opt into prompting via the explicit -p
-// flag instead.
-// applyKeyring returns (newLoc, mintedID, err). On success, mintedID
-// is the keyring path the caller is responsible for rolling back if
-// any downstream step before the config is persisted fails — leaving
-// the entry behind would orphan it. On error, mintedID is "" and the
-// caller has nothing to clean up.
-func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc string, passwd []byte) (
-	newLoc, mintedID string, err error,
-) {
+// It returns an error if loc is malformed, or if there's no secret. Then it
+// doesn't prompt for a password: that needs the explicit -p flag, because a
+// prompt would hang a non-interactive caller.
+func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc string, passwd []byte,
+	entries *newKeyringEntries,
+) (newLoc string, err error) {
 	if err = validateKeyringLocation(location.Parse(typ, loc), len(passwd) > 0); err != nil {
-		return loc, "", err
+		return loc, err
 	}
-
-	// The typed loc is a placeholder template ('$$' means a literal
-	// '$'; zero refs guaranteed by the caller), but the keyring slot
-	// holds a literal that Registry.Expand splices raw at connect.
-	// Convert to literal form now, before the raw literal password is
-	// spliced in below.
-	loc = secret.Unescape(loc)
 
 	if len(passwd) > 0 {
-		var spliced string
-		spliced, err = location.WithPassword(loc, string(passwd))
-		if err != nil {
-			return loc, "", err
+		// The location is a template: see applyPassword.
+		if loc, err = location.WithPassword(loc, secret.Escape(string(passwd))); err != nil {
+			return loc, err
 		}
-		loc = spliced
 	}
 
-	// The stored location is the bare keyring placeholder, which
-	// ValidateSource can't see into, so validate the location here,
-	// before it is stored.
+	// Validate the location before anything is stored.
 	drvr, err := ru.DriverRegistry.DriverFor(typ)
 	if err != nil {
-		return loc, "", err
+		return loc, err
 	}
-	// loc is unescaped already, so it isn't a template.
-	probe := &source.Source{Location: location.ParseLiteral(typ, loc)}
+	probe := &source.Source{Location: location.ParseLiteral(typ, secret.Unescape(loc))}
 	if _, err = drvr.ValidateSource(probe); err != nil {
-		return loc, "", err
+		return loc, err
 	}
 
-	kr := keyring.NewStore()
-	var id string
-	id, err = kr.NewID(ctx)
+	moved, err := entries.moveSecrets(ctx, location.Parse(typ, loc))
 	if err != nil {
-		return loc, "", errz.Wrap(err, "mint keyring id")
+		return loc, err
 	}
-
-	if err = kr.Set(ctx, id, loc); err != nil {
-		return loc, "", errz.Wrap(err, "write to keyring")
-	}
-
-	return "${keyring:" + id + "}", id, nil
+	return moved.Reveal(), nil
 }
 
 // isURLLocation reports whether loc parses as a URL with a non-empty

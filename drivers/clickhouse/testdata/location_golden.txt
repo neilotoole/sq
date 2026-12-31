@@ -8,7 +8,7 @@
 "open: http://alice:hunter2@db.example:8123/sakila\nbatch: addr=[\"db.example:8123\"] database=\"sakila\" user=\"alice\" password=\"hunter2\"\nschema open: http://alice:hunter2@db.example:8123/sakila?database=sch\nschema batch: addr=[\"db.example:8123\"] database=\"sch\" user=\"alice\" password=\"hunter2\""
 
 ### ch_https_1
-"open: error: invalid source location for @ch_https_1: clickhouse [dsn parse]: https without TLS\nbatch: error: invalid source location for @ch_https_1: clickhouse [dsn parse]: https without TLS\nschema open: error: invalid source location for @ch_https_1: clickhouse [dsn parse]: https without TLS\nschema batch: error: invalid source location for @ch_https_1: clickhouse [dsn parse]: https without TLS"
+"open: error: source @ch_https_1: invalid clickhouse location: clickhouse [dsn parse]: https without TLS\nbatch: error: source @ch_https_1: invalid clickhouse location: clickhouse [dsn parse]: https without TLS\nschema open: error: source @ch_https_1: invalid clickhouse location: clickhouse [dsn parse]: https without TLS\nschema batch: error: source @ch_https_1: invalid clickhouse location: clickhouse [dsn parse]: https without TLS"
 
 ### ch_lit_1
 "open: clickhouse://sakila:p_ssW0rd@server:9000/sakila\nbatch: addr=[\"server:9000\"] database=\"sakila\" user=\"sakila\" password=\"p_ssW0rd\"\nschema open: clickhouse://sakila:p_ssW0rd@server:9000/sakila?database=sch\nschema batch: addr=[\"server:9000\"] database=\"sch\" user=\"sakila\" password=\"p_ssW0rd\""
@@ -32,13 +32,13 @@
 "open: clickhouse://alice@db:9000/sakila?http_proxy=&secure=true\nbatch: addr=[\"db:9000\"] database=\"sakila\" user=\"alice\" password=\"\"\nschema open: clickhouse://alice@db:9000/sakila?database=sch&http_proxy=&secure=true\nschema batch: addr=[\"db:9000\"] database=\"sch\" user=\"alice\" password=\"\""
 
 ### ch_lit_16
-"open: error: invalid source location for @ch_lit_16: invalid param {http_proxy}\nbatch: error: invalid source location for @ch_lit_16: invalid param {http_proxy}\nschema open: error: invalid source location for @ch_lit_16: invalid param {http_proxy}\nschema batch: error: invalid source location for @ch_lit_16: invalid param {http_proxy}"
+"open: error: source @ch_lit_16: invalid clickhouse location: invalid param {http_proxy}\nbatch: error: source @ch_lit_16: invalid clickhouse location: invalid param {http_proxy}\nschema open: error: source @ch_lit_16: invalid clickhouse location: invalid param {http_proxy}\nschema batch: error: source @ch_lit_16: invalid clickhouse location: invalid param {http_proxy}"
 
 ### ch_lit_17
 "open: clickhouse://alice@db:9000/sakila?http_proxy=http://bob:s3cret@proxy.example:3128\nbatch: addr=[\"db:9000\"] database=\"sakila\" user=\"alice\" password=\"\"\nschema open: clickhouse://alice@db:9000/sakila?database=sch&http_proxy=http%3A%2F%2Fbob%3As3cret%40proxy.example%3A3128\nschema batch: addr=[\"db:9000\"] database=\"sch\" user=\"alice\" password=\"\""
 
 ### ch_lit_18
-"open: error: invalid source location for @ch_lit_18: invalid port at byte 47\nbatch: error: invalid source location for @ch_lit_18: invalid port at byte 47\nschema open: error: invalid source location for @ch_lit_18: invalid port at byte 47\nschema batch: error: invalid source location for @ch_lit_18: invalid port at byte 47"
+"error: source @ch_lit_18: invalid clickhouse location: invalid port at byte 47"
 
 ### ch_lit_19
 "open: clickhouse://:9000\nbatch: addr=[\":9000\"] database=\"\" user=\"\" password=\"\"\nschema open: clickhouse://:9000?database=sch\nschema batch: addr=[\":9000\"] database=\"sch\" user=\"\" password=\"\""
@@ -98,7 +98,7 @@
 "open: clickhouse://user:p%40ss@localhost:9000/mydb?database=mydb2&secure=true&max_execution_time=60\nbatch: addr=[\"localhost:9000\"] database=\"mydb2\" user=\"user\" password=\"p@ss\"\nschema open: clickhouse://user:p%40ss@localhost:9000/mydb?database=sch&max_execution_time=60&secure=true\nschema batch: addr=[\"localhost:9000\"] database=\"sch\" user=\"user\" password=\"p@ss\""
 
 ### ch_lit_36
-"open: error: invalid source location for @ch_lit_36: invalid host at byte 26\nbatch: error: invalid source location for @ch_lit_36: invalid host at byte 26\nschema open: error: invalid source location for @ch_lit_36: invalid host at byte 26\nschema batch: error: invalid source location for @ch_lit_36: invalid host at byte 26"
+"error: source @ch_lit_36: invalid clickhouse location: invalid host at byte 26"
 
 ### ch_lit_4
 "open: clickhouse://sakila:p_ssW0rd@localhost:9000?database=mydb\nbatch: addr=[\"localhost:9000\"] database=\"mydb\" user=\"sakila\" password=\"p_ssW0rd\"\nschema open: clickhouse://sakila:p_ssW0rd@localhost:9000?database=sch\nschema batch: addr=[\"localhost:9000\"] database=\"sch\" user=\"sakila\" password=\"p_ssW0rd\""
@@ -116,10 +116,10 @@
 "open: clickhouse://alice:9000\nbatch: addr=[\"alice:9000\"] database=\"\" user=\"\" password=\"\"\nschema open: clickhouse://alice:9000?database=sch\nschema batch: addr=[\"alice:9000\"] database=\"sch\" user=\"\" password=\"\""
 
 ### ch_lit_9
-"open: error: invalid source location for @ch_lit_9: invalid port at byte 20\nbatch: error: invalid source location for @ch_lit_9: invalid port at byte 20\nschema open: error: invalid source location for @ch_lit_9: invalid port at byte 20\nschema batch: error: invalid source location for @ch_lit_9: invalid port at byte 20"
+"error: source @ch_lit_9: invalid clickhouse location: invalid port at byte 20"
 
 ### ch_one_slash_1
-"open: clickhouse://:9000/alice:hunter2@db.invalid:1/db\nbatch: addr=[\":9000\"] database=\"alice:hunter2@db.invalid:1/db\" user=\"\" password=\"\"\nschema open: clickhouse://:9000/alice:hunter2@db.invalid:1/db?database=sch\nschema batch: addr=[\":9000\"] database=\"sch\" user=\"\" password=\"\""
+"error: source @ch_one_slash_1: invalid clickhouse location: no '://' after the scheme"
 
 ### ch_other_scheme_1
 "open: tcp://alice:hunter2@db.example:9000/sakila\nbatch: addr=[\"db.example:9000\"] database=\"sakila\" user=\"alice\" password=\"hunter2\"\nschema open: tcp://alice:hunter2@db.example:9000/sakila?database=sch\nschema batch: addr=[\"db.example:9000\"] database=\"sch\" user=\"alice\" password=\"hunter2\""
@@ -131,7 +131,7 @@
 "open: clickhouse://alice:hunter2@db.example:9000/sakila?http_proxy=http%3A%2F%2Fbob%3As3cret%40proxy%3A3128\nbatch: addr=[\"db.example:9000\"] database=\"sakila\" user=\"alice\" password=\"hunter2\"\nschema open: clickhouse://alice:hunter2@db.example:9000/sakila?database=sch&http_proxy=http%3A%2F%2Fbob%3As3cret%40proxy%3A3128\nschema batch: addr=[\"db.example:9000\"] database=\"sch\" user=\"alice\" password=\"hunter2\""
 
 ### ch_pw_1
-"open: error: invalid source location for @ch_pw_1: invalid port at byte 16\nbatch: error: invalid source location for @ch_pw_1: invalid port at byte 16\nschema open: error: invalid source location for @ch_pw_1: invalid port at byte 16\nschema batch: error: invalid source location for @ch_pw_1: invalid port at byte 16"
+"error: source @ch_pw_1: invalid clickhouse location: invalid port at byte 16"
 
 ### ch_pw_10
 "open: clickhouse://u:a:b@h:1/d\nbatch: addr=[\"h:1\"] database=\"d\" user=\"u\" password=\"a:b\"\nschema open: clickhouse://u:a%3Ab@h:1/d?database=sch\nschema batch: addr=[\"h:1\"] database=\"sch\" user=\"u\" password=\"a:b\""
@@ -146,25 +146,25 @@
 "open: clickhouse://u:a&b@h:1/d\nbatch: addr=[\"h:1\"] database=\"d\" user=\"u\" password=\"a&b\"\nschema open: clickhouse://u:a&b@h:1/d?database=sch\nschema batch: addr=[\"h:1\"] database=\"sch\" user=\"u\" password=\"a&b\""
 
 ### ch_pw_2
-"open: error: invalid source location for @ch_pw_2: invalid port at byte 16\nbatch: error: invalid source location for @ch_pw_2: invalid port at byte 16\nschema open: error: invalid source location for @ch_pw_2: invalid port at byte 16\nschema batch: error: invalid source location for @ch_pw_2: invalid port at byte 16"
+"error: source @ch_pw_2: invalid clickhouse location: invalid port at byte 16"
 
 ### ch_pw_3
-"open: error: invalid source location for @ch_pw_3: character must be percent-encoded at byte 17\nbatch: error: invalid source location for @ch_pw_3: character must be percent-encoded at byte 17\nschema open: error: invalid source location for @ch_pw_3: character must be percent-encoded at byte 17\nschema batch: error: invalid source location for @ch_pw_3: character must be percent-encoded at byte 17"
+"error: source @ch_pw_3: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### ch_pw_4
-"open: error: invalid source location for @ch_pw_4: character must be percent-encoded at byte 17\nbatch: error: invalid source location for @ch_pw_4: character must be percent-encoded at byte 17\nschema open: error: invalid source location for @ch_pw_4: character must be percent-encoded at byte 17\nschema batch: error: invalid source location for @ch_pw_4: character must be percent-encoded at byte 17"
+"error: source @ch_pw_4: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### ch_pw_5
 "open: clickhouse://u:a@b@h:1/d\nbatch: addr=[\"h:1\"] database=\"d\" user=\"u\" password=\"a@b\"\nschema open: clickhouse://u:a%40b@h:1/d?database=sch\nschema batch: addr=[\"h:1\"] database=\"sch\" user=\"u\" password=\"a@b\""
 
 ### ch_pw_6
-"open: error: invalid source location for @ch_pw_6: invalid port at byte 16\nbatch: error: invalid source location for @ch_pw_6: invalid port at byte 16\nschema open: error: invalid source location for @ch_pw_6: invalid port at byte 16\nschema batch: error: invalid source location for @ch_pw_6: invalid port at byte 16"
+"error: source @ch_pw_6: invalid clickhouse location: invalid port at byte 16"
 
 ### ch_pw_7
-"open: error: invalid source location for @ch_pw_7: invalid percent-encoding at byte 17\nbatch: error: invalid source location for @ch_pw_7: invalid percent-encoding at byte 17\nschema open: error: invalid source location for @ch_pw_7: invalid percent-encoding at byte 17\nschema batch: error: invalid source location for @ch_pw_7: invalid percent-encoding at byte 17"
+"error: source @ch_pw_7: invalid clickhouse location: invalid percent-encoding at byte 17"
 
 ### ch_pw_8
-"open: error: invalid source location for @ch_pw_8: character must be percent-encoded at byte 17\nbatch: error: invalid source location for @ch_pw_8: character must be percent-encoded at byte 17\nschema open: error: invalid source location for @ch_pw_8: character must be percent-encoded at byte 17\nschema batch: error: invalid source location for @ch_pw_8: character must be percent-encoded at byte 17"
+"error: source @ch_pw_8: invalid clickhouse location: character must be percent-encoded at byte 17"
 
 ### ch_pw_9
 "open: clickhouse://u:12/b@h:1/d\nbatch: addr=[\"u:12\"] database=\"b@h:1/d\" user=\"\" password=\"\"\nschema open: clickhouse://u:12/b@h:1/d?database=sch\nschema batch: addr=[\"u:12\"] database=\"sch\" user=\"\" password=\"\""

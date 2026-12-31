@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +29,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 // TestProvider_DriverFor verifies the Provider returns a driver for the
@@ -497,6 +501,82 @@ func TestDetectConnParams_ExportedWrapper(t *testing.T) {
 	require.Nil(t, params)
 }
 
+// TestSchemaMethods_NoQuery verifies that the driver doesn't ask the server for
+// the name of the schema, because it may refuse PRAGMA database_list.
+func TestSchemaMethods_NoQuery(t *testing.T) {
+	db := sql.OpenDB(&failConnector{err: errz.New("boom")})
+	t.Cleanup(func() { _ = db.Close() })
+	d := &driveri{}
+
+	got, err := d.CurrentSchema(t.Context(), db)
+	require.NoError(t, err)
+	require.Equal(t, "main", got)
+
+	schemas, err := d.ListSchemas(t.Context(), db)
+	require.NoError(t, err)
+	require.Equal(t, []string{"main"}, schemas)
+
+	md, err := d.ListSchemaMetadata(t.Context(), db)
+	require.NoError(t, err)
+	require.Equal(t, []*metadata.Schema{{Name: "main", Catalog: "default"}}, md)
+
+	for schma, want := range map[string]bool{"main": true, "": false, "temp": false, "nope": false} {
+		exists, err := d.SchemaExists(t.Context(), db, schma)
+		require.NoError(t, err)
+		require.Equal(t, want, exists, schma)
+	}
+
+	frag, err := d.Renderer().FunctionOverrides[ast.FuncNameSchema](nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, "(SELECT 'main')", frag)
+}
+
+// TestTableExists_Schema verifies that TableExists doesn't ask the server which
+// schemas it has if the source has a schema override.
+func TestTableExists_Schema(t *testing.T) {
+	for schma, want := range map[string]bool{"": true, "main": true, "MAIN": true, "temp": false, "nope": false} {
+		db, _, bodies := newStmtTestDB(t, `{"results":[{"columns":["n"],"types":["integer"],"values":[[1]]}]}`)
+		got, err := (&driveri{schema: schma}).TableExists(t.Context(), db, "actor")
+		require.NoError(t, err)
+		require.Equal(t, want, got, schma)
+		require.NotContains(t, strings.Join(*bodies, "\n"), "database_list", schma)
+	}
+}
+
+// TestDBProperties_NotAuthorized verifies that DBProperties omits a pragma that the
+// server refuses to read, and returns any other error.
+func TestDBProperties_NotAuthorized(t *testing.T) {
+	const denied = `{"error":"not authorized","error_v2":{"message":"not authorized",` +
+		`"sqlite":{"code":23,"extended_code":23}}}`
+	var cacheSize string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := r.URL.RawQuery + string(body)
+		result := `{"columns":["page_size"],"types":["integer"],"values":[[4096]]}`
+		switch {
+		case strings.Contains(q, "pragma_pragma_list"):
+			result = `{"columns":["name"],"types":["text"],"values":[["cache_size"],["page_size"]]}`
+		case strings.Contains(q, "pragma_cache_size"):
+			result = cacheSize
+		}
+		_, _ = w.Write([]byte(`{"results":[` + result + `]}`))
+	}))
+	t.Cleanup(server.Close)
+	db := sql.OpenDB(newTestConnector(server.URL+"?disableClusterDiscovery=true", newTransport(false)))
+	t.Cleanup(func() { _ = db.Close() })
+	d := &driveri{}
+
+	cacheSize = denied
+	props, err := d.DBProperties(t.Context(), db)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"page_size": int64(4096)}, props)
+
+	cacheSize = `{"error":"disk I/O error","error_v2":{"message":"disk I/O error",` +
+		`"sqlite":{"code":10,"extended_code":10}}}`
+	_, err = d.DBProperties(t.Context(), db)
+	require.ErrorContains(t, err, "read pragma: cache_size")
+}
+
 // TestQueryMethods_ErrorPaths covers the error-return branch of the
 // DB-backed driver methods by pointing them at a connection that always
 // fails to connect (failConnector). Each method's first query/exec
@@ -508,14 +588,6 @@ func TestQueryMethods_ErrorPaths(t *testing.T) {
 	ctx := context.Background()
 
 	_, err := d.DBProperties(ctx, db)
-	require.Error(t, err)
-	_, err = d.CurrentSchema(ctx, db)
-	require.Error(t, err)
-	_, err = d.SchemaExists(ctx, db, "main")
-	require.Error(t, err)
-	_, err = d.ListSchemas(ctx, db)
-	require.Error(t, err)
-	_, err = d.ListSchemaMetadata(ctx, db)
 	require.Error(t, err)
 	_, err = d.ListTableNames(ctx, db, "", true, true)
 	require.Error(t, err)

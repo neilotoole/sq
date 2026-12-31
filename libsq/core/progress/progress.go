@@ -258,10 +258,11 @@ func (p *Progress) HideOnWriter(w io.Writer) io.Writer {
 		// Although we're about to kill the pcLifecycle, a new one may be created
 		// later, but not before the render delay has elapsed anew.
 		p.notBefore = time.Now().Add(p.renderDelay)
+		life := p.life
 		p.mu.Unlock()
 
-		// Note that it's safe to invoke p.life.kill on a nil pcLifecycle.
-		p.life.kill()
+		// Note that it's safe to invoke kill on a nil pcLifecycle.
+		life.kill()
 	})
 }
 
@@ -276,7 +277,10 @@ func (p *Progress) destroy() {
 
 	p.destroyOnce.Do(func() {
 		defer close(p.destroyedCh)
-		p.life.kill()
+		p.mu.Lock()
+		life := p.life
+		p.mu.Unlock()
+		life.kill()
 	})
 }
 
