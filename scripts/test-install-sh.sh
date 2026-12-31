@@ -51,6 +51,7 @@ cases=(
   apt-move-only-upgrade
   apt-deb-by-hand
   apt-older-sq
+  apt-back-to-old
   apt-newer-sqio
   apt-held-sq
   apt-sequoia-after-debian-12
@@ -189,7 +190,7 @@ want_sequoia() {
 want_moved() {
   want_debs "sqio=$1"
   apt-mark showmanual | grep -qx sqio || fail "sqio is not marked as manually installed"
-  printf "Package: sq\nPin: origin apt.fury.io\nPin-Priority: -1\n" > /tmp/want_pin
+  printf "Package: sq\nPin: origin apt.fury.io\nPin-Priority: -2\n" > /tmp/want_pin
   grep -v "^Explanation:" "$pin" | cmp -s - /tmp/want_pin || fail "unexpected pin: $(cat "$pin")"
   upgrade_all
   apt-get autoremove -y -qq > /dev/null
@@ -414,6 +415,30 @@ state later
 apt_install notice
 want_sq 0.63.0
 want_moved 0.63.0
+'
+    ;;
+  apt-back-to-old)
+    # Going back from sqio to an older version, in both ways that the install docs
+    # give. A hold must keep it through upgrades, and install.sh must then move it
+    # to sqio again.
+    image=debian:stable
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+state new
+curl -fsS -o /tmp/old.deb https://apt.fury.io/neilotoole/files/old.deb
+apt_install quiet
+want_debs "sqio=0.62.0"
+for pkg in /tmp/old.deb "sq=$old_version"; do
+  apt install -y "$pkg"
+  apt-mark hold sq
+  upgrade_all
+  want_debs "sq=$old_version"
+  want_sq "$old_version"
+  apt-mark unhold sq
+  apt_install notice
+  want_moved 0.62.0
+done
 '
     ;;
   apt-newer-sqio)

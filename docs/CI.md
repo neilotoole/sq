@@ -45,7 +45,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | CodeQL site                 | `codeql-site.yml`           | every PR, push on `site/**` or its CodeQL files, Fri 11:00 UTC                    | JavaScript security analysis for the site                                                    | nothing                                            |
 | Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                         | Installs the published release on each channel                                               | nothing (post-publish canary)                      |
 | Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, its GoReleaser configs, workflow or scripts; dispatch | Builds both image variants for both platforms and smoke-tests them                           | nothing                                            |
-| Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                      | Runs the checked-out `install.sh` in containers, one job per case                            | nothing                                            |
+| Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh`, `.deb` config or tests, Wed 08:41 UTC, dispatch          | Runs the checked-out `install.sh` in containers, one job per case                            | nothing                                            |
 | Repology check              | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch                               | Reports downstream packages behind the latest release                                        | nothing                                            |
 | Site CI                     | `site-ci.yml`               | push/PR on `site/**` or `jsonschema/**`                                           | Lint and build the site (`make ci`)                                                          | nothing                                            |
 | Site Publish (dispatch)     | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                                           | Manual production publish                                                                    | n/a                                                |
@@ -82,7 +82,7 @@ flowchart TD
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
   PR -->|".devcontainer/** or Makefile"| dc[Dev Container]
   PR -->|"site/** or jsonschema/**"| site[Site CI]
-  PR -->|"install.sh or its test"| tis[Test install.sh]
+  PR -->|"install.sh, the .deb config or their tests"| tis[Test install.sh]
   PR -->|"packages/docker/**, the image's GoReleaser configs, or the workflow and its scripts"| dsm[Docker Smoke]
   PR -->|"Repology check or its config"| rep["Repology check<br/>report only"]
 ```
@@ -274,9 +274,10 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   [signs and notarizes](#macos-signing-and-notarization) its binaries.
 - `release-verify`: on `v*` tags. It first generates the [release notes](#release-notes), so a bad
   CHANGELOG section fails within seconds, then runs the
-  [JSON Schema release checks](#json-schema-release-checks). The `db-release*` jobs wait for it, but
-  not for `lint`, which takes several minutes longer. If `lint` fails on a tag, the database tests
-  may already be running, but nothing is published.
+  [JSON Schema release checks](#json-schema-release-checks), and checks that
+  [`sqio`](./RELEASING.md#the-sqio-deb) is public in our apt repo. The `db-release*` jobs wait for
+  it, but not for `lint`, which takes several minutes longer. If `lint` fails on a tag, the database
+  tests may already be running, but nothing is published.
 - `db-release`, `db-release-databricks`, `db-release-bigquery`, `publish`, `release-provenance`, and
   the `docker-publish*` and `test-install*` jobs: see [Release](#release).
 

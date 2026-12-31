@@ -19,7 +19,7 @@ const aptList = "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/
 // The content of the apt pin as install.sh writes it (aptPin), as it wrote it
 // from v0.58.1 to v0.61.0 (aptBlockPin), and before that (aptOldPin).
 const (
-	aptPin      = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: -1\n"
+	aptPin      = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: -2\n"
 	aptOldPin   = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: 501\n"
 	aptBlockPin = aptOldPin + "\nPackage: sq\nPin: version *\nPin-Priority: -1\n"
 )
@@ -387,6 +387,9 @@ func TestInstallScript(t *testing.T) {
 	pin, _, ok = strings.Cut(pin, "\nEOF\n")
 	require.True(t, ok)
 	require.Contains(t, pin+"\n", "\n"+aptPin)
+	// sq v0.58.1 to v0.61.0 takes this text to mean that apt can't replace it with
+	// Sequoia, and then its update notice suggests an apt command, which would.
+	require.NotContains(t, pin, "Pin-Priority: -1")
 	require.Contains(t, string(data), "\n  apt install -y sqio sq-\n")
 
 	// The notice about the new package name links to a section of the docs.

@@ -181,11 +181,15 @@ If you downloaded the `.deb`, install the new one with `sudo dpkg -i`. It replac
 file is now called `sqio_<version>_linux_<arch>.deb`.
 
 To uninstall, remove `sqio`. If `apt upgrade` switched you, you also have an empty package called
-`sq`. Removing only that one leaves the `sq` command in place, but this removes both:
+`sq`, and this removes both:
 
 ```shell
 $ sudo apt remove sqio
 ```
+
+Don't remove only the empty package. The `sq` command stays at first, but `apt autoremove` then
+removes it. To get rid of just the empty package, run the [install command](/docs/install#linux)
+again.
 
 ### Older versions
 
@@ -194,11 +198,11 @@ can replace it with Sequoia. If you need an older version, put the package on ho
 it:
 
 ```shell
-$ sudo dpkg -i sq_0.61.0_linux_amd64.deb
+$ sudo apt install ./sq_0.61.0_linux_amd64.deb
 $ sudo apt-mark hold sq
 ```
 
-Do this each time, because `dpkg -i` removes the hold.
+If you install another version with `dpkg -i`, put it on hold again, because that removes the hold.
 
 The same goes for an older version from our `apt` repository, where it still has the old name:
 

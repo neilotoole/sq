@@ -335,6 +335,9 @@ Releases are cut by pushing a `v*` tag. A maintainer:
    make release-verify VERSION=vX.Y.Z
    ```
 
+   For the first release with `sqio`, this fails until you've
+   [created `sqio` on Gemfury](#before-the-first-release-create-sqio-on-gemfury).
+
 6. **Tags the verified commit and pushes the tag.** Use the version as the tag message.
 
    ```shell
@@ -357,6 +360,9 @@ Releases are cut by pushing a `v*` tag. A maintainer:
      git merge-base --is-ancestor "$sha" vX.Y.Z && echo "#$n"
    done
    ```
+8. **Publishes the empty `sq` package, after the first release with `sqio` only.** Do it the same
+   day: until then, people with an older install from our apt repo can't upgrade with `apt`. See
+   [the steps](#after-the-first-release-publish-the-empty-sq).
 
 The GitHub release body is generated from the version's CHANGELOG section by
 [`scripts/release-notes.sh`](../scripts/release-notes.sh).

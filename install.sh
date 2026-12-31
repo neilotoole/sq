@@ -107,14 +107,16 @@ if [ -r /etc/debian_version ] && command_exists apt; then
   # Our repo also has packages called sq: the older releases, and an empty one
   # that moves older installs to sqio. On older Debian and Ubuntu releases, their
   # versions are higher than Sequoia's, so without this pin, apt could replace
-  # Sequoia with ours.
+  # Sequoia with ours. The priority is -2 because sq v0.58.1 to v0.61.0 looks for
+  # "Pin-Priority: -1" in this file, which meant that Sequoia was blocked. If
+  # someone goes back to one of those, its update notice must not suggest apt.
   write_pin() {
     cat <<EOF > /etc/apt/preferences.d/sq
 Explanation: The package for https://sq.io is called sqio. The sq package is
 Explanation: Sequoia (an OpenPGP tool), so never install it from our repo.
 Package: sq
 Pin: origin apt.fury.io
-Pin-Priority: -1
+Pin-Priority: -2
 EOF
   }
 
