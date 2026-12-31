@@ -26,7 +26,8 @@
     </details>
     {{- end }}
     <div class="sq-prose">
-      {{ $page.Content }}
+      {{- /* A line can break after a hyphen, which would split an option such as --ingest.driver. */ -}}
+      {{ $page.Content | replaceRE `<code>(-[^\s<]+)</code>` `<code class="sq-option">$1</code>` | safeHTML }}
       {{ .after | safeHTML }}
     </div>
     <footer class="sq-docs-foot">

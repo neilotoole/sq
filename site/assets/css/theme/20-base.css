@@ -136,6 +136,10 @@ pre {
 }
 
 /* Code in a heading has the heading's color and no box. Only the font sets it apart. */
+.sq-option {
+  white-space: nowrap;
+}
+
 :is(h1, h2, h3, h4, h5, h6) > code {
   padding: 0;
   background: none;
