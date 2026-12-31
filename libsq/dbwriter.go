@@ -233,8 +233,9 @@ func NewLazyDBWriter(msg string, destSrc *source.Source, destDrvr driver.Driver,
 	// Note: at most 3 errs are sent on errCh. Frequently only one err
 	// is sent, but a rollback sends its cause err followed by any
 	// rollback err, e.g. when ctx is done, we send ctx.Err, then the
-	// rollback err. If the batch inserter panicked too, that err goes in
-	// between. errCh has size 4 to leave a spare slot: a send to
+	// rollback err. If the batch inserter panicked too, or if its insert may
+	// have been saved, that err goes in between: see stopInserter. errCh has
+	// size 4 to leave a spare slot: a send to
 	// a full errCh blocks if nothing is reading it. Without real
 	// transactions, a failed write sends one err (see endFailure).
 }
