@@ -52,8 +52,10 @@ jobs:
 
       # Until the next production deploy, sq.io still gets its cards from the
       # site-gh-cards branch. After it, delete this step, push-gh-cards.sh and
-      # that branch.
+      # that branch. This runs even if publishing to site-link-hovercard failed,
+      # because the released site doesn't use that branch yet.
       - name: Publish gh-cards.json for the released site
+        if: ${{ !cancelled() && steps.cards.outputs.file }}
         env:
           FILE: ${{ steps.cards.outputs.file }}
           GIT_AUTHOR_NAME: github-actions[bot]

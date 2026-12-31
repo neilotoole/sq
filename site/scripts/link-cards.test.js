@@ -100,3 +100,17 @@ test("linkCardsUrl reads the rule in static/_redirects", () => {
     "no /link-hovercard-data.json rule",
   );
 });
+
+test("the script isn't older than the Action that writes its data", () => {
+  // A script ignores data in a newer format than its own. Dependabot updates the
+  // two in separate PRs, so merge the npm package's first.
+  const workflow = fs.readFileSync(
+    path.join(site, "../.github/workflows/site-link-cards.yml"),
+    "utf8",
+  );
+  const [, action] = workflow.match(/uses: neilotoole\/link-hovercard@[0-9a-f]{40} # v(\S+)/);
+  const { version } = JSON.parse(
+    fs.readFileSync(path.join(site, "node_modules/link-hovercard/package.json"), "utf8"),
+  );
+  expect(Bun.semver.order(version, action)).toBeGreaterThanOrEqual(0);
+});

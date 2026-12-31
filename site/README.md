@@ -220,15 +220,15 @@ set without one). Revoke it if leaked, or if this workflow is removed.
 ### GitHub link cards
 
 Hovering over a link to a GitHub issue or PR shows a card with its title, state, author and date.
-[`link-hovercard`](https://github.com/neilotoole/link-hovercard) shows the cards. It's an npm package,
-and its GitHub Action collects the data. The browser gets the data from sq.io and never contacts
-GitHub:
+[`link-hovercard`](https://github.com/neilotoole/link-hovercard) shows the cards. It's an npm
+package, and its GitHub Action collects the data. The browser gets the data from sq.io and never
+contacts GitHub:
 
 1. Each hour, [`site-link-cards.yml`](../.github/workflows/site-link-cards.yml) looks up every issue
    and PR that `content/` and `layouts/` link to on `master`. It replaces the only commit on the
-   `site-link-hovercard` branch with the result, `link-hovercard-data.json`. If a run fails, the last file stays.
-   GitHub skips many scheduled runs, so the real gap is often several hours. To update the cards
-   now, start the workflow by hand.
+   `site-link-hovercard` branch with the result, `link-hovercard-data.json`. If a run fails, the
+   last file stays. GitHub skips many scheduled runs, so the real gap is often several hours. To
+   update the cards now, start the workflow by hand.
 2. A rewrite in `static/_redirects` serves that file at `/link-hovercard-data.json`.
 3. Each site build saves a copy as `/link-hovercard-data-saved.json`. The page uses it if:
    - it can't load `/link-hovercard-data.json`
@@ -238,12 +238,14 @@ GitHub:
 If neither file has a card for a link, the link works without one. An issue or PR that's no longer
 available on GitHub has a `null` entry in `/link-hovercard-data.json`, and gets no card.
 
-A local build has no `/link-hovercard-data.json`, so it uses the saved copy. `make site-local` doesn't fetch
-one unless you set `SQ_SITE_OFFLINE=0`. To see cards for links you've just added, write the copy
-yourself, and it will be used until the next build that isn't offline:
+A local build has no `/link-hovercard-data.json`, so it uses the saved copy. `make site-local`
+doesn't fetch one unless you set `SQ_SITE_OFFLINE=0`. To see cards for links you've just added,
+write the copy yourself from `site/`, and it will be used until the next build that isn't offline.
+Don't use `bunx`, which can download and run a different version:
 
 ```bash
-GITHUB_TOKEN=$(gh auth token) bunx link-hovercard --out static/link-hovercard-data-saved.json content layouts
+GITHUB_TOKEN=$(gh auth token) node_modules/.bin/link-hovercard \
+  --out static/link-hovercard-data-saved.json content layouts
 ```
 
 ### Commands

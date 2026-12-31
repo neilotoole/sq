@@ -171,18 +171,18 @@ flowchart LR
 
 ### Manual dispatch
 
-| Workflow                                 | Inputs                                                       | Use it to                                                                              |
-| ---------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Main Pipeline                            | none                                                         | run the full suite against a branch                                                    |
-| DB integration (scheduled)               | `mode: bookends \| all`                                      | run both coverage suites, with DB legs at bookends or every supported version          |
-| DB integration                           | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
-| CodeQL, Test Install                     | none                                                         | on demand                                                                              |
-| Test install.sh                          | none                                                         | test a branch's `install.sh`                                                           |
-| Docker Smoke                             | none                                                         | build and smoke-test a branch's Docker images                                          |
-| Repology check                           | none                                                         | check downstream packages, e.g. a few days after a release                             |
-| SLQ parse corpus                         | none                                                         | refresh the corpus from `master` on demand                                             |
-| Site Publish (dispatch)                  | `confirm: DEPLOY`, optional message                          | publish sq.io from `master` between releases                                           |
-| Site data, Site GitHub cards, Site Links | none                                                         | on demand                                                                              |
+| Workflow                               | Inputs                                                       | Use it to                                                                              |
+| -------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Main Pipeline                          | none                                                         | run the full suite against a branch                                                    |
+| DB integration (scheduled)             | `mode: bookends \| all`                                      | run both coverage suites, with DB legs at bookends or every supported version          |
+| DB integration                         | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
+| CodeQL, Test Install                   | none                                                         | on demand                                                                              |
+| Test install.sh                        | none                                                         | test a branch's `install.sh`                                                           |
+| Docker Smoke                           | none                                                         | build and smoke-test a branch's Docker images                                          |
+| Repology check                         | none                                                         | check downstream packages, e.g. a few days after a release                             |
+| SLQ parse corpus                       | none                                                         | refresh the corpus from `master` on demand                                             |
+| Site Publish (dispatch)                | `confirm: DEPLOY`, optional message                          | publish sq.io from `master` between releases                                           |
+| Site data, Site link cards, Site Links | none                                                         | on demand                                                                              |
 
 Dispatch from the Actions tab or `gh workflow run <file> --ref <branch> -f key=value`. Every job
 in `test-install.yml` requires a `refs/tags/v*` ref, so dispatch it against a release tag;

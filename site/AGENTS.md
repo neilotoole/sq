@@ -205,9 +205,9 @@ checksums in `scripts/install-lychee.sh` together. Rust and Cargo are not requir
 - Nightly ([`site-data-nightly.yml`](../.github/workflows/site-data-nightly.yml), 07:00 UTC)
   regenerates `site/data/github.toml`; a push triggers Site CI only (no deploy).
   Requires `SITE_DATA_PUSH_TOKEN` (admin PAT with Contents read/write).
-- Hourly ([`site-link-cards.yml`](../.github/workflows/site-link-cards.yml)) updates the data for the
-  [cards on GitHub links](#cards-on-github-links), on the `site-link-hovercard` branch. It doesn't deploy
-  the site.
+- Hourly ([`site-link-cards.yml`](../.github/workflows/site-link-cards.yml)) updates the data for
+  the [cards on GitHub links](#cards-on-github-links), on the `site-link-hovercard` branch. It
+  doesn't deploy the site.
 
 **Third-party scripts and CSP:** when adding scripts in
 [`layouts/partials/head/custom-head.html`](layouts/partials/head/custom-head.html), update
