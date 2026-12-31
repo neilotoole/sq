@@ -2,6 +2,7 @@ package sqlite3_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -186,4 +187,131 @@ func TestMetadata_UnreadableViewAndDamagedFTS(t *testing.T) {
 	// The readable tables are still listed and counted.
 	require.Equal(t, int64(0), srcMeta.Table("actor").RowCount)
 	require.Equal(t, int64(2), srcMeta.Table("plain").RowCount)
+}
+
+// TestMetadata_UncountableTables verifies that a virtual table or view that
+// opens, but fails when its rows are read, is listed with its error, and
+// doesn't fail the source or hide another table. It also verifies that
+// inspecting such a table by name gives the same result.
+// See: https://github.com/neilotoole/sq/issues/2482
+func TestMetadata_UncountableTables(t *testing.T) {
+	// The connection that creates a virtual table keeps it open, so damage the
+	// tables with a separate helper.
+	src := testh.UnreadableVTabSource(t, "@vtab")
+	setup := testh.New(t)
+	setup.Add(src)
+	for _, stmt := range []string{
+		`CREATE TABLE post (body TEXT)`,
+		`CREATE VIRTUAL TABLE post_fts USING fts5(body, content='post')`,
+		`CREATE VIRTUAL TABLE damaged_fts USING fts5(body)`,
+		// This view is the first table that sq counts.
+		`CREATE VIEW a_post AS SELECT body FROM post_fts`,
+		`CREATE TABLE num (id INTEGER PRIMARY KEY, n INTEGER)`,
+		`INSERT INTO num (n) VALUES (1), (-9223372036854775808)`,
+		`CREATE VIEW num_abs AS SELECT abs(n) AS a FROM num ORDER BY id DESC`,
+		`CREATE VIEW num_where AS SELECT id FROM num WHERE abs(n) > 0`,
+		`CREATE TRIGGER num_where_ins INSTEAD OF INSERT ON num_where BEGIN SELECT 1; END`,
+		`CREATE TABLE child (id INTEGER PRIMARY KEY, fts_id INTEGER REFERENCES damaged_fts(rowid))`,
+		`DROP TABLE post`,
+		`DROP TABLE damaged_fts_data`,
+	} {
+		setup.ExecSQL(src, stmt)
+	}
+
+	const overflow = "integer overflow"
+	wantTbls := map[string]struct {
+		err string
+		// typed is true if SQLite knows the type of each column. If the rows
+		// aren't counted, nothing then reads them, so the table has no error.
+		typed bool
+	}{
+		"a_post":      {err: "no such table: main.post", typed: true},
+		"post_fts":    {err: "no such table: main.post"},
+		"damaged_fts": {err: `fts5: corruption found reading blob 10 from table "damaged_fts"`},
+		"num_abs":     {err: overflow},
+		"num_where":   {err: overflow, typed: true},
+	}
+
+	testCases := []struct {
+		name   string
+		counts driver.RowCounts
+	}{
+		{"with_counts", driver.WithRowCounts},
+		{"no_counts", driver.NoRowCounts},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			th.Add(src)
+			grip := th.Open(src)
+
+			srcMeta, err := grip.SourceMetadata(th.Context, false, tc.counts)
+			require.NoError(t, err)
+			require.IsIncreasing(t, srcMeta.TableNames())
+
+			for tblName, want := range wantTbls {
+				got := srcMeta.Table(tblName)
+				require.NotNil(t, got, tblName)
+				require.Equal(t, int64(-1), got.RowCount, tblName)
+
+				if want.typed && tc.counts == driver.NoRowCounts {
+					require.Empty(t, got.Error, tblName)
+					require.Len(t, got.Columns, 1, tblName)
+				} else {
+					require.Equal(t, want.err, got.Error, tblName)
+					require.Empty(t, got.Columns, tblName)
+					require.NotEmpty(t, got.Definition, tblName)
+				}
+
+				for _, name := range []string{tblName, strings.ToUpper(tblName)} {
+					tblMeta, err := grip.TableMetadata(th.Context, name, tc.counts)
+					require.NoError(t, err, name)
+					require.Equal(t, got, tblMeta, name)
+				}
+			}
+
+			damaged := srcMeta.Table("damaged_fts")
+			require.NotNil(t, damaged.FK)
+			require.Len(t, damaged.FK.Incoming, 1)
+			require.Equal(t, "child", damaged.FK.Incoming[0].Table)
+
+			view := srcMeta.Table("num_where")
+			require.Equal(t, sqlz.TableTypeView, view.TableType)
+			require.Contains(t, view.ViewDefinition, "CREATE VIEW num_where")
+			require.Len(t, view.Triggers, 1)
+			require.Equal(t, "num_where_ins", view.Triggers[0].Name)
+
+			// The tables counted after a failure have their own counts.
+			for tblName, want := range map[string]int64{"child": 0, "num": 2, "plain": 2} {
+				if tc.counts == driver.NoRowCounts {
+					want = -1
+				}
+				require.Empty(t, srcMeta.Table(tblName).Error)
+				require.Equal(t, want, srcMeta.Table(tblName).RowCount, tblName)
+			}
+		})
+	}
+}
+
+// TestMetadata_UnreadableView_Triggers verifies that the triggers of a view
+// that can't be opened are listed.
+func TestMetadata_UnreadableView_Triggers(t *testing.T) {
+	th := testh.New(t)
+	src := th.Add(testh.UnreadableVTabSource(t, "@vtab"))
+	th.ExecSQL(src, `CREATE TABLE film (id INTEGER PRIMARY KEY)`)
+	th.ExecSQL(src, `CREATE VIEW film_ids AS SELECT id FROM film`)
+	th.ExecSQL(src, `CREATE TRIGGER film_ids_ins INSTEAD OF INSERT ON film_ids BEGIN SELECT 1; END`)
+	th.ExecSQL(src, `DROP TABLE film`)
+
+	srcMeta, err := th.SourceMetadata(src)
+	require.NoError(t, err)
+	view := srcMeta.Table("film_ids")
+	require.NotNil(t, view)
+	require.NotEmpty(t, view.Error)
+	require.Len(t, view.Triggers, 1)
+	require.Equal(t, "film_ids_ins", view.Triggers[0].Name)
+
+	tblMeta, err := th.TableMetadata(src, "film_ids")
+	require.NoError(t, err)
+	require.Equal(t, view, tblMeta)
 }

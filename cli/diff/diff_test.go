@@ -3417,6 +3417,53 @@ func TestDiff_Source_TableMissingOneSide(t *testing.T) {
 	}
 }
 
+// TestDiff_Source_DamagedVTab verifies that a SQLite virtual table that opens,
+// but fails when its rows are read, and a view of that table, fail a source diff
+// only if it compares rows or row counts. See #2482.
+func TestDiff_Source_DamagedVTab(t *testing.T) {
+	th := testh.New(t)
+	src := source.Source{
+		Handle:   "@damaged",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "damaged.db")),
+	}
+	for _, stmt := range []string{
+		"CREATE TABLE post (body TEXT)",
+		"CREATE VIRTUAL TABLE post_fts USING fts5(body, content='post')",
+		"CREATE VIEW a_post AS SELECT body FROM post_fts",
+		"DROP TABLE post",
+	} {
+		th.ExecSQL(&src, stmt)
+	}
+
+	testCases := []struct {
+		flag    string
+		wantErr string
+	}{
+		{flag: ""},
+		{flag: "--schema"},
+		{flag: "--overview"},
+		{flag: "--counts", wantErr: "row count is unknown for 2 tables: @damaged.a_post, @damaged.post_fts"},
+		{flag: "--data", wantErr: "no such table: main.post"},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.flag), func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Hush().Add(src)
+			args := []string{"diff", src.Handle, src.Handle}
+			if tc.flag != "" {
+				args = append(args, tc.flag)
+			}
+			err := tr.Exec(args...)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				require.Empty(t, tr.OutString())
+				return
+			}
+			require.ErrorContains(t, err, tc.wantErr)
+			require.Equal(t, 2, errz.ExitCode(err))
+		})
+	}
+}
+
 // TestDiff_Table_QueryableWithoutMeta verifies that a table data diff runs the
 // data queries even when neither side has table metadata, as long as the
 // relation can be queried. SQLite's sqlite_schema has no catalog entry of its
@@ -3469,8 +3516,9 @@ func TestDiff_Table_QueryableWithoutMeta(t *testing.T) {
 
 // TestDiff_Table_UnreadableView verifies that a data diff reports an error
 // when a listed view's data query fails, rather than treating it as empty.
-// Schema comparisons use the view's known metadata and error (#2482); its
-// unknown row count is not compared. The other table exists but is empty.
+// Schema comparisons use the view's known metadata and error (#2482). A row
+// count diff reports an error, because the view's count is unknown, not zero.
+// The other table exists but is empty.
 //
 // The view is named "Broken", and is also diffed as "broken" and "BROKEN":
 // SQLite resolves names case-insensitively, so each spelling names the same
@@ -3491,7 +3539,7 @@ func TestDiff_Table_UnreadableView(t *testing.T) {
 		{name: "default", view: "broken", flags: []string{}, wantExit: 1},
 		{name: "schema", view: "broken", flags: []string{"--schema"}, wantExit: 1},
 		{name: "schema_reversed", view: "broken", reversed: true, flags: []string{"--schema"}, wantExit: 1},
-		{name: "counts", view: "broken", flags: []string{"--counts"}},
+		{name: "counts", view: "broken", flags: []string{"--counts"}, wantExit: 2},
 	}
 
 	for _, tc := range testCases {
@@ -3536,19 +3584,16 @@ func TestDiff_Table_UnreadableView(t *testing.T) {
 			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
 			err := tr.Exec(args...)
 			require.NoError(t, ctx.Err(), "diff must complete, not block")
-			if tc.wantExit == 0 {
-				// The broken view's count is unknown, not zero.
-				require.NoError(t, err)
-				require.Empty(t, tr.OutString())
-			} else {
-				require.Error(t, err)
-				require.Equal(t, tc.wantExit, errz.ExitCode(err))
-				if tc.wantExit == 2 {
-					require.ErrorContains(t, err, viewArg)
-				} else {
-					require.Contains(t, tr.OutString(), "no such table: main.gone")
-					require.Contains(t, tr.OutString(), "view_definition:")
-				}
+			require.Error(t, err)
+			require.Equal(t, tc.wantExit, errz.ExitCode(err))
+			switch {
+			case tc.name == "counts":
+				require.ErrorContains(t, err, "row count is unknown for table @listed_tbl_a.Broken")
+			case tc.wantExit == 2:
+				require.ErrorContains(t, err, viewArg)
+			default:
+				require.Contains(t, tr.OutString(), "no such table: main.gone")
+				require.Contains(t, tr.OutString(), "view_definition:")
 			}
 		})
 	}
@@ -3556,18 +3601,19 @@ func TestDiff_Table_UnreadableView(t *testing.T) {
 
 // TestDiff_Table_BothUnreadableViews verifies that two identical unreadable
 // views compare equal in metadata-only modes (#2482), but still fail a data
-// diff rather than being treated as absent (#1563).
+// diff rather than being treated as absent (#1563). They also fail a row count
+// diff, because neither count is known.
 func TestDiff_Table_BothUnreadableViews(t *testing.T) {
 	testCases := []struct {
 		name    string
 		flags   []string
-		wantErr bool
+		wantErr string
 	}{
 		{name: "default"},
 		{name: "schema", flags: []string{"--schema"}},
-		{name: "counts", flags: []string{"--counts"}},
-		{name: "data", flags: []string{"--data"}, wantErr: true},
-		{name: "all", flags: []string{"--all"}, wantErr: true},
+		{name: "counts", flags: []string{"--counts"}, wantErr: "row count is unknown for 2 tables"},
+		{name: "data", flags: []string{"--data"}, wantErr: "matches a table in source metadata"},
+		{name: "all", flags: []string{"--all"}, wantErr: "matches a table in source metadata"},
 	}
 
 	for _, tc := range testCases {
@@ -3602,11 +3648,10 @@ func TestDiff_Table_BothUnreadableViews(t *testing.T) {
 			args = append(args, srcA.Handle+".broken", srcB.Handle+".broken")
 			err := tr.Exec(args...)
 			require.NoError(t, ctx.Err(), "diff must complete, not block")
-			if tc.wantErr {
-				require.Error(t, err)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
 				require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
 				require.NotContains(t, err.Error(), "not found in either source")
-				require.ErrorContains(t, err, "matches a table in source metadata")
 			} else {
 				require.NoError(t, err)
 				require.Empty(t, tr.OutString())

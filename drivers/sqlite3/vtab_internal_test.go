@@ -14,10 +14,10 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestProbeVTab_ErrorNotAboutTable verifies that an error that says nothing
+// TestProbeTable_ErrorNotAboutTable verifies that an error that says nothing
 // about whether the table can be opened is returned, rather than reported as
 // the table being unreadable.
-func TestProbeVTab_ErrorNotAboutTable(t *testing.T) {
+func TestProbeTable_ErrorNotAboutTable(t *testing.T) {
 	const ddl = `CREATE VIRTUAL TABLE vt USING fts4(body)`
 	ctx := context.Background()
 	fp := tu.TempFile(t, "vtab.db")
@@ -32,12 +32,12 @@ func TestProbeVTab_ErrorNotAboutTable(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	tblMeta, err := probeVTab(ctx, db, "main", "vt", ddl, sqlz.TableTypeTable)
+	tblMeta, err := probeTable(ctx, db, "main", "vt", ddl, sqlz.TableTypeTable)
 	require.NoError(t, err)
 	require.Nil(t, tblMeta, "the table can be opened")
 
 	// The table was dropped after it was listed.
-	tblMeta, err = probeVTab(ctx, db, "main", "dropped", ddl, sqlz.TableTypeTable)
+	tblMeta, err = probeTable(ctx, db, "main", "dropped", ddl, sqlz.TableTypeTable)
 	require.True(t, errz.Has[*driver.NotExistError](err))
 	require.True(t, isNotExistFor(err, "dropped"))
 	require.Nil(t, tblMeta)
@@ -51,7 +51,7 @@ func TestProbeVTab_ErrorNotAboutTable(t *testing.T) {
 	_, err = lock.ExecContext(ctx, `BEGIN EXCLUSIVE`)
 	require.NoError(t, err)
 
-	tblMeta, err = probeVTab(ctx, db, "main", "vt", ddl, sqlz.TableTypeTable)
+	tblMeta, err = probeTable(ctx, db, "main", "vt", ddl, sqlz.TableTypeTable)
 	var sqliteErr sqlite3.Error
 	require.ErrorAs(t, err, &sqliteErr)
 	require.Equal(t, sqlite3.ErrBusy, sqliteErr.Code)

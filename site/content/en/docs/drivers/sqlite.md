@@ -169,11 +169,13 @@ add [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite/index) support.
 
 A virtual table can be read only if `sq` has the module and tokenizer that the table uses. For
 example, `sq` can't read a table that uses the SpatiaLite extension, or an FTS4 table that uses the
-`icu` tokenizer. A virtual table whose content table is missing or whose own data is damaged may
-open, but then fail when it is counted. A view can't be read if its query reads a table that is
-missing or unreadable.
+`icu` tokenizer. It also can't read a virtual table whose data is damaged, or an FTS5 table whose
+content table is missing.
 
-[`sq inspect`](/docs/inspect) lists such a table with the reason, and prints a warning to `stderr`:
+A view can't be read if its query fails. For example, it may read a table that was dropped, or a
+virtual table that can't be read, or it may call a function that fails on one of the values.
+
+[`sq inspect`](/docs/inspect) lists such a table or view with the reason, and prints a warning to `stderr`:
 
 ```shell
 $ sq inspect @docs
@@ -187,8 +189,8 @@ sq: warning: failed to read @docs.search: unknown tokenizer: icu
 ```
 
 In JSON and YAML, the table has an [`error`](/docs/inspect/table#table-error) field, and a
-[`definition`](/docs/inspect/table#table-definition) field with the statement that declares it. For
-text output, add `--verbose` to see the declaration.
+[`definition`](/docs/inspect/table#table-definition) field with the statement that declares it. Its
+columns aren't listed. For text output, add `--verbose` to see the declaration.
 
 If you inspect the table by name, as in `sq inspect @docs.search`, `sq` prints the same details, but
 the command fails. With `--output`, it doesn't write the file. A query on the table also fails.
