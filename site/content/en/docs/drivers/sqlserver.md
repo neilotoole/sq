@@ -121,16 +121,22 @@ $ sq sql --src @sakila/ms 'INSERT INTO account SELECT * FROM big_table'
 sq: canceled: the write may have been saved
 ```
 
-SQL Server confirms that it got the request, but `sq` can't tell whether the statement was stopped, or
-had just finished. So check the table if you see this message. Usually, a statement that was still
-running has changed nothing: the server undoes what it did.
+Usually, SQL Server confirms that it got the request. But that doesn't tell `sq` whether the statement
+was stopped, or had just finished. So check the table if you see this message. Usually, a statement
+that was still running has changed nothing: the server undoes what it did.
 
-`sq` prints only `canceled` if nothing was saved. That's the case for:
+What `sq` prints depends on what you stop:
 
-- A write in a transaction, such as in a [script](#sql-scripts) that begins with `BEGIN TRANSACTION`.
-  The server undoes all of the transaction.
-- [`--insert`](/docs/output#insert), which uses a transaction.
-- A query. `sq` treats a `SELECT` as a read, even if it has an `OPENQUERY` that writes.
+- **A write:** `canceled: the write may have been saved`, as above. This includes a transaction that's
+  all in one argument to `sq sql`.
+- **[`--insert`](/docs/output#insert):** `canceled`. It uses a transaction, so no rows are saved. If you
+  stop it while the server commits that transaction, `sq` waits for the outcome. If the server doesn't
+  answer in time, `sq` says that the write may have been saved.
+- **A [script](#sql-scripts):** the statement that was interrupted, as in `script.sql:4: statement 2
+  interrupted (1 completed)`. The changes of statement 2 may have been saved. If the script has a
+  transaction open, the server undoes that instead.
+- **A query:** `canceled`. `sq` can't tell if a function, or an `OPENQUERY`, writes something, and treats
+  it as a query.
 
 ## Notes
 

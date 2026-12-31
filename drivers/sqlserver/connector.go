@@ -101,7 +101,7 @@ func (c *conn) QueryContext(ctx context.Context, query string, _ []sqldriver.Nam
 	r, err := c.queryBatch(ctx, query, batch)
 	if err != nil {
 		defer w.finish()
-		return nil, c.canceledErr(ctx, query, err)
+		return nil, c.canceledErr(ctx, w, err)
 	}
 	r.conn, r.watch = c, w
 	return r, nil
@@ -137,7 +137,10 @@ func (c *conn) queryBatch(ctx context.Context, query string, batch *batchResult)
 	r := &batchRows{Rowsq: rowsq, ctx: ctx, query: query, batch: batch, isFirst: true}
 	r.messages.start(ctx, messages)
 	if err = r.nextResultSet(); err != nil && !isEnd(err) {
-		_ = r.Close()
+		if closeErr := r.Close(); closeErr != nil && ctx.Err() != nil {
+			// The server hasn't confirmed the cancellation: see conn.saved.
+			return nil, closeErr
+		}
 		return nil, err
 	}
 	return r, nil

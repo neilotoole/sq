@@ -470,7 +470,11 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 					lga.Src, src, lga.Table, tbl, lga.Err, errw(err))
 				return affected, nil
 			}
-			return affected, errz.Wrapf(errw(err), "truncate: deleted %d rows from %q but RESEED failed", affected, tbl)
+			err = errz.Wrapf(errw(err), "truncate: deleted %d rows from %q but RESEED failed", affected, tbl)
+			if errors.Is(err, context.Canceled) && !errz.Has[*driver.CanceledWriteError](err) {
+				err = driver.NewCanceledWriteError(err) // The RESEED wasn't sent, but the rows are gone.
+			}
+			return affected, err
 		}
 	}
 

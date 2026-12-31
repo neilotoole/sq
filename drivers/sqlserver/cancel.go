@@ -85,13 +85,20 @@ func (d *netDialer) close() {
 	}
 }
 
+// isClosed returns true if close was called.
+func (d *netDialer) isClosed() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.closed
+}
+
 // Connect implements sqldriver.Connector.
 func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 	dialer := newNetDialer(c.keepAlive)
 	implConnector := *c.Connector
 	implConnector.Dialer = dialer
 
-	// go-mssqldb doesn't look at ctx while it logs in.
+	// go-mssqldb looks at ctx only during some of the login: not during the TLS handshake, for example.
 	stop := context.AfterFunc(ctx, dialer.close)
 	impl, err := implConnector.Connect(ctx)
 	if !stop() {
@@ -114,6 +121,10 @@ func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 
 // watch is what looks out for the cancellation of a statement.
 type watch struct {
+	// toks returns the tokens of the statement: see cancelTokens. It can take a while for a large
+	// statement, so it's done only if the statement is canceled.
+	toks func() []string
+
 	// unwatch returns false if the statement's context has ended. Then handleCancel has been
 	// called, or is about to be.
 	unwatch func() bool
@@ -130,10 +141,14 @@ type watch struct {
 // watch starts to look out for the end of ctx, which is that of the statement in query. The caller
 // must call finish when the statement has ended.
 func (c *conn) watch(ctx context.Context, query string) *watch {
-	w := &watch{finished: make(chan struct{}), handled: make(chan struct{})}
+	w := &watch{
+		toks:     sync.OnceValue(func() []string { return cancelTokens(query) }),
+		finished: make(chan struct{}),
+		handled:  make(chan struct{}),
+	}
 	w.unwatch = context.AfterFunc(ctx, func() {
 		defer close(w.handled)
-		c.handleCancel(ctx, query, w.finished)
+		c.handleCancel(ctx, w)
 	})
 	return w
 }
@@ -148,24 +163,32 @@ func (w *watch) finish() {
 	})
 }
 
-// handleCancel is called when ctx, the context of the statement in query, has ended. By then,
-// go-mssqldb is asking the server to stop the statement. If that takes too long, handleCancel
-// closes the connection.
-func (c *conn) handleCancel(ctx context.Context, query string, finished <-chan struct{}) {
+// handleCancel is called when ctx, the context of w's statement, has ended. By then, go-mssqldb is
+// asking the server to stop the statement. If that takes too long, handleCancel closes the
+// connection.
+func (c *conn) handleCancel(ctx context.Context, w *watch) {
 	start, limit := time.Now(), readCancelLimit
-	if errors.Is(ctx.Err(), context.Canceled) && c.maySave(batchTokens(query)) {
-		limit = cmp.Or(c.connector.cancelLimit, defaultCancelLimit)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		// This comes first, because it can take a while to get the tokens.
 		release := c.connector.grace.Hold("Waiting for SQL Server to cancel the statement")
 		defer release()
+		if c.maySave(w.toks()) {
+			limit = c.connector.writeLimit()
+		}
 	}
-	timer := time.NewTimer(time.Until(start.Add(limit))) // It can take a while to read a large query.
+	timer := time.NewTimer(time.Until(start.Add(limit)))
 	defer timer.Stop()
 	select {
-	case <-finished:
+	case <-w.finished:
 	case <-timer.C:
 		c.connector.log.Debug("SQL Server didn't answer in time to a canceled statement", lga.Timeout, limit)
 		c.dialer.close()
 	}
+}
+
+// writeLimit returns how long to wait for the outcome of a write.
+func (c *connector) writeLimit() time.Duration {
+	return cmp.Or(c.cancelLimit, defaultCancelLimit)
 }
 
 // maySave returns true if a batch with toks may have saved something once it's canceled, even if
@@ -174,36 +197,70 @@ func (c *conn) maySave(toks []string) bool {
 	return mayWrite(toks) && (!c.inTx.Load() || !keepsTx(toks))
 }
 
-// canceledErr returns the error to report for query, which ended with err. That's err, unless ctx
-// was canceled. Then it's a driver.CanceledWriteError if query may have saved something all the
-// same, and otherwise it wraps context.Canceled. The query is empty if it only reads.
+// canceledErr returns the error to report for w's statement, which ended with err. That's err,
+// unless ctx was canceled. Then it's a driver.CanceledWriteError if the statement may have saved
+// something all the same, and otherwise it wraps context.Canceled.
 //
-// It can ask the server for the state of the transaction, so call it before watch.finish.
-func (c *conn) canceledErr(ctx context.Context, query string, err error) error {
+// It can ask the server for the state of the transaction, so call it before w.finish.
+func (c *conn) canceledErr(ctx context.Context, w *watch, err error) error {
 	if err == nil || !errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, sqldriver.ErrBadConn) {
 		// ErrBadConn means that the server didn't get all of the query, and so doesn't run it.
+		return c.closedErr(ctx, err)
+	}
+	if c.saved(ctx, w.toks(), err) {
+		return driver.NewCanceledWriteError(ctxErr(ctx, err))
+	}
+	return ctxErr(ctx, err)
+}
+
+// saved returns true if the statement with toks may have saved something. It was canceled, and
+// ended with err.
+func (c *conn) saved(ctx context.Context, toks []string, err error) bool {
+	switch {
+	case !mayWrite(toks):
+		return false
+	case !keepsTx(toks):
+		return true
+	case errors.Is(err, context.Canceled) && c.IsValid():
+		// The server has confirmed that it got the request, and go-mssqldb has read all of its
+		// answer. After any other error, there can be more to read, and go-mssqldb would wait for
+		// that before it reads the answer to another query.
+		//
+		// This is also done for a transaction of BeginTx, because a trigger can end that, and then
+		// write something.
+		return !c.hasOpenTx(ctx)
+	default:
+		return !c.inTx.Load()
+	}
+}
+
+// closedErr returns err, which a statement with ctx ended with. If the driver closed the connection
+// because ctx had ended, the error wraps that of ctx.
+func (c *conn) closedErr(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() == nil || !c.dialer.isClosed() {
 		return err
 	}
+	return ctxErr(ctx, err)
+}
 
-	toks := batchTokens(query)
-	saved := c.maySave(toks) && (!keepsTx(toks) || !c.hasOpenTx(ctx))
-	if !errors.Is(err, context.Canceled) {
-		// For example, the connection was closed. If it's the server's own error for a batch, an
-		// earlier statement of that may have been saved.
-		err = errz.Wrap(ctx.Err(), err.Error())
+// ctxErr returns an error for err that wraps the error of ctx, which has ended.
+func ctxErr(ctx context.Context, err error) error {
+	if errors.Is(err, ctx.Err()) {
+		return err
 	}
-	if saved {
-		return driver.NewCanceledWriteError(err)
-	}
-	return err
+	// For example, the connection was closed.
+	return errz.Wrap(ctx.Err(), err.Error())
+}
+
+// IsValid implements sqldriver.Validator. go-mssqldb doesn't always notice that the connection was
+// closed.
+func (c *conn) IsValid() bool {
+	return !c.dialer.isClosed() && c.Conn.IsValid()
 }
 
 // hasOpenTx returns true if the server says that the connection's session has an open transaction.
 // The statement before it was canceled, and so was ctx.
 func (c *conn) hasOpenTx(ctx context.Context) bool {
-	if !c.IsValid() {
-		return false
-	}
 	count, err := c.tranCount(context.WithoutCancel(ctx))
 	if err != nil {
 		c.connector.log.Debug("Failed to get the number of open transactions", lga.Err, err)
@@ -244,16 +301,20 @@ func (c *conn) tranCount(ctx context.Context) (count int64, err error) {
 func (c *conn) Ping(ctx context.Context) error {
 	w := c.watch(ctx, "")
 	defer w.finish()
-	return c.canceledErr(ctx, "", c.Conn.Ping(ctx))
+	return c.canceledErr(ctx, w, c.Conn.Ping(ctx))
 }
 
 // BeginTx implements sqldriver.ConnBeginTx.
 func (c *conn) BeginTx(ctx context.Context, opts sqldriver.TxOptions) (sqldriver.Tx, error) {
 	w := c.watch(ctx, "")
 	defer w.finish()
-	impl, err := c.Conn.BeginTx(ctx, opts)
+	var impl sqldriver.Tx
+	_, err := c.untilInterrupted("Waiting for SQL Server to begin a transaction", readCancelLimit, func() (err error) {
+		impl, err = c.Conn.BeginTx(ctx, opts)
+		return err
+	})
 	if err != nil {
-		return nil, c.canceledErr(ctx, "", err)
+		return nil, c.canceledErr(ctx, w, err)
 	}
 	c.inTx.Store(true)
 	return &tx{Tx: impl, conn: c, ctx: ctx}, nil
@@ -279,36 +340,63 @@ type tx struct {
 	ctx  context.Context //nolint:containedctx // go-mssqldb uses it for the commit too.
 }
 
-// Commit implements sqldriver.Tx.
+// Commit implements sqldriver.Tx. If the user interrupts sq, and the server doesn't say in time that
+// the transaction was committed, the error is a driver.CanceledWriteError.
 func (t *tx) Commit() error {
-	const query = "COMMIT"
-	w := t.conn.watch(t.ctx, query)
+	defer t.conn.inTx.Store(false)
+	w := t.conn.watch(t.ctx, "COMMIT")
 	defer w.finish()
-	err := t.conn.canceledErr(t.ctx, query, t.Tx.Commit())
-	t.conn.inTx.Store(false)
-	return err
+	cut, err := t.conn.untilInterrupted("Waiting for SQL Server to commit the transaction",
+		t.conn.connector.writeLimit(), t.Tx.Commit)
+	if cut {
+		return driver.NewCanceledWriteError(err)
+	}
+	return t.conn.canceledErr(t.ctx, w, err)
 }
 
 // Rollback implements sqldriver.Tx. It can take as long as the changes did. If the user interrupts
 // sq, Rollback doesn't wait for that, and closes the connection. Then the server rolls back the
 // transaction by itself.
 func (t *tx) Rollback() error {
-	t.conn.inTx.Store(false)
+	defer t.conn.inTx.Store(false)
+	cut, err := t.conn.untilInterrupted("Waiting for SQL Server to roll back the changes",
+		readCancelLimit, t.Tx.Rollback)
+	if t.ctx.Err() != nil {
+		// go-mssqldb hasn't waited for the server's answer, so the connection can't be used again.
+		t.conn.dialer.close()
+	}
+	if cut {
+		t.conn.connector.log.Debug("Cut the rollback short", lga.Err, err)
+		return nil
+	}
+	return err
+}
+
+// untilInterrupted calls fn, which uses the connection. It's for work whose context isn't canceled if
+// the user interrupts sq. After that, fn has up to limit to finish, and sq says msg if it waits. If
+// that isn't enough, untilInterrupted closes the connection. Then, if fn fails, cut is true, and err
+// wraps context.Canceled.
+func (c *conn) untilInterrupted(msg string, limit time.Duration, fn func() error) (cut bool, err error) {
 	done := make(chan error, 1)
-	go func() { done <- t.Tx.Rollback() }()
+	go func() { done <- errz.Guard(c.connector.log, msg, fn) }()
 	select {
-	case err := <-done:
-		return err
-	case <-t.conn.connector.grace.Interrupted():
+	case err = <-done:
+		return false, err
+	case <-c.connector.grace.Interrupted():
 	}
+
+	release := c.connector.grace.Hold(msg)
+	defer release()
 	select {
-	case err := <-done:
-		return err
-	case <-time.After(readCancelLimit):
+	case err = <-done:
+		return false, err
+	case <-time.After(limit):
 	}
-	t.conn.dialer.close()
-	t.conn.connector.log.Debug("Cut the rollback short", lga.Err, <-done)
-	return nil
+	c.dialer.close()
+	if err = <-done; err == nil {
+		return false, nil
+	}
+	return true, errz.Wrap(context.Canceled, err.Error())
 }
 
 // stmt is a statement of a conn.
@@ -327,7 +415,7 @@ func (s *stmt) ExecContext(ctx context.Context, args []sqldriver.NamedValue) (sq
 	defer w.finish()
 	res, err := s.Stmt.ExecContext(ctx, args)
 	if err != nil {
-		return nil, s.conn.canceledErr(ctx, s.query, err)
+		return nil, s.conn.canceledErr(ctx, w, err)
 	}
 	return res, nil
 }
@@ -341,7 +429,7 @@ func (s *stmt) QueryContext(ctx context.Context, args []sqldriver.NamedValue) (s
 	result, err := s.Stmt.QueryContext(ctx, args)
 	if err != nil {
 		defer w.finish()
-		return nil, s.conn.canceledErr(ctx, s.query, err)
+		return nil, s.conn.canceledErr(ctx, w, err)
 	}
 	impl, ok := result.(*mssql.Rows)
 	if !ok {
@@ -374,16 +462,32 @@ func (r *rows) Close() error {
 
 // rowsErr returns the error to report for err, which is from the rows of a query with ctx.
 func (c *conn) rowsErr(ctx context.Context, err error) error {
-	if isEnd(err) {
+	if err == nil || isEnd(err) {
 		return err
 	}
-	return c.canceledErr(ctx, "", err)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return ctxErr(ctx, err)
+	}
+	return c.closedErr(ctx, err)
 }
 
 // QueryMayWrite implements driver.QueryWriteDetector.
 func (d *driveri) QueryMayWrite(query string, started bool) bool {
 	// If the query hasn't started to return its result, its error says it: see canceledErr.
-	return started && mayWrite(batchTokens(query))
+	return started && mayWrite(cancelTokens(query))
+}
+
+// unknownToken is the token of a batch that sq can't read.
+const unknownToken = "?"
+
+// cancelTokens is like batchTokens, but if sq can't read query, it returns unknownToken, for which
+// mayWrite is true.
+func cancelTokens(query string) []string {
+	toks, err := tokens(query)
+	if err != nil {
+		return []string{unknownToken}
+	}
+	return toks
 }
 
 // writeWords are the tokens that a statement has if it writes. A batch can have several statements,
@@ -391,7 +495,8 @@ func (d *driveri) QueryMayWrite(query string, started bool) bool {
 var writeWords = []string{
 	"INSERT", "UPDATE", "DELETE", "MERGE", "INTO", "TRUNCATE", "CREATE", "ALTER", "DROP", "EXEC", "EXECUTE",
 	"GRANT", "REVOKE", "DENY", "ENABLE", "DISABLE", "COMMIT", "DBCC", "BACKUP", "RESTORE", "WRITETEXT",
-	"UPDATETEXT", "SEND", "RECEIVE",
+	"UPDATETEXT", "RECONFIGURE", "SIGNATURE", "SENSITIVITY",
+	"SEND", "RECEIVE", "DIALOG", "CONVERSATION", // Those of Service Broker.
 }
 
 // readVerbs are the first tokens of a batch that only reads, unless it has one of writeWords. Any
@@ -402,13 +507,22 @@ var readVerbs = []string{
 }
 
 // mayWrite returns true if the batch with toks isn't known to only read. It doesn't know what a
-// function does.
+// function does, or a query that another server runs, as with OPENQUERY.
 func mayWrite(toks []string) bool {
 	if len(toks) == 0 {
 		return false
 	}
-	return !hasToken(readVerbs, toks[0]) ||
-		slices.ContainsFunc(toks, func(tok string) bool { return hasToken(writeWords, tok) })
+	return !hasWord(toks[:1], readVerbs) || hasWord(toks, writeWords) || hasNextValue(toks)
+}
+
+// hasNextValue returns true if toks have a NEXT VALUE FOR, which changes a sequence.
+func hasNextValue(toks []string) bool {
+	for i := 1; i < len(toks); i++ {
+		if strings.EqualFold(toks[i], "VALUE") && hasWord(toks[i-1:i], []string{"NEXT"}) {
+			return true
+		}
+	}
+	return false
 }
 
 // txWords are the tokens of the statements that can begin or end a transaction, or run a statement
@@ -418,13 +532,20 @@ var txWords = []string{
 }
 
 // keepsTx returns true if the batch with toks runs in one and the same transaction, if one is open
-// before it, or after it.
+// before it, or after it. That's not so if a trigger ends the transaction.
 func keepsTx(toks []string) bool {
-	return len(toks) > 0 && (hasToken(readVerbs, toks[0]) || hasToken(writeWords, toks[0])) &&
-		!slices.ContainsFunc(toks, func(tok string) bool { return hasToken(txWords, tok) })
+	return len(toks) > 0 && (hasWord(toks[:1], readVerbs) || hasWord(toks[:1], writeWords)) &&
+		!hasWord(toks, txWords)
 }
 
-// hasToken returns true if words, which are in upper case, has tok.
-func hasToken(words []string, tok string) bool {
-	return slices.Contains(words, strings.ToUpper(tok))
+// hasWord returns true if toks have one of words, which are in upper case. In T-SQL, a word can come
+// right after a number, as in "SELECT 1INSERT INTO t ...", and the two are one token.
+func hasWord(toks, words []string) bool {
+	return slices.ContainsFunc(toks, func(tok string) bool {
+		tok = strings.ToUpper(tok)
+		if tok[0] >= '0' && tok[0] <= '9' {
+			return slices.ContainsFunc(words, func(word string) bool { return strings.HasSuffix(tok, word) })
+		}
+		return slices.Contains(words, tok)
+	})
 }

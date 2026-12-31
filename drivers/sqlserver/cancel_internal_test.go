@@ -35,6 +35,15 @@ func TestMayWrite_KeepsTx(t *testing.T) {
 		{"SELECT 1 DELETE FROM t", true, true},
 		{"IF 1 = 1 DROP TABLE t", true, true},
 
+		{"SELECT NEXT VALUE FOR s", true, true},
+		{"DECLARE @h INT END CONVERSATION @h", true, true},
+		{"DECLARE @h INT; BEGIN DIALOG @h FROM SERVICE a TO SERVICE 'b'", true, false},
+		{"SELECT 1RECONFIGURE", true, true},
+		{"SELECT 1INSERT INTO t VALUES (1)", true, true},
+		{"SELECT 1COMMIT", true, false},
+		{"SELECT 1 FROM t ORDER BY a OFFSET 1 ROWS FETCH NEXT 2 ROWS ONLY", false, true},
+		{"SELECT 'unterminated", true, false},
+
 		{"COMMIT", true, false},
 		{"DELETE FROM t COMMIT", true, false},
 		{"INSERT INTO t VALUES (1) BEGIN TRANSACTION INSERT INTO t VALUES (2)", true, false},
@@ -48,7 +57,7 @@ func TestMayWrite_KeepsTx(t *testing.T) {
 	d := &driveri{}
 	for _, tc := range testCases {
 		t.Run(tc.batch, func(t *testing.T) {
-			toks := batchTokens(tc.batch)
+			toks := cancelTokens(tc.batch)
 			require.Equal(t, tc.mayWrite, mayWrite(toks))
 			require.Equal(t, tc.wantKeeps, keepsTx(toks))
 			require.Equal(t, tc.mayWrite, d.QueryMayWrite(tc.batch, true))
