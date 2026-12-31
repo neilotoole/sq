@@ -8,7 +8,7 @@
 // package erdmodel, so the relationships they draw agree for a given
 // schema. Entities are rendered as Graphviz HTML-like table labels (one row
 // per column, with the column's type and PK/FK markers); foreign keys are
-// rendered as edges with crow's-foot arrowheads.
+// rendered as edges with crow's-foot arrowheads, from key column to key column.
 package erddot
 
 import (
@@ -28,13 +28,13 @@ import (
 // foreign key. Returns "" when there is nothing to draw.
 func SourceDiagram(tables []*metadata.Table) string {
 	byName := erdmodel.Index(tables)
-	var edges []erdmodel.Edge
+	var edges []edge
 	for _, tbl := range tables {
 		if tbl.FK == nil {
 			continue
 		}
 		for _, fk := range tbl.FK.Outgoing {
-			if e, ok := erdmodel.Resolve(fk, byName); ok {
+			if e, ok := resolve(fk, byName); ok {
 				edges = append(edges, e)
 			}
 		}
@@ -53,15 +53,15 @@ func TableDiagram(tbl *metadata.Table, cardIndex map[string]*metadata.Table) str
 	if cardIndex == nil {
 		cardIndex = map[string]*metadata.Table{tbl.Name: tbl}
 	}
-	var edges []erdmodel.Edge
+	var edges []edge
 	if tbl.FK != nil {
 		for _, fk := range tbl.FK.Outgoing {
-			if e, ok := erdmodel.Resolve(fk, cardIndex); ok {
+			if e, ok := resolve(fk, cardIndex); ok {
 				edges = append(edges, e)
 			}
 		}
 		for _, fk := range tbl.FK.Incoming {
-			if e, ok := erdmodel.Resolve(fk, cardIndex); ok {
+			if e, ok := resolve(fk, cardIndex); ok {
 				edges = append(edges, e)
 			}
 		}
@@ -74,12 +74,67 @@ func Index(tables []*metadata.Table) map[string]*metadata.Table {
 	return erdmodel.Index(tables)
 }
 
+// edge is a foreign key to draw. The columns say which rows of the two tables
+// the edge joins. For a composite key, that's the first column of the key.
+type edge struct {
+	parentCol, childCol string
+	erdmodel.Edge
+}
+
+// resolve returns the edge for fk. It returns false if fk isn't drawn: see
+// [erdmodel.Resolve].
+func resolve(fk *metadata.ForeignKey, byName map[string]*metadata.Table) (edge, bool) {
+	e, ok := erdmodel.Resolve(fk, byName)
+	if !ok {
+		return edge{}, false
+	}
+	res := edge{Edge: e}
+	if len(fk.RefColumns) > 0 {
+		res.parentCol = fk.RefColumns[0]
+	}
+	if len(fk.Columns) > 0 {
+		res.childCol = fk.Columns[0]
+	}
+	return res, true
+}
+
+// node is a table in the diagram. The IDs and port names are generated, because
+// the names in a schema can contain any character.
+type node struct {
+	ports map[string]string // Port of each column, by column name.
+	id    string
+}
+
+// tablePort is the port of a whole table. An edge ends there if its column
+// isn't in the diagram.
+const tablePort = "t"
+
+// end returns the end of an edge at column col of the table.
+//
+// Every end has a port, because an edge to a port leaves the table on the side
+// that faces the other table. Without a port, zuzu aims the edge at the center
+// of the table, and it can then cut through the table above or below.
+func (n node) end(col string) string {
+	return n.id + ":" + cmp.Or(n.ports[col], tablePort)
+}
+
+// The colors of a diagram. They're for a white background, and each text color
+// has a contrast of at least 4.5 to 1 with it.
+const (
+	colorText   = "black"
+	colorMuted  = "#5f6f84" // Types, lines and their labels.
+	colorPK     = "#b45309"
+	colorFK     = "#1d5fbf"
+	colorBorder = "#9aa7b8"
+	colorHeader = "#dbe8f8"
+)
+
 // render builds the DOT source: an entity node per table in entities that
 // has columns, then a node with just a name for each other table that an edge
 // refers to, followed by edges. The node IDs are generated: a table's name is
 // only ever a label, so there's just one way that names are escaped. Returns
 // "" when there is neither an entity node nor an edge to draw.
-func render(entities []*metadata.Table, edges []erdmodel.Edge) string {
+func render(entities []*metadata.Table, edges []edge) string {
 	var withCols []*metadata.Table
 	for _, t := range entities {
 		if len(t.Columns) > 0 {
@@ -93,73 +148,101 @@ func render(entities []*metadata.Table, edges []erdmodel.Edge) string {
 	buf := &strings.Builder{}
 	buf.WriteString("digraph erd {\n")
 	buf.WriteString("    rankdir=LR;\n")
-	// Set Graphviz's default colors, sizes and margin, because the renderer's
-	// own defaults differ.
-	buf.WriteString(`    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", ` +
-		`margin="0.11,0.055"];` + "\n")
-	buf.WriteString(`    edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];` + "\n")
+	// Set Graphviz's default sizes and margin, because the renderer's own
+	// defaults differ.
+	buf.WriteString(`    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="` + colorText +
+		`", margin="0.11,0.055"];` + "\n")
+	buf.WriteString(`    edge [fontname="Helvetica", fontsize=10, color="` + colorMuted +
+		`", fontcolor="` + colorMuted + `"];` + "\n")
 
-	var nodes int
-	ids := make(map[string]string, len(withCols))
-	newID := func(table string) string {
-		nodes++
-		id := fmt.Sprintf("t%d", nodes)
-		ids[table] = id
-		return id
-	}
+	nodes := make(map[string]node, len(withCols))
 	for _, t := range withCols {
-		writeEntity(buf, newID(t.Name), t)
+		nodes[t.Name] = writeEntity(buf, len(nodes)+1, t)
 	}
 	for _, e := range edges {
 		// A related table that's not in entities is just a name.
 		for _, name := range []string{e.Parent, e.Child} {
-			if _, ok := ids[name]; !ok {
-				fmt.Fprintf(buf, "    %s [label=<%s>];\n", newID(name), escapeLabel(name))
+			if _, ok := nodes[name]; !ok {
+				nodes[name] = writeName(buf, len(nodes)+1, name)
 			}
 		}
 	}
 	for _, e := range edges {
-		writeEdge(buf, ids, e)
+		writeEdge(buf, nodes, e)
 	}
 	buf.WriteString("}\n")
 	return buf.String()
 }
 
-// writeEntity writes a single table, whose node ID is id, as a Graphviz
-// HTML-like table label: a header row with the table name, then one row per
-// column showing the column name and its type with any PK/FK marker. The label
-// is emitted across multiple lines (Graphviz ignores whitespace between
-// HTML-like elements) so the generated DOT stays readable.
-func writeEntity(buf *strings.Builder, id string, t *metadata.Table) {
+// writeEntity writes a single table, the num'th node, as a Graphviz HTML-like
+// table label: a header row with the table name, then one row per column showing
+// the column name and its type with any PK/FK marker. The label is emitted
+// across multiple lines (Graphviz ignores whitespace between HTML-like
+// elements) so the generated DOT stays readable.
+func writeEntity(buf *strings.Builder, num int, t *metadata.Table) node {
+	n := node{id: fmt.Sprintf("t%d", num), ports: make(map[string]string, len(t.Columns))}
 	fkCols := erdmodel.FKColumnSet(t)
-	fmt.Fprintf(buf, "    %s [label=<\n", id)
-	buf.WriteString("        <table color=\"black\" border=\"0\" cellborder=\"1\" cellspacing=\"0\" cellpadding=\"4\">\n")
+	fmt.Fprintf(buf, "    %s [label=<\n", n.id)
+	buf.WriteString("        <table port=\"" + tablePort + "\" color=\"" + colorBorder + "\" border=\"0\" " +
+		"cellborder=\"1\" cellspacing=\"0\" cellpadding=\"4\">\n")
 	fmt.Fprintf(buf,
-		"            <tr><td bgcolor=\"#e8e8e8\" colspan=\"2\"><b><font color=\"black\">%s</font></b></td></tr>\n",
-		escapeLabel(t.Name))
-	for _, col := range t.Columns {
-		typ := escapeLabel(col.ColumnType)
-		if marker := erdmodel.KeyMarker(col, fkCols); marker != "" {
-			typ += " " + marker
-		}
+		"            <tr><td bgcolor=\"%s\" colspan=\"2\"><b><font color=\"%s\">%s</font></b></td></tr>\n",
+		colorHeader, colorText, escapeLabel(t.Name))
+	for i, col := range t.Columns {
+		port := fmt.Sprintf("c%d", i+1)
+		n.ports[col.Name] = port
+		typ := typeLabel(col.ColumnType, erdmodel.KeyMarker(col, fkCols))
 		fmt.Fprintf(buf,
-			"            <tr><td align=\"left\">%s</td><td align=\"left\">%s</td></tr>\n",
-			escapeLabel(col.Name), typ)
+			"            <tr><td port=\"%s\" align=\"left\">%s</td><td align=\"left\">%s</td></tr>\n",
+			port, escapeLabel(col.Name), typ)
 	}
 	buf.WriteString("        </table>\n")
 	buf.WriteString("    >];\n")
+	return n
+}
+
+// typeLabel returns the label of a column's type, followed by marker, which is
+// "PK", "FK", "PK,FK" or empty: see [erdmodel.KeyMarker].
+func typeLabel(typ, marker string) string {
+	var parts []string
+	if typ != "" {
+		parts = append(parts, fmt.Sprintf(`<font color="%s">%s</font>`, colorMuted, escapeLabel(typ)))
+	}
+	if marker != "" {
+		parts = append(parts, markerReplacer.Replace(marker))
+	}
+	return strings.Join(parts, " ")
+}
+
+var markerReplacer = strings.NewReplacer(
+	"PK", `<b><font color="`+colorPK+`">PK</font></b>`,
+	"FK", `<b><font color="`+colorFK+`">FK</font></b>`,
+	",", `<font color="`+colorMuted+`">,</font>`,
+)
+
+// writeName writes the num'th node, a table that's shown as just its name.
+func writeName(buf *strings.Builder, num int, name string) node {
+	n := node{id: fmt.Sprintf("t%d", num)}
+	fmt.Fprintf(buf, "    %s [label=<<table port=\"%s\" border=\"0\" cellborder=\"0\" cellspacing=\"0\" "+
+		"cellpadding=\"0\"><tr><td>%s</td></tr></table>>];\n", n.id, tablePort, escapeLabel(name))
+	return n
 }
 
 // writeEdge writes a single foreign-key relationship as a DOT edge from the
 // parent (referenced/PK) table to the child (referencing/FK) table, with
 // crow's-foot arrowheads encoding the cardinality and the constraint name
-// as the edge label. ids maps each table's name to its node ID.
-func writeEdge(buf *strings.Builder, ids map[string]string, e erdmodel.Edge) {
+// as the edge label. nodes is keyed by table name.
+//
+// The renderer puts the label on the edge, so the label has a background to
+// hide the edge behind it. The renderer's own background is translucent.
+func writeEdge(buf *strings.Builder, nodes map[string]node, e edge) {
 	tail, head := arrowTokens(e.Card)
 	fmt.Fprintf(buf, "    %s -> %s [dir=both, arrowtail=%s, arrowhead=%s",
-		ids[e.Parent], ids[e.Child], tail, head)
+		nodes[e.Parent].end(e.parentCol), nodes[e.Child].end(e.childCol), tail, head)
 	if e.Label != "" {
-		fmt.Fprintf(buf, ", label=<%s>", escapeLabel(e.Label))
+		fmt.Fprintf(buf, ", label=<<table border=\"0\" cellborder=\"0\" cellspacing=\"0\" cellpadding=\"2\" "+
+			"bgcolor=\"white\"><tr><td><font color=\"%s\">%s</font></td></tr></table>>",
+			colorMuted, escapeLabel(e.Label))
 	}
 	buf.WriteString("];\n")
 }
@@ -184,8 +267,8 @@ func arrowTokens(c erdmodel.Cardinality) (tail, head string) {
 
 // sortDedupEdges sorts edges into a deterministic order and removes exact
 // duplicates.
-func sortDedupEdges(edges []erdmodel.Edge) []erdmodel.Edge {
-	slices.SortFunc(edges, func(a, b erdmodel.Edge) int {
+func sortDedupEdges(edges []edge) []edge {
+	slices.SortFunc(edges, func(a, b edge) int {
 		if c := cmp.Compare(a.Child, b.Child); c != 0 {
 			return c
 		}
@@ -195,12 +278,18 @@ func sortDedupEdges(edges []erdmodel.Edge) []erdmodel.Edge {
 		if c := cmp.Compare(a.Label, b.Label); c != 0 {
 			return c
 		}
+		if c := cmp.Compare(a.childCol, b.childCol); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.parentCol, b.parentCol); c != 0 {
+			return c
+		}
 		if c := cmp.Compare(boolRank(a.Card.ParentOptional), boolRank(b.Card.ParentOptional)); c != 0 {
 			return c
 		}
 		return cmp.Compare(boolRank(a.Card.ChildUnique), boolRank(b.Card.ChildUnique))
 	})
-	return slices.CompactFunc(edges, func(a, b erdmodel.Edge) bool { return a == b })
+	return slices.CompactFunc(edges, func(a, b edge) bool { return a == b })
 }
 
 // boolRank maps false→0, true→1 for deterministic edge ordering.

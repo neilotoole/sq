@@ -228,7 +228,7 @@ func TestSVG_textLength(t *testing.T) {
 
 	texts := svgTexts(t, out)
 	require.Contains(t, texts, `enum('a','<b>&"c"')`)
-	require.Contains(t, texts, "INTEGER PK,FK")
+	require.Subset(t, texts, []string{"INTEGER", "PK", ",", "FK"})
 	require.Contains(t, texts, "fk_film_actor_actor")
 }
 
@@ -247,6 +247,15 @@ func newNamedSource(name string) *metadata.Source {
 	return src
 }
 
+// nbsp is the space between a type and a key marker. It's a no-break space, so
+// that a viewer doesn't drop it.
+const nbsp = "\u00a0"
+
+// namedSourceTexts returns the texts in the diagram of newNamedSource(name).
+func namedSourceTexts(name string) []string {
+	return []string{name, "id", "INTEGER", nbsp, "PK", "child", name, name, nbsp, "FK", "fk" + name}
+}
+
 // TestSVG_names verifies that a diagram shows names as they are, whatever
 // characters they have.
 func TestSVG_names(t *testing.T) {
@@ -259,13 +268,12 @@ func TestSVG_names(t *testing.T) {
 			out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
 			w := erdimgw.NewSVGMetadataWriter(out, errOut, output.NewPrinting())
 			require.NoError(t, w.SourceMetadata(src, true))
-			require.ElementsMatch(t, []string{name, "id", "INTEGER PK", "child", name, name + " FK", "fk" + name},
-				svgTexts(t, out))
+			require.ElementsMatch(t, namedSourceTexts(name), svgTexts(t, out))
 
 			// The parent is just a name here.
 			out.Reset()
 			require.NoError(t, w.TableMetadata(src.Table("child")))
-			require.ElementsMatch(t, []string{name, "child", name, name + " FK", "fk" + name}, svgTexts(t, out))
+			require.ElementsMatch(t, []string{name, "child", name, name, nbsp, "FK", "fk" + name}, svgTexts(t, out))
 			require.Empty(t, errOut.String())
 		})
 	}
@@ -324,8 +332,7 @@ func TestSVG_injection(t *testing.T) {
 				}
 			}
 
-			require.ElementsMatch(t, []string{name, "id", "INTEGER PK", "child", name, name + " FK", "fk" + name},
-				svgTexts(t, bytes.NewReader(svg)))
+			require.ElementsMatch(t, namedSourceTexts(name), svgTexts(t, bytes.NewReader(svg)))
 		})
 	}
 }

@@ -52,7 +52,8 @@ If a foreign key points to a table in another schema, the diagram leaves it out.
 offline.
 
 Each box is a table or a view, with its columns, their types, and `PK` or `FK` for keys. Each line is
-a foreign key. Views don't have foreign keys, so nothing connects to them.
+a foreign key, and joins the key columns of the two tables. If the key has more than one column, the
+line joins the first ones. Views don't have foreign keys, so nothing connects to them.
 
 ```shell
 $ sq inspect @sakila/pg -f svg-erd -o sakila.svg

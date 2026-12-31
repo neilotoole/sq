@@ -40,27 +40,41 @@ func testTables() []*metadata.Table {
 	return src.Tables
 }
 
+const (
+	// edgeLabel is the label of the foreign key in testTables.
+	edgeLabel = `<table border="0" cellborder="0" cellspacing="0" cellpadding="2" bgcolor="white">` +
+		`<tr><td><font color="#5f6f84">fk_film_actor_actor</font></td></tr></table>`
+
+	// typePK and typePKFK are the types of the key columns in testTables.
+	typePK   = `<font color="#5f6f84">INTEGER</font> <b><font color="#b45309">PK</font></b>`
+	typePKFK = typePK + `<font color="#5f6f84">,</font><b><font color="#1d5fbf">FK</font></b>`
+
+	// nameLabel is the label of the actor table when it's just a name.
+	nameLabel = `<table port="t" border="0" cellborder="0" cellspacing="0" cellpadding="0">` +
+		`<tr><td>actor</td></tr></table>`
+)
+
 func TestSourceDiagram(t *testing.T) {
 	got := erddot.SourceDiagram(testTables())
 	require.Equal(t, `digraph erd {
     rankdir=LR;
     node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", margin="0.11,0.055"];
-    edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];
+    edge [fontname="Helvetica", fontsize=10, color="#5f6f84", fontcolor="#5f6f84"];
     t1 [label=<
-        <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#e8e8e8" colspan="2"><b><font color="black">actor</font></b></td></tr>
-            <tr><td align="left">actor_id</td><td align="left">INTEGER PK</td></tr>
-            <tr><td align="left">first_name</td><td align="left">TEXT</td></tr>
+        <table port="t" color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
+            <tr><td bgcolor="#dbe8f8" colspan="2"><b><font color="black">actor</font></b></td></tr>
+            <tr><td port="c1" align="left">actor_id</td><td align="left">`+typePK+`</td></tr>
+            <tr><td port="c2" align="left">first_name</td><td align="left"><font color="#5f6f84">TEXT</font></td></tr>
         </table>
     >];
     t2 [label=<
-        <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#e8e8e8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
-            <tr><td align="left">actor_id</td><td align="left">INTEGER PK,FK</td></tr>
-            <tr><td align="left">film_id</td><td align="left">INTEGER PK</td></tr>
+        <table port="t" color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
+            <tr><td bgcolor="#dbe8f8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
+            <tr><td port="c1" align="left">actor_id</td><td align="left">`+typePKFK+`</td></tr>
+            <tr><td port="c2" align="left">film_id</td><td align="left">`+typePK+`</td></tr>
         </table>
     >];
-    t1 -> t2 [dir=both, arrowtail=tee, arrowhead=crowodot, label=<fk_film_actor_actor>];
+    t1:c1 -> t2:c1 [dir=both, arrowtail=tee, arrowhead=crowodot, label=<`+edgeLabel+`>];
 }
 `, got)
 }
@@ -71,16 +85,16 @@ func TestTableDiagram_focused(t *testing.T) {
 	require.Equal(t, `digraph erd {
     rankdir=LR;
     node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", margin="0.11,0.055"];
-    edge [fontname="Helvetica", fontsize=10, color="black", fontcolor="black"];
+    edge [fontname="Helvetica", fontsize=10, color="#5f6f84", fontcolor="#5f6f84"];
     t1 [label=<
-        <table color="black" border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#e8e8e8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
-            <tr><td align="left">actor_id</td><td align="left">INTEGER PK,FK</td></tr>
-            <tr><td align="left">film_id</td><td align="left">INTEGER PK</td></tr>
+        <table port="t" color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
+            <tr><td bgcolor="#dbe8f8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
+            <tr><td port="c1" align="left">actor_id</td><td align="left">`+typePKFK+`</td></tr>
+            <tr><td port="c2" align="left">film_id</td><td align="left">`+typePK+`</td></tr>
         </table>
     >];
-    t2 [label=<actor>];
-    t2 -> t1 [dir=both, arrowtail=tee, arrowhead=crowodot, label=<fk_film_actor_actor>];
+    t2 [label=<`+nameLabel+`>];
+    t2:t -> t1:c1 [dir=both, arrowtail=tee, arrowhead=crowodot, label=<`+edgeLabel+`>];
 }
 `, got)
 }
@@ -108,9 +122,9 @@ func TestSourceDiagram_escaping(t *testing.T) {
 
 	require.Contains(t, got, `<b><font color="black">weird&#34;table\</font></b>`)
 	// Spaces in label text need no escaping.
-	require.Contains(t, got, `<td align="left">zip code</td>`)
+	require.Contains(t, got, `<td port="c1" align="left">zip code</td>`)
 	// XML metacharacters in label text are escaped.
-	require.Contains(t, got, `<td align="left">a&lt;b&gt;&amp;c</td>`)
+	require.Contains(t, got, `<td port="c2" align="left">a&lt;b&gt;&amp;c</td>`)
 	require.NotContains(t, got, "a<b>&c")
 }
 
@@ -140,10 +154,10 @@ func TestSourceDiagram_neutralizesControlChars(t *testing.T) {
 	got := erddot.SourceDiagram(src.Tables)
 
 	require.Contains(t, got, `<b><font color="black">ch ild</font></b>`)
-	require.Contains(t, got, `label=<fk parent>`)
+	require.Contains(t, got, `>fk parent</font>`)
 	require.NotContains(t, got, "ch\nild", "raw newline must not leak into the diagram")
 	require.NotContains(t, got, "fk\tparent", "raw tab must not leak into the diagram")
-	require.Contains(t, got, `<td align="left">i d</td>`)
+	require.Contains(t, got, `<td port="c1" align="left">i d</td>`)
 }
 
 // TestSourceDiagram_longText verifies that a very long name or type is cut
@@ -161,7 +175,7 @@ func TestSourceDiagram_longText(t *testing.T) {
 	}})
 	require.Contains(t, got, ">"+cut+"</font>")
 	require.Contains(t, got, ">"+fits+"</td>")
-	require.Contains(t, got, ">"+cut+" PK</td>")
+	require.Contains(t, got, ">"+cut+"</font> <b>")
 	require.NotContains(t, got, tooLong)
 }
 
@@ -201,9 +215,11 @@ func TestSourceDiagram_multipleFKsSamePair(t *testing.T) {
 	got := erddot.SourceDiagram(src.Tables)
 
 	require.Contains(t, got,
-		`t1 -> t2 [dir=both, arrowtail=tee, arrowhead=crowodot, label=<fk_film_language>]`)
+		`t1:c1 -> t2:c2 [dir=both, arrowtail=tee, arrowhead=crowodot, label=`)
+	require.Contains(t, got, `>fk_film_language</font>`)
 	require.Contains(t, got,
-		`t1 -> t2 [dir=both, arrowtail=teeodot, arrowhead=crowodot, label=<fk_film_language_original>]`)
+		`t1:c1 -> t2:c3 [dir=both, arrowtail=teeodot, arrowhead=crowodot, label=`)
+	require.Contains(t, got, `>fk_film_language_original</font>`)
 }
 
 // TestCardinalityParity verifies that the DOT renderer and the Mermaid
@@ -264,8 +280,86 @@ func TestCardinalityParity(t *testing.T) {
 
 			gotDOT := erddot.SourceDiagram(src.Tables)
 			require.Contains(t, gotDOT,
-				`t1 -> t2 [dir=both, arrowtail=`+tc.wantTail+`, arrowhead=`+tc.wantHead+`,`,
+				`t1:c1 -> t2:c1 [dir=both, arrowtail=`+tc.wantTail+`, arrowhead=`+tc.wantHead+`,`,
 				"DOT arrowheads must match the Mermaid cardinality")
+		})
+	}
+}
+
+// TestSourceDiagram_edgeEnds verifies that each edge joins the key columns of
+// its tables, and that every end has a port. Without a port, the edge can cut
+// through another table.
+func TestSourceDiagram_edgeEnds(t *testing.T) {
+	column := func(name string) *metadata.Column {
+		return &metadata.Column{Name: name, ColumnType: "INTEGER", Kind: kind.Int}
+	}
+
+	testCases := []struct {
+		name string
+		fks  []*metadata.ForeignKey
+		want []string
+	}{
+		{
+			name: "single_column",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"b"}, RefColumns: []string{"y"}}},
+			want: []string{"t1:c2 -> t2:c2"},
+		},
+		{
+			name: "composite_uses_first_column",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"c", "b"}, RefColumns: []string{"y", "x"}}},
+			want: []string{"t1:c2 -> t2:c3"},
+		},
+		{
+			// Without the columns, these two would be the same edge.
+			name: "unnamed_keys_to_same_table",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"c"}, RefColumns: []string{"x"}},
+				{Columns: []string{"b"}, RefColumns: []string{"x"}},
+			},
+			want: []string{"t1:c1 -> t2:c2", "t1:c1 -> t2:c3"},
+		},
+		{
+			name: "duplicate_key",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"b"}, RefColumns: []string{"x"}},
+				{Columns: []string{"b"}, RefColumns: []string{"x"}},
+			},
+			want: []string{"t1:c1 -> t2:c2"},
+		},
+		{
+			name: "no_columns",
+			fks:  []*metadata.ForeignKey{{}},
+			want: []string{"t1:t -> t2:t"},
+		},
+		{
+			name: "unknown_columns",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"nope"}, RefColumns: []string{"nope"}}},
+			want: []string{"t1:t -> t2:t"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, fk := range tc.fks {
+				fk.Table, fk.RefTable = "child", "parent"
+			}
+			got := erddot.SourceDiagram([]*metadata.Table{
+				{Name: "parent", Columns: []*metadata.Column{column("x"), column("y")}},
+				{
+					Name:    "child",
+					Columns: []*metadata.Column{column("a"), column("b"), column("c")},
+					FK:      &metadata.FKGroup{Outgoing: tc.fks},
+				},
+			})
+
+			var ends []string
+			for line := range strings.Lines(got) {
+				if strings.Contains(line, " -> ") {
+					before, _, _ := strings.Cut(strings.TrimSpace(line), " [")
+					ends = append(ends, before)
+				}
+			}
+			require.Equal(t, tc.want, ends)
 		})
 	}
 }
