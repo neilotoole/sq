@@ -1065,15 +1065,33 @@ type recordDiffer struct {
 	// fallback note.
 	hadDiffs bool
 
-	// rows1 and rows2 are set to true by exec when it gets a record of td1 or
-	// td2. execAndSeal omits the positional fallback note if either is false.
-	rows1, rows2 bool
+	// rows1 and rows2 are the number of records of td1 and td2 that exec has
+	// got. exec uses them to number each hunk's rows, and execAndSeal omits the
+	// positional fallback note if either is zero.
+	rows1, rows2 int
 }
 
-// sawRecords sets rd.rows1 and rd.rows2 for the records of rp.
+// sawRecords adds the records of rp to rd.rows1 and rd.rows2.
 func (rd *recordDiffer) sawRecords(rp record.Pair) {
-	rd.rows1 = rd.rows1 || rp.Rec1() != nil
-	rd.rows2 = rd.rows2 || rp.Rec2() != nil
+	if rp.Rec1() != nil {
+		rd.rows1++
+	}
+	if rp.Rec2() != nil {
+		rd.rows2++
+	}
+}
+
+// countRecords returns the number of records on each side of pairs.
+func countRecords(pairs []record.Pair) (n1, n2 int) {
+	for i := range pairs {
+		if pairs[i].Rec1() != nil {
+			n1++
+		}
+		if pairs[i].Rec2() != nil {
+			n2++
+		}
+	}
+	return n1, n2
 }
 
 // exec compares the record pairs from recPairsCh, writing the diff results to
@@ -1141,7 +1159,8 @@ LOOP:
 
 		// Create a new hunk in doc. The actual diff text will get written to that
 		// hunk.
-		if hunk, err = doc.NewHunk(row - (len(hunkPairs) - 1)); err != nil {
+		n1, n2 := countRecords(hunkPairs)
+		if hunk, err = doc.NewHunk(row-(len(hunkPairs)-1), rd.rows1-n1, rd.rows2-n2); err != nil {
 			break
 		}
 		pendingHunk = hunk
@@ -1327,7 +1346,7 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	// reached the cap without finding one (errStopUnchecked). Either way, write
 	// a trailer: the truncation is never silent.
 	if errz.IsContextStop(dbCtx) {
-		if h, hErr := doc.NewHunk(0); hErr == nil {
+		if h, hErr := doc.NewHunk(0, 0, 0); hErr == nil {
 			unchecked := errors.Is(context.Cause(dbCtx), errStopUnchecked)
 			_, _ = io.WriteString(h, stopTrailer(rd.cfg.StopAfter, unchecked))
 			h.Seal(nil, nil)
@@ -1341,8 +1360,8 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	// don't line up. If one side has no rows, as when its table doesn't exist,
 	// every row is one-sided and nothing can be out of step, so the note is
 	// omitted.
-	if rd.pkColNames == nil && rd.hadDiffs && rd.rows1 && rd.rows2 {
-		if h, hErr := doc.NewHunk(0); hErr == nil {
+	if rd.pkColNames == nil && rd.hadDiffs && rd.rows1 > 0 && rd.rows2 > 0 {
+		if h, hErr := doc.NewHunk(0, 0, 0); hErr == nil {
 			note := positionalNote
 			if rd.sorted {
 				note = positionalNoteSorted

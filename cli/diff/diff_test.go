@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1067,7 +1069,8 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 			},
 		},
 		{
-			// In json, each record is several lines, which the headers count.
+			// In json, each record is several lines, which the headers count,
+			// so the headers also give the rows.
 			name:   "hidden_and_visible_apart_json",
 			format: "json",
 			insertRight: insert + strings.Join([]string{
@@ -1075,7 +1078,22 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 				val("4", "d", "100"), val("5", "e", "200"), val("6", "f", "100"),
 			}, ", "),
 			lines:       "3",
-			wantHeaders: []string{"@@ -2,7 +2,7 @@", "@@ -5,7 +5,7 @@"},
+			wantHeaders: []string{"@@ -2,7 +2,7 @@ row 2", "@@ -5,7 +5,7 @@ row 5"},
+		},
+		{
+			// Row 3 is removed, so the row numbers after it differ.
+			name:   "hidden_with_removed_and_added_json",
+			format: "json",
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "b", "100"),
+				val("4", "d", "100"), val("5", "e", "200"), val("6", "f", "100"), val("7", "g", "100"),
+			}, ", "),
+			lines: "3",
+			wantHeaders: []string{
+				"@@ -3,7 +2,0 @@ row 3 left",
+				"@@ -5,7 +5,7 @@ row 5 left, 4 right",
+				"@@ -6,0 +7,7 @@ row 6 right",
+			},
 		},
 		{
 			name: "hidden_with_removed_and_added",
@@ -1103,13 +1121,7 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 			)
 			require.Error(t, err)
 			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
-			var gotHeaders []string
-			for _, line := range strings.Split(got, "\n") {
-				if strings.HasPrefix(line, "@@") {
-					gotHeaders = append(gotHeaders, line)
-				}
-			}
-			require.Equal(t, tc.wantHeaders, gotHeaders)
+			require.Equal(t, tc.wantHeaders, parseHunkHeaders(got))
 			if tc.want != nil {
 				require.Equal(t, tc.want, diffDataLines(got))
 			}
@@ -1182,6 +1194,31 @@ func TestDiff_Data_ColoredRows(t *testing.T) {
 				require.Regexp(t, `(?m)^`+seq+content+` *`+seq+`$`, got)
 			}
 		})
+	}
+}
+
+// TestDiff_Data_ColoredHunkRows verifies that the rows in a hunk header have
+// the color of a hunk comment, in the first header of a group of rows and in
+// the later ones.
+func TestDiff_Data_ColoredHunkRows(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "1")
+
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`
+	got, err := runSQLiteDiffOpts(t, map[string]any{"monochrome": false}, ddl, ddl,
+		`INSERT INTO t VALUES (1, 'a'), (2, 'b')`,
+		`INSERT INTO t VALUES (1, 'A'), (2, 'B')`,
+		"--unified", "0", "--format", "json")
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+
+	const seq = `(\x1b\[[0-9;]+m)`
+	re := regexp.MustCompile(`(?m)^` + seq + `@@ .+ @@` + seq + seq + `( row \d)` + seq + `$`)
+	matches := re.FindAllStringSubmatch(got, -1)
+	require.Len(t, matches, 2)
+	for i, m := range matches {
+		require.Equal(t, fmt.Sprintf(" row %d", i+1), m[4])
+		require.NotEqual(t, m[1], m[3], "the rows should have their own color")
 	}
 }
 
@@ -2561,9 +2598,11 @@ func TestDiff_Data_MissingTable(t *testing.T) {
 }
 
 // TestDiff_Data_HunkHeaderCounts verifies the unified-diff hunk headers that
-// the native text and csv writers emit, against the exact headers GNU diff
-// produces for the same line sequences (one line per row). The expected values
-// were generated with "diff -U<n>" over files with one line per row.
+// the formats with one line per row emit, against the exact headers GNU diff
+// produces for the same line sequences. The expected values were generated with
+// "diff -U<n>" over files with one line per row. In these formats, the line
+// numbers are row numbers, so the headers don't also give the rows. For the
+// other formats, see TestDiff_Data_HunkHeaderRows.
 //
 // With key-aligned diffs, an ADDED pair (Rec1()==nil) contributes zero lines to
 // the left side and one to the right; a REMOVED pair is the inverse. The header
@@ -2572,9 +2611,9 @@ func TestDiff_Data_MissingTable(t *testing.T) {
 // line 1 is "-1,0", and an empty side is "0,0". Tools such as patch(1) place
 // the change using that start, so an off-by-one there misplaces the row.
 //
-// These cases each produce a single hunk. With multiple hunks, the left start
-// line drifts once the sides have different row counts (a known limitation,
-// tracked separately), so exact headers aren't asserted for that shape.
+// The cases whose sides have different row counts each produce a single hunk.
+// With multiple hunks, the left start line then drifts (a known limitation,
+// tracked in #1390), so exact headers aren't asserted for that shape.
 func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 	const tbl = "items"
 
@@ -2615,6 +2654,12 @@ func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 			want:        []string{"@@ -2 +2 @@"},
 		},
 		{
+			name:        "separate_changes",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e'),(6,'f'),(7,'g')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'A'),(2,'b'),(3,'C'),(4,'d'),(5,'E'),(6,'f'),(7,'g')`,
+			want:        []string{"@@ -1 +1 @@", "@@ -3 +3 @@", "@@ -5 +5 @@"},
+		},
+		{
 			// A changed row and an added row in one hunk, with context.
 			name:        "mixed_with_context",
 			unified:     1,
@@ -2624,7 +2669,7 @@ func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 		},
 	}
 
-	for _, format := range []string{"text", "csv"} {
+	for _, format := range []string{"text", "csv", "tsv", "jsonl"} {
 		t.Run(format, func(t *testing.T) {
 			for _, tc := range testCases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -2634,6 +2679,320 @@ func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDiff_Data_HunkHeaderRows verifies the hunk headers of the formats that
+// don't print one line per row. The numbers count lines, as in any unified
+// diff, and the text after them gives the table rows that the hunk shows. See
+// issue #1855.
+func TestDiff_Data_HunkHeaderRows(t *testing.T) {
+	const sevenRows = `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e'),(6,'f'),(7,'g')`
+
+	testCases := []struct {
+		name        string
+		format      string
+		unified     int
+		leftInsert  string
+		rightInsert string
+		want        []string
+	}{
+		{
+			name:        "separate_changes",
+			format:      "json",
+			leftInsert:  sevenRows,
+			rightInsert: `INSERT INTO "items" VALUES (1,'A'),(2,'b'),(3,'C'),(4,'d'),(5,'E'),(6,'f'),(7,'g')`,
+			want:        []string{"@@ -4 +4 @@ row 1", "@@ -6 +6 @@ row 3", "@@ -8 +8 @@ row 5"},
+		},
+		{
+			name:        "separate_changes",
+			format:      "yaml",
+			leftInsert:  sevenRows,
+			rightInsert: `INSERT INTO "items" VALUES (1,'A'),(2,'b'),(3,'C'),(4,'d'),(5,'E'),(6,'f'),(7,'g')`,
+			want:        []string{"@@ -2 +2 @@ row 1", "@@ -4 +4 @@ row 3", "@@ -6 +6 @@ row 5"},
+		},
+		{
+			name:        "separate_changes",
+			format:      "markdown",
+			leftInsert:  sevenRows,
+			rightInsert: `INSERT INTO "items" VALUES (1,'A'),(2,'b'),(3,'C'),(4,'d'),(5,'E'),(6,'f'),(7,'g')`,
+			want:        []string{"@@ -3 +3 @@ row 1", "@@ -5 +5 @@ row 3", "@@ -7 +7 @@ row 5"},
+		},
+		{
+			// Adjacent changed rows are one group of rows, but the unchanged
+			// lines between the changes split it into two text hunks. Each has
+			// a header with its own row.
+			name:        "adjacent_changes",
+			format:      "json",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'B'),(3,'C')`,
+			want:        []string{"@@ -5 +5 @@ row 2", "@@ -8 +8 @@ row 3"},
+		},
+		{
+			// The context has the end of row 1 and the start of row 3.
+			name:        "context",
+			format:      "json",
+			unified:     3,
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'B'),(3,'c')`,
+			want:        []string{"@@ -5,7 +5,7 @@ rows 1-3"},
+		},
+		{
+			name:        "added_at_end",
+			format:      "yaml",
+			unified:     1,
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d')`,
+			want:        []string{"@@ -3 +3,5 @@ rows 2 left, 2-4 right"},
+		},
+		{
+			// With no context, the group of rows has no left row, so the hunk
+			// has the whole of the right side's document.
+			name:        "added_at_end_no_context",
+			format:      "markdown",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			want:        []string{"@@ -2,0 +3,3 @@ row 3 right"},
+		},
+		{
+			// The rows after a removed row have different numbers.
+			name:        "removed_then_changed",
+			format:      "markdown",
+			leftInsert:  sevenRows,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(3,'c'),(4,'d'),(5,'e'),(6,'F'),(7,'g')`,
+			want:        []string{"@@ -2,3 +1,0 @@ row 2 left", "@@ -8 +8 @@ row 6 left, 5 right"},
+		},
+		{
+			// XML leaves out a NULL value, so only the left side has a line in
+			// the hunk, but row 2 is in both tables.
+			name:        "value_to_null",
+			format:      "xml",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,NULL),(3,'c')`,
+			want:        []string{"@@ -6 +6 @@ row 2"},
+		},
+		{
+			// The value of row 2 has another line.
+			name:        "line_added_to_value",
+			format:      "yaml",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'||char(10)||'c'),(3,'d')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b'||char(10)||'c'||char(10)||'d'),(3,'d')`,
+			want:        []string{"@@ -6 +6 @@ row 2"},
+		},
+		{
+			name:       "right_empty",
+			format:     "html",
+			leftInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b')`,
+			want:       []string{"@@ -1,32 +0,0 @@ rows 1-2 left"},
+		},
+		{
+			name:        "left_empty",
+			format:      "xml",
+			rightInsert: `INSERT INTO "items" VALUES (1,'a')`,
+			want:        []string{"@@ -0,0 +1,7 @@ row 1 right"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name+"/"+tc.format, func(t *testing.T) {
+			got := runDiffHunkHeader(t, tc.format, "items", tc.unified, tc.leftInsert, tc.rightInsert)
+			require.Equal(t, tc.want, parseHunkHeaders(got))
+		})
+	}
+}
+
+// TestDiff_Data_HunkHeaderRows_compactXML verifies that the "<records>" line
+// isn't counted as part of row 1. If it were, a first row that's only in one
+// table would look like a row in both, with a line changed.
+func TestDiff_Data_HunkHeaderRows_compactXML(t *testing.T) {
+	// Without a primary key, all the rows are in one group.
+	const (
+		ddl      = `CREATE TABLE t (id INTEGER, name TEXT)`
+		twoRows  = `INSERT INTO t VALUES (1, 'a'), (2, 'b')`
+		firstRow = `INSERT INTO t VALUES (9, 'x'), (1, 'a'), (2, 'b')`
+	)
+
+	testCases := []struct {
+		name, left, right, want string
+	}{
+		{name: "added", left: twoRows, right: firstRow, want: "@@ -3 +3 @@ row 1 right"},
+		{name: "removed", left: firstRow, right: twoRows, want: "@@ -3 +3 @@ row 1 left"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiffOpts(t, map[string]any{"compact": true}, ddl, ddl, tc.left, tc.right,
+				"--unified", "0", "--format", "xml")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+			require.Equal(t, []string{tc.want}, parseHunkHeaders(got))
+		})
+	}
+}
+
+// TestDiff_Data_ApplyPatch verifies that the diff of two tables, applied to the
+// left table's output in the same format, gives the right table's output. So
+// each hunk header must have the right line counts, and there must be one
+// wherever the diff skips lines. See issue #1855.
+//
+// The diffs have the default number of context lines. With none, they don't
+// all apply: see "Known limitations" in README.md. Formats text, csv and tsv
+// aren't tested, because text pads its columns to fit the rows of each hunk,
+// and the diff leaves out the header row of csv and tsv.
+func TestDiff_Data_ApplyPatch(t *testing.T) {
+	const (
+		ddl    = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, city TEXT, note TEXT)`
+		numRow = 20
+	)
+	formats := []string{"json", "yaml", "markdown", "html", "xml", "jsonl", "jsona"}
+
+	// insert returns the statement that inserts rows 1 to last, except those
+	// in omit, with a different name for those in change.
+	insert := func(last int, omit, change []int) string {
+		var vals []string
+		for id := 1; id <= last; id++ {
+			if slices.Contains(omit, id) {
+				continue
+			}
+			name := fmt.Sprintf("name%d", id)
+			if slices.Contains(change, id) {
+				name = strings.ToUpper(name)
+			}
+			vals = append(vals, fmt.Sprintf("(%d, '%s', 'city%d', 'line%d\n@@ -1 +1 @@')", id, name, id, id))
+		}
+		return "INSERT INTO t VALUES " + strings.Join(vals, ", ")
+	}
+
+	testCases := []struct {
+		name        string
+		insertRight string
+	}{
+		{name: "changed_middle", insertRight: insert(numRow, nil, []int{10})},
+		{name: "changed_nearby", insertRight: insert(numRow, nil, []int{9, 11})},
+		{name: "changed_first", insertRight: insert(numRow, nil, []int{1})},
+		{name: "changed_last", insertRight: insert(numRow, nil, []int{numRow})},
+		{name: "added_at_end", insertRight: insert(numRow+2, nil, nil)},
+		{name: "removed", insertRight: insert(numRow, []int{7}, nil)},
+		{name: "removed_and_changed", insertRight: insert(numRow+1, []int{3, 15}, []int{5, 14, 18})},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+			newSrc := func(name, insertStmt string) source.Source {
+				src := source.Source{
+					Handle:   "@test_" + name,
+					Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, name+".db")),
+				}
+				th.ExecSQL(&src, ddl)
+				th.ExecSQL(&src, insertStmt)
+				return src
+			}
+			left := newSrc("left", insert(numRow, nil, nil))
+			right := newSrc("right", tc.insertRight)
+			output := func(t *testing.T, args ...string) (string, error) {
+				t.Helper()
+				tr := testrun.New(th.Context, t, nil).Hush().Add(left, right)
+				err := tr.Exec(args...)
+				return tr.Out.String(), err
+			}
+
+			for _, format := range formats {
+				t.Run(format, func(t *testing.T) {
+					before, err := output(t, "--format", format, left.Handle+".t")
+					require.NoError(t, err)
+					want, err := output(t, "--format", format, right.Handle+".t")
+					require.NoError(t, err)
+
+					patch, err := output(t, "diff", "--data", "--stop", "0", "--format", format,
+						left.Handle+".t", right.Handle+".t")
+					require.Error(t, err)
+					require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+
+					require.Equal(t, want, applyPatch(t, before, patch), "diff:\n%s", patch)
+				})
+			}
+		})
+	}
+}
+
+var hunkHeaderRegexp = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@`)
+
+// applyPatch applies a unified diff to text, and returns the result. It works
+// as patch(1) does: it reads as many lines of each hunk as the hunk's header
+// says, and replaces the hunk's old lines where it finds them, as close as
+// possible to the header's start line, but after the previous hunk. (The start
+// lines in sq's diffs aren't exact.) It fails the test if the header's counts
+// don't match the lines that follow, or if text doesn't have the old lines.
+func applyPatch(t *testing.T, text, patch string) string {
+	t.Helper()
+
+	count := func(s string) int {
+		if s == "" {
+			return 1 // The count is omitted if it's one.
+		}
+		n, err := strconv.Atoi(s)
+		require.NoError(t, err)
+		return n
+	}
+
+	src := strings.SplitAfter(text, "\n")
+	lines := strings.SplitAfter(strings.TrimSuffix(patch, "\n"), "\n")
+	require.Greater(t, len(lines), 2)
+	require.True(t, strings.HasPrefix(lines[0], "--- "), lines[0])
+	require.True(t, strings.HasPrefix(lines[1], "+++ "), lines[1])
+	lines[len(lines)-1] += "\n"
+	lines = lines[2:]
+
+	var (
+		out   strings.Builder
+		pos   int // The index in src of the first line that isn't in out yet.
+		drift int // How far the previous hunk was from its start line.
+	)
+	for len(lines) > 0 {
+		header := lines[0]
+		lines = lines[1:]
+		m := hunkHeaderRegexp.FindStringSubmatch(header)
+		require.NotNil(t, m, "expected a hunk header, but got: %s", header)
+
+		var oldLines, newLines []string
+		for count1, count2 := count(m[2]), count(m[3]); len(oldLines) < count1 || len(newLines) < count2; {
+			require.NotEmpty(t, lines, "hunk is shorter than its header says: %s", header)
+			line := lines[0]
+			lines = lines[1:]
+			switch line[0] {
+			case ' ':
+				oldLines = append(oldLines, line[1:])
+				newLines = append(newLines, line[1:])
+			case '-':
+				oldLines = append(oldLines, line[1:])
+			case '+':
+				newLines = append(newLines, line[1:])
+			default:
+				require.Fail(t, "hunk is shorter than its header says", "header: %sline: %s", header, line)
+			}
+		}
+
+		start, err := strconv.Atoi(m[1])
+		require.NoError(t, err)
+		want, at := start-1+drift, -1
+		for i := pos; i+len(oldLines) <= len(src); i++ {
+			if slices.Equal(src[i:i+len(oldLines)], oldLines) && (at < 0 || abs(i-want) < abs(at-want)) {
+				at = i
+			}
+		}
+		require.GreaterOrEqual(t, at, 0, "hunk doesn't match the text: %s", header)
+		drift = at - (start - 1)
+
+		out.WriteString(strings.Join(src[pos:at], ""))
+		out.WriteString(strings.Join(newLines, ""))
+		pos = at + len(oldLines)
+	}
+	out.WriteString(strings.Join(src[pos:], ""))
+	return out.String()
+}
+
+func abs(n int) int {
+	return max(n, -n)
 }
 
 // runDiffHunkHeader creates two SQLite databases with the given table and

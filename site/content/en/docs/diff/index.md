@@ -287,6 +287,38 @@ The formats are `text` (the default), `csv`, `tsv`, `json`, `jsona`, `jsonl`, `m
 `xml` and `yaml`. To change the default, set the [`diff.data.format`](/docs/config/#diffdataformat)
 config option.
 
+In the `json`, `yaml`, `markdown`, `html` and `xml` formats, a row usually takes several lines, or
+there are other lines around the rows. So after the line numbers, each `@@` line also gives the
+numbers of the rows shown below it. If they're different in the two tables, `left` is the first
+table, and `right` is the second. If only one of them is given, such as `row 31 right`, the lines
+below show only that table's rows, for example because the row was added. With `-U0`, that can
+include part of a changed row that's in both tables:
+
+```shell {output=diff}
+$ sq diff @sakila/prod.actor @sakila/staging.actor --data --format yaml -U1
+--- @sakila/prod.actor
++++ @sakila/staging.actor
+@@ -4,6 +4,2 @@ rows 1-3 left, 1-2 right
+   last_update: 2006-02-15T04:34:33Z
+-- actor_id: 2
+-  first_name: NICK
+-  last_name: WAHLBERG
+-  last_update: 2006-02-15T04:34:33Z
+ - actor_id: 3
+@@ -204,3 +204,7 @@ rows 200 left, 199-200 right
+   first_name: THORA
+-  last_name: TEMPLE
++  last_name: KELLY
+   last_update: 2006-02-15T04:34:33Z
++- actor_id: 201
++  first_name: LIAM
++  last_name: FARRELL
++  last_update: 2006-02-15T04:34:33Z
+```
+
+Rows are counted from 1, in the order that `sq` compares them. That's the order of the primary key,
+if the rows are [matched by key](#matched-by-key).
+
 The format applies only to rows. Other differences, such as those from `--schema`, are always shown
 as YAML.
 
