@@ -408,9 +408,10 @@ The home page is Markdown. The `hero`, `formats`, `feature` and `block` shortcod
 use it.
 
 The `formats` shortcode shows one query, a row of logos, and an example for the logo that you point at or
-choose. The query's source rolls from one logo to the next, and now and then the whole query rolls to one of
-the joins in the same file. It waits while you point at the section, and while the "`sq` in action"
-recording below it is playing, so that one thing moves at a time.
+choose. The query's source rolls from one logo to the next. At the logos that are on the left of one of the
+`pairs` in the same file, it shows a join instead. They're next to each other in the row, so the joins come
+one after another. It waits while you point at the section, and while the "`sq` in action" recording below it
+is playing, so that one thing moves at a time.
 
 To add a logo, add an entry to `items` in [`data/formats.toml`](data/formats.toml), and put its logo in
 [`assets/images/logos/`](assets/images/logos) as an SVG that uses `currentColor`. Use the same query as the

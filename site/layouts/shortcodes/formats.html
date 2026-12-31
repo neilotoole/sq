@@ -1,8 +1,9 @@
 {{- /*
   What sq works with: one query, a row of logos for the databases and formats that it runs on, and an example
-  of each one. The query's source rolls from one logo to the next, and now and then the whole query rolls to a
-  join (roll.js). Pointing at a logo, or choosing it, shows its example (tabs.js). The query, logos and examples are in data/formats.toml. The text
-  above them is the Markdown inside the shortcode.
+  of each one. The query's source rolls from one logo to the next, and for some logos the whole query rolls to
+  a join with another one (roll.js). Pointing at a logo, or choosing it, shows its example (tabs.js). The
+  query, joins, logos and examples are in data/formats.toml. The text above them is the Markdown inside the
+  shortcode.
 */ -}}
 {{ $query := site.Data.formats.query -}}
 {{ $items := site.Data.formats.items -}}
@@ -14,21 +15,27 @@
     <ol aria-label="The query, step by step">
       <li><code>{{ $mark }} '<b>@<span data-roll="handle">{{ $first.handle }}</span></b>.<span data-roll="table">{{ $first.table | default "film" }}</span></code><span>{{ $query.source }}</span></li>
       {{ range $i, $step := $query.steps -}}
-      <li><code><b>|</b> {{ .code }}{{ if eq (add $i 1) (len $query.steps) }}'{{ end }}</code><span>{{ .text }}</span></li>
+      <li><code><b>|</b> {{ if .strong }}<strong>{{ .code }}</strong>{{ else }}{{ .code }}{{ end }}{{ if eq (add $i 1) (len $query.steps) }}'{{ end }}</code><span>{{ .text }}</span></li>
       {{ end -}}
       <li class="sq-query-option" aria-hidden="true"><code><span data-roll="option">{{ $first.option }}</span></code><span data-roll="format"></span></li>
     </ol>
     {{ $join := site.Data.formats.join -}}
-    {{ range $join.pairs -}}
-    <ol aria-label="A join across two sources, step by step" data-after="{{ .after }}" data-handles="{{ .left }} {{ .right }}" hidden>
-      <li><code>{{ $mark }} '<b>@{{ .left }}</b>.customer</code><span>{{ $join.source }}</span></li>
-      <li><code><b>|</b> join(<b>@{{ .right }}</b>.{{ .table }}, .customer_id)</code><span>{{ $join.text }}</span></li>
+    {{ $pair := index $join.pairs 0 -}}
+    <ol class="sq-query-join" aria-label="A join across two sources, step by step" hidden>
+      <li><code>{{ $mark }} '<b>@<span data-roll="left">{{ $pair.left }}</span></b>.customer</code><span>{{ $join.source }}</span></li>
+      <li><code><b>|</b> <strong>join(<b>@<span data-roll="right">{{ $pair.right }}</span></b>.<span data-roll="rightTable">{{ $pair.table }}</span>, .customer_id)</strong></code><span>{{ $join.text }}</span></li>
       {{ range $i, $step := $join.steps -}}
       <li><code><b>|</b> {{ .code }}{{ if eq (add $i 1) (len $join.steps) }}'{{ end }}</code><span>{{ .text }}</span></li>
       {{ end -}}
     </ol>
-    {{ end -}}
   </div>
+  {{ $pairs := dict -}}
+  {{ range $join.pairs -}}
+    {{ range $handle := slice .left .right -}}
+      {{ if not (where $items "handle" $handle) }}{{ errorf "data/formats.toml: a join has the handle %s, which no item has" $handle }}{{ end -}}
+    {{ end -}}
+    {{ $pairs = merge $pairs (dict .left .) -}}
+  {{ end -}}
   <div class="sq-logos" role="tablist" aria-label="Databases and formats" data-hover>
     {{ range $i, $item := $items -}}
     {{ $table := .table | default "film" -}}
@@ -37,7 +44,7 @@
     {{ if not (and (in .code $source) (in .code $end)) -}}
       {{ errorf "data/formats.toml: the %s example doesn't run the query that its handle, table and option say" .name -}}
     {{ end -}}
-    <button id="sq-example-{{ $i }}-tab" type="button" role="tab" aria-controls="sq-example-{{ $i }}" aria-selected="{{ eq $i 0 }}"{{ if $i }} tabindex="-1"{{ else }} data-live{{ end }} data-handle="{{ .handle }}" data-table="{{ $table }}"{{ with .option }} data-option="{{ . }}"{{ end }}>{{ (resources.Get (printf "images/logos/%s.svg" .logo)).Content | safeHTML }}{{ .name }}</button>
+    <button id="sq-example-{{ $i }}-tab" type="button" role="tab" aria-controls="sq-example-{{ $i }}" aria-selected="{{ eq $i 0 }}"{{ if $i }} tabindex="-1"{{ else }} data-live{{ end }} data-handle="{{ .handle }}" data-table="{{ $table }}"{{ with .option }} data-option="{{ . }}"{{ end }}{{ with index $pairs .handle }} data-join="{{ .right }}" data-join-table="{{ .table }}"{{ end }}>{{ (resources.Get (printf "images/logos/%s.svg" .logo)).Content | safeHTML }}{{ .name }}</button>
     {{ end -}}
   </div>
   {{ range $i, $item := $items -}}

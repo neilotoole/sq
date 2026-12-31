@@ -1,8 +1,10 @@
 // The home page's query. Its source rolls from one database or format to the next, while the logo of each one
-// lights up below, and the rest of the query stays still. Now and then the whole query rolls to a join across
-// two sources, and both of their logos light up.
-const HOLD = 2800;
-const JOIN_HOLD = 4800;
+// lights up below, and the rest of the query stays still. At the logos that have a join, the whole query rolls
+// to it once, and then only the join's two sources roll, with both of their logos lit.
+const HOLD = 2400;
+const JOIN_HOLD = 3200;
+// A join has more to read when it first appears.
+const FIRST_JOIN_HOLD = 4600;
 const ROLL = 650;
 const EASE = "cubic-bezier(0.45, 0, 0.15, 1)";
 
@@ -12,26 +14,15 @@ const logos = document.querySelector(".sq-logos");
 if (query && logos) {
   const section = query.parentElement;
   const tabs = [...logos.children];
-  const lines = [...query.children];
+  const [readLine, joinLine] = query.children;
   const slots = Object.fromEntries(
     [...query.querySelectorAll("[data-roll]")].map((el) => [el.dataset.roll, el]),
   );
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
-  // What to roll through: each logo, in order, with each join after the logo that it names.
-  const frames = tabs.map((tab) => ({ line: lines[0], lit: [tab] }));
-  for (const line of lines.slice(1)) {
-    const { after, handles } = line.dataset;
-    const lit = handles
-      .split(" ")
-      .map((handle) => tabs.find((tab) => tab.dataset.handle === handle));
-    frames.splice(frames.findIndex(({ lit: [tab] }) => tab.textContent.trim() === after) + 1, 0, {
-      line,
-      lit,
-    });
-  }
-
   let current = 0;
+  let line = readLine;
+  let hold = HOLD;
   let timer;
   // The reasons not to roll: the query is out of view, a recording is playing, the reader is pointing at
   // something here, or they've chosen a logo.
@@ -60,50 +51,50 @@ if (query && logos) {
   };
 
   const rollLine = (old, next) => {
-    for (const line of lines) {
-      for (const animation of line.getAnimations()) {
-        animation.cancel();
-      }
-      line.hidden = line !== old && line !== next;
+    for (const animation of [old, next].flatMap((el) => el.getAnimations())) {
+      animation.cancel();
     }
+    next.hidden = false;
     // On a narrow page, a query is a tall list. Don't move it by its whole height.
     move(old, next, `${Math.min(query.offsetHeight, 90)}px`, ROLL).onfinish = () => {
       old.hidden = true;
     };
   };
 
-  const show = (i) => {
-    const old = frames[current].line;
-    const { line, lit } = frames[i];
-    current = i;
-    if (line === lines[0]) {
+  // Show a logo's query, or its join if it has one and withJoin is true.
+  const show = (tab, withJoin) => {
+    const { handle, table, option = "", join, joinTable } = tab.dataset;
+    const isJoin = withJoin && join !== undefined;
+    const next = isJoin ? joinLine : readLine;
+    const texts = isJoin
+      ? { left: handle, right: join, rightTable: joinTable }
+      : { handle, table, option, format: option && `As ${tab.textContent.trim()}` };
+    for (const [name, text] of Object.entries(texts)) {
       // If the whole query is about to roll in, it already has its text.
-      const duration = line === old ? ROLL : 0;
-      const { handle, table, option = "" } = lit[0].dataset;
-      rollText(slots.handle, handle, duration);
-      rollText(slots.table, table, duration);
-      rollText(slots.option, option, duration);
-      rollText(slots.format, option && `As ${lit[0].textContent.trim()}`, duration);
+      rollText(slots[name], text, next === line ? ROLL : 0);
     }
-    if (line !== old) {
-      rollLine(old, line);
+    hold = isJoin ? JOIN_HOLD : HOLD;
+    if (next !== line) {
+      hold = isJoin ? FIRST_JOIN_HOLD : HOLD;
+      rollLine(line, next);
+      line = next;
     }
-    for (const tab of tabs) {
-      tab.toggleAttribute("data-live", lit.includes(tab));
+    current = tabs.indexOf(tab);
+    // The formats that sq only writes have the handle of the database in their example, which comes first.
+    const joined = isJoin && tabs.find((other) => other.dataset.handle === join);
+    for (const other of tabs) {
+      other.toggleAttribute("data-live", other === tab || other === joined);
     }
   };
 
   const schedule = () => {
     clearTimeout(timer);
     if (!paused.size && !reduced.matches) {
-      timer = setTimeout(
-        () => {
-          show((current + 1) % frames.length);
-          follow(frames[current].lit[0], logos);
-          schedule();
-        },
-        frames[current].line === lines[0] ? HOLD : JOIN_HOLD,
-      );
+      timer = setTimeout(() => {
+        show(tabs[(current + 1) % tabs.length], true);
+        follow(tabs[current], logos);
+        schedule();
+      }, hold);
     }
   };
 
@@ -134,9 +125,7 @@ if (query && logos) {
   reduced.addEventListener("change", schedule);
 
   // tabs.js shows an example when the reader points at its logo or chooses it. Show its source here too.
-  logos.addEventListener("sq:show", ({ target }) => {
-    show(frames.findIndex(({ line, lit }) => line === lines[0] && lit[0] === target));
-  });
+  logos.addEventListener("sq:show", ({ target }) => show(target, false));
 }
 
 // The server sends a slot's text on its own. Put it in an element that can move.

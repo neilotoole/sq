@@ -6,26 +6,30 @@
 [query]
 source = "All the films"
 steps = [
-  { code = 'where(.rating == "R")', text = "Only R-rated" },
+  { code = 'where(.rating == "R")', text = "Only R-rated", strong = true },
   { code = "order_by(.length)", text = "Shortest first" },
   { code = ".title, .length", text = "Title and length" },
   { code = ".[0:3]", text = "First three" },
 ]
 
-# A join across two sources, which the page rolls to now and then. Each pair comes after a logo, and both of its
-# sources are handles of items below. The steps are the ones after the join. These ran too, on Sakila.
+# A join across two sources. When the page reaches a logo that's on the left of a pair, it shows the join and
+# not the query above. Keep these logos next to each other, so that the joins come one after another and only
+# their sources change. left and right are handles of items below, and table is the right one's table. The steps
+# are the ones after the join. These ran too, on Sakila, except for the BigQuery and Databricks ones.
 [join]
 source = "Customers"
 text = "Their payments"
 steps = [
   { code = "order_by(.amount-)", text = "Biggest first" },
-  { code = ".first_name, .amount", text = "Name and amount" },
+  { code = ".email, .amount", text = "Email and amount" },
   { code = ".[0:3]", text = "First three" },
 ]
 pairs = [
-  { after = "MySQL", left = "postgres", right = "excel", table = "payment" },
-  { after = "DuckDB", left = "mysql", right = "csv", table = "data" },
-  { after = "Excel", left = "duckdb", right = "sqlite", table = "payment" },
+  { left = "duckdb", right = "postgres", table = "payment" },
+  { left = "databricks", right = "excel", table = "payment" },
+  { left = "bigquery", right = "csv", table = "data" },
+  { left = "cassandra", right = "mysql", table = "payment" },
+  { left = "rqlite", right = "json", table = "data" },
 ]
 
 # logo is a file in assets/images/logos/. It has one color, currentColor.
