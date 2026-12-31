@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -205,9 +206,11 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 		closed:          make(chan struct{}),
 	}
 
+	// A limit that doesn't fit in an int means that the buffers never spill.
+	spillLimit := min(tuning.OptBufSpillLimit.Get(options.FromContext(ctx)).Bytes(), math.MaxInt)
 	if fs.fileBufs, err = ioz.NewBuffers(
 		filepath.Join(tmpDir, fmt.Sprintf("filebuf_%d_%s", os.Getpid(), stringz.Uniq8())),
-		int(tuning.OptBufSpillLimit.Get(options.FromContext(ctx)).Bytes()), //nolint:gosec // ignore overflow concern
+		int(spillLimit),
 	); err != nil {
 		lg.WarnIfFuncError(log, "Remove Files temp dir", fs.removeTempDir)
 		return nil, err

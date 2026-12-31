@@ -14,10 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/neilotoole/sq/libsq/core/datasize"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -542,6 +545,50 @@ func TestFiles_NewBuffer(t *testing.T) {
 	require.Equal(t, want, got)
 	buf.Reset()
 	require.NoError(t, buf.Close())
+}
+
+// TestFiles_NewBuffer_spillLimit verifies that a buffer returns all its data
+// whatever the value of tuning.OptBufSpillLimit, and that a limit too large for
+// an int64 keeps the data in memory.
+func TestFiles_NewBuffer_spillLimit(t *testing.T) {
+	testCases := []struct {
+		limit     string
+		wantSpill bool
+	}{
+		{limit: "0", wantSpill: true},
+		{limit: "1", wantSpill: true},
+		{limit: "1MB", wantSpill: false},
+		{limit: "10EB", wantSpill: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.limit, func(t *testing.T) {
+			ctx := options.NewContext(lg.NewContext(t.Context(), lgt.New(t)), options.Options{
+				tuning.OptBufSpillLimit.Key(): datasize.MustParseString(tc.limit),
+			})
+			tmpDir := tu.TempDir(t, "temp")
+			fs, err := files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, tu.TempDir(t, "cache"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, fs.Close()) })
+
+			want := strings.Repeat("abc", 1000)
+			buf := fs.NewBuffer()
+			t.Cleanup(func() { require.NoError(t, buf.Close()) })
+			_, err = io.WriteString(buf, want)
+			require.NoError(t, err)
+
+			var spilled bool
+			require.NoError(t, filepath.WalkDir(tmpDir, func(_ string, d os.DirEntry, err error) error {
+				spilled = spilled || (err == nil && strings.HasPrefix(d.Name(), "buffer"))
+				return err
+			}))
+			require.Equal(t, tc.wantSpill, spilled)
+
+			got, err := io.ReadAll(buf)
+			require.NoError(t, err)
+			require.Equal(t, want, string(got))
+		})
+	}
 }
 
 // TestFiles_TwoPassReaderCancel leaves the producer open. Cancellation

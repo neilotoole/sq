@@ -106,15 +106,19 @@ func (b *bytesBuffer) Len() int64 {
 // [Buffers.Close] when done. Arg dir is the directory in which file-backed
 // buffers will be stored; the dir will be created if necessary, and is deleted
 // by [Buffers.Close]. Arg memBufSize is the maximum size of in-memory buffers;
-// if a buffer exceeds this size, it will be backed by a file.
+// if a buffer exceeds this size, it will be backed by a file. If memBufSize is
+// less than 1, 1 is used.
 func NewBuffers(dir string, memBufSize int) (*Buffers, error) {
 	if err := RequireDir(dir); err != nil {
 		return nil, err
 	}
 
 	bf := &Buffers{
-		dir:            dir,
-		spillThreshold: int64(memBufSize),
+		dir: dir,
+		// The memory part of a buffer.NewMulti chain needs room for at least one
+		// byte. If it has none, the chain returns EOF from the first read, although
+		// the file part has more data. If its size is negative, the chain hangs.
+		spillThreshold: int64(max(memBufSize, 1)),
 		fileBufPool:    buffer.NewFilePool(fileBufCap, dir),
 	}
 
