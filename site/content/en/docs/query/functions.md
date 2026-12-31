@@ -219,6 +219,11 @@ ANGELA      WITHERSPOON
 
 The variable must be a string. A number, a boolean or null from `--argjson` is an error.
 
+The column should hold text. On Postgres, DuckDB, ClickHouse and SQL Server, a number, date or boolean
+column is an error. SQLite, rqlite, MySQL, MariaDB and Oracle convert the value to text, but not all in
+the same way: `0.99` is `.99` on Oracle, so `startswith(.rental_rate, "0.")` doesn't match it. To match
+the text of another type of column, use [`sq sql`](/docs/cmd/sql) with a `CAST`.
+
 Accents and letters outside A to Z can give different results on different databases. See
 [case sensitivity by database](#case-sensitivity-by-database).
 
