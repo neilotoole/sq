@@ -243,8 +243,12 @@ func (c *conn) saved(ctx context.Context, toks []string, err error) bool {
 		if err == nil {
 			return count == 0
 		}
-		// For example, there was no time left for the answer: see handleCancel.
 		c.connector.log.Debug("Failed to get the number of open transactions", lga.Err, err)
+		if errz.Has[mssql.Error](err) {
+			// go-mssqldb returns this if it has seen that the server ended the transaction.
+			return true
+		}
+		// For example, there was no time left for the answer: see handleCancel.
 	}
 	return !c.inTx.Load()
 }

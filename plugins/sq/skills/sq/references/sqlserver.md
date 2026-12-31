@@ -32,7 +32,7 @@ fail, such as `:r`, and `QUIT`, `RESET` or `ED` on a line of its own. `$(name)` 
 If `sq` is interrupted during a write, it asks the server to stop the statement. It can't tell whether
 that was in time, and prints `canceled: the write may have been saved`, or for a script, which statement
 was interrupted. Check the table before you run the write again. `--insert` uses a transaction, so
-`canceled` means that it saved nothing.
+`canceled` means that it saved no rows.
 
 ## Schema and catalog
 
