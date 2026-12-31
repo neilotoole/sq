@@ -840,9 +840,9 @@ in containers, so a change is tested before it ships with a release
 leg per case, so adding a case to the script adds a leg.
 
 Each case starts from a fresh container and runs `install.sh` as a user would. The cases cover each
-package manager path except paru, an older or newer release already installed, our repo being
-unreachable, and a wrong signing key, and they check that `install.sh` never installs Sequoia, the
-distros' own `sq`, nor replaces it. With apt, yum, apk, pacman and xbps, if Sequoia is installed,
+package manager path except paru, an older or newer release already installed, our repo or GitHub
+being unreachable, and a wrong signing key, and they check that `install.sh` never installs Sequoia,
+the distros' own `sq`, nor replaces it. With apt, yum, apk, pacman and xbps, if Sequoia is installed,
 `install.sh` must stop before it changes anything. A case where `install.sh` must fail also checks
 for the expected error, so it can't pass by failing for another reason. See the script for the
 cases.

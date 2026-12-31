@@ -182,8 +182,16 @@ if command_exists apk; then
   # Our fury.io Alpine repo isn't signed yet (#1611), so we download the
   # release apk from GitHub, and execute "apk add" with the local apk file.
 
-  # e.g. "v1.0.0"
-  semver=$(wget -qO- "https://api.github.com/repos/neilotoole/sq/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+  # The latest release's tag, e.g. "v1.0.0", from the page that releases/latest
+  # redirects to. GitHub's API has it too, but limits how often each IP address
+  # can ask.
+  latest_url="https://github.com/neilotoole/sq/releases/latest"
+  semver=$(wget -S --spider "$latest_url" 2>&1 |
+    sed -n 's|.*[Ll]ocation: .*/releases/tag/\(v[0-9][^[:space:]]*\).*|\1|p' | tail -n 1)
+  if [ -z "$semver" ]; then
+    printf "Can't find the latest sq release: %s\n" "$latest_url" >&2
+    exit 1
+  fi
 
   # e.g. "1.0.0"
   ver=$(echo "$semver" | sed -e "s/^v//")

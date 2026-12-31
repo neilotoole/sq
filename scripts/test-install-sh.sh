@@ -48,6 +48,7 @@ cases=(
   yum-wrong-key
   apk-alpine
   apk-other-sq
+  apk-github-down
   pacman-arch
   pacman-other-sq
   yay-arch
@@ -298,7 +299,10 @@ ok "no sq package installed"
 '
     ;;
   apk-alpine)
+    # GitHub's API is blocked, because it can refuse a request at any time: it
+    # limits how often each IP address can ask.
     image=alpine:latest
+    docker_args=(--add-host api.github.com:127.0.0.1)
     sq_want=latest
     script='install_twice'
     ;;
@@ -313,6 +317,16 @@ install_must_fail "A different sq package is installed: sequoia-sq"
 [ "$(cat /etc/apk/world)" = "$before" ] || fail "/etc/apk/world changed"
 apk info --who-owns /usr/bin/sq | grep -q sequoia-sq || fail "sequoia-sq changed"
 ok "sequoia-sq kept, /etc/apk/world unchanged"
+'
+    ;;
+  apk-github-down)
+    image=alpine:latest
+    docker_args=(--add-host github.com:127.0.0.1 --add-host api.github.com:127.0.0.1)
+    script='
+install_must_fail "Can.t find the latest sq release"
+if grep -q "Downloading apk" /tmp/install.log; then fail "tried to download an apk"; fi
+if apk info -e sq > /dev/null; then fail "sq was installed"; fi
+ok "no sq package installed"
 '
     ;;
   pacman-arch)
