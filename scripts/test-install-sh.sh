@@ -324,6 +324,7 @@ ok "sequoia-sq kept, /etc/apk/world unchanged"
     docker_args=(--add-host github.com:127.0.0.1 --add-host api.github.com:127.0.0.1)
     script='
 install_must_fail "Can.t find the latest sq release"
+grep -q "Connection refused" /tmp/install.log || fail "wget'"'"'s own error isn'"'"'t in the output"
 if grep -q "Downloading apk" /tmp/install.log; then fail "tried to download an apk"; fi
 if apk info -e sq > /dev/null; then fail "sq was installed"; fi
 ok "no sq package installed"

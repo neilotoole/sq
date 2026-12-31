@@ -186,9 +186,11 @@ if command_exists apk; then
   # redirects to. GitHub's API has it too, but limits how often each IP address
   # can ask.
   latest_url="https://github.com/neilotoole/sq/releases/latest"
-  semver=$(wget -S --spider "$latest_url" 2>&1 |
+  latest_out=$(wget -S --spider "$latest_url" 2>&1) || true
+  semver=$(printf "%s\n" "$latest_out" |
     sed -n 's|.*[Ll]ocation: .*/releases/tag/\(v[0-9][^[:space:]]*\).*|\1|p' | tail -n 1)
   if [ -z "$semver" ]; then
+    printf "%s\n" "$latest_out" >&2
     printf "Can't find the latest sq release: %s\n" "$latest_url" >&2
     exit 1
   fi
