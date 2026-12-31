@@ -232,6 +232,21 @@ func TestSVG_textLength(t *testing.T) {
 	require.Contains(t, texts, "fk_film_actor_actor")
 }
 
+// newNamedSource returns a source that uses name for a table, and for a column,
+// a type and a foreign key of the table "child", which refers to it.
+func newNamedSource(name string) *metadata.Source {
+	child := &metadata.Table{
+		Name: "child", TableType: "table",
+		Columns: []*metadata.Column{{Name: name, Position: 1, ColumnType: name, Kind: kind.Int}},
+		FK: &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{{
+			Name: "fk" + name, Table: "child", Columns: []string{name}, RefTable: name, RefColumns: []string{"id"},
+		}}},
+	}
+	src := &metadata.Source{Handle: "@test", Tables: []*metadata.Table{namedTable(name), child}}
+	metadata.LinkForeignKeys(nil, src)
+	return src
+}
+
 // TestSVG_names verifies that a diagram shows names as they are, whatever
 // characters they have.
 func TestSVG_names(t *testing.T) {
@@ -240,17 +255,7 @@ func TestSVG_names(t *testing.T) {
 		`{a|b}`, `a:b`, `node`, `-1.5`, `//c`, `#c`, `$x^2$`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			parent := namedTable(name)
-			child := &metadata.Table{
-				Name: "child", TableType: "table",
-				Columns: []*metadata.Column{{Name: name, Position: 1, ColumnType: name, Kind: kind.Int}},
-				FK: &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{{
-					Name: "fk" + name, Table: "child", Columns: []string{name}, RefTable: name, RefColumns: []string{"id"},
-				}}},
-			}
-			src := &metadata.Source{Handle: "@test", Tables: []*metadata.Table{parent, child}}
-			metadata.LinkForeignKeys(nil, src)
-
+			src := newNamedSource(name)
 			out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
 			w := erdimgw.NewSVGMetadataWriter(out, errOut, output.NewPrinting())
 			require.NoError(t, w.SourceMetadata(src, true))
@@ -259,9 +264,68 @@ func TestSVG_names(t *testing.T) {
 
 			// The parent is just a name here.
 			out.Reset()
-			require.NoError(t, w.TableMetadata(child))
+			require.NoError(t, w.TableMetadata(src.Table("child")))
 			require.ElementsMatch(t, []string{name, "child", name, name + " FK", "fk" + name}, svgTexts(t, out))
 			require.Empty(t, errOut.String())
+		})
+	}
+}
+
+// TestSVG_injection verifies that names from the database can't add anything to
+// an SVG but text: no scripts, links, images, styles or attributes.
+func TestSVG_injection(t *testing.T) {
+	allowed := []string{"svg", "g", "rect", "path", "text"}
+
+	for _, name := range []string{
+		`<script>evil()</script>`,
+		`</text><script>evil()</script><text>`,
+		`<text font-size="14" onload="evil()">x</text>`,
+		`"><img src=x onerror=evil()>`,
+		`" onmouseover="evil()`,
+		`<image href="http://evil.example/x.png"/>`,
+		`<img src="/evil.png"/>`,
+		`<a xlink:href="javascript:evil()">x</a>`,
+		`</td></tr></table>>]; evil [URL="javascript:evil()"]; x [label=<`,
+		`<td href="javascript:evil()">x</td>`,
+		`</style><style>@import "http://evil.example";</style>`,
+		`&lt;script&gt;evil()&lt;/script&gt;`,
+		`&#60;script&#62;evil()`,
+		`<![CDATA[<script>evil()</script>]]>`,
+		`<!DOCTYPE x [<!ENTITY evil SYSTEM "file:///etc/passwd">]>&evil;`,
+		`<?xml-stylesheet href="http://evil.example"?>`,
+		`--><script>evil()</script><!--`,
+		`[x](javascript:evil())`,
+		`$$\href{javascript:evil()}{x}$$`,
+		`http://evil.example/`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			w := erdimgw.NewSVGMetadataWriter(out, io.Discard, output.NewPrinting())
+			require.NoError(t, w.SourceMetadata(newNamedSource(name), true))
+			svg := out.Bytes()
+
+			dec := xml.NewDecoder(bytes.NewReader(svg))
+			for {
+				tok, err := dec.Token()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				require.NoError(t, err)
+				switch tok := tok.(type) {
+				case xml.StartElement:
+					require.Contains(t, allowed, tok.Name.Local)
+					for _, attr := range tok.Attr {
+						require.NotContains(t, attr.Value, "evil", attr.Name.Local)
+						require.False(t, strings.HasPrefix(attr.Name.Local, "on"), attr.Name.Local)
+					}
+				case xml.EndElement, xml.CharData:
+				default:
+					require.Fail(t, "unexpected XML", "%T: %v", tok, tok)
+				}
+			}
+
+			require.ElementsMatch(t, []string{name, "id", "INTEGER PK", "child", name, name + " FK", "fk" + name},
+				svgTexts(t, bytes.NewReader(svg)))
 		})
 	}
 }

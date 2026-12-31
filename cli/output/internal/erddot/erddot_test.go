@@ -1,6 +1,7 @@
 package erddot_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -143,6 +144,25 @@ func TestSourceDiagram_neutralizesControlChars(t *testing.T) {
 	require.NotContains(t, got, "ch\nild", "raw newline must not leak into the diagram")
 	require.NotContains(t, got, "fk\tparent", "raw tab must not leak into the diagram")
 	require.Contains(t, got, `<td align="left">i d</td>`)
+}
+
+// TestSourceDiagram_longText verifies that a very long name or type is cut
+// short, and that the limit is in characters, not bytes.
+func TestSourceDiagram_longText(t *testing.T) {
+	const limit = 1000
+	fits, tooLong := strings.Repeat("é", limit), strings.Repeat("é", limit+1)
+	cut := strings.Repeat("é", limit-1) + "…"
+
+	got := erddot.SourceDiagram([]*metadata.Table{{
+		Name: tooLong, TableType: "table",
+		Columns: []*metadata.Column{
+			{Name: fits, Position: 1, PrimaryKey: true, ColumnType: tooLong, Kind: kind.Text},
+		},
+	}})
+	require.Contains(t, got, ">"+cut+"</font>")
+	require.Contains(t, got, ">"+fits+"</td>")
+	require.Contains(t, got, ">"+cut+" PK</td>")
+	require.NotContains(t, got, tooLong)
 }
 
 // TestSourceDiagram_multipleFKsSamePair pins the real-schema case where one

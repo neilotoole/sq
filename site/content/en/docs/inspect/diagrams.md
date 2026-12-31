@@ -68,6 +68,8 @@ An SVG doesn't include any fonts, so its text can look a little different from t
 the fonts of the machine that shows it. If a name has characters that the machine may not have a font
 for, share a PNG instead.
 
+If a name or type is longer than 1,000 characters, the diagram shows the start of it, followed by `…`.
+
 ## Mermaid
 
 [Mermaid](https://mermaid.js.org) is a text format for diagrams. With `mermaid-erd`, you can paste

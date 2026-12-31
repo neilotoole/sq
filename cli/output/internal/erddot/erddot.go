@@ -211,12 +211,26 @@ func boolRank(b bool) int {
 	return 0
 }
 
+// maxTextLen is the maximum length of a name or type in a diagram, in
+// characters. Few databases allow a name as long as this, but SQLite has no
+// limit, and drawing a PNG gets very slow for a text with tens of thousands of
+// characters.
+const maxTextLen = 1000
+
 // escapeLabel renders s as text inside a Graphviz HTML-like label, escaping
 // the XML metacharacters (&, <, >, ", '). Graphviz unescapes these when it
 // parses the label, so the displayed text matches the original. A control
 // character, which could split the label or be invalid in XML, becomes a
-// space.
+// space. If s is longer than maxTextLen, the end is replaced with an ellipsis.
 func escapeLabel(s string) string {
+	// There are at least as many bytes as characters, so this skips the
+	// conversion for almost every s.
+	if len(s) > maxTextLen {
+		if chars := []rune(s); len(chars) > maxTextLen {
+			s = string(chars[:maxTextLen-1]) + "…"
+		}
+	}
+
 	return html.EscapeString(strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsControl(r):
