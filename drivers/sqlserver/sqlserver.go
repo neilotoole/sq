@@ -422,13 +422,10 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	if err != nil {
 		return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
 	}
-	isView, err := viewExists(ctx, db, baseName)
-	switch {
-	case err != nil:
-		return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
-	case isView && baseName != tblName.Render(bracketQuote):
-		return 0, errz.Errorf("truncate: %q is a synonym for a view, not a table", tbl)
-	case isView:
+	if isView(ctx, db, baseName) {
+		if baseName != tblName.Render(bracketQuote) {
+			return 0, errz.Errorf("truncate: %q is a synonym for a view, not a table", tbl)
+		}
 		return 0, errz.Errorf("truncate: %q is a view, not a table", tbl)
 	}
 
@@ -1086,16 +1083,16 @@ WHERE s.object_id = OBJECT_ID(@p1)`
 	}
 }
 
-// viewExists returns true if name, which must be quoted and can include a
-// database and schema, is a view. It returns false for a view that the user
-// isn't allowed to see. That's possible if the user has permissions only on a
-// synonym for the view.
-func viewExists(ctx context.Context, db sqlz.DB, name string) (bool, error) {
-	var id sql.NullInt64
-	if err := db.QueryRowContext(ctx, "SELECT OBJECT_ID(@p1, 'V')", name).Scan(&id); err != nil {
-		return false, errw(err)
-	}
-	return id.Valid, nil
+// isView returns true if name, which must be quoted and can include a database
+// and schema, is a view. It works even if the user isn't allowed to see the
+// view's definition, in which case OBJECT_ID and sys.views don't have the view.
+//
+// With NORESEED, DBCC CHECKIDENT changes nothing. Other errors are ignored: the
+// table may have no identity column, or the user may not have the permission
+// that DBCC CHECKIDENT needs, which SQL Server checks after the object's type.
+func isView(ctx context.Context, db sqlz.DB, name string) bool {
+	_, err := db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(name)+`, NORESEED)`)
+	return hasErrCode(err, errCodeDBCCObjectType)
 }
 
 // setIdentityInsert enables (or disables) "identity insert" for tbl on db. If
