@@ -739,10 +739,10 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 
 	db = sql.OpenDB(&connector{
 		Connector: impl,
+		cfg:       cfg,
 		log:       d.log,
 		grace:     d.shutdown,
 		limit:     d.cancelLimit,
-		multi:     cfg.MultiStatements,
 	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, tinyInt1IsBool, nil
@@ -791,25 +791,38 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	var beforeCount int64
 	err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+stringz.BacktickQuote(tbl)).Scan(&beforeCount)
 	if err != nil {
-		return 0, errz.Append(errw(err), errw(tx.Rollback()))
+		return 0, errz.Append(errw(err), rollbackErr(tx))
 	}
 
 	affected, err = sqlz.ExecAffected(ctx, tx, "TRUNCATE TABLE "+stringz.BacktickQuote(tbl))
 	if err != nil {
-		return affected, errz.Append(errw(err), errw(tx.Rollback()))
+		return affected, errz.Append(errw(err), rollbackErr(tx))
 	}
+
+	// TRUNCATE has committed already, so this only ends the tx. It fails if ctx was canceled
+	// meanwhile, but the rows are gone all the same.
+	lg.WarnIfError(d.log, lgm.TxCommit, errw(tx.Commit()))
 
 	if affected != 0 {
 		// Note: At the time of writing, this doesn't happen:
 		// zero is always returned (which we don't like).
 		// If this changes (driver changes?) then we'll revisit.
 		d.log.Warn("Unexpectedly got non-zero rows affected from TRUNCATE", lga.Count, affected)
-		return affected, errw(tx.Commit())
+		return affected, nil
 	}
 
 	// TRUNCATE succeeded, therefore tbl is empty, therefore
 	// the count of truncated rows must be beforeCount?
-	return beforeCount, errw(tx.Commit())
+	return beforeCount, nil
+}
+
+// rollbackErr rolls back tx, and returns any error. If the context of tx was canceled,
+// database/sql has rolled it back already, and that's not an error.
+func rollbackErr(tx *sql.Tx) error {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return errw(err)
+	}
+	return nil
 }
 
 // dsnFromLocation builds the mysql driver DSN from src.Location.
