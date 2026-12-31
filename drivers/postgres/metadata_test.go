@@ -65,9 +65,11 @@ func (db dropBeforeColumnMetadata) BeginTx(ctx context.Context, _ *sql.TxOptions
 //
 //   - dropped: a scan of the source leaves out the relation, and a lookup of
 //     the relation itself returns the usual not-found error.
-//   - recreated: the relation is returned as it now is, with its new row count.
-//   - no_columns: Postgres allows a relation with no columns. It's kept, and its
-//     rows are counted only once: the view's query fails if it's run again.
+//   - recreated, altered: the relation is returned as it now is.
+//   - no_columns: Postgres allows a relation with no columns. It's kept.
+//
+// If rows are counted, that must be done once, and after every other query, so
+// that nothing can cause a view's query to be run again.
 func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 	t.Parallel()
 
@@ -79,11 +81,10 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 		// drop is executed just before the first read of the relation's columns,
 		// and recreate just after it. Either can be empty.
 		drop, recreate string
-		// wantFound is whether the relation is found, wantCols is its columns, and
-		// wantRows is its row count, if rows are counted.
-		wantFound bool
-		wantCols  []string
-		wantRows  int64
+		// wantType is the relation's type, or empty if it shouldn't be found.
+		wantType string
+		wantCols []string
+		wantRows int64 // The row count, if rows are counted.
 	}{
 		{
 			name:   "table/dropped",
@@ -91,19 +92,27 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 			drop:   "DROP TABLE probe",
 		},
 		{
-			name:      "table/recreated",
-			create:    "CREATE TABLE probe (id int)",
-			drop:      "DROP TABLE probe",
-			recreate:  "CREATE TABLE probe AS SELECT 'x'::text AS a, 'y'::text AS b FROM generate_series(1, 3)",
-			wantFound: true,
-			wantCols:  []string{"a", "b"},
-			wantRows:  3,
+			name:     "table/recreated",
+			create:   "CREATE TABLE probe (id int)",
+			drop:     "DROP TABLE probe",
+			recreate: "CREATE TABLE probe AS SELECT 'x'::text AS a, 'y'::text AS b FROM generate_series(1, 3)",
+			wantType: sqlz.TableTypeTable,
+			wantCols: []string{"a", "b"},
+			wantRows: 3,
 		},
 		{
-			name:      "table/no_columns",
-			create:    "CREATE TABLE probe (); INSERT INTO probe DEFAULT VALUES",
-			wantFound: true,
-			wantRows:  1,
+			name:     "table/recreated_no_columns",
+			create:   "CREATE TABLE probe (id int)",
+			drop:     "DROP TABLE probe",
+			recreate: "CREATE MATERIALIZED VIEW probe AS SELECT FROM generate_series(1, 3)",
+			wantType: sqlz.TableTypeMaterializedView,
+			wantRows: 3,
+		},
+		{
+			name:     "table/no_columns",
+			create:   "CREATE TABLE probe (); INSERT INTO probe DEFAULT VALUES",
+			wantType: sqlz.TableTypeTable,
+			wantRows: 1,
 		},
 		{
 			name:   "view/dropped",
@@ -111,12 +120,18 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 			drop:   "DROP VIEW probe",
 		},
 		{
-			// The sequence has only one value.
-			name: "view/no_columns",
-			create: "CREATE SEQUENCE seq START 2 MAXVALUE 2; " +
-				"CREATE VIEW probe AS SELECT WHERE nextval('seq') > 0",
-			wantFound: true,
-			wantRows:  1,
+			name:     "view/altered",
+			create:   "CREATE VIEW probe AS SELECT",
+			recreate: "CREATE OR REPLACE VIEW probe AS SELECT 1 AS id",
+			wantType: sqlz.TableTypeView,
+			wantCols: []string{"id"},
+			wantRows: 1,
+		},
+		{
+			name:     "view/no_columns",
+			create:   "CREATE VIEW probe AS SELECT",
+			wantType: sqlz.TableTypeView,
+			wantRows: 1,
 		},
 		{
 			name:   "matview/dropped",
@@ -124,10 +139,10 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 			drop:   "DROP MATERIALIZED VIEW probe",
 		},
 		{
-			name:      "matview/no_columns",
-			create:    "CREATE MATERIALIZED VIEW probe AS SELECT",
-			wantFound: true,
-			wantRows:  1,
+			name:     "matview/no_columns",
+			create:   "CREATE MATERIALIZED VIEW probe AS SELECT",
+			wantType: sqlz.TableTypeMaterializedView,
+			wantRows: 1,
 		},
 	}
 
@@ -158,46 +173,51 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 					return scanSrc, &columnReadHookDB{DB: scanDB, before: tc.drop, after: tc.recreate}
 				}
 
-				requireTable := func(t *testing.T, tbl *metadata.Table) {
+				requireTable := func(t *testing.T, tbl *metadata.Table, hookDB *columnReadHookDB) {
 					t.Helper()
 					require.NotNil(t, tbl)
 					require.Equal(t, tblName, tbl.Name)
+					require.Equal(t, tc.wantType, tbl.TableType)
 					var gotCols []string
 					for _, col := range tbl.Columns {
 						gotCols = append(gotCols, col.Name)
 					}
 					require.Equal(t, tc.wantCols, gotCols)
 
-					wantRows := tc.wantRows
 					if counts == driver.NoRowCounts {
-						wantRows = -1
+						require.Equal(t, int64(-1), tbl.RowCount)
+						require.Zero(t, hookDB.rowCounts)
+						return
 					}
-					require.Equal(t, wantRows, tbl.RowCount)
+					require.Equal(t, tc.wantRows, tbl.RowCount)
+					require.Equal(t, 1, hookDB.rowCounts, "the rows should be counted once")
 				}
 
 				t.Run("source", func(t *testing.T) {
 					scanSrc, hookDB := newScanDB(t)
 					md, err := postgres.GetSourceMetadata(ctx, scanSrc, hookDB, false, counts)
 					require.NoError(t, err)
-					if !tc.wantFound {
+					if tc.wantType == "" {
 						require.Empty(t, md.Tables, "the dropped relation should be left out")
 						return
 					}
 					require.Len(t, md.Tables, 1)
-					requireTable(t, md.Tables[0])
+					requireTable(t, md.Tables[0], hookDB)
 				})
 
 				t.Run("table", func(t *testing.T) {
 					_, hookDB := newScanDB(t)
 					tbl, err := postgres.GetTableMetadata(ctx, hookDB, tblName, counts)
-					if !tc.wantFound {
+					if tc.wantType == "" {
 						require.Error(t, err)
 						require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 						require.Nil(t, tbl)
 						return
 					}
 					require.NoError(t, err)
-					requireTable(t, tbl)
+					requireTable(t, tbl, hookDB)
+					require.Equal(t, counts == driver.WithRowCounts, hookDB.countedLast,
+						"the rows should be counted after every other query")
 				})
 			})
 		}
@@ -205,14 +225,17 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 }
 
 // columnReadHookDB executes a statement just before the first read of a
-// relation's columns, and another before the next call to QueryContext. For a
-// table, that's the query for its constraints. Only the column queries use a
-// transaction, so BeginTx marks the read. It isn't safe for concurrent use, so a
-// scan must have only one relation.
+// relation's columns, and another before the next call to QueryContext, which
+// is the query for a table's or view's constraints. Only the column queries use
+// a transaction, so BeginTx marks the read. It also tracks the queries that
+// count rows. It isn't safe for concurrent use, so a scan must have only one
+// relation.
 type columnReadHookDB struct {
 	*sql.DB
 	before, after string
 	colsRead      bool
+	rowCounts     int  // The number of queries that counted rows.
+	countedLast   bool // Whether the latest query counted rows.
 }
 
 func (db *columnReadHookDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
@@ -220,6 +243,7 @@ func (db *columnReadHookDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*
 		return nil, err
 	}
 	db.colsRead = true
+	db.countedLast = false
 	tx, err := db.DB.BeginTx(ctx, opts)
 	return tx, errz.Err(err)
 }
@@ -230,8 +254,17 @@ func (db *columnReadHookDB) QueryContext(ctx context.Context, query string, args
 			return nil, err
 		}
 	}
+	db.countedLast = false
 	rows, err := db.DB.QueryContext(ctx, query, args...)
 	return rows, errz.Err(err)
+}
+
+func (db *columnReadHookDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	db.countedLast = strings.HasPrefix(query, "SELECT COUNT(*) FROM ")
+	if db.countedLast {
+		db.rowCounts++
+	}
+	return db.DB.QueryRowContext(ctx, query, args...)
 }
 
 // execOnce executes *stmt, unless it's empty, and then empties it.

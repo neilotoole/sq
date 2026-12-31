@@ -487,49 +487,43 @@ ORDER BY table_name`
 // If the relation is dropped just before readTableMetadata reads its columns,
 // the column query returns no rows and no error. A relation that exists can
 // have no columns too, as with "CREATE TABLE t ()". So if there are no columns,
-// the relation is read again, to tell the two apart (#2574). That read doesn't
-// count the rows: counting runs a view's query, which can be slow or have side
-// effects, so it's done once for a relation that hasn't changed.
+// the relation is read again, to tell the two apart (#2574).
+//
+// The rows are counted last, once everything else is known. Counting runs a
+// view's query, which can be slow or have side effects, so neither the second
+// read nor a retry of an earlier query (see loadWithRetry) should repeat it.
 func getTableMetadata(ctx context.Context, db txDB, tblName string, counts driver.RowCounts,
 ) (*metadata.Table, error) {
-	tblMeta, err := readTableMetadata(ctx, db, tblName, counts)
-	if err != nil || len(tblMeta.Columns) > 0 {
-		return tblMeta, err
+	tblMeta, schema, err := readTableMetadata(ctx, db, tblName)
+	if err == nil && len(tblMeta.Columns) == 0 {
+		tblMeta, schema, err = readTableMetadata(ctx, db, tblName)
+	}
+	if err != nil {
+		return nil, err
 	}
 
-	again, err := readTableMetadata(ctx, db, tblName, driver.NoRowCounts)
-	switch {
-	case err != nil:
-		// The error is a driver.NotExistError if the relation is gone.
+	if tblMeta.RowCount, err = getRowCount(ctx, db, schema, tblName, counts); err != nil {
 		return nil, err
-	case len(again.Columns) == 0:
-		// The relation has no columns.
-		return tblMeta, nil
-	case counts == driver.NoRowCounts:
-		return again, nil
-	default:
-		// The relation was dropped and re-created, so tblMeta's row count is the
-		// old relation's.
-		return readTableMetadata(ctx, db, tblName, counts)
 	}
+	progress.Incr(ctx, 1)
+	debugz.DebugSleep(ctx)
+	return tblMeta, nil
 }
 
-// readTableMetadata reads the metadata of the relation tblName, for
-// getTableMetadata. The queries aren't atomic: if the relation is dropped
-// before its columns are read, it can be returned with no columns.
-func readTableMetadata(ctx context.Context, db txDB, tblName string, counts driver.RowCounts,
-) (*metadata.Table, error) {
+// readTableMetadata reads the metadata of the relation tblName, apart from its
+// row count, for getTableMetadata. It also returns the relation's schema. The
+// queries aren't atomic: if the relation is dropped before its columns are
+// read, it's returned with no columns.
+func readTableMetadata(ctx context.Context, db txDB, tblName string,
+) (tblMeta *metadata.Table, schema string, err error) {
 	log := lg.FromContext(ctx)
 
-	// Step A: resolve the relation from the catalogs on the bound name ($1).
-	// A table name can legally contain a double-quote (e.g. `we"ird`). The
+	// Resolve the relation from the catalogs on the bound name ($1). A table
+	// name can legally contain a double-quote (e.g. `we"ird`). The
 	// relation's OID is resolved via a pg_class JOIN on the raw name rather
 	// than a regclass text cast, which mis-parses such names; the size and
 	// comment functions then take the OID directly (#1025). The row count is
-	// NOT computed here: a relation name cannot be a bind parameter in a FROM
-	// clause, so the COUNT query must interpolate the identifier, and it runs
-	// as Step B only after this step confirms that tblName is a real relation
-	// in the current schema (#945).
+	// NOT computed here: see getRowCount.
 	const tablesQuery = `SELECT t.table_catalog, t.table_schema, t.table_name, t.table_type, t.is_insertable_into,
   pg_total_relation_size(c.oid) AS table_size,
   c.oid AS table_oid,
@@ -542,7 +536,7 @@ AND t.table_schema = current_schema()
 AND t.table_name = $1`
 
 	pgTbl := &pgTable{}
-	err := db.QueryRowContext(ctx, tablesQuery, tblName).
+	err = db.QueryRowContext(ctx, tablesQuery, tblName).
 		Scan(&pgTbl.tableCatalog, &pgTbl.tableSchema, &pgTbl.tableName, &pgTbl.tableType, &pgTbl.isInsertable,
 			&pgTbl.size, &pgTbl.oid, &pgTbl.comment)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -550,38 +544,23 @@ AND t.table_name = $1`
 		// query above returns no rows. Fall back to the pg_catalog path,
 		// which also returns the canonical not-found error if tblName is
 		// not a matview either.
-		return getMatviewMetadata(ctx, db, tblName, counts)
+		return getMatviewMetadata(ctx, db, tblName)
 	}
 	if err != nil {
-		return nil, errw(err)
+		return nil, "", errw(err)
 	}
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
 
-	// Step B: tblName is confirmed to exist; fetch its row count. The COUNT
-	// identifier is double-quoted (escaped) and qualified with the schema
-	// resolved in Step A: an unqualified name resolves via the search path,
-	// where a same-named pg_temp relation would shadow the table and supply a
-	// row count belonging to a different relation than the OID describes. This
-	// mirrors getMatviewMetadata (#945). If the relation is dropped between
-	// the steps, the COUNT fails with 42P01, which errw maps to
-	// driver.NotExistError, and the source-wide scan tolerates it like any
-	// other mid-scan drop.
-	if pgTbl.rowCount, err = getRowCount(ctx, db, pgTbl.tableSchema, pgTbl.tableName, counts); err != nil {
-		return nil, err
-	}
-	progress.Incr(ctx, 1)
-	debugz.DebugSleep(ctx)
-
-	tblMeta := tblMetaFromPgTable(pgTbl)
+	tblMeta = tblMetaFromPgTable(pgTbl)
 	if tblMeta.Name != tblName {
 		// Shouldn't happen, but we'll error if it does
-		return nil, errz.Errorf("table {%s} not found in %s.%s", tblName, pgTbl.tableCatalog, pgTbl.tableSchema)
+		return nil, "", errz.Errorf("table {%s} not found in %s.%s", tblName, pgTbl.tableCatalog, pgTbl.tableSchema)
 	}
 
 	pgCols, err := getPgColumns(ctx, db, pgTbl.tableSchema, tblName)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	for _, pgCol := range pgCols {
@@ -592,7 +571,7 @@ AND t.table_name = $1`
 	// We need to fetch the constraints to set the PK etc.
 	pgConstraints, err := getPgConstraints(ctx, db, tblName)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	setTblMetaConstraints(log, tblMeta, pgConstraints)
@@ -607,14 +586,20 @@ AND t.table_name = $1`
 	// path, the wrapping Grip.TableMetadata applies the loaders with
 	// a tblName filter.
 
-	return tblMeta, nil
+	return tblMeta, pgTbl.tableSchema, nil
 }
 
 // getRowCount returns the number of rows in the table or view tblName, or -1
 // (unknown) if the database isn't in a state in which it can read them (see
 // errCodeNotInPrerequisiteState). Failing instead would fail the scan of the
-// whole source because of one relation. The caller must have confirmed that
-// tblName exists in schma.
+// whole source because of one relation.
+//
+// A relation name can't be a bind parameter in a FROM clause, so the query has
+// to interpolate it. The caller must have confirmed that tblName is a real
+// relation in schma (#945). The name is qualified with schma, because a
+// same-named pg_temp relation would shadow an unqualified one. If the relation
+// has been dropped since, the query fails with 42P01, which errw maps to
+// driver.NotExistError.
 //
 // If counts is driver.NoRowCounts, it returns -1 without a query. So a table
 // that can't be counted, such as a foreign table whose server isn't available,
@@ -641,16 +626,15 @@ func getRowCount(ctx context.Context, db sqlz.DB, schma, tblName string, counts 
 
 // getMatviewMetadata builds a *metadata.Table for a materialized view from
 // pg_catalog. Matviews are absent from information_schema, so this is the
-// fallback path from readTableMetadata. It first confirms that name actually is
+// fallback path from readTableMetadata, and like that function, it returns the
+// schema and doesn't set the row count. It first confirms that name actually is
 // a matview (returning the canonical not-found error otherwise) and resolves
 // its OID on the bound name, and only then runs the detail query against that
-// OID, and counts the rows. Passing the OID (rather than a
-// quote_ident($1)::regclass text lookup) pins the relation resolved in Step A
-// regardless of search_path, mirroring readTableMetadata's pg_class JOIN. Only
-// the row count's FROM identifier is interpolated (see getRowCount), and only
-// after Step A confirms name is a real matview.
-func getMatviewMetadata(ctx context.Context, db txDB, name string, counts driver.RowCounts,
-) (*metadata.Table, error) {
+// OID. Passing the OID (rather than a quote_ident($1)::regclass text lookup)
+// pins the relation resolved in Step A regardless of search_path, mirroring
+// readTableMetadata's pg_class JOIN.
+func getMatviewMetadata(ctx context.Context, db txDB, name string,
+) (tblMeta *metadata.Table, schema string, err error) {
 	// Step A: confirm name is a matview in the current schema, resolving its
 	// OID, and get the catalog & schema for the FQ name. A matview that the user
 	// can't read isn't found, as in matviewNamesSQL. It must not be another
@@ -662,19 +646,19 @@ JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'
   AND has_any_column_privilege(c.oid, 'SELECT')`
 	var (
-		catalog, schema string
-		oid             int64
+		catalog string
+		oid     int64
 	)
-	err := db.QueryRowContext(ctx, confirmQuery, name).Scan(&catalog, &schema, &oid)
+	err = db.QueryRowContext(ctx, confirmQuery, name).Scan(&catalog, &schema, &oid)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Not a readable matview (nor any other relation found in info-schema). The
 		// canonical not-found error is typed driver.NotExistError so that the
 		// source-wide scan in getSourceMetadata can tolerate a relation
 		// dropped mid-scan, the same as a 42P01 wrapped by errw (#945).
-		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", name), name)
+		return nil, "", driver.NewNotExistError(errz.Errorf("table {%s} not found", name), name)
 	}
 	if err != nil {
-		return nil, errw(err)
+		return nil, "", errw(err)
 	}
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
@@ -693,27 +677,16 @@ WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'
 	)
 	err = db.QueryRowContext(ctx, detailQuery, oid).Scan(&mvSize, &comment, &viewDef)
 	if err != nil {
-		return nil, errw(err)
+		return nil, "", errw(err)
 	}
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
 
-	// Step C: the row count. As in readTableMetadata, the name is qualified with
-	// the schema resolved in Step A, so that a same-named pg_temp relation
-	// can't shadow the matview.
-	rowCount, err := getRowCount(ctx, db, schema, name, counts)
-	if err != nil {
-		return nil, err
-	}
-	progress.Incr(ctx, 1)
-	debugz.DebugSleep(ctx)
-
-	tblMeta := &metadata.Table{
+	tblMeta = &metadata.Table{
 		Name:           name,
 		FQName:         fmt.Sprintf("%s.%s.%s", catalog, schema, name),
 		TableType:      sqlz.TableTypeMaterializedView,
 		DBTableType:    "MATERIALIZED VIEW",
-		RowCount:       rowCount,
 		Comment:        comment.String,
 		ViewDefinition: viewDef.String,
 	}
@@ -723,11 +696,11 @@ WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'
 
 	cols, err := getPgMatviewColumns(ctx, db, schema, name)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	tblMeta.Columns = cols
 
-	return tblMeta, nil
+	return tblMeta, schema, nil
 }
 
 // getPgMatviewColumns returns the columns of materialized view name in
@@ -865,7 +838,6 @@ type pgTable struct {
 	oid          string
 	comment      sql.NullString
 	size         sql.NullInt64
-	rowCount     int64
 	isInsertable sqlz.NullBool // Use driver.NullBool because "YES", "NO" values
 }
 
@@ -874,7 +846,6 @@ func tblMetaFromPgTable(pgt *pgTable) *metadata.Table {
 		Name:        pgt.tableName,
 		FQName:      fmt.Sprintf("%s.%s.%s", pgt.tableCatalog, pgt.tableSchema, pgt.tableName),
 		DBTableType: pgt.tableType,
-		RowCount:    pgt.rowCount,
 		Comment:     pgt.comment.String,
 		Columns:     nil, // Note: columns are set independently later
 	}
