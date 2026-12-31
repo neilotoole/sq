@@ -643,3 +643,25 @@ func TestWriteLines(t *testing.T) {
 		})
 	}
 }
+
+// TestWriteLines_oneWrite verifies that WriteLines writes text with a single
+// Write call, however many lines it has. A hunk's buffer can be a file, where a
+// call per line makes a large diff many times slower.
+func TestWriteLines_oneWrite(t *testing.T) {
+	w := &countWriter{}
+	require.NoError(t, diffdoc.WriteLines(w, []byte("+"), []byte("a\nb\nc\n"), []byte("\n")))
+	require.Equal(t, 1, w.count)
+
+	require.NoError(t, diffdoc.WriteLines(w, []byte("+"), nil, []byte("\n")))
+	require.Equal(t, 1, w.count, "nothing to write")
+}
+
+// countWriter counts the calls to Write.
+type countWriter struct {
+	count int
+}
+
+func (w *countWriter) Write(p []byte) (int, error) {
+	w.count++
+	return len(p), nil
+}

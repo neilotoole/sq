@@ -493,21 +493,6 @@ func (h *Hunk) SideOffsets() (left, right int) {
 	return h.leftOffset, h.rightOffset
 }
 
-// WriteLines writes each line of text to w, between prefix and suffix. In a
-// diff, every line needs its own prefix, such as "+", but a table row can have
-// more than one line, if a value has newlines. Arg suffix must end with a
-// newline, because the line's own newline isn't written.
-func WriteLines(w io.Writer, prefix, text, suffix []byte) error {
-	for line := range bytes.Lines(text) {
-		for _, b := range [][]byte{prefix, bytes.TrimSuffix(line, []byte{'\n'}), suffix} {
-			if _, err := w.Write(b); err != nil {
-				return errz.Err(err)
-			}
-		}
-	}
-	return nil
-}
-
 // Close implements io.Closer.
 func (h *Hunk) Close() error {
 	h.mu.Lock()
@@ -619,4 +604,27 @@ func terminateNewline(b []byte) []byte {
 	copy(s, b)
 	s[len(b)] = newline
 	return s
+}
+
+// WriteLines writes each line of text to w, between prefix and suffix. In a
+// diff, every line needs its own prefix, such as "+", but a table row can have
+// more than one line, if a value has newlines. Arg suffix must end with a
+// newline, because the line's own newline isn't written.
+//
+// It calls w.Write only once, because w is typically a [Hunk], whose buffer can
+// be a file. Then each call is a disk write.
+func WriteLines(w io.Writer, prefix, text, suffix []byte) error {
+	if len(text) == 0 {
+		return nil
+	}
+
+	numLines := bytes.Count(text, []byte{'\n'}) + 1
+	buf := make([]byte, 0, len(text)+numLines*(len(prefix)+len(suffix)))
+	for line := range bytes.Lines(text) {
+		buf = append(buf, prefix...)
+		buf = append(buf, bytes.TrimSuffix(line, []byte{'\n'})...)
+		buf = append(buf, suffix...)
+	}
+	_, err := w.Write(buf)
+	return errz.Err(err)
 }
