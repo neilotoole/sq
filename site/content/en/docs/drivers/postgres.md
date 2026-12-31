@@ -169,7 +169,7 @@ available.
 
 ### Per-table fields
 
-| Field       | Source                                                                                                                                   |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `row_count` | live `SELECT COUNT(*)`, or `-1` if Postgres can't read the rows yet, as for a [materialized view](#materialized-views) that isn't filled |
-| `size`      | `pg_total_relation_size('tbl')` — table data plus its indexes and TOAST segments                                                         |
+| Field       | Source                                                                                                                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `row_count` | live `SELECT COUNT(*)`, or `-1` if Postgres can't read the rows, as for a [materialized view](#materialized-views) that isn't filled, or a view that calls a function that reads a missing table |
+| `size`      | `pg_total_relation_size('tbl')` — table data plus its indexes and TOAST segments                                                                                                                 |
