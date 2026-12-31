@@ -60,6 +60,11 @@ const (
 	recElemName     = "record"
 )
 
+// RecordsStart is the text, without color, that the writer puts before the
+// first record. It's written with that record, and not by Open, because a
+// document without records has an empty element instead.
+const RecordsStart = "\n<" + recsElementName + ">"
+
 var _ output.NewRecordWriterFunc = NewRecordWriter
 
 // NewRecordWriter returns an output.RecordWriter instance for XML.

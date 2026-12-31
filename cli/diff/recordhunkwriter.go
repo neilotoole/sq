@@ -9,6 +9,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/xmlw"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -370,6 +371,11 @@ func (wa *recordHunkWriterAdapter) render(ctx context.Context,
 			}
 			if err = recw.Flush(ctx); err != nil {
 				return nil, nil, err
+			}
+			if i == 0 && bytes.HasPrefix(buf.Bytes()[ends[0]:], []byte(xmlw.RecordsStart)) {
+				// The XML writer starts the list of records with the first
+				// record, but that line isn't part of the record.
+				ends[0] += len(xmlw.RecordsStart)
 			}
 			ends = append(ends, buf.Len())
 		}

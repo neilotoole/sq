@@ -2800,6 +2800,34 @@ func TestDiff_Data_HunkHeaderRows(t *testing.T) {
 	}
 }
 
+// TestDiff_Data_HunkHeaderRows_compactXML verifies that the "<records>" line
+// isn't counted as part of row 1. If it were, a first row that's only in one
+// table would look like a row in both, with a line changed.
+func TestDiff_Data_HunkHeaderRows_compactXML(t *testing.T) {
+	// Without a primary key, all the rows are in one group.
+	const (
+		ddl      = `CREATE TABLE t (id INTEGER, name TEXT)`
+		twoRows  = `INSERT INTO t VALUES (1, 'a'), (2, 'b')`
+		firstRow = `INSERT INTO t VALUES (9, 'x'), (1, 'a'), (2, 'b')`
+	)
+
+	testCases := []struct {
+		name, left, right, want string
+	}{
+		{name: "added", left: twoRows, right: firstRow, want: "@@ -3 +3 @@ row 1 right"},
+		{name: "removed", left: firstRow, right: twoRows, want: "@@ -3 +3 @@ row 1 left"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiffOpts(t, map[string]any{"compact": true}, ddl, ddl, tc.left, tc.right,
+				"--unified", "0", "--format", "xml")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+			require.Equal(t, []string{tc.want}, parseHunkHeaders(got))
+		})
+	}
+}
+
 // TestDiff_Data_ApplyPatch verifies that the diff of two tables, applied to the
 // left table's output in the same format, gives the right table's output. So
 // each hunk header must have the right line counts, and there must be one

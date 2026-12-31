@@ -63,9 +63,11 @@ query td2 ──> rs2.recCh ─┘     (pairs)                      (hunks)     
 
 ### Rows in hunk headers
 
-In the text, csv, tsv, jsonl and jsona formats, each row is one line, so the line numbers in a hunk
-header are row numbers. In the others (json, yaml, markdown, html and xml), they aren't, so the
-header also gives the table rows ([#1855](https://github.com/neilotoole/sq/issues/1855)):
+In the text, csv, tsv, jsonl and jsona formats, the numbers in a hunk header count rows. In jsonl and
+jsona, each row is one line. In text, csv and tsv, a value with a newline takes several lines, but
+the diff writers still count it as one row. In the others (json, yaml, markdown, html and xml), the
+numbers aren't row numbers, so the header also gives the table rows
+([#1855](https://github.com/neilotoole/sq/issues/1855)):
 
 | Header                                            | Meaning                                                |
 | ------------------------------------------------- | ------------------------------------------------------ |
@@ -83,9 +85,10 @@ header also gives the table rows ([#1855](https://github.com/neilotoole/sq/issue
 - **A line that's added or removed inside a row doesn't make the row one-sided.** With
   `--unified 0`, such a hunk only has lines from one table: for example, XML leaves out an element
   whose value is now NULL. The row is still in both tables, so the header gives both, as in
-  `row 12`. This only covers a hunk that shows a part of one row. If adjacent changed rows have the
-  same values, the text diff can match a line with another row's, and then a hunk can still give one
-  side for a row that's in both tables.
+  `row 12`. This only covers a hunk that shows a part of one row. Lines such as `},` and `{` are the
+  same in every row, so if an added row is next to a changed one, the text diff can match a line with
+  another row's. Then a hunk can still give one side for a row that's in both tables: if row 2 is
+  added and row 3 is changed, a JSON hunk can say `rows 2-3 right`.
 - **Rows are numbered from 1 in each table**, in the order that the diff reads them, which is key
   order for key-aware matching. The two sides are counted separately, so the numbers stay right
   after an added or removed row, unlike the start lines before them.

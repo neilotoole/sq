@@ -291,7 +291,8 @@ In the `json`, `yaml`, `markdown`, `html` and `xml` formats, a row usually takes
 there are other lines around the rows. So after the line numbers, each `@@` line also gives the
 numbers of the rows shown below it. If they're different in the two tables, `left` is the first
 table, and `right` is the second. If only one of them is given, such as `row 31 right`, the lines
-below show rows of that table only, for example an added row:
+below show only that table's rows, for example because the row was added. With `-U0`, that can
+include part of a changed row that's in both tables:
 
 ```shell {output=diff}
 $ sq diff @sakila/prod.actor @sakila/staging.actor --data --format yaml -U1

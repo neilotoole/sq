@@ -125,6 +125,13 @@ func TestAddHunkRows(t *testing.T) {
 			want: "@@ -5 +5 @@ row 22 left, 12 right\n-a\n",
 		},
 		{
+			// The added line is the first line of the row, so only the line
+			// after it is in the row too.
+			name: "first_line_added_in_row",
+			in:   "@@ -4 +4 @@\n+a\n",
+			want: "@@ -4 +4 @@ row 22 left, 12 right\n+a\n",
+		},
+		{
 			name: "row_added",
 			in:   "@@ -4 +4,2 @@\n+a\n+b\n",
 			want: "@@ -4 +4,2 @@ row 12 right\n+a\n+b\n",
