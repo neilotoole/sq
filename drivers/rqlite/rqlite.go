@@ -360,7 +360,6 @@ func (d *driveri) resetSequence(ctx context.Context, db sqlz.DB, tbl string) err
 	}
 	// sqlite_sequence holds the table's stored name, which may differ
 	// in case from tbl (gh1311).
-	//nolint:gosec // G202: SequenceTable quotes the schema
 	seqReset := "UPDATE " + sl3shared.SequenceTable(d.schema) +
 		" SET seq = 0 WHERE name = ? COLLATE NOCASE"
 	_, err := db.ExecContext(ctx, seqReset, tbl)
