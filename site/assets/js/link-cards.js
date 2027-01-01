@@ -7,4 +7,4 @@
 import { init } from "link-hovercard/core";
 
 // The hourly data, then the copy saved when the site was built.
-init({ sources: ["/link-hovercard-data.json", "/link-hovercard-data-saved.json"] });
+init({ sources: ["/link-hovercard/cards.json", "/link-hovercard-saved/cards.json"] });
