@@ -14,6 +14,7 @@ import (
 	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -367,21 +368,40 @@ func TestTableMetadata_ViewForeignKeys(t *testing.T) {
 }
 
 // TestTableMetadata_ViewForeignKeys_Queries verifies that inspecting a view by name
-// looks for the foreign keys that reference it only if there could be one. Each query
-// slows down "sq diff" for a source with many views.
+// runs a query to read the foreign keys that reference it only if there are any. Each
+// query slows down "sq diff" for a source with many views.
 func TestTableMetadata_ViewForeignKeys_Queries(t *testing.T) {
 	count := 0
-	db := countDB{substr: "pragma_foreign_key_list", count: &count, DB: openTestDB(t,
+	db := countDB{substr: "fkl.on_update", count: &count, DB: openTestDB(t,
 		`CREATE TABLE actor (id INTEGER PRIMARY KEY)`,
 		`CREATE VIEW lonely AS SELECT id FROM actor`,
 		`CREATE VIEW vw AS SELECT id FROM actor`,
-		`CREATE TABLE child (a REFERENCES actor, b REFERENCES VW (id))`,
+		// The SQL has the name "lonely", but no foreign key references that view.
+		`CREATE TABLE child (lonely REFERENCES actor, b REFERENCES VW (id))`,
 	)}
 	for name, want := range map[string]int{"lonely": 0, "vw": 1} {
 		count = 0
 		_, err := getTableMetadata(t.Context(), db, name, driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Equal(t, want, count, name)
+	}
+}
+
+// TestIsFKParentViewExpr verifies that the expression finds the foreign keys that
+// reference a view or virtual table, and isn't true for an ordinary table, whose
+// foreign keys are always read.
+func TestIsFKParentViewExpr(t *testing.T) {
+	db := openTestDB(t,
+		`CREATE TABLE actor (id INTEGER PRIMARY KEY)`,
+		`CREATE VIEW vw AS SELECT id FROM actor`,
+		`CREATE VIEW lonely AS SELECT id FROM actor`,
+		`CREATE VIRTUAL TABLE vt USING rtree(id, x0, x1)`,
+		`CREATE TABLE child (a REFERENCES actor, b REFERENCES VW, c REFERENCES VT, d REFERENCES missing)`,
+	)
+	for name, want := range map[string]int{"vw": 1, "Vw": 1, "vt": 1, "lonely": 0, "actor": 0, "missing": 0} {
+		var got int
+		require.NoError(t, db.QueryRowContext(t.Context(), "SELECT "+sl3shared.IsFKParentViewExpr, name, name).Scan(&got))
+		require.Equal(t, want, got, name)
 	}
 }
 

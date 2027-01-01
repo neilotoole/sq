@@ -690,18 +690,19 @@ func TestTableMetadata_ViewForeignKeys(t *testing.T) {
 }
 
 // TestTableMetadata_ViewForeignKeys_Queries verifies that inspecting a view by name
-// looks for the foreign keys that reference it only if there could be one. Each query
-// slows down "sq diff" for a source with many views.
+// runs a query to read the foreign keys that reference it only if there are any. Each
+// query slows down "sq diff" for a source with many views.
 func TestTableMetadata_ViewForeignKeys_Queries(t *testing.T) {
 	s := newSQLiteServer(t,
 		`CREATE TABLE actor (id INTEGER PRIMARY KEY)`,
 		`CREATE VIEW lonely AS SELECT id FROM actor`,
 		`CREATE VIEW vw AS SELECT id FROM actor`,
-		`CREATE TABLE child (a REFERENCES actor, b REFERENCES VW (id))`,
+		// The SQL has the name "lonely", but no foreign key references that view.
+		`CREATE TABLE child (lonely REFERENCES actor, b REFERENCES VW (id))`,
 	)
 	count := 0
 	s.beforeQuery = func(query string) any {
-		if strings.Contains(query, "pragma_foreign_key_list") {
+		if strings.Contains(query, "fkl.on_update") {
 			count++
 		}
 		return nil

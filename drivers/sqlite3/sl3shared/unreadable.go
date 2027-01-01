@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -48,27 +47,21 @@ const FKTargetColExpr = `COALESCE(fkl."to",
   )) AS ti WHERE ti.pk = fkl.seq + 1),
   '')`
 
-// MaybeFKParentExpr is a SQL expression that's 0 if no foreign key references the
-// table whose name is its one parameter, a value from [FKParentParam]. If it's 1,
-// there could be one: it only looks for the name in the SQL of the tables that have
-// foreign keys.
+// IsFKParentViewExpr is a SQL expression that's 1 if its parameter is the name of a
+// view or virtual table that a foreign key references, and otherwise 0. It has two
+// placeholders, both for the name. It's always 0 for an ordinary table, without
+// looking for foreign keys.
 //
-// It's for a view or virtual table. SQLite lets a foreign key reference one, even
-// though it can't enforce it, but that's rare. With this expression in a query that's
-// needed anyway, there's no need for another query of each view, which makes
-// "sq diff" noticeably slower for a source with many of them.
-const MaybeFKParentExpr = `EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table'
- AND instr(lower("sql"), 'references') > 0 AND instr(lower("sql"), lower(?)) > 0)`
-
-// FKParentParam returns the parameter of [MaybeFKParentExpr] for tblName. If the name
-// has a quote character, which SQL can escape in more than one way, it returns an
-// empty string, which matches any SQL.
-func FKParentParam(tblName string) string {
-	if strings.ContainsAny(tblName, "\"'`") {
-		return ""
-	}
-	return tblName
-}
+// SQLite lets a foreign key reference a view or virtual table, even though it can't
+// enforce it, but that's rare. With this expression in a query that's needed anyway,
+// only a view that has such a foreign key needs another query to read it. Each query
+// counts, because "sq diff" inspects every view in turn.
+const IsFKParentViewExpr = `CASE WHEN EXISTS (SELECT 1 FROM sqlite_master
+  WHERE name = ? COLLATE NOCASE AND ` + IsUnreadableCandidateClause + `)
+ THEN EXISTS (SELECT 1 FROM sqlite_master AS m JOIN pragma_foreign_key_list(m.name) AS fkl
+  WHERE m.type = 'table' AND substr(COALESCE(m.sql, ''), 1, 20) != 'CREATE VIRTUAL TABLE'
+  AND fkl."table" = ? COLLATE NOCASE)
+ ELSE 0 END`
 
 // NewUnreadableTable returns metadata for a virtual table or view that can't be
 // read. Arg dbType is its sqlite_master type, ddl its declaration, and reason

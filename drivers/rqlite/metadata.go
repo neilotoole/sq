@@ -526,7 +526,7 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 (SELECT type FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type IN ('table','view') LIMIT 1),
 (SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE
  AND type = 'table' AND substr("sql",0,21) == 'CREATE VIRTUAL TABLE') AS is_virtual,
-` + sl3shared.MaybeFKParentExpr
+` + sl3shared.IsFKParentViewExpr
 
 	countExpr := "(SELECT COUNT(*) FROM " + stringz.DoubleQuote(tblMeta.Name) + ")"
 	if counts == driver.NoRowCounts {
@@ -542,12 +542,12 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 	// sql.NullBool. NULL means not a virtual table; any non-zero
 	// value means virtual.
 	var isVirtualTbl sql.NullFloat64
-	var maybeFKParent float64
+	var isFKParentView float64
 	query := fmt.Sprintf(tpl, countExpr)
 	err := db.QueryRowContext(ctx, query,
-		tblMeta.Name, tblMeta.Name, tblMeta.Name, sl3shared.FKParentParam(tblMeta.Name),
+		tblMeta.Name, tblMeta.Name, tblMeta.Name, tblMeta.Name, tblMeta.Name,
 	).Scan(
-		&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &maybeFKParent,
+		&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &isFKParentView,
 	)
 	if err != nil {
 		return nil, errw(err)
@@ -639,7 +639,7 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 	if tblMeta.TableType != sqlz.TableTypeTable {
 		// A view or virtual table has no foreign keys or indexes of its own, but a
 		// foreign key of another table can reference it.
-		if maybeFKParent != 0 {
+		if isFKParentView != 0 {
 			incoming, fkErr := getTableIncomingFKs(ctx, db, tblMeta.Name)
 			if fkErr != nil {
 				return nil, errz.Wrapf(fkErr, "rqlite: failed to read incoming foreign keys for {%s}", tblMeta.Name)

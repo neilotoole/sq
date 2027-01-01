@@ -364,7 +364,7 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 (SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE
  AND type = 'table' AND substr("sql",0,21) == 'CREATE VIRTUAL TABLE') AS is_virtual,
 (SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1),
-` + sl3shared.MaybeFKParentExpr
+` + sl3shared.IsFKParentViewExpr
 
 	countExpr := "(SELECT COUNT(*) FROM " + stringz.DoubleQuote(tblMeta.Name) + ")"
 	if counts == driver.NoRowCounts {
@@ -378,11 +378,11 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 	var schema string
 	var catalogName, dbTableType sql.NullString
 	var isVirtualTbl sql.NullBool
-	var maybeFKParent bool
+	var isFKParentView bool
 	query := fmt.Sprintf(tpl, countExpr)
 	err := db.QueryRowContext(ctx, query,
-		tblMeta.Name, tblMeta.Name, tblMeta.Name, sl3shared.FKParentParam(tblMeta.Name)).
-		Scan(&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schema, &maybeFKParent)
+		tblMeta.Name, tblMeta.Name, tblMeta.Name, tblMeta.Name, tblMeta.Name).
+		Scan(&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schema, &isFKParentView)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -496,7 +496,7 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 	// path uses in getAllTableMetadata. But a foreign key of another table
 	// can reference a view or virtual table.
 	if tblMeta.TableType != sqlz.TableTypeTable {
-		if maybeFKParent {
+		if isFKParentView {
 			incoming, fkErr := getTableIncomingFKs(ctx, db, tblMeta.Name)
 			if fkErr != nil {
 				return nil, fkErr
