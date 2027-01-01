@@ -29,7 +29,7 @@ const (
 // canCompare reports whether a and b count errors on the same number of tables.
 // If not, the rules or the test files changed between them, and the difference in
 // errors can come from that.
-func comparable(a, b *count) bool {
+func canCompare(a, b *count) bool {
 	return a != nil && b != nil && a.Headers == b.Headers && a.Data == b.Data
 }
 
@@ -68,7 +68,7 @@ func writeVerdict(w io.Writer, res results, sets, names []string) {
 	for _, set := range sets {
 		for _, counts := range res[set] {
 			a, b := counts[first], counts[last]
-			if !comparable(a, b) {
+			if !canCompare(a, b) {
 				other++
 				continue
 			}
@@ -161,7 +161,7 @@ func columnsOf(byGroup map[string]map[string]*count, names []string) []column {
 					return ""
 				}
 				switch d := kind.get(counts[last]) - kind.get(counts[names[0]]); {
-				case !comparable(counts[last], counts[names[0]]):
+				case !canCompare(counts[last], counts[names[0]]):
 					return notComparable
 				case d > 0:
 					return "+" + thousands(d)
