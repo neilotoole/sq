@@ -174,6 +174,15 @@ and `Makefile`. `make site-local` (from the repo root) delegates to it; for the
 full set of site commands (dev server, link checking, Netlify validation) see
 [`site/README.md`](../site/README.md) and [`site/AGENTS.md`](../site/AGENTS.md).
 
+### Models
+
+The tools under [`tools/ml`](../tools/ml) train and evaluate the models that are part of `sq`. They have
+their own Go module, Python packages and `Makefile`, and building or testing `sq` needs none of them.
+Run their commands from that directory: `make check` shows whether you have what they need, and
+`make help` lists the rest. `make ml` (from the repo root) prints the same list. See
+[`tools/ml/README.md`](../tools/ml/README.md), or start with the
+[tutorial](../tools/ml/TUTORIAL.md).
+
 ## Dev container
 
 The [dev container](https://containers.dev) in [`.devcontainer/`](../.devcontainer)

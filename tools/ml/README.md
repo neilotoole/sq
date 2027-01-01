@@ -14,27 +14,54 @@ To train the model for the first time, follow the [tutorial](TUTORIAL.md).
 ## What you need
 
 - Go, as for `sq` itself.
-- [uv](https://docs.astral.sh/uv/), which installs the pinned Python and packages.
-- The data snapshot; see [The data](#the-data).
+- Git and Make.
+- [uv](https://docs.astral.sh/uv/), which installs Python and the pinned packages.
+- About 410 MB to download, and 1.1 GB of disk space: 410 MB for [the data](#the-data), 500 MB for the
+  files that training makes, and 160 MB for the packages.
+
+Run `make check` to see what's missing.
+
+## Commands
+
+The [`Makefile`](Makefile) here has every command. Run them from `tools/ml`:
+
+```bash
+cd tools/ml
+make help
+```
+
+| Command             | What it does                                                                     |
+| ------------------- | -------------------------------------------------------------------------------- |
+| `make check`        | Checks that everything needed is installed. It changes nothing.                  |
+| `make deps`         | Installs the Python packages and the Go modules. Training does this too.         |
+| `make header-data`  | Downloads the data and checks it. Training and evaluating do this too.           |
+| `make header-train` | Trains the header model. See [Train the model](#train-the-model).                |
+| `make header-eval`  | Compares it with the committed model. See [Evaluate a model](#evaluate-a-model). |
+| `make test`         | Runs the tests of the tools. It needs no data.                                   |
+| `make lint`         | Checks the Go code and its module.                                               |
+| `make clean`        | Deletes the files that training makes, and keeps the downloads.                  |
+
+[`Common.make`](Common.make) has what every model shares, and the `Makefile` adds the targets of each
+model. To add a model, give its targets a prefix of their own, as `header-` is for this one.
 
 ## Train the model
 
 ```bash
-make ml-header-train
+make header-train
 ```
 
 This installs the packages, downloads the data and checks it against the checksums in
 [`header/data.json`](header/data.json), trains, and writes
 `internal/headerdetect/model.json`. It also writes [`header/model-record.json`](header/model-record.json),
 which records the data, the settings, and the errors on publishers that a model didn't train on.
-It takes a few minutes.
+It takes about 2 minutes, plus the download the first time.
 
 Then update the expected scores in `TestScore` in `internal/headerdetect/model_test.go`.
 
-The same data and settings gave the same `model.json`, byte for byte, when trained twice on an Apple
-Silicon Mac. Other machines may differ in the last digits. A change to the data moves the errors more:
-on whole files, training sets that differ in about 1% of their files gave models with 77 to 82 errors
-on the GitTables test files, and 38 to 46 on the Wiki ones.
+On an Apple Silicon Mac, the same data and settings give the same `model.json`, byte for byte.
+Other machines may differ in the last digits. A change to the data moves the errors more: on whole
+files, training sets that differ in about 1% of their files give models with 77 to 82 errors on the
+GitTables test files, and 38 to 46 on the Wiki ones.
 
 The model in `sq` has 80 and 45. Count a retrained model as about as good if it has no more than 25%
 above that on either, and look into it if it does.
@@ -42,14 +69,15 @@ above that on either, and look into it if it does.
 ## Evaluate a model
 
 ```bash
-make ml-header-eval                          # the working model.json against the one in HEAD
-make ml-header-eval MODEL_BASE=origin/master # or against the one at another commit
+make header-eval                          # the working model.json against the one in HEAD
+make header-eval MODEL_BASE=origin/master # or against the one at another commit
 ```
 
 It prints a table per test set, with the errors on whole files, on files cut to a few rows,
 on only the text columns, and with every word replaced by a made-up one in Latin letters, Arabic
-letters and Chinese characters. Put these tables in the description of any pull request that changes header
-detection or the model. To get them in Markdown, pipe the output, as in `make ml-header-eval | pbcopy`.
+letters and Chinese characters. Put these tables in the description of any pull request that changes
+header detection or the model. To get them in Markdown, pipe the output: `make header-eval | pbcopy`
+copies only the tables. They also say how many files each number is out of.
 
 Both models run with the rules of your checkout. To measure a change to the rules or the features,
 save the counts before the change and add them after it:
@@ -60,13 +88,11 @@ go run ./header eval -model before=../../internal/headerdetect/model.json -save 
 go run ./header eval -model after=../../internal/headerdetect/model.json -with before=.data/work/before.json .data/*-test.jsonl.gz
 ```
 
-Run these from `tools/ml`.
-
 ## The data
 
 The snapshot is a set of files that doesn't change, published as the files of a release of
 [sq-bench](https://github.com/neilotoole/sq-bench). Each test and training file has one line of JSON
-per CSV file, with its first 260 rows. `make ml-header-train` and `make ml-header-eval` download
+per CSV file, with its first 260 rows. `make header-train` and `make header-eval` download
 them to `.data/`, and check them against the checksums in `header/data.json`. To use copies that you
 already have, set `SQ_ML_DATA` to their directory.
 
@@ -90,17 +116,20 @@ public, or are from a portal whose terms restrict redistribution.
 | None stated, state and local governments | 2,682 |
 | None stated, federal agencies            | 518   |
 
-Which GitTables files have no header row was labeled by an AI, not by a person. Where `sq`'s old
-rule and the first model agreed and nobody looked, the label is their answer.
+Training assumes that every Data.gov file has a header row. A few don't, such as some from
+`archive.podaac.earthdata.nasa.gov`.
+
+The labels that say which GitTables files have no header row are from an AI, not from a person. For a
+file that nobody has looked at, the label is the answer that `sq`'s old rule and the first model agree on.
 
 To make a new snapshot, collect the samples and the list of files to publish, then run
 [`header/snapshot.py`](header/snapshot.py), publish what it writes as a new release, and put the
-release's address and the checksums that it prints in `header/data.json`. Data.gov files change and disappear, so publish the new snapshot instead of
-downloading the files again at training time.
+release's address and the checksums that it prints in `header/data.json`. Data.gov files change and
+disappear, so publish the new snapshot instead of downloading the files again at training time.
 
 ## Check these tools
 
 ```bash
-make ml-test
-make ml-lint
+make test
+make lint
 ```

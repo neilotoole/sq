@@ -1,6 +1,6 @@
 """Train the model that sq uses to detect a header row, and write internal/headerdetect/model.json.
 
-Run it through `make ml-header-train`, which installs the packages and downloads the data first.
+Run it through `make header-train`, which installs the packages, builds the tool and downloads the data first.
 
 Both copies of every file, with its header row and without its first three rows, are cut to the same
 length, from 2 rows to 256, so that the model can't learn from the number of rows. The model also gets a
@@ -14,9 +14,11 @@ import gzip
 import hashlib
 import itertools
 import json
+import os
 import subprocess
 import sys
 import threading
+import time
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -41,6 +43,7 @@ FOLDS = 8
 THRESHOLD = 0.5
 # How much a copy with made-up words counts, when a copy with the real words counts for 1.
 LANGUAGES = {"": 1, "latin": 0.15, "arabic": 0.08, "han": 0.08}
+LANGUAGE_NAMES = {"latin": "Latin", "arabic": "Arabic", "han": "Chinese"}
 MAX_NAMES, MIN_PUBLISHERS = 1000, 5
 # The features that don't depend on the list of names, and those that do. See headerdetect.Features.
 SHARED_FEATURES, NAME_FEATURES = 43, 4
@@ -48,29 +51,65 @@ TREES = dict(max_iter=100, max_leaf_nodes=8, learning_rate=0.08, min_samples_lea
              early_stopping=False, random_state=0)
 
 
+# The colors and the spinner of scripts/log.bash, so that this looks like the make target that runs it.
+RED, GREEN, BLUE, WHITE, DIM, RESET = ("\033[%sm" % c for c in ("91", "92", "94", "97", "2", "0"))
+COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+INDENT = "   "
+
+
+def paint(color, text):
+    return color + text + RESET if COLOR else text
+
+
+def success(message, detail=""):
+    """Prints a line as log_indent log_success of log.bash does."""
+    print("%s%s  %s%s" % (INDENT, paint(GREEN, "✔"), paint(DIM + GREEN, message),
+                          detail and "  " + paint(DIM, detail)), flush=True)
+
+
 @contextmanager
-def working(message):
-    """Shows that the code inside is running: a spinner like that of sq, or a line if this isn't a terminal."""
-    if not sys.stderr.isatty():
-        print(message, file=sys.stderr, flush=True)
-        yield
-        return
-    done = threading.Event()
+def step(doing, done, start=None):
+    """Shows a spinner while the code inside runs, and then a line that says it's done, with the time it took.
+
+    It gives the code a function that changes the message next to the spinner.
+    """
+    start = start or time.monotonic()
+    message, finished = [doing], threading.Event()
 
     def spin():
-        for frame in itertools.cycle(["∙∙∙", "●∙∙", "●∙∙", "∙●∙", "∙●∙", "∙∙●", "∙∙●", "∙∙∙"]):
-            print("\r\033[K%s  %s" % (message, frame), end="", file=sys.stderr, flush=True)
-            if done.wait(0.15):
+        for frame in itertools.cycle("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"):
+            print("\r\033[K%s%s  %s" % (INDENT, paint(BLUE, frame), paint(DIM, message[0])),
+                  end="", file=sys.stderr, flush=True)
+            if finished.wait(0.1):
                 break
+        print("\r\033[K", end="", file=sys.stderr, flush=True)
 
     thread = threading.Thread(target=spin, daemon=True)
-    thread.start()
+    if sys.stderr.isatty():
+        thread.start()
     try:
-        yield
+        yield lambda text: message.__setitem__(0, text)
     finally:
-        done.set()
-        thread.join()
-        print("\r\033[K", end="", file=sys.stderr, flush=True)
+        finished.set()
+        if thread.is_alive():
+            thread.join()
+    success(done, "%.0fs" % (time.monotonic() - start))
+
+
+def print_errors(crossval):
+    """Prints the errors of the models that each left out some publishers."""
+    headers = crossval["real words"][0]
+    print("\n%s%s" % (INDENT, paint(BLUE, "Errors on publishers that a model didn't train on")))
+    print("%s%s\n" % (INDENT, paint(DIM, "{0:,} copies with a header, and {0:,} without".format(headers))))
+    line = "%-18s%14s%7s%23s%7s"
+    print(INDENT + paint(WHITE, line % ("Words", "Headers missed", "", "Data read as header", "")))
+    print(INDENT + paint(DIM, "─" * len(line % ("", "", "", "", ""))))
+    for language, (with_header, missed, without, read) in crossval.items():
+        label = "Real words" if language == "real words" else "Made-up " + LANGUAGE_NAMES[language]
+        row = line % (label, format(missed, ","), "{:.1%}".format(missed / with_header),
+                      format(read, ","), "{:.1%}".format(read / without))
+        print(INDENT + row)
+    print(flush=True)
 
 
 def tool(*args):
@@ -142,9 +181,11 @@ class Copies:
 def load(language, lists):
     """Every copy of the files to train on, with the features for every list of names."""
     out = WORK / ("cases%s.jsonl" % (language and "-" + language))
+    start = time.monotonic()
     tool("features", "-names", ",".join(map(str, lists)), "-limits", ",".join(map(str, LENGTHS)),
          *(["-disguise", language] if language else []), TRAIN_FILE, out)
-    with working("Loading the features"):
+    words = "made-up %s words" % LANGUAGE_NAMES[language] if language else "real words"
+    with step("Loading the features", "Computed the features of copies with " + words, start):
         return read_copies(out, lists)
 
 
@@ -179,22 +220,21 @@ def check_scores(final, copies, lists):
     off = [abs(want[k] - r["score"]) for r in read_jsonl(out)
            if (k := (r["id"], r["view"], r["copy"], r["limit"])) in want]
     if not off or max(off) > 1e-3:
-        raise SystemExit("ERROR: the scores that sq computes differ from those in training")
-    print("sq computes the same scores on %d copies, within %.1g" % (len(off), max(off)))
+        raise SystemExit("%s%s  %s" % (INDENT, paint(RED, "🅇"), paint(
+            DIM + RED, "The scores that sq computes differ from those in training")))
+    success("sq computes the same scores", "{:,} copies, within {:.1g}".format(len(off), max(off)))
 
 
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
-    with working("Building the tools"):
-        subprocess.run(["go", "build", "-o", TOOL, "./header"], check=True, cwd=ML)
-
+    start = time.monotonic()
     tool("words", TRAIN_FILE, WORK / "words.jsonl")
     samples = read_jsonl(WORK / "words.jsonl")
     groups = np.array([s["group"] for s in samples])
     folds = [set(groups[test]) for _, test in
              GroupKFold(FOLDS, shuffle=True, random_state=1).split(samples, groups=groups)]
     # A model is measured on publishers that it knows nothing about, so its words can't come from them either.
-    with working("Choosing the column name words"):
+    with step("Choosing the column name words", "Chose the column name words", start):
         names = [name_words(samples, skip=fold) for fold in folds] + [name_words(samples)]
     lists = [WORK / ("names-%d.txt" % i) for i in range(len(names))]
     for path, words in zip(lists, names, strict=True):
@@ -204,10 +244,6 @@ def main():
 
     def fit(names_list, skip=None):
         """Trains on all publishers, except for those in the fold to skip."""
-        with working("Training model %d of %d" % (names_list + 1, FOLDS + 1)):
-            return fit_model(names_list, skip)
-
-    def fit_model(names_list, skip):
         x, truth, weight = [], [], []
         for language, d in sets.items():
             use = d.asks if skip is None else d.asks & ~d.publisher_in(folds[skip])
@@ -217,7 +253,14 @@ def main():
         weight = np.concatenate(weight)
         return Trees().fit(np.concatenate(x), np.concatenate(truth), weight / weight.mean())
 
-    models = [fit(i, skip=i) for i in range(FOLDS)]
+    with step("Training the models", "Trained %d models" % (FOLDS + 1)) as say:
+        models = []
+        for i in range(FOLDS):
+            say("Training model %d of %d, to measure" % (i + 1, FOLDS + 1))
+            models.append(fit(i, skip=i))
+        say("Training model %d of %d, for sq" % (FOLDS + 1, FOLDS + 1))
+        final = fit(FOLDS)
+
     crossval = {}
     for language, d in sets.items():
         p = np.array([r["rules"] for r in d.cases], float)
@@ -225,15 +268,7 @@ def main():
             test = d.asks & d.publisher_in(fold)
             p[test] = models[i].predict(d.x[test][:, columns(i)])
         crossval[language or "real words"] = errors(d, p >= THRESHOLD)
-    final = fit(FOLDS)
-
-    print("\nErrors on publishers that a model wasn't trained on, of %s copies with a header and as many without:\n"
-          % format(crossval["real words"][0], ","))
-    print("%-24s%14s%24s" % ("Words", "Headers missed", "Data read as header"))
-    for language, c in crossval.items():
-        label = language if language == "real words" else "made-up, " + language
-        print("%-24s%14s%24s" % (label, format(c[1], ","), format(c[3], ",")))
-    print(flush=True)
+    print_errors(crossval)
 
     MODEL.write_text(json.dumps(dict(threshold=THRESHOLD, names=names[-1], **final.export()),
                                 separators=(",", ":")) + "\n", encoding="utf-8")
@@ -249,8 +284,8 @@ def main():
         crossval_columns=["headers", "headers missed", "data", "data read as a header"],
         crossval=crossval), indent=2) + "\n", encoding="utf-8")
     root = ML.parent.parent
-    print("Wrote %s and %s" % (MODEL.relative_to(root), RECORD.relative_to(root)))
-    print("Next: run `make ml-header-eval` to compare it with the committed model.")
+    for path in (MODEL, RECORD):
+        success("Wrote %s" % path.relative_to(root))
 
 
 if __name__ == "__main__":

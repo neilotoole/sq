@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -25,8 +24,8 @@ var groups = []struct {
 	{"Cut to 2 rows", "all", "", 2},
 	{"Cut to 3 rows", "all", "", 3},
 	{"Cut to 6 rows", "all", "", 6},
-	{"Text columns only", "text", "", 256},
-	{"Text columns only, cut to 3 rows", "text", "", 3},
+	{"Text columns", "text", "", 256},
+	{"Text columns, cut to 3 rows", "text", "", 3},
 	{"Made-up Latin words", "all", "latin", 256},
 	{"Made-up Arabic words", "all", "arabic", 256},
 	{"Made-up Chinese words", "all", "han", 256},
@@ -87,9 +86,8 @@ func evalCmd(fs *flag.FlagSet, args []string, out io.Writer) error {
 		if res[set] == nil {
 			res[set] = map[string]map[string]*count{}
 		}
-		languages := []string{"", "latin", "arabic", "han"}
-		for i, language := range languages {
-			msg := fmt.Sprintf("Testing %s, part %d of %d", set, i+1, len(languages))
+		for _, language := range []string{"", "latin", "arabic", "han"} {
+			msg := set + ", " + wordsOf(language)
 			if err := evalSet(msg, res[set], path, language, models); err != nil {
 				return err
 			}

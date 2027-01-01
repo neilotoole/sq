@@ -45,10 +45,11 @@ func dataCmd(fs *flag.FlagSet, args []string, out io.Writer) error {
 	if err := os.MkdirAll(*dir, 0o750); err != nil {
 		return errz.Err(err)
 	}
+	var total int64
 	for _, f := range list.Files {
 		path := filepath.Join(*dir, f.Name)
 		if sum, err := checksum(path); err == nil && sum == f.SHA256 {
-			fmt.Fprintln(out, "have", f.Name)
+			total += sizeOf(path)
 			continue
 		}
 		if err := fetch(list.BaseURL, *from, f.Name, path); err != nil {
@@ -61,10 +62,23 @@ func dataCmd(fs *flag.FlagSet, args []string, out io.Writer) error {
 		if sum != f.SHA256 {
 			return errz.Errorf("%s: its checksum is %s, but data.json has %s", path, sum, f.SHA256)
 		}
-		fmt.Fprintln(out, "got ", f.Name)
+		size := sizeOf(path)
+		total += size
+		logSuccess(out, "Got "+f.Name, megabytes(size))
 	}
+	logSuccess(out, "Data is complete", fmt.Sprintf("%d files, %s", len(list.Files), megabytes(total)))
 	return nil
 }
+
+func sizeOf(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+func megabytes(n int64) string { return fmt.Sprintf("%.0f MB", float64(n)/1e6) }
 
 // fetch writes the file called name to path, from the directory from or else from
 // baseURL.

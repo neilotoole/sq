@@ -4,7 +4,8 @@
 It uses the same renderer as `sq` to generate the command schemas and the global error
 schema. It also validates examples, checks freshness and prepares the release archive.
 
-[ml](ml/README.md) trains and evaluates the models that are part of `sq`. It's a separate module too.
+[ml](ml/README.md) trains and evaluates the models that are part of `sq`. It's a separate module too,
+with its own [`Makefile`](ml/Makefile): run `make help` in `tools/ml`.
 
 ## Third-party tool pins
 

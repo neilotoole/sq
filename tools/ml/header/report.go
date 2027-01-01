@@ -19,22 +19,86 @@ type column struct {
 	cells []string
 }
 
+// same is what the change columns say if two models have as many errors.
+const same = "same"
+
 // report writes a table per test set: for a person if w is a terminal, and if
 // not in Markdown, ready for a pull request.
 func report(w io.Writer, res results, sets, names []string) {
+	if !termz.IsTerminal(w) {
+		for _, set := range sets {
+			writeMarkdown(w, set, columnsOf(res[set], names))
+		}
+		return
+	}
+
 	color := termz.IsColorTerminal(w)
 	for _, set := range sets {
-		columns := columnsOf(res[set], names)
-		if termz.IsTerminal(w) {
-			writeTable(w, set, columns, color)
-		} else {
-			writeMarkdown(w, set, columns)
+		writeTable(w, set, totalsOf(res[set], names), columnsOf(res[set], names), color)
+	}
+	fmt.Fprintln(w)
+	writeVerdict(w, res, sets, names)
+	for _, line := range []string{
+		"Each file is tested as it is, and without its first three rows. Fewer errors is better.",
+		"For Markdown to put in a pull request, pipe this: make header-eval | pbcopy",
+	} {
+		fmt.Fprintln(w, indent+"   "+paint(color, dim, line))
+	}
+}
+
+// writeVerdict says on how many tests the last model has fewer or more errors
+// than the first one.
+func writeVerdict(w io.Writer, res results, sets, names []string) {
+	if len(names) < 2 {
+		return
+	}
+	first, last := names[0], names[len(names)-1]
+	var fewer, more, equal int
+	for _, set := range sets {
+		for _, counts := range res[set] {
+			a, b := counts[first], counts[last]
+			if a == nil || b == nil {
+				continue
+			}
+			switch d := b.Missed + b.Read - a.Missed - a.Read; {
+			case d < 0:
+				fewer++
+			case d > 0:
+				more++
+			default:
+				equal++
+			}
 		}
 	}
-	if termz.IsTerminal(w) {
-		fmt.Fprint(w, "\nFewer is better. Each file is tested as it is and without its first three rows.\n"+
-			"To get Markdown for a pull request, pipe this to a file or another command.\n")
+	total := fewer + more + equal
+	if equal == total {
+		logSuccess(w, fmt.Sprintf("%s and %s have the same number of errors on all %d tests", last, first, total), "")
+		return
 	}
+	var parts []string
+	for _, p := range []struct {
+		name string
+		n    int
+	}{{"fewer errors on %d", fewer}, {"more errors on %d", more}, {"the same number on %d", equal}} {
+		if p.n > 0 {
+			parts = append(parts, fmt.Sprintf(p.name, p.n))
+		}
+	}
+	msg := fmt.Sprintf("%s against %s, of %d tests: %s", last, first, total, strings.Join(parts, ", "))
+	if more > 0 {
+		logWarning(w, msg, "")
+		return
+	}
+	logSuccess(w, msg, "")
+}
+
+// totalsOf says how many tables of one test set have a header, and how many don't.
+func totalsOf(byGroup map[string]map[string]*count, names []string) string {
+	c := byGroup[groups[0].name][names[len(names)-1]]
+	if c == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s tables with a header, and %s without", thousands(c.Headers), thousands(c.Data))
 }
 
 // columnsOf returns the columns for one test set. The models are side by side for
@@ -74,15 +138,7 @@ func columnsOf(byGroup map[string]map[string]*count, names []string) []column {
 			})
 		}
 		last := names[len(names)-1]
-		switch {
-		case kind.total != nil:
-			add(kind.title, "of", func(counts map[string]*count) string {
-				if counts[last] == nil {
-					return ""
-				}
-				return thousands(kind.total(counts[last]))
-			})
-		case len(names) > 1:
+		if len(names) > 1 {
 			add(kind.title, "change", func(counts map[string]*count) string {
 				if counts[last] == nil || counts[names[0]] == nil {
 					return ""
@@ -93,23 +149,26 @@ func columnsOf(byGroup map[string]map[string]*count, names []string) []column {
 				case d < 0:
 					return "-" + thousands(-d)
 				default:
-					return "same"
+					return same
 				}
+			})
+		}
+		if kind.total != nil {
+			add(kind.title, "of", func(counts map[string]*count) string {
+				if counts[last] == nil {
+					return ""
+				}
+				return thousands(kind.total(counts[last]))
 			})
 		}
 	}
 	return columns
 }
 
-// writeTable writes an aligned table with the titles on a line of their own.
-func writeTable(w io.Writer, set string, columns []column, color bool) {
-	style := func(code, s string) string {
-		if !color {
-			return s
-		}
-		return "\x1b[" + code + "m" + s + "\x1b[0m"
-	}
-
+// writeTable writes an aligned table with the titles on a line of their own. To
+// fit in a terminal, it leaves out the totals of each row, which Markdown has.
+func writeTable(w io.Writer, set, totals string, columns []column, color bool) {
+	columns = slices.DeleteFunc(slices.Clone(columns), func(c column) bool { return c.name == "of" })
 	widths := make([]int, len(columns))
 	for i, c := range columns {
 		widths[i] = width(append(slices.Clone(c.cells), c.name))
@@ -120,7 +179,7 @@ func writeTable(w io.Writer, set string, columns []column, color bool) {
 		case i == 0:
 			return ""
 		case columns[i].title != columns[i-1].title:
-			return "     "
+			return "   "
 		default:
 			return "  "
 		}
@@ -147,20 +206,23 @@ func writeTable(w io.Writer, set string, columns []column, color bool) {
 	for i, c := range columns {
 		heads.WriteString(gap(i) + pad(c.name, widths[i], i > 0))
 	}
-	fmt.Fprintf(w, "\n%s\n\n%s\n%s\n", style("1", set), style("1", strings.TrimRight(titles.String(), " ")),
-		style("2", heads.String()))
+	fmt.Fprintf(w, "\n%s%s  %s\n\n", indent, paint(color, blue, set), paint(color, dim, totals))
+	fmt.Fprintln(w, indent+paint(color, white, strings.TrimRight(titles.String(), " ")))
+	fmt.Fprintln(w, indent+paint(color, dim, heads.String()))
+	fmt.Fprintln(w, indent+paint(color, dim, strings.Repeat("─", utf8.RuneCountInString(heads.String()))))
 
 	for row := range columns[0].cells {
+		fmt.Fprint(w, indent)
 		for i, c := range columns {
 			cell := pad(c.cells[row], widths[i], i > 0)
 			switch {
 			case c.name != "change":
 			case strings.HasPrefix(c.cells[row], "-"):
-				cell = style("32", cell) // Fewer errors: green.
+				cell = paint(color, green, cell) // Fewer errors.
 			case strings.HasPrefix(c.cells[row], "+"):
-				cell = style("31", cell) // More errors: red.
-			default:
-				cell = style("2", cell)
+				cell = paint(color, red, cell) // More errors.
+			case c.cells[row] == same:
+				cell = paint(color, dim+green, cell)
 			}
 			fmt.Fprint(w, gap(i), cell)
 		}

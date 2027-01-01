@@ -76,11 +76,7 @@ func featuresCmd(fs *flag.FlagSet, args []string) error {
 	defer vectors.f.Close()
 	enc := json.NewEncoder(out)
 
-	msg := "Computing features"
-	if *language != "" {
-		msg += ", made-up " + *language
-	}
-	err = forEachSample(msg, fs.Arg(0), func(s *sample) ([]trainCase, error) {
+	err = forEachSample("Features, "+wordsOf(*language), fs.Arg(0), func(s *sample) ([]trainCase, error) {
 		return casesOf(s, *language, limits, lists)
 	}, func(cases []trainCase) error {
 		for _, c := range cases {

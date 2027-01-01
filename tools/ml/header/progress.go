@@ -20,5 +20,5 @@ func showProgress(msg string, size int64, r io.Reader) (_ io.Reader, stop func()
 	colors.EnableColor(termz.IsColorTerminal(os.Stderr))
 	ctx := context.Background()
 	p := progress.New(ctx, os.Stderr, progress.DefaultMaxBars, 0, colors)
-	return progress.NewReader(progress.NewContext(ctx, p), msg, size, r), p.Stop
+	return progress.NewReader(progress.NewContext(ctx, p), indent+msg, size, r), p.Stop
 }

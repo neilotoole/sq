@@ -27,7 +27,7 @@ You need:
 - what it takes to [build `sq`](../../docs/DEVELOPER.md#build-prerequisites): Go, Git, Make and a C
   compiler
 - [uv](https://docs.astral.sh/uv/), which installs Python and its packages for you
-- about 2 GB of free disk space, and a connection that can download 410 MB
+- about 2 GB of free disk space, and a connection for a download of 410 MB
 
 On a Mac with [Homebrew](https://brew.sh), this installs what you don't get from Apple:
 
@@ -50,7 +50,7 @@ The new binary is `dist/sq`. The `SQ_CONFIG` envar gives it an empty config, so 
 settings don't change the results. Without `SQ_ML_DATA`, the tools download the public data instead
 of using a copy on your machine.
 
-Run the rest of the tutorial in this terminal and this directory.
+Use this terminal for the rest of the tutorial.
 
 ## Step 2: see the model at work
 
@@ -95,14 +95,36 @@ Try a CSV file of your own too:
 
 ## Step 3: train the model
 
+The tools are in `tools/ml`, which has a Makefile of its own. Go there, and check that you have
+everything:
+
 ```bash
-make ml-header-train
+cd tools/ml
+make check
 ```
 
-This took a little over 2 minutes, including the download. A progress bar or a spinner shows each
-step:
+```text
+ Checking dependencies
 
-1. It installs Python and the packages, and downloads the data from a
+   ✔  Go 1.27.5
+   ✔  Git 2.54.0
+   ✔  uv 0.14.0
+   ▲  Python packages aren't installed yet. Training installs them, or run: make deps
+   ▲  The data isn't downloaded yet (410 MB). Training gets it, or run: make header-data
+
+ ✔  Tooling check passed
+```
+
+The two warnings are fine: the next command takes care of both. Train the model:
+
+```bash
+make header-train
+```
+
+This takes just over 2 minutes, including the download. A progress bar or a spinner shows what it's
+doing, and each step leaves a line when it's done:
+
+1. It installs Python and the packages, builds the tools, and downloads the data from a
    [release of sq-bench](https://github.com/neilotoole/sq-bench/releases/tag/ml-header-data-v1). It
    checks each file against a checksum in [`header/data.json`](header/data.json).
 2. It makes two copies of each of the 7,514 training files: one as it is, and one without its first
@@ -112,29 +134,36 @@ step:
 4. It trains nine models. Eight are only for measuring: each leaves out some publishers, and is
    tested on those. The ninth trains on everything, and is the one that `sq` gets.
 
-It ends with the errors of the eight:
+It ends with the errors of the eight, and the files that it writes:
 
 ```text
-Errors on publishers that a model wasn't trained on, of 104,469 copies with a header and as many without:
+   ✔  Trained 9 models  12s
 
-Words                   Headers missed     Data read as header
-real words                         597                     776
-made-up, latin                   1,699                     641
-made-up, arabic                  1,160                   1,508
-made-up, han                     3,921                   1,633
+   Errors on publishers that a model didn't train on
+   104,469 copies with a header, and 104,469 without
 
-sq computes the same scores on 14995 copies, within 2e-07
-Wrote internal/headerdetect/model.json and tools/ml/header/model-record.json
-Next: run `make ml-header-eval` to compare it with the committed model.
+   Words             Headers missed           Data read as header
+   ─────────────────────────────────────────────────────────────────────
+   Real words                   597   0.6%                    776   0.7%
+   Made-up Latin              1,699   1.6%                    641   0.6%
+   Made-up Arabic             1,160   1.1%                  1,508   1.4%
+   Made-up Chinese            3,921   3.8%                  1,633   1.6%
+
+   ✔  sq computes the same scores  14,995 copies, within 2e-07
+   ✔  Wrote internal/headerdetect/model.json
+   ✔  Wrote tools/ml/header/model-record.json
+
+ ✔  The model is trained
+    Compare it with the committed one: make header-eval
 ```
 
-With real words, the models missed 597 of 104,469 headers, which is 0.6%. Made-up Chinese words
-(`han`) are the hardest, with 3.8% missed.
+With real words, the models miss 597 of 104,469 headers, which is 0.6%. Made-up Chinese words are the
+hardest, with 3.8% missed.
 
-## Step 4: check that you got the same model
+## Step 4: check that you have the same model
 
 ```bash
-git diff --stat internal/headerdetect/model.json
+git diff --stat ../../internal/headerdetect/model.json
 ```
 
 If this prints nothing, your model is the same as the one in the repository, byte for byte.
@@ -145,54 +174,61 @@ step shows whether that matters.
 ## Step 5: measure the model
 
 ```bash
-make ml-header-eval
+make header-eval
 ```
 
-This took about a minute and a half. It compares the model in the last commit (`HEAD`) with the one
-that you just trained (`working`), on files that were never used for training. It prints a table for
-each of the two test sets. This is the start of the first:
+This takes about a minute and a half. It compares the model in the last commit (`HEAD`) with the one
+that you have now (`working`), on files that training never uses. It prints a table for each of the
+two test sets. This is the start of the first:
 
 ```text
-gittables-test
+   gittables-test  2,007 tables with a header, and 2,935 without
 
-                                     Errors                    Headers missed           Data read as header
-Test                                 HEAD  working  change     HEAD  working     of     HEAD  working     of
-Whole files                            80       80    same       39       39  2,007       41       41  2,935
-Cut to 2 rows                         159      159    same       62       62  1,989       97       97  2,915
+                                 Errors                  Headers missed          Data read as header
+   Test                          HEAD  working  change   HEAD  working  change   HEAD  working  change
+   ───────────────────────────────────────────────────────────────────────────────────────────────────
+   Whole files                     80       80    same     39       39    same     41       41    same
+   Cut to 2 rows                  159      159    same     62       62    same     97       97    same
 ```
 
 To read it:
 
-- **Errors** is the sum of the two kinds of mistakes, and **change** compares the two models. Fewer
-  is better.
-- **Of** is how many tables the model could have made that mistake on. Here, it missed 39 of 2,007
-  headers.
+- **Errors** is the sum of the two kinds of mistakes. Fewer is better.
+- **Change** compares your model with the committed one, for each kind. Fewer errors or the same
+  number is green, and more is red.
+- **Headers missed** is out of the tables with a header, and **Data read as header** is out of those
+  without. Here, both models miss 39 of 2,007 headers.
 - **Cut to 2 rows** is harder than **Whole files**, because there's only one row to compare the
   first one with.
 
-Every row should say `same`. For whole files, expect 80 errors in `gittables-test` and 45 in
-`wiki-test`. If your model differs, it's about as good as long as neither is more than 25% higher.
+Every row should say `same`, and the line under the tables says so too. For whole files, expect 80
+errors in `gittables-test` and 45 in `wiki-test`. If your model differs, it's about as good as long as
+neither is more than 25% higher.
 
 ## Step 6: run the tests
 
+Test the code in `sq` that uses the model, and then the tools:
+
 ```bash
-go test ./internal/headerdetect/ ./libsq/driver/ ./drivers/csv/
-make ml-test
+go -C ../.. test ./internal/headerdetect/ ./libsq/driver/ ./drivers/csv/
+make test
 ```
 
-Each line should start with `ok`. One of these tests, `TestScore`, checks the exact scores of the
-model in the repository, so it can fail if your model differs.
+Each line of the first should start with `ok`, and each test of the second with `✔`. One of the tests
+in `sq`, `TestScore`, checks the exact scores of the model in the repository, so it can fail if your
+model differs.
 
 ## Clean up
 
 To put back the committed model, if yours differs:
 
 ```bash
-git restore internal/headerdetect/model.json tools/ml/header/model-record.json
+git restore ../../internal/headerdetect/model.json header/model-record.json
 ```
 
 Close the terminal, or run `unset SQ_CONFIG`, to use your own `sq` settings again. Then you can
-delete the `sq-header-test` directory.
+delete the `sq-header-test` directory. To keep it but free 500 MB, run `make clean`, which deletes the
+files that training makes and keeps the download.
 
 ## Where to go next
 
@@ -203,10 +239,10 @@ You can now change the model and see what that does. The settings are at the top
 
 For example, the model is made of 100 small decision trees. Set `max_iter` to 30 in `train.py`, and
 it has only 30. That makes it worse: the errors on whole files go from 80 to 98 in `gittables-test`,
-and from 45 to 166 in `wiki-test`. To undo it, run:
+and from 45 to 166 in `wiki-test`. To undo it, run this from `tools/ml`:
 
 ```bash
-git restore tools/ml/header/train.py internal/headerdetect/model.json tools/ml/header/model-record.json
+git restore header/train.py ../../internal/headerdetect/model.json header/model-record.json
 ```
 
 Before you open a pull request with a new model, read

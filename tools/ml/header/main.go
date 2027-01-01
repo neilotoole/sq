@@ -22,7 +22,7 @@ Run "go run ./header COMMAND -h" for the flags of a command.`
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, "ERROR:", err)
+		logError(os.Stderr, err.Error())
 		os.Exit(1)
 	}
 }

@@ -23,6 +23,22 @@ var disguises = map[string]func(word string) string{
 
 const latinLetters = "abcdefghijklmnopqrstuvwxyz"
 
+// wordsOf says which words the copies in a language have, for a message.
+func wordsOf(language string) string {
+	switch language {
+	case "":
+		return "real words"
+	case "latin":
+		return "made-up Latin"
+	case "arabic":
+		return "made-up Arabic"
+	case "han":
+		return "made-up Chinese"
+	default:
+		return language
+	}
+}
+
 func wordSet(words []string) map[string]bool {
 	set := map[string]bool{}
 	for _, w := range words {

@@ -67,19 +67,29 @@ func TestReport(t *testing.T) {
 	columns := columnsOf(counts, []string{"old", "new"})
 
 	out := &bytes.Buffer{}
-	writeTable(out, "set", columns, false)
+	writeTable(out, "set", totalsOf(counts, []string{"old", "new"}), columns, false)
 	require.Equal(t, `
-set
+   set  2,007 tables with a header, and 2,935 without
 
-                  Errors                   Headers missed      Data read as header
-Test                old    new  change     old  new     of       old    new     of
-Whole files       1,080  2,530  +1,450      39   30  2,007     1,041  2,500  2,935
-Cut to 2 rows         3      3    same       1    1  1,989         2      2  2,915
+                   Errors                 Headers missed     Data read as header
+   Test              old    new  change   old  new  change     old    new  change
+   ──────────────────────────────────────────────────────────────────────────────
+   Whole files     1,080  2,530  +1,450    39   30      -9   1,041  2,500  +1,459
+   Cut to 2 rows       3      3    same     1    1    same       2      2    same
 `, out.String())
 
 	out.Reset()
-	writeTable(out, "set", columns, true)
-	require.Contains(t, out.String(), "\x1b[31m+1,450\x1b[0m")
+	writeTable(out, "set", "", columns, true)
+	require.Contains(t, out.String(), red+"+1,450"+reset)
+	require.Contains(t, out.String(), green+"    -9"+reset)
+	require.Contains(t, out.String(), dim+green+"  same"+reset)
+
+	out.Reset()
+	writeVerdict(out, results{"set": counts}, []string{"set"}, []string{"old", "new"})
+	require.Equal(t, "   ▲  new against old, of 2 tests: more errors on 1, the same number on 1\n", out.String())
+	out.Reset()
+	writeVerdict(out, results{"set": counts}, []string{"set"}, []string{"old", "old"})
+	require.Equal(t, "   ✔  old and old have the same number of errors on all 2 tests\n", out.String())
 
 	out.Reset()
 	report(out, results{"set": counts}, []string{"set"}, []string{"old", "new"})
