@@ -13,13 +13,16 @@ import (
 
 	goccy "github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
+	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
 var _ output.NewRecordWriterFunc = NewRecordWriter
@@ -188,6 +191,17 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 				val = base64.StdEncoding.EncodeToString(b)
 			}
 
+			// Write a number as is. goccy treats an integer of more than 64 bits
+			// as a string, which would be quoted as text that looks like a number.
+			if d, ok := val.(decimal.Decimal); ok && w.pr.DecimalAsNumber {
+				clr := clrs[j]
+				if byValue[j] {
+					clr = colorForValue(w.pr, d)
+				}
+				buf.WriteString(clr.Sprint(stringz.FormatDecimal(d)))
+				continue
+			}
+
 			node, err = w.enc.EncodeToNode(val)
 			if err != nil {
 				return errz.Wrapf(err, "yaml: failed to encode result: [%d].%s",
@@ -269,7 +283,9 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 		isNumber = true
 	}
 
-	if (isNumber && asNumber) || isGoccyTimestamp(v) {
+	// Don't quote a date or time that YAML reads as a timestamp, which is what
+	// it is.
+	if (isNumber && asNumber) || ioz.IsYAMLTimestamp(v) {
 		return style.Sprint(v), nil
 	}
 
@@ -283,41 +299,6 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 	// it: for example, "09". If asNumber is true, a number was returned above.
 	forceQuote := isNumber || hourMinuteRegex.MatchString(v)
 	return style.Sprint(recordValueString(node, forceQuote)), nil
-}
-
-// isGoccyTimestamp returns true if one of the timestamp values that goccy has
-// decided it wants to enquote. This goccy change occurred in v0.15.9.
-//
-// See:
-//   - Issue: https://github.com/goccy/go-yaml/issues/430
-//   - PR: https://github.com/goccy/go-yaml/pull/515
-//
-// However, sq does NOT want to enquote these values. This function is a
-// workaround (copied from goccy) to determine if val one of these values. If
-// it is, renderTime renders the value directly.
-//
-// We probably don't need to go to all of this trouble in renderTime, and could
-// just render the value directly as a string, but if the rendered output is
-// weird (e.g. includes newlines?), it's better to play it safe and use the
-// goccy encoder's EncodeToNode method.
-
-func isGoccyTimestamp(val string) bool {
-	for _, format := range goccyTimestampFormats {
-		if _, err := time.Parse(format, val); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-// This is a subset of the formats permitted by the regular expression
-// defined at http://yaml.org/type/timestamp.html. Note that time.Parse
-// cannot handle: "2001-12-14 21:59:43.10 -5" from the examples.
-var goccyTimestampFormats = []string{
-	time.RFC3339Nano,
-	"2006-01-02t15:04:05.999999999Z07:00", // RFC3339Nano with lower-case "t".
-	time.DateTime,
-	time.DateOnly,
 }
 
 // hourMinuteRegex matches text such as "13:14", "+13:14" or "13:14.5", which a

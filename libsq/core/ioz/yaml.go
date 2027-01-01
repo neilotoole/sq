@@ -1,6 +1,7 @@
 package ioz
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -28,7 +29,38 @@ func YAMLNeedsQuotes(s string) bool {
 	// be escaped to keep YAML's line-break normalization from changing it.
 	// A block that has only line breaks can decode as empty, or be invalid.
 	return strings.HasPrefix(s, "? ") || strings.Trim(s, "\n") == "" ||
-		strings.ContainsFunc(s, needsYAMLEscape) || isLiteralUnsafe(s)
+		strings.ContainsFunc(s, needsYAMLEscape) || isLiteralUnsafe(s) ||
+		isYAMLNumber(s) || IsYAMLTimestamp(s)
+}
+
+// yamlNumberRegex matches text that yaml.v3 reads as a number if it has no
+// underscores. It includes what goccy doesn't quote, because goccy reads it as
+// text: an exponent without a decimal point ("1e3"), a leading zero in a number
+// that isn't octal ("08540"), "0X1", and a sign after a prefix ("0b-1").
+var yamlNumberRegex = regexp.MustCompile(
+	`^[-+]?(0[xX][0-9a-fA-F]+|0[oO][-+]?[0-7]+|0[bB][-+]?[01]+|` +
+		`(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?)$`,
+)
+
+// isYAMLNumber returns true if a YAML parser could read s as a number.
+func isYAMLNumber(s string) bool {
+	if s == "" || s[0] == '_' || !strings.ContainsAny(s, "0123456789") {
+		return false
+	}
+	return yamlNumberRegex.MatchString(strings.ReplaceAll(s, "_", ""))
+}
+
+// yamlTimestampRegex matches the formats at http://yaml.org/type/timestamp.html,
+// and the same formats without leading zeros, which yaml.v3 accepts.
+var yamlTimestampRegex = regexp.MustCompile(
+	`^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}` +
+		`(([Tt]|[ \t]+)[0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}(\.[0-9]*)?([ \t]*(Z|[-+][0-9]{1,2}(:?[0-9]{2})?))?)?$`,
+)
+
+// IsYAMLTimestamp returns true if a YAML parser could read s as a date, or a
+// date and time.
+func IsYAMLTimestamp(s string) bool {
+	return yamlTimestampRegex.MatchString(s)
 }
 
 // isLiteralUnsafe returns true if s is a multiline string that goccy's literal

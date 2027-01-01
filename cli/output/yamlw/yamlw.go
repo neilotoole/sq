@@ -37,6 +37,21 @@ func newDecimalMarshaler(asNumber bool) goccy.EncodeOption {
 	})
 }
 
+// numberTag marks a [Number] in the YAML that it marshals to. It isn't in the
+// output.
+const numberTag = "!sq-number"
+
+// Number is the text of a number, as a value in a map or struct passed to
+// [MarshalToString], which writes it as is. Without this type, goccy treats a
+// number such as 1e3, or an integer of more than 64 bits, as a string, and it
+// would be quoted as text that looks like a number.
+type Number string
+
+// MarshalYAML implements goccy's BytesMarshaler.
+func (n Number) MarshalYAML() ([]byte, error) {
+	return []byte(numberTag + " " + string(n)), nil
+}
+
 // MarshalToString renders v to a string.
 func MarshalToString(pr *output.Printing, v any) (string, error) {
 	p := newPrinter(pr)
@@ -89,6 +104,9 @@ func (q *scalarQuoter) Visit(node ast.Node) ast.Visitor {
 	case *ast.MappingNode:
 		q.err = checkNormalizedKeys(n)
 	case *ast.MappingValueNode:
+		if tag, ok := n.Value.(*ast.TagNode); ok && tag.Start.Value == numberTag {
+			n.Value = ast.Float(tag.Value.GetToken())
+		}
 		if key, ok := n.Key.(*ast.StringNode); ok {
 			// A multiline key cannot use the literal style in a simple mapping.
 			quoteScalar(key, strings.ContainsRune(key.Value, '\n'))

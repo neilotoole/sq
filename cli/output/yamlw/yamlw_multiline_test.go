@@ -3,6 +3,7 @@ package yamlw_test
 import (
 	"bytes"
 	"context"
+	"strconv"
 	"testing"
 
 	goccy "github.com/goccy/go-yaml"
@@ -123,4 +124,55 @@ func TestRecordWriter_StringRoundTrip(t *testing.T) {
 			require.Equal(t, got, string(colorz.Strip([]byte(colored))))
 		})
 	}
+}
+
+// TestRecordWriter_NumberLikeText verifies that text is still text, in a field
+// and in its name, when a parser with looser rules than goccy's reads it.
+func TestRecordWriter_NumberLikeText(t *testing.T) {
+	quoted := []string{
+		"1e3", "1E5", "1e+3", "-1e3", "08540", "-08", "+08", "0_8", "8_", "0X1", "0X1F", "0b-1", "0o+1",
+		"2020-1-1", "2020-01-1", "2020-1-01", "2020-1-1 1:2:3", "2020-1-1T1:2:3Z", "2020-1-1t1:2:3.5+01:00",
+		"2020-01-01 01:02:03.5 +1",
+	}
+	// This text isn't ambiguous, so it isn't quoted.
+	plain := []string{
+		"1e", "e3", "1e3x", "0854a", "_8", "0xg", "1-2", "1.2.3", "2020-1", "2020-1-1a", "2020-1-1 a",
+		"20200-1-1", "v2020-1-1", "192.168.0.1",
+	}
+
+	test := func(text string, isQuoted bool) {
+		t.Run(text, func(t *testing.T) {
+			got := renderTextRecordYAML(t, false, []string{text, "z"}, text, "end")
+			want := text
+			if isQuoted {
+				want = strconv.Quote(text)
+			}
+			require.Equal(t, "- "+want+": "+want+"\n  z: end\n", got)
+
+			var recs []map[any]any
+			require.NoError(t, yamlv3.Unmarshal([]byte(got), &recs))
+			require.Equal(t, []map[any]any{{text: text, "z": "end"}}, recs)
+		})
+	}
+	for _, text := range quoted {
+		test(text, true)
+	}
+	for _, text := range plain {
+		test(text, false)
+	}
+}
+
+// TestRecordWriter_NumbersNotQuoted verifies that a number isn't quoted, even
+// if it's written in a form that is quoted in text.
+func TestRecordWriter_NumbersNotQuoted(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	buf := &bytes.Buffer{}
+	ctx := context.Background()
+	w := yamlw.NewRecordWriter(buf, pr)
+	recMeta := testh.NewRecordMeta([]string{"f", "g", "i"}, []kind.Kind{kind.Float, kind.Float, kind.Int})
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{1e300, 1e-9, int64(1000)}}))
+	require.NoError(t, w.Close(ctx))
+	require.Equal(t, "- f: 1e+300\n  g: 1e-09\n  i: 1000\n", buf.String())
 }
