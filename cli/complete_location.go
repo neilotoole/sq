@@ -83,11 +83,21 @@ func completeAddLocation(cmd *cobra.Command, args []string, toComplete string) (
 		}
 		src := newLocSuggestions(ru.Config.Collection, shape.Type, lg.FromContext(ctx))
 		candidates := generateCandidates(ctx, shape, m, src, drvr)
-		if len(candidates) == 0 && m.Current == driver.SegAuthority {
-			// There may be no host to suggest, if the segment has
-			// NoLocalhost. Without NoFileComp, the shell would complete
-			// filenames instead: for "bigquery://", bash lists the root
-			// directory.
+		// Without NoFileComp, the shell completes filenames if there are
+		// no candidates. That helps for an absolute path: the shell can
+		// match files that suggestPathFile doesn't list, such as hidden
+		// files, or with bash's completion-ignore-case setting.
+		//
+		// But bash splits words at ":" and "=", and completes only the last
+		// part. For "sqlite3://usr/", which is a relative path, it offers
+		// the files in "/usr/", and for "bigquery://" the root directory.
+		// For "sqlite3:///dir/a:us", it offers the files in the current
+		// directory. A Windows path with a drive letter has a ":" too.
+		// Bash doesn't split at an escaped or quoted ":" or "=", but
+		// toComplete doesn't show that: the escapes and quotes are gone.
+		isAbsFile := m.Current == driver.SegPathFile &&
+			strings.HasPrefix(m.PathFile, "/") && !strings.ContainsAny(m.PathFile, ":=")
+		if len(candidates) == 0 && !isAbsFile {
 			return nil, locCompStdDirective | cobra.ShellCompDirectiveNoFileComp
 		}
 		return candidates, locCompStdDirective
