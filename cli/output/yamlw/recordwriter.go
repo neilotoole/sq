@@ -320,6 +320,8 @@ var goccyTimestampFormats = []string{
 	time.DateOnly,
 }
 
-// hourMinuteRegex matches text such as "13:14", which a YAML 1.1 parser reads as
-// a number in base 60.
-var hourMinuteRegex = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
+// hourMinuteRegex matches text such as "13:14", "+13:14" or "13:14.5", which a
+// YAML 1.1 parser reads as a number in base 60. The same goes for "13:14:15",
+// but the regex doesn't match that, because it's the default time format, which
+// sq doesn't quote.
+var hourMinuteRegex = regexp.MustCompile(`^[-+]?[0-9]+:[0-9]+(\.[0-9]*)?$`)

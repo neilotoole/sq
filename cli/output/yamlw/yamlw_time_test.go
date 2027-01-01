@@ -70,6 +70,11 @@ func TestRecordWriter_TimeFormat(t *testing.T) {
 		{name: "hour_minute", layout: "%H:%M", want: `"13:14"`},
 		{name: "hour_minute_as_number", layout: "%H:%M", asNumber: true, want: `"13:14"`},
 		{name: "not_hour_minute", layout: "5%S:%M", want: `"515:14"`},
+		{name: "plus_hour_minute", layout: "+%H:%M", want: `"+13:14"`},
+		{name: "minus_hour_minute", layout: "-%H:%M", want: `"-13:14"`},
+		{name: "hour_minute_fraction", layout: "%H:%M.%S", want: `"13:14.15"`},
+		{name: "hour_minute_point", layout: "%H:%M.", want: `"13:14."`},
+		{name: "hour_minute_text", layout: "%H:%Mh", want: `13:14h`},
 		{name: "default", layout: timez.DefaultDatetime, want: `2020-11-09T13:14:15Z`},
 	}
 
