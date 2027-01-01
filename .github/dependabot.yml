@@ -58,6 +58,17 @@ updates:
     ignore:
       - dependency-name: "github.com/neilotoole/sq"
 
+  # The model tools, which replace their sq dependency too. Their Python packages
+  # have no entry, because another version can give another model: update those
+  # when training a new one.
+  - package-ecosystem: "gomod"
+    directory: "/tools/ml"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies"]
+    ignore:
+      - dependency-name: "github.com/neilotoole/sq"
+
   # Bun lockfile at the repo root (formatting + JS lint toolchain: dprint, biome).
   - package-ecosystem: "bun"
     directory: "/"

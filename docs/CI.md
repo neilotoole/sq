@@ -194,8 +194,8 @@ dispatch Site Publish once from the `v0.57.0` tag. Wait for `v0.58.1` before pub
 
 ## Main Pipeline
 
-The lint job checks the generated JSON Schemas and tests the separate `jsonschemer`
-module. On PRs that change a `*.schema.json` file under `jsonschema/`, the lint
+The lint job checks the generated JSON Schemas and tests the separate `jsonschemer` and
+[`tools/ml`](../tools/ml/README.md) modules. No workflow trains or evaluates a model. On PRs that change a `*.schema.json` file under `jsonschema/`, the lint
 script, Vacuum configuration or tool dependencies, the job also runs
 `make jsonschema-lint` with Vacuum and Sourcemeta. Changes to the Makefile and the
 main workflow trigger this check too. See [JSON Schemas](./JSONSCHEMA.md) for
@@ -265,8 +265,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
 - `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
   over the workflows with the same pinned ShellCheck binary for inline scripts. The job also runs
   the hermetic shell script tests, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
-  changed files only on a PR), and golangci-lint on the main module and on `tools/jsonschemer`. Both
-  golangci-lint runs use the prebuilt binary that `golangci-lint-action` installs, and the action
+  changed files only on a PR), and golangci-lint on the main module, `tools/jsonschemer` and `tools/ml`. All
+  three use the prebuilt binary that `golangci-lint-action` installs, and the action
   caches their results between runs. Vacuum is a prebuilt binary too. Compiling either tool from
   source adds minutes to the job.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags (see

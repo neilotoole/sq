@@ -49,8 +49,16 @@ func TestEval(t *testing.T) {
 	require.Regexp(t, `\| Whole files +\| +0 \| +0 \| +1 \| +0 \| +3 \|`, out.String())
 
 	out.Reset()
-	require.NoError(t, run([]string{"eval", "-model", model, "-with", "built-in=" + saved, set}, out))
-	require.Contains(t, out.String(), "Errors: built-in")
+	require.NoError(t, run([]string{"eval", "-model", model, "-with", "before=" + saved, set}, out))
+	require.Contains(t, out.String(), "| Errors: before | Errors: built-in | Errors: change |")
+	require.Regexp(t, `\| Whole files +\| +0 \| +0 \| +same \| +0 \| +0 \| +same \| +1 \| +0 \| +0 \| +same \| +3 \|`,
+		out.String())
+
+	// With the same name, the counts of the two would be added up.
+	for _, args := range [][]string{{"-with", "built-in=" + saved}, {"-model", model}} {
+		err := run(append(append([]string{"eval", "-model", model}, args...), set), out)
+		require.ErrorContains(t, err, `two models are called "built-in"`)
+	}
 }
 
 func TestReport(t *testing.T) {

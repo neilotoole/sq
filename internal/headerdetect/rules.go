@@ -155,24 +155,6 @@ func isNullMarker(s string) bool {
 	return nullRegex.MatchString(plainSpaces(s))
 }
 
-// hasNullOverValues reports whether the first row has a null marker above a
-// column that isn't text. A name doesn't look like that, so such a row is data.
-func hasNullOverValues(rows [][]string) (bool, error) {
-	for c, v := range rows[0] {
-		if !isNullMarker(v) || !hasValueBelow(rows, c) {
-			continue
-		}
-		below, err := columnKind(rows[1:], c)
-		if err != nil {
-			return false, err
-		}
-		if below != kind.Text {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // isOnlyPercent reports whether the first row has a percentage in column c, and
 // no other row does. That's a name, such as "25%" for a quartile.
 func isOnlyPercent(rows [][]string, c int) bool {
@@ -185,8 +167,9 @@ func isOnlyPercent(rows [][]string, c int) bool {
 }
 
 // hasRowNumbers reports whether the first row has a name for every column but
-// the first, and the first column counts up by one. That's how pandas and R
-// write a table with its row numbers.
+// the first, and the first column counts up by one from 0 or 1. That's how pandas
+// and R write a table with its row numbers. If it starts at another number, the
+// first row can be a record whose own number is missing.
 func hasRowNumbers(rows [][]string) bool {
 	if len(rows) < 3 || len(rows[0]) < 2 {
 		return false
@@ -202,7 +185,7 @@ func hasRowNumbers(rows [][]string) bool {
 			return false
 		}
 		n, err := strconv.Atoi(strings.TrimSpace(row[0]))
-		if err != nil || (i > 0 && n != last+1) {
+		if err != nil || (i == 0 && n != 0 && n != 1) || (i > 0 && n != last+1) {
 			return false
 		}
 		last = n

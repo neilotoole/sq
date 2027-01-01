@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/internal/headerdetect"
@@ -78,6 +79,11 @@ func evalCmd(fs *flag.FlagSet, args []string, out io.Writer) error {
 	}
 	for _, m := range models {
 		names = append(names, m.name)
+	}
+	for i, name := range names {
+		if slices.Contains(names[:i], name) {
+			return errz.Errorf("eval: two models are called %q: give each a name of its own", name)
+		}
 	}
 
 	for _, path := range fs.Args() {

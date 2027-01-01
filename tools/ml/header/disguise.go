@@ -1,11 +1,12 @@
 package main
 
 import (
-	"fmt"
 	"hash/fnv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 // disguises replace every word with one that no model knows, to stand for tables in other languages. The same
@@ -56,7 +57,7 @@ var plainWords = wordSet(strings.Fields(`true false yes no y n t f null nil none
 func disguised(rows [][]string, how string) ([][]string, error) {
 	f := disguises[how]
 	if f == nil {
-		return nil, fmt.Errorf("-disguise: no such language: %s", how)
+		return nil, errz.Errorf("-disguise: no such language: %s", how)
 	}
 	out := make([][]string, len(rows))
 	for i, row := range rows {

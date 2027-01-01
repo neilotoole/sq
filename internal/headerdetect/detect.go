@@ -27,14 +27,15 @@ const (
 	// no header row.
 	RuleBlankBelow Rule = "blank"
 	// RuleRowNumbers means that only the first value of the first row is blank,
-	// over a column that counts up by one. It's a header row.
+	// over a column that counts up by one from 0 or 1. It's a header row.
 	RuleRowNumbers Rule = "index"
 	// RuleYears means that the first row has three or more consecutive years as
 	// names. It's a header row.
 	RuleYears Rule = "years"
 	// RuleSureData means that the first row has a value that isn't a column name:
 	// a date or an email address, say, if every column is text, or a null marker
-	// such as "N/A" above numbers. See isSureData. There's no header row.
+	// such as "N/A", if no other value stands out. See isSureData. There's no
+	// header row.
 	RuleSureData Rule = "data"
 	// RuleModel means that no rule applies, so the model decides.
 	RuleModel Rule = "model"
@@ -68,17 +69,10 @@ func Analyze(rows [][]string) (Analysis, error) {
 	switch {
 	case ev.IsAllText() && slices.ContainsFunc(rows[0], isSureData):
 		return Analysis{Rule: RuleSureData}, nil
-	case ev != OtherKind && hasYearNames(rows):
+	case hasYearNames(rows):
 		return Analysis{Rule: RuleYears, Header: true}, nil
-	}
-	if ev == SameKinds {
-		isNull, err := hasNullOverValues(rows)
-		if err != nil {
-			return Analysis{}, err
-		}
-		if isNull {
-			return Analysis{Rule: RuleSureData}, nil
-		}
+	case ev == SameKinds && slices.ContainsFunc(rows[0], isNullMarker):
+		return Analysis{Rule: RuleSureData}, nil
 	}
 	return Analysis{Rule: RuleModel, Evidence: ev}, nil
 }
@@ -89,10 +83,11 @@ func Analyze(rows [][]string) (Analysis, error) {
 // Some samples are clear enough for a rule. There's no header row if there are no
 // values below the first row, or if every column is text and the first row has a
 // date, an email address, a URL, a null marker or a number with an exponent; see
-// isSureData. Nor is there one if the first row has a null marker above numbers
-// or dates, and no other value in it stands out. It is a header row if only its
-// first value is blank, over a column that counts up by one, or if it has three
-// or more consecutive years as names; see hasRowNumbers and hasYearNames.
+// isSureData. Nor is there one if the first row has a null marker, and no other
+// value in it is of a different kind from those below it. It is a header row if
+// only its first value is blank, over a column that counts up by one from 0 or 1,
+// or if it has three or more consecutive years as names; see hasRowNumbers and
+// hasYearNames.
 //
 // Otherwise the model decides, from how the first row differs from the rows
 // below it, and from what headerEvidence finds.

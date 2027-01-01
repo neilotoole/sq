@@ -5,9 +5,10 @@ package main
 
 import (
 	"flag"
-	"fmt"
 	"io"
 	"os"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 const usage = `usage: go run ./header COMMAND [flags] [args]
@@ -29,7 +30,7 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("no command\n%s", usage)
+		return errz.Errorf("no command\n%s", usage)
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -44,6 +45,6 @@ func run(args []string, out io.Writer) error {
 	case "eval":
 		return evalCmd(fs, args[1:], out)
 	default:
-		return fmt.Errorf("no command %q\n%s", args[0], usage)
+		return errz.Errorf("no command %q\n%s", args[0], usage)
 	}
 }

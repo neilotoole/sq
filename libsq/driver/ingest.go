@@ -26,8 +26,9 @@ var OptIngestHeader = options.NewBool(
 	`Specifies whether ingested data has a header row or not.
 If not set, the ingester *may* try to detect if the input has a header.
 Generally it is best to leave this option unset and allow the ingester
-to detect the header. But if every column is text and there's no header, set
-it to false: otherwise the first row can be taken for the column names.`,
+to detect the header. But that can be wrong, mostly if every column is text:
+a header can be taken for data, or the first row of data for a header. If so,
+set this option to true if there's a header, or to false if there isn't.`,
 	options.TagSource,
 	options.TagIngestMutate,
 )

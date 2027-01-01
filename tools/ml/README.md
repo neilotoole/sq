@@ -63,8 +63,12 @@ Other machines may differ in the last digits. A change to the data moves the err
 files, training sets that differ in about 1% of their files give models with 77 to 82 errors on the
 GitTables test files, and 38 to 46 on the Wiki ones.
 
-The model in `sq` has 80 and 45. Count a retrained model as about as good if it has no more than 25%
-above that on either, and look into it if it does.
+The model in `sq` has 80 and 45. A model that you train now differs a little, with 85 and 41, because
+the rules decide a few more files than they did when that one was trained. The change to the rules
+leaves the errors of the model in `sq` the same.
+
+Count a retrained model as about as good if it has no more than 25% above 80 and 45 on either, and look
+into it if it does.
 
 ## Evaluate a model
 

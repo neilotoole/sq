@@ -98,15 +98,16 @@ and `actor_no_header.csv`:
 `sq` looks at a sample of the data, and compares the first row with the rows below it. Some files are
 clear enough for a rule. The first row is a header if:
 
-- only its first value is blank, above a column that counts up by one, as in many files that pandas and
-  R write, or
+- only its first value is blank, above a column that counts up by one from 0 or 1, as in many files
+  that pandas and R write, or
 - it has three or more consecutive years, such as `2022`, `2023` and `2024`, above columns of
   something else.
 
 The first row is data if every column is text, or holds [UUIDs](#uuid-detection), and one of its values
 is a date or time, an email address, a URL, a null marker such as `NULL` or `N/A`, or a number with an
 exponent, such as `1e5`. In a date, only English month names are recognized. The first row is also
-data if it has a null marker above numbers or dates, and no other value in it stands out.
+data if it has a null marker, and no other value in it is of a different kind from those below it, as
+`actor_id` is above numbers.
 
 For any other file, a small model that's part of `sq` decides. It learned from thousands of public CSV
 files what sets a header apart from data: the text `actor_id` above a column of numbers, for example, or

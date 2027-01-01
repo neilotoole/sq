@@ -172,7 +172,9 @@ func TestHasRowNumbers(t *testing.T) {
 		want bool
 	}{
 		{"from_0", [][]string{{"", "a"}, {"0", "x"}, {"1", "y"}}, true},
-		{"from_7", [][]string{{" ", "a"}, {"7", "x"}, {"8", "y"}, {"9", "z"}}, true},
+		{"from_1", [][]string{{" ", "a"}, {"1", "x"}, {"2", "y"}, {"3", "z"}}, true},
+		{"from_2", [][]string{{"", "a"}, {"2", "x"}, {"3", "y"}}, false},
+		{"from_7", [][]string{{" ", "a"}, {"7", "x"}, {"8", "y"}, {"9", "z"}}, false},
 		{"gap", [][]string{{"", "a"}, {"0", "x"}, {"2", "y"}}, false},
 		{"not_numbers", [][]string{{"", "a"}, {"x", "x"}, {"y", "y"}}, false},
 		{"two_blank_names", [][]string{{"", "a", ""}, {"0", "x", "p"}, {"1", "y", "q"}}, false},

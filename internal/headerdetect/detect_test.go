@@ -1,6 +1,7 @@
 package headerdetect
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,6 +22,9 @@ func TestDetect(t *testing.T) {
 		{"counts_that_look_like_years", "North,2023,2024\nSouth,1230,670\nEast,876,532\nWest,1232,181", false},
 		{"null_marker_above_money", "Al,N/A\nBo,$5\nCy,$10\nDi,$23.45", false},
 		{"null_marker_above_ints", "Al,N/A\nBo,5\nCy,10\nDi,23", false},
+		{"null_marker_above_text", "NULL,$120\nPO-1001,$85\nPO-1002,$40", false},
+		{"null_marker_next_to_name", "id,NULL\n1,x\n2,y\n3,z", true},
+		{"blank_id_before_2", ",al@x.com\n2,bo@y.org\n3,cy@z.net", false},
 		{
 			"blank_columns_first",
 			blanks + "id,age\n" + blanks + "70,28\n" + blanks + "71,45\n" + blanks + "72,36", true,
@@ -41,6 +45,25 @@ func TestDetect(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})
+	}
+}
+
+// TestDetect_YearNames verifies that a column per year is enough for a header,
+// however many there are, and whatever the other columns hold.
+func TestDetect_YearNames(t *testing.T) {
+	for _, tc := range []struct{ name, id string }{{"store", "1"}, {"ID", "A-1"}, {"x", "2.5"}, {"2014", "7"}} {
+		for years := minYearNames; years <= 25; years++ {
+			rows := [][]string{{tc.name}, {tc.id}, {tc.id + "1"}, {tc.id + "2"}}
+			for y := range years {
+				rows[0] = append(rows[0], strconv.Itoa(2000+y))
+				for i := range rows[1:] {
+					rows[i+1] = append(rows[i+1], strconv.Itoa(98+y*(3*i+7)))
+				}
+			}
+			got, err := Detect(rows)
+			require.NoError(t, err)
+			require.True(t, got, "%s with %d years", tc.name, years)
+		}
 	}
 }
 
