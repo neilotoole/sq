@@ -246,10 +246,12 @@ func hasYearNames(rows [][]string) bool {
 			continue
 		}
 		switch d := y - last; {
-		case run > 0 && (d == 1 || d == -1) && (run == 1 || d == step):
+		case run == 0 || (d != 1 && d != -1):
+			run = 1
+		case run == 1 || d == step:
 			run, step = run+1, d
 		default:
-			run = 1
+			run, step = 2, d // The run turns around, and starts at the last year.
 		}
 		last = y
 		if run >= minYearNames {

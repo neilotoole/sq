@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestDetect_Review verifies the cases that a review of #2566 found.
-func TestDetect_Review(t *testing.T) {
+// TestDetect verifies cases that the rules and the model once got wrong.
+func TestDetect(t *testing.T) {
 	blanks := strings.Repeat(",", 43)
 	textNames := strings.Repeat("name,", 40)
 	textValues := strings.Repeat("abc,", 40)
