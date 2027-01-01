@@ -19,21 +19,35 @@ __sq_handle_special_char()
     [[ $2 == : ]] || return 0
     ((${#COMPREPLY[@]})) || return 0
 
-    local cur=$1 char before len=0
-    # Bash doesn't split at an escaped character, so mask those.
-    local masked=${cur//\\?/xx}
-    for char in : =; do
-        if [[ $masked == *"$char"* && $COMP_WORDBREAKS == *"$char"* ]]; then
-            before=${masked%"${masked##*"$char"}"}
-            ((${#before} > len)) && len=${#before}
+    # Find the last ":" or "=" that bash splits at: one that isn't escaped or
+    # quoted. "start" is the offset in cur of the text after it. "plain" is cur
+    # without escapes and quotes, and "len" is the matching offset in that.
+    local cur=$1 plain="" quote="" start=0 len=0 i char
+    for ((i = 0; i < ${#cur}; i++)); do
+        char=${cur:i:1}
+        if [[ $char == "$quote" ]]; then
+            quote=""
+            continue
+        elif [[ -z $quote && $char == [\'\"] ]]; then
+            quote=$char
+            continue
+        elif [[ $char == \\ && $quote != \' ]]; then
+            # In double quotes, "\" escapes only these characters.
+            if [[ -z $quote || ${cur:i+1:1} == [\$\`\"\\] ]]; then
+                ((++i))
+                char=${cur:i:1}
+            fi
+        elif [[ -z $quote && $char == [:=] && $COMP_WORDBREAKS == *"$char"* ]]; then
+            start=$((i + 1))
+            len=$((${#plain} + 1))
         fi
+        plain+=$char
     done
 
-    local i plain escaped
+    local escaped
     if ((len > 0)); then
-        # Without -r, read removes the backslashes.
-        # shellcheck disable=SC2162
-        IFS= read plain <<<"${cur:0:len}"
+        # A suggestion may be escaped or not, whatever the user typed.
+        plain=${plain:0:len}
         printf -v escaped %q "$plain"
         for i in "${!COMPREPLY[@]}"; do
             if [[ ${COMPREPLY[i]} == "$escaped"* ]]; then
@@ -46,12 +60,15 @@ __sq_handle_special_char()
 
     # Cobra escapes a single suggestion, but not several, because bash may list
     # them. But bash also inserts the start that they share, and if that has a
-    # "&", the command would end there. So escape them, unless bash only lists
-    # them (63), or Cobra has escaped them already (37 and 42).
+    # "&", the command would end there. So escape that part, unless:
+    # - Bash only lists them (63), or Cobra has escaped them (37 and 42).
+    # - They're file or directory names (directives 8 and 16). Bash escapes those.
+    # - It's what was typed, so there's nothing to insert.
     ((${#COMPREPLY[@]} > 1)) || return 0
     case ${COMP_TYPE-} in
         37 | 42 | 63) return 0 ;;
     esac
+    (((${directive:-0} & 24) == 0)) || return 0
 
     local reply shared=${COMPREPLY[0]}
     for reply in "${COMPREPLY[@]}"; do
@@ -59,11 +76,11 @@ __sq_handle_special_char()
             shared=${shared%?}
         done
     done
-    # If that's what was typed, there's nothing to insert.
-    [[ $shared == "${cur:len}" ]] && return 0
+    [[ -z $shared || $shared == "${cur:start}" ]] && return 0
 
+    # If the rest were escaped too, they could share a "\" after this part.
+    printf -v escaped %q "$shared"
     for i in "${!COMPREPLY[@]}"; do
-        printf -v escaped %q "${COMPREPLY[i]}"
-        COMPREPLY[i]=$escaped
+        COMPREPLY[i]=$escaped${COMPREPLY[i]#"$shared"}
     done
 }

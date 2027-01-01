@@ -3,6 +3,7 @@ package cli
 import (
 	_ "embed"
 	"io"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -21,9 +22,16 @@ var completeBashFix string
 // completeBashFix to the end of the script. Call it after root's
 // InitDefaultCompletionCmd method.
 func fixBashCompletion(root *cobra.Command) {
-	cmd, _, err := root.Find([]string{"completion", "bash"})
-	if err != nil || cmd.Name() != "bash" {
-		return
+	// Don't use root.Find, because it adds the global flags to each command that
+	// it passes, and they'd show up in the help for "completion".
+	cmd := root
+	for _, name := range []string{"completion", "bash"} {
+		cmds := cmd.Commands()
+		i := slices.IndexFunc(cmds, func(c *cobra.Command) bool { return c.Name() == name })
+		if i < 0 {
+			return
+		}
+		cmd = cmds[i]
 	}
 
 	runE := cmd.RunE
