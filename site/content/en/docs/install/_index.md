@@ -126,6 +126,9 @@ On Ubuntu and Debian, run the install command again, instead of the `apt` comman
 
 - You last ran the install command before `sq` v0.58.0. Its older `apt` setup can let `apt` replace
   `sq` with [a different `sq`](/docs/install/other#sequoia).
+- You installed `sq` from a `.deb` that you downloaded. `apt upgrade` can replace it with the
+  different `sq`. To prevent that, the `.deb` package will be called `sqio` from v0.63.0. The command
+  will still be `sq`.
 - The `apt` repository from the install command is missing or disabled, for example after you upgrade
   Ubuntu to a new release.
 
