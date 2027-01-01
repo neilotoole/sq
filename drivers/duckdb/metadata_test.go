@@ -999,7 +999,7 @@ func TestMetadata_MaxOpenOne(t *testing.T) {
 
 	tblMeta, err := grip.TableMetadata(callCtx(), "t", driver.WithRowCounts)
 	require.NoError(t, err)
-	require.Equal(t, int64(2), tblMeta.RowCount)
+	require.Equal(t, new(int64(2)), tblMeta.RowCount)
 	require.Len(t, tblMeta.Columns, 2)
 	require.True(t, tblMeta.Column("id").PrimaryKey)
 	require.False(t, tblMeta.Column("name").PrimaryKey)
@@ -1008,7 +1008,7 @@ func TestMetadata_MaxOpenOne(t *testing.T) {
 	require.NoError(t, err)
 	srcTbl := srcMeta.Table("t")
 	require.NotNil(t, srcTbl)
-	require.Equal(t, int64(2), srcTbl.RowCount)
+	require.Equal(t, new(int64(2)), srcTbl.RowCount)
 	require.Len(t, srcTbl.Columns, 2)
 	require.True(t, srcTbl.Column("id").PrimaryKey)
 	require.False(t, srcTbl.Column("name").PrimaryKey)

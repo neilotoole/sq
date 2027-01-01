@@ -90,8 +90,30 @@ func TestDatabase_SourceMetadata_MySQL(t *testing.T) {
 
 			tblActor := md.Tables[0]
 			require.Equal(t, sakila.TblActor, tblActor.Name)
-			require.Equal(t, int64(sakila.TblActorCount), tblActor.RowCount)
+			require.Equal(t, new(int64(sakila.TblActorCount)), tblActor.RowCount)
 			require.Equal(t, len(sakila.TblActorCols()), len(tblActor.Columns))
+		})
+	}
+}
+
+// TestSetTableRowCounts_Dropped verifies that the row count of a table that was
+// dropped after it was listed is unknown, rather than zero.
+func TestSetTableRowCounts_Dropped(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			db := th.OpenDB(th.Source(handle))
+			actor := &metadata.Table{Name: sakila.TblActor}
+			dropped := &metadata.Table{Name: stringz.UniqTableName("dropped")}
+			err := mysql.SetTableRowCounts(th.Context, db, []*metadata.Table{dropped, actor}, driver.WithRowCounts)
+			require.NoError(t, err)
+			require.Nil(t, dropped.RowCount)
+			require.Equal(t, new(int64(sakila.TblActorCount)), actor.RowCount)
 		})
 	}
 }

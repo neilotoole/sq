@@ -28,14 +28,14 @@ import (
 // its foreign keys so FK.Incoming is populated.
 func newTestSource() *metadata.Source {
 	actor := &metadata.Table{
-		Name: "actor", TableType: "table", RowCount: 200,
+		Name: "actor", TableType: "table", RowCount: new(int64(200)),
 		Columns: []*metadata.Column{
 			{Name: "actor_id", Position: 1, PrimaryKey: true, ColumnType: "INTEGER", Kind: kind.Int},
 			{Name: "first_name", Position: 2, ColumnType: "TEXT", Kind: kind.Text},
 		},
 	}
 	filmActor := &metadata.Table{
-		Name: "film_actor", TableType: "table", RowCount: 5462,
+		Name: "film_actor", TableType: "table", RowCount: new(int64(5462)),
 		Columns: []*metadata.Column{
 			{Name: "actor_id", Position: 1, PrimaryKey: true, ColumnType: "INTEGER", Kind: kind.Int},
 			{Name: "film_id", Position: 2, PrimaryKey: true, ColumnType: "INTEGER", Kind: kind.Int},

@@ -20,6 +20,7 @@ import (
 var (
 	KindFromDBTypeName     = kindFromDBTypeName
 	GetTableRowCountsBatch = getTableRowCountsBatch
+	SetTableRowCounts      = setTableRowCounts
 	WithUTF8MB4Results     = withUTF8MB4Results
 )
 

@@ -7,7 +7,6 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
-	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -31,12 +30,12 @@ func NewStmtExecWriter(out io.Writer, pr *output.Printing) output.StmtExecWriter
 func (w *stmtExecWriter) StmtExecuted(_ context.Context, target *source.Source, affected int64, _ time.Duration) error {
 	type stmtOutput struct {
 		Target       string `json:"target" yaml:"target"`
-		RowsAffected int64  `json:"rows_affected" yaml:"rows_affected"`
+		RowsAffected *int64 `json:"rows_affected" yaml:"rows_affected"`
 	}
 
 	return writeJSON(w.out, w.pr, stmtOutput{
 		Target:       target.Handle,
-		RowsAffected: affected,
+		RowsAffected: output.RowsAffected(affected),
 	})
 }
 
@@ -47,12 +46,12 @@ func (w *stmtExecWriter) ScriptExecuted(_ context.Context, target *source.Source
 	type scriptOutput struct { //nolint:govet // The field order is that of the output.
 		Target       string `json:"target" yaml:"target"`
 		Statements   int    `json:"statements" yaml:"statements"`
-		RowsAffected *int64 `json:"rows_affected,omitempty" yaml:"rows_affected,omitempty"`
+		RowsAffected *int64 `json:"rows_affected" yaml:"rows_affected"`
 	}
 
-	out := scriptOutput{Target: target.Handle, Statements: stmts}
-	if affected != dialect.RowsAffectedUnsupported {
-		out.RowsAffected = &affected
-	}
-	return writeJSON(w.out, w.pr, out)
+	return writeJSON(w.out, w.pr, scriptOutput{
+		Target:       target.Handle,
+		Statements:   stmts,
+		RowsAffected: output.RowsAffected(affected),
+	})
 }

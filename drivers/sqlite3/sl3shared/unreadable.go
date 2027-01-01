@@ -59,7 +59,6 @@ func NewUnreadableTable(name, fqName, dbType, ddl, reason string) *metadata.Tabl
 		DBTableType: dbType,
 		Error:       reason,
 		Definition:  ddl,
-		RowCount:    -1, // Unknown.
 	}
 	if dbType == sqlz.TableTypeView {
 		tblMeta.TableType = sqlz.TableTypeView

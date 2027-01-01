@@ -18,7 +18,7 @@ import (
 func newTestTables(n int) []*metadata.Table {
 	tbls := make([]*metadata.Table, n)
 	for i := range tbls {
-		tbls[i] = &metadata.Table{Name: "t" + strconv.Itoa(i), TableType: sqlz.TableTypeTable, RowCount: -1}
+		tbls[i] = &metadata.Table{Name: "t" + strconv.Itoa(i), TableType: sqlz.TableTypeTable, RowCount: nil}
 	}
 	return tbls
 }
@@ -60,9 +60,9 @@ func TestCountRows(t *testing.T) {
 			})
 		require.NoError(t, err)
 		require.Zero(t, ones)
-		require.Equal(t, int64(10), tbls[0].RowCount)
-		require.Equal(t, int64(-1), tbls[1].RowCount)
-		require.Equal(t, int64(0), tbls[2].RowCount)
+		require.Equal(t, new(int64(10)), tbls[0].RowCount)
+		require.Nil(t, tbls[1].RowCount)
+		require.Equal(t, new(int64(0)), tbls[2].RowCount)
 	})
 
 	t.Run("fallback", func(t *testing.T) {
@@ -84,9 +84,9 @@ func TestCountRows(t *testing.T) {
 		for i, tbl := range tbls {
 			switch {
 			case tbl.Name == "t3", i >= maxFallbackCounts:
-				require.Equal(t, int64(-1), tbl.RowCount, tbl.Name)
+				require.Nil(t, tbl.RowCount, tbl.Name)
 			default:
-				require.Equal(t, int64(7), tbl.RowCount, tbl.Name)
+				require.Equal(t, new(int64(7)), tbl.RowCount, tbl.Name)
 			}
 		}
 	})
@@ -104,7 +104,7 @@ func TestCountRows(t *testing.T) {
 			})
 		require.NoError(t, err)
 		require.Zero(t, ones, "the batch already counted the only table")
-		require.Equal(t, int64(-1), tbls[0].RowCount)
+		require.Nil(t, tbls[0].RowCount)
 	})
 
 	t.Run("fallback_canceled", func(t *testing.T) {

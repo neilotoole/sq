@@ -418,9 +418,6 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, 
 	}
 
 	if counts == driver.NoRowCounts {
-		for _, tbl := range tables {
-			tbl.RowCount = -1
-		}
 		return tables, nil
 	}
 
@@ -502,7 +499,6 @@ LIMIT 1`
 	if counts == driver.NoRowCounts {
 		// This doesn't read the table, or run the query of a view, but DuckDB
 		// still looks up the name. It returns no rows.
-		tbl.RowCount = -1
 		countQuery = "SELECT 1 FROM " + countName + " LIMIT 0"
 	}
 	err = db.QueryRowContext(ctx, countQuery).Scan(&tbl.RowCount)
@@ -1045,19 +1041,20 @@ func parseDuckDBIndexExpressions(s string) []string {
 // the parallel element of countNames. The returned slice is parallel to
 // tables. Each table is queried individually so that a
 // race with concurrent DROP TABLE in another session (common during parallel
-// test runs that share a fixture file) just yields a 0 count for that table
-// rather than failing the whole metadata fetch.
+// test runs that share a fixture file) just yields a nil count, unknown, for
+// that table rather than failing the whole metadata fetch. So does a view that
+// reads a table that was dropped.
 //
 // The fallback uses the typed *driver.NotExistError, so any catalog-level
 // "does not exist" error that errw recognizes (Table, View, Schema) is
-// coerced to a zero row count. A concurrent schema drop is therefore
+// treated as an unknown row count. A concurrent schema drop is therefore
 // also swallowed, which is acceptable for the parallel-test scenario this
 // guards. Errors not recognized by errw (e.g. column not found, syntax
 // errors, connection failures) surface unchanged.
 func getTableRowCounts(ctx context.Context, db sqlz.DB, tables []*metadata.Table, countNames []string,
-) ([]int64, error) {
+) ([]*int64, error) {
 	log := lg.FromContext(ctx)
-	counts := make([]int64, len(tables))
+	counts := make([]*int64, len(tables))
 	for i, tbl := range tables {
 		q := "SELECT COUNT(*) FROM " + countNames[i]
 		err := db.QueryRowContext(ctx, q).Scan(&counts[i])
@@ -1068,8 +1065,7 @@ func getTableRowCounts(ctx context.Context, db sqlz.DB, tables []*metadata.Table
 		wrapped := errw(err)
 		var nfe *driver.NotExistError
 		if errors.Is(err, sql.ErrNoRows) || errors.As(wrapped, &nfe) {
-			log.Debug("getTableRowCounts: table missing, treating count as 0",
-				"table", tbl.FQName, "err", err)
+			log.Warn("Row count is unknown", lga.Table, tbl.FQName, lga.Err, err)
 			continue
 		}
 		return nil, wrapped

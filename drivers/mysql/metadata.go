@@ -207,7 +207,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tinyIn
 		if err := prepareCount(ctx, db, tblName); err != nil {
 			return nil, err
 		}
-		countExpr = "-1"
+		countExpr = "NULL"
 	}
 	query := `SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_COMMENT, (DATA_LENGTH + INDEX_LENGTH) AS table_size,
 ` + countExpr + ` AS row_count
@@ -1140,13 +1140,10 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 }
 
 // setTableRowCounts sets the RowCount of each table in tblMetas. If counts is
-// driver.NoRowCounts, it sets them to -1 without a query.
+// driver.NoRowCounts, it leaves them nil, and makes no query.
 func setTableRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, counts driver.RowCounts,
 ) error {
 	if counts == driver.NoRowCounts {
-		for _, tblMeta := range tblMetas {
-			tblMeta.RowCount = -1
-		}
 		return nil
 	}
 
@@ -1161,7 +1158,11 @@ func setTableRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Tab
 	}
 
 	for i := range tblMetas {
-		tblMetas[i].RowCount = mTblRowCounts[tblMetas[i].Name]
+		// The count is missing, and stays unknown, if the table was dropped
+		// after it was listed.
+		if count, ok := mTblRowCounts[tblMetas[i].Name]; ok {
+			tblMetas[i].RowCount = &count
+		}
 	}
 	return nil
 }

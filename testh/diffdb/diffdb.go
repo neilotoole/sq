@@ -34,7 +34,7 @@ type Table struct {
 	// Name is the table's name.
 	Name string
 
-	// RowCount is the number of rows in the table.
+	// RowCount is the number of rows in the table, or -1 if it's unknown.
 	RowCount int64
 }
 

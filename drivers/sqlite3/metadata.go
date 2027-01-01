@@ -371,7 +371,7 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 		// query fails in the same way if the table doesn't exist, if it's a view
 		// of a table that doesn't, or if it's a virtual table that can't be
 		// opened.
-		countExpr = "CASE WHEN 0 THEN " + countExpr + " ELSE -1 END"
+		countExpr = "CASE WHEN 0 THEN " + countExpr + " ELSE NULL END"
 	}
 
 	var schema string
@@ -1070,15 +1070,12 @@ func isVanished(tblMeta *metadata.Table, err error) bool {
 // A virtual table or view that can't be counted is replaced by the metadata of
 // an unreadable table. Arg ddls has the declaration of each table, by name.
 //
-// If counts is driver.NoRowCounts, it sets each count to -1 without a query. A
+// If counts is driver.NoRowCounts, it leaves each count nil, and makes no query. A
 // table that vanished isn't noticed then, and is returned as it was read.
 func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, ddls map[string]string,
 	counts driver.RowCounts,
 ) ([]*metadata.Table, error) {
 	if counts == driver.NoRowCounts {
-		for _, tblMeta := range tblMetas {
-			tblMeta.RowCount = -1
-		}
 		return tblMetas, nil
 	}
 
@@ -1096,7 +1093,7 @@ func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table
 		countErr := rowCounts[i].err
 		switch {
 		case countErr == nil:
-			tblMeta.RowCount = rowCounts[i].count
+			tblMeta.RowCount = &rowCounts[i].count
 			kept = append(kept, tblMeta)
 		case isVanished(tblMeta, countErr):
 			sl3shared.LogVanished(ctx, tblMeta.Name)

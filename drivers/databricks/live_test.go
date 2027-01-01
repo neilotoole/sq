@@ -346,7 +346,7 @@ func TestLive_InspectSource(t *testing.T) {
 	for _, tbl := range md.Tables {
 		if tbl.TableType == sqlz.TableTypeView {
 			require.NotEmpty(t, tbl.Columns, tbl.Name)
-			require.Equal(t, int64(-1), tbl.RowCount, "a view's row count is unknown: %s", tbl.Name)
+			require.Nil(t, tbl.RowCount, "a view's row count is unknown: %s", tbl.Name)
 			continue
 		}
 		wantCount, ok := wantRowCounts[tbl.Name]
@@ -356,7 +356,7 @@ func TestLive_InspectSource(t *testing.T) {
 		gotSakila[tbl.Name] = true
 		require.NotEmpty(t, tbl.Columns, tbl.Name)
 		require.Equal(t, sqlz.TableTypeTable, tbl.TableType, tbl.Name)
-		require.Equal(t, int64(wantCount), tbl.RowCount, tbl.Name)
+		require.Equal(t, new(int64(wantCount)), tbl.RowCount, tbl.Name)
 		require.Empty(t, tbl.CheckConstraints, "source inspect omits checks: %s", tbl.Name)
 		if tbl.Name == sakila.TblActor {
 			require.Len(t, tbl.Columns, 4)
@@ -389,7 +389,7 @@ func TestLive_InspectActor(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &tbl))
 	require.Equal(t, sakila.TblActor, tbl.Name)
 	require.Equal(t, sqlz.TableTypeTable, tbl.TableType)
-	require.Equal(t, int64(sakila.TblActorCount), tbl.RowCount)
+	require.Equal(t, new(int64(sakila.TblActorCount)), tbl.RowCount)
 	require.Len(t, tbl.Columns, 4)
 
 	wantNames := []string{"actor_id", "first_name", "last_name", "last_update"}

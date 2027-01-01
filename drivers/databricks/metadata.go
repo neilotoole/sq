@@ -192,7 +192,7 @@ func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string, 
 			}
 		}
 		if counts == driver.NoRowCounts {
-			return nil // getTableRows set the counts to -1.
+			return nil // The counts stay nil.
 		}
 		return setRowCounts(gCtx, db, countable)
 	})
@@ -284,7 +284,6 @@ WHERE t.table_schema = current_schema()` + where + ` ORDER BY t.table_name`
 				FQName:         sess.catalog + "." + sess.schema + "." + name,
 				TableType:      canonicalTableType(dbType),
 				DBTableType:    dbType,
-				RowCount:       -1,
 				Comment:        comment.String,
 				ViewDefinition: viewDef.String,
 				Columns:        []*metadata.Column{},
@@ -528,7 +527,7 @@ func setRowCounts(ctx context.Context, db sqlz.DB, tbls []*metadata.Table) error
 // which returns each count by its table's index in tbls. If batch fails, it
 // counts the first maxFallbackCounts tables one at a time with one, stopping
 // if ctx is done. A table whose count fails, or that isn't counted, keeps its
-// row count, which is -1, unknown. An error is returned only if ctx is done.
+// row count, which is nil, unknown. An error is returned only if ctx is done.
 func countRows(ctx context.Context, tbls []*metadata.Table,
 	batch func(context.Context, []*metadata.Table) (map[int]int64, error),
 	one func(context.Context, *metadata.Table) (int64, error),
@@ -541,7 +540,7 @@ func countRows(ctx context.Context, tbls []*metadata.Table,
 	if err == nil {
 		for i, n := range counts {
 			if i >= 0 && i < len(tbls) {
-				tbls[i].RowCount = n
+				tbls[i].RowCount = &n
 			}
 		}
 		return nil
@@ -574,7 +573,7 @@ func countRows(ctx context.Context, tbls []*metadata.Table,
 			log.Warn("Databricks: count rows failed; row count is unknown", lga.Table, tbl.Name, lga.Err, oneErr)
 			continue
 		}
-		tbl.RowCount = n
+		tbl.RowCount = &n
 	}
 	return nil
 }

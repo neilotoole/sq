@@ -1,5 +1,7 @@
 package output
 
+import "github.com/neilotoole/sq/libsq/driver/dialect"
+
 // TblWriter outputs the results of "sq tbl copy" and "sq tbl truncate".
 type TblWriter interface {
 	// Copied outputs the result of "sq tbl copy".
@@ -41,4 +43,13 @@ type TblTruncateResult struct { //nolint:govet // The field order is that of the
 	// RowsAffected is the number of rows removed. It is null if the database
 	// can't report a count.
 	RowsAffected *int64 `json:"rows_affected"`
+}
+
+// RowsAffected returns n as the rows_affected value of JSON output. It's nil,
+// for null, if n is dialect.RowsAffectedUnsupported.
+func RowsAffected(n int64) *int64 {
+	if n == dialect.RowsAffectedUnsupported {
+		return nil
+	}
+	return &n
 }
