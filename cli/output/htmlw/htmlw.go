@@ -117,7 +117,7 @@ func (w *recordWriter) writeRecord(rec record.Record) error {
 		// NULL text (empty by default), and not as the previous field's value.
 		var s string
 
-		switch val := field.(type) {
+		switch val := w.pr.TimeValue(w.recMeta[i].Kind(), field).(type) {
 		default:
 			s = html.EscapeString(fmt.Sprintf("%v", val))
 			// should never happen
@@ -144,6 +144,8 @@ func (w *recordWriter) writeRecord(rec record.Record) error {
 			case kind.Date:
 				s = w.pr.FormatDate(val)
 			}
+			// A custom format can have any characters in it.
+			s = html.EscapeString(s)
 		}
 
 		w.buf.WriteString(s)

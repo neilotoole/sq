@@ -7,7 +7,7 @@
 set -euo pipefail
 
 for arch in amd64 arm64; do
-  index="https://apt.fury.io/neilotoole/dists/*/*/binary-$arch/Packages"
+  index="https://pkg.sq.io/apt/dists/*/*/binary-$arch/Packages"
   packages=$(curl -fsSL -g --retry 3 "$index") || {
     echo "can't read our apt repo: $index" >&2
     exit 1

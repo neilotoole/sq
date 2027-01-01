@@ -17,7 +17,7 @@ import (
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 	"github.com/neilotoole/sq/drivers/bigquery"
 	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/clickhouse"
@@ -341,7 +341,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	ru.Cleanup.AddE(ru.Files.Close)
 
 	if ru.UpdateChecker == nil {
-		ru.UpdateChecker = &updatecheck.Checker{CacheDir: ru.Files.CacheDir()}
+		ru.UpdateChecker = &versioncheck.Checker{CacheDir: ru.Files.CacheDir()}
 	}
 
 	ru.DriverRegistry = driver.NewRegistry(log)
@@ -358,7 +358,9 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.Pg, &postgres.Provider{
 		Log: log, Scrubber: ru.SecretRegistry.Scrubber(), Shutdown: ru.Shutdown,
 	})
-	dr.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
+	dr.AddProvider(drivertype.MSSQL, &sqlserver.Provider{
+		Log: log, Scrubber: ru.SecretRegistry.Scrubber(), Shutdown: ru.Shutdown,
+	})
 	dr.AddProvider(drivertype.MySQL, &mysql.Provider{
 		Log: log, Scrubber: ru.SecretRegistry.Scrubber(), Shutdown: ru.Shutdown,
 	})

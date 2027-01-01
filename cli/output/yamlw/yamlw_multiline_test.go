@@ -50,6 +50,20 @@ func TestRecordWriter_Multiline(t *testing.T) {
 `, got)
 }
 
+// TestRecordWriter_ExplicitKey verifies that a column name is quoted if YAML
+// would otherwise read it as the start of an explicit key.
+func TestRecordWriter_ExplicitKey(t *testing.T) {
+	got := renderTextRecordYAML(t, false, []string{"? a", "?", "?b"}, "x", "y", "z")
+	require.Equal(t, `- "? a": x
+  "?": "y"
+  ?b: z
+`, got)
+
+	var recs []map[string]string
+	require.NoError(t, yamlv3.Unmarshal([]byte(got), &recs))
+	require.Equal(t, []map[string]string{{"? a": "x", "?": "y", "?b": "z"}}, recs)
+}
+
 // TestRecordWriter_StringRoundTrip verifies that strings containing line breaks
 // or control characters decode to their original value.
 func TestRecordWriter_StringRoundTrip(t *testing.T) {
@@ -73,6 +87,9 @@ func TestRecordWriter_StringRoundTrip(t *testing.T) {
 		{"mixed_line_breaks", "l1\r\nl2\nl3\rl4"},
 		{"yaml_like", "k: v\n- item\n# comment"},
 		{"document_marker", "---\nl2"},
+		{"explicit_key", "? 2020"},
+		{"explicit_key_only", "?"},
+		{"explicit_key_multiline", "? l1\nl2"},
 		{"quotes", "\"l1\"\n'l2'"},
 		{"control_char", "a\x01f"},
 		{"tab", "\tl1\n\tl2"},

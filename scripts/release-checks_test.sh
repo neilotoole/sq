@@ -130,14 +130,14 @@ cat > "$fixtures/curl" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 [[ $# == 5 && ${*:1:4} == '-fsSL -g --retry 3' ]]
-arch=${5#'https://apt.fury.io/neilotoole/dists/*/*/binary-'}
+arch=${5#'https://pkg.sq.io/apt/dists/*/*/binary-'}
 cat "$FIXTURES/packages-${arch%/Packages}"
 STUB
 chmod +x "$fixtures/curl"
 expect_failure "can't read our apt repo" bash check-apt-repo.sh
-printf 'Package: sqio\nVersion: 0.62.0\n' | tee "$fixtures/packages-amd64" > "$fixtures/packages-arm64"
+printf 'Package: sqio\nVersion: 0.63.0\n' | tee "$fixtures/packages-amd64" > "$fixtures/packages-arm64"
 bash check-apt-repo.sh
-printf 'Package: sq\nVersion: 0.62.0\nDepends: sqio\n' > "$fixtures/packages-arm64"
+printf 'Package: sq\nVersion: 0.63.0\nDepends: sqio (>= 0.63.0)\n' > "$fixtures/packages-arm64"
 expect_failure 'no public sqio package for arm64' bash check-apt-repo.sh
 expect_failure 'no public sqio package for arm64' bash release-verify.sh "$version"
 cp "$fixtures/packages-amd64" "$fixtures/packages-arm64"

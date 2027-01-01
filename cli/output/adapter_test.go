@@ -12,8 +12,10 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -191,6 +193,59 @@ func TestRecordWriterAdapter_CloseError(t *testing.T) {
 
 	_, err = recw.Wait()
 	require.ErrorIs(t, err, wantErr)
+}
+
+// TestRecordWriterAdapter_Canceled verifies the error if ctx is canceled, and the record
+// writer's Close then fails too.
+func TestRecordWriterAdapter_Canceled(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		closeErr error
+		want     string
+
+		// wantQueryErr is true if the query's error is the one to report.
+		wantQueryErr bool
+	}{
+		{name: "no_error", want: "context canceled", wantQueryErr: true},
+		{name: "same", closeErr: context.Canceled, want: "context canceled", wantQueryErr: true},
+		{
+			name: "same_with_stack", closeErr: errz.Err(context.Canceled), want: "context canceled",
+			wantQueryErr: true,
+		},
+		{
+			name: "same_with_type", closeErr: driver.NewCanceledWriteError(context.Canceled),
+			want: "context canceled", wantQueryErr: true,
+		},
+		{
+			name: "wrapped", closeErr: errz.Wrap(context.Canceled, "close failed"),
+			want: "context canceled; close failed: context canceled",
+		},
+		{name: "other", closeErr: errors.New("close failed"), want: "context canceled; close failed"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancelFn := context.WithCancel(t.Context())
+			defer cancelFn()
+			recw := output.NewRecordWriterAdapter(ctx, closeErrRecordWriter{err: tc.closeErr})
+			recCh, _, err := recw.Open(ctx, cancelFn, nil)
+			require.NoError(t, err)
+			recCh <- record.Record{1}
+			cancelFn() // recCh is still open.
+
+			_, err = recw.Wait()
+			require.EqualError(t, err, tc.want)
+			if tc.closeErr != nil {
+				require.ErrorIs(t, err, tc.closeErr)
+			}
+			queryErr := driver.NewCanceledWriteError(context.Canceled)
+			got := libsq.PreferWriterErr(queryErr, err)
+			require.Equal(t, tc.wantQueryErr, errz.Has[*driver.CanceledWriteError](got), "%+v", got)
+		})
+	}
 }
 
 // writeErrRecordWriter is an output.RecordWriter whose WriteRecords fails

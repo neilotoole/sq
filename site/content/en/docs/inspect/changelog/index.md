@@ -24,9 +24,23 @@ a change that can break a script.
 
 ## Unreleased {#unreleased}
 
+On Postgres, SQLite and rqlite, check any script that adds up row counts. On SQLite and rqlite, a
+source that has a view `sq` can't read no longer fails, so check any script that relies on that.
+Also check scripts that read `module_list` or `table_list` there. On CSV, Excel and other document
+sources, check scripts that read `synchronous`. On any database, check scripts that read the SVG
+diagrams.
+
+### All commands
+
+This change affects `sq inspect @sales` and `sq inspect @sales.orders` with `--format svg-erd`
+([Diagrams](/docs/inspect/diagrams)).
+
+- ☢️ The SVG has a new structure. For example, it no longer has a `<g class="node">` element for each
+  table. If your script gets table or column names from the SVG, use `--json` instead. ([#2582])
+
 ### Table output
 
-This change affects `sq inspect @sales.orders` and the `tables` array of `sq inspect @sales`
+These changes affect `sq inspect @sales.orders` and the `tables` array of `sq inspect @sales`
 ([field reference](/docs/inspect/table)).
 
 - ☢️ Postgres: a view or table is now listed if its rows can't be counted because Postgres can't find
@@ -35,6 +49,44 @@ This change affects `sq inspect @sales.orders` and the `tables` array of `sq ins
   [`row_count`](/docs/inspect/table#table-row_count) is `-1`, which means unknown, and the source's
   `table_count` or `view_count` includes it. Before, `sq inspect @sales` left it out, and inspecting it
   by itself failed. If you add up row counts, skip negative values. ([#2583])
+- ☢️ SQLite: a view that `sq` can't read, such as one that reads a dropped table, is now listed with an
+  [`error`](/docs/inspect/table#table-error) and a
+  [`definition`](/docs/inspect/table#table-definition), and its `row_count` is `-1`. So is a virtual
+  table that `sq` can open but not count. Before, `sq inspect @sales` failed, or left out the table or
+  view. If you need every table to be readable, check for `error`. It can miss a failure, because
+  `sq inspect` doesn't read every row. ([#2490])
+- SQLite: a view that has the same name as a trigger now has the right `table_type` and columns.
+  Before, `sq inspect @sales` described it as a trigger. ([#2490])
+- ☢️ rqlite: a view or virtual table that can't be read is now listed with an `error`, in the same
+  way as for SQLite. Before, `sq inspect @sales` failed, or left out the virtual table. If you need
+  every table to be readable, check for `error`. If you add up row counts, skip negative values.
+  ([#2604])
+- rqlite: a view that has the same name as a trigger now has the right `table_type` and columns.
+  Before, `sq inspect @sales` described it as a trigger. ([#2604])
+- rqlite: if a foreign key gives a view's name in another letter case, its `ref_table` now has the
+  view's own name. With `sq inspect @sales`, the view also has the key in its `fk.incoming`. Before,
+  `ref_table` had the name as the foreign key spells it, and the view didn't have the key. If your
+  script matches `ref_table`, check it against the view's name. ([#2604])
+
+### DB props output
+
+These changes affect `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbprops)) and
+`db_properties` in verbose source and overview output. They also apply to
+[document sources](/docs/concepts#document-source) backed by SQLite.
+
+- ☢️ SQLite and rqlite: `module_list` no longer includes the built-in modules for pragma and JSON
+  functions, such as `pragma_cache_size` and `json_each`. Before, it listed the ones that `sq`
+  had already used. If your script looks for a pragma there, get the full list with
+  `sq sql --src @sales 'SELECT name FROM pragma_pragma_list'`. The names there don't have the
+  `pragma_` prefix. ([#2595])
+- ☢️ SQLite and rqlite: `table_list` is now sorted by `schema`, then `name`. Before, its order could
+  depend on the order in which the tables were created. If your script gets an entry by its
+  position, use its `schema` and `name` instead. ([#2599])
+- ☢️ CSV, Excel and other document sources: `synchronous` is now always `1`. Before, it was `0`
+  unless the file was already in the cache. ([#2599])
+- SQLite and rqlite: `ncol` in `table_list` is now right for a valid view if another view is broken,
+  such as one that reads a dropped table. Before, it could be `0`. It's usually still `0` for the
+  broken view. The same goes for virtual tables. ([#2603])
 
 ## v0.61.0 {#v0-61-0}
 
@@ -462,9 +514,15 @@ each revision.
 [#2426]: https://github.com/neilotoole/sq/pull/2426
 [#2458]: https://github.com/neilotoole/sq/issues/2458
 [#2474]: https://github.com/neilotoole/sq/pull/2474
+[#2490]: https://github.com/neilotoole/sq/pull/2490
 [#2493]: https://github.com/neilotoole/sq/pull/2493
 [#2506]: https://github.com/neilotoole/sq/pull/2506
 [#2510]: https://github.com/neilotoole/sq/pull/2510
 [#2533]: https://github.com/neilotoole/sq/pull/2533
 [#2537]: https://github.com/neilotoole/sq/pull/2537
+[#2582]: https://github.com/neilotoole/sq/pull/2582
 [#2583]: https://github.com/neilotoole/sq/pull/2583
+[#2595]: https://github.com/neilotoole/sq/pull/2595
+[#2599]: https://github.com/neilotoole/sq/pull/2599
+[#2603]: https://github.com/neilotoole/sq/pull/2603
+[#2604]: https://github.com/neilotoole/sq/pull/2604

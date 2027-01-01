@@ -1,4 +1,4 @@
-package updatecheck_test
+package versioncheck_test
 
 import (
 	"os"
@@ -10,18 +10,26 @@ import (
 	yaml "github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/require"
 
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 )
 
-// aptList is the content of sq.list as install.sh writes it.
-const aptList = "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *\n"
-
-// The content of the apt pin as install.sh writes it (aptPin), as it wrote it
-// from v0.58.1 to v0.61.0 (aptBlockPin), and before that (aptOldPin).
+// aptList is the content of sq.list as install.sh writes it, and aptFuryList is
+// what it wrote before v0.62.0.
 const (
-	aptPin      = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: -2\n"
-	aptOldPin   = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: 501\n"
-	aptBlockPin = aptOldPin + "\nPackage: sq\nPin: version *\nPin-Priority: -1\n"
+	aptList     = "deb [signed-by=/usr/share/keyrings/sq.gpg] https://pkg.sq.io/apt/ * *\n"
+	aptFuryList = "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *\n"
+)
+
+// The content of the apt pin as install.sh writes it (aptPin), as it wrote it in
+// v0.62.0 (aptBlockPin), from v0.58.1 to v0.61.0 (aptFuryBlockPin), and before
+// that (aptOldPin).
+const (
+	aptPin = "Package: sq\nPin: origin pkg.sq.io\nPin-Priority: -2\n" +
+		"\nPackage: sq\nPin: origin apt.fury.io\nPin-Priority: -2\n"
+	aptPinOther     = "\nPackage: sq\nPin: version *\nPin-Priority: -1\n"
+	aptBlockPin     = "Package: sq\nPin: origin pkg.sq.io\nPin-Priority: 501\n" + aptPinOther
+	aptOldPin       = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: 501\n"
+	aptFuryBlockPin = aptOldPin + aptPinOther
 )
 
 // The files that dpkg has for the sqio package, and for the empty sq package
@@ -33,8 +41,8 @@ const (
 
 // fakeProbe returns a Probe for a host with the given files, as a map of path
 // to content, and envars.
-func fakeProbe(goos, exe string, files, env map[string]string) updatecheck.Probe {
-	return updatecheck.Probe{
+func fakeProbe(goos, exe string, files, env map[string]string) versioncheck.Probe {
+	return versioncheck.Probe{
 		Getenv: envFunc(env),
 		Exists: func(p string) bool {
 			_, ok := files[p]
@@ -66,52 +74,52 @@ func TestDetectChannel(t *testing.T) {
 		exe   string
 		files map[string]string
 		env   map[string]string
-		want  updatecheck.Channel
+		want  versioncheck.Channel
 	}{
 		{
 			name: "homebrew_apple_silicon", goos: "darwin",
 			exe:  "/opt/homebrew/Cellar/sq/0.58.2/bin/sq",
-			want: updatecheck.ChannelHomebrew,
+			want: versioncheck.ChannelHomebrew,
 		},
 		{
 			name: "homebrew_intel", goos: "darwin",
 			exe:  "/usr/local/Cellar/sq/0.58.2/bin/sq",
-			want: updatecheck.ChannelHomebrew,
+			want: versioncheck.ChannelHomebrew,
 		},
 		{
 			name: "linuxbrew", goos: "linux",
 			exe:  "/home/linuxbrew/.linuxbrew/Cellar/sq/0.58.2/bin/sq",
-			want: updatecheck.ChannelHomebrew,
+			want: versioncheck.ChannelHomebrew,
 		},
 		{
 			name: "scoop_default", goos: "windows",
 			exe:  `C:\Users\Neil\scoop\apps\sq\0.58.2\sq.exe`,
 			env:  map[string]string{"USERPROFILE": `C:\Users\Neil`},
-			want: updatecheck.ChannelScoop,
+			want: versioncheck.ChannelScoop,
 		},
 		{
 			name: "scoop_mixed_case", goos: "windows",
 			exe:  `C:\Users\Neil\Scoop\Apps\SQ\current\sq.exe`,
 			env:  map[string]string{"USERPROFILE": `c:\users\neil`},
-			want: updatecheck.ChannelScoop,
+			want: versioncheck.ChannelScoop,
 		},
 		{
 			name: "scoop_custom_root", goos: "windows",
 			exe:  `D:\Tools\apps\sq\current\sq.exe`,
 			env:  map[string]string{"SCOOP": `D:\Tools\`},
-			want: updatecheck.ChannelScoop,
+			want: versioncheck.ChannelScoop,
 		},
 		{
 			name: "scoop_global_root", goos: "windows",
 			exe:  `C:\ProgramData\Packages\apps\sq\current\sq.exe`,
 			env:  map[string]string{"SCOOP_GLOBAL": `C:\ProgramData\Packages`},
-			want: updatecheck.ChannelScoopGlobal,
+			want: versioncheck.ChannelScoopGlobal,
 		},
 		{
 			name: "scoop_global_default", goos: "windows",
 			exe:  `C:\ProgramData\scoop\apps\sq\0.58.2\sq.exe`,
 			env:  map[string]string{"ProgramData": `C:\ProgramData`},
-			want: updatecheck.ChannelScoopGlobal,
+			want: versioncheck.ChannelScoopGlobal,
 		},
 		{
 			name: "scoop_user_with_global_envars", goos: "windows",
@@ -119,25 +127,25 @@ func TestDetectChannel(t *testing.T) {
 			env: map[string]string{
 				"USERPROFILE": `C:\Users\Neil`, "ProgramData": `C:\ProgramData`, "SCOOP_GLOBAL": `D:\Scoop`,
 			},
-			want: updatecheck.ChannelScoop,
+			want: versioncheck.ChannelScoop,
 		},
 		{
 			name: "scoop_user_root_in_program_data", goos: "windows",
 			exe:  `C:\ProgramData\scoop\apps\sq\0.58.2\sq.exe`,
 			env:  map[string]string{"ProgramData": `C:\ProgramData`, "SCOOP": `C:\ProgramData\scoop`},
-			want: updatecheck.ChannelScoop,
+			want: versioncheck.ChannelScoop,
 		},
 		{
 			// The root could be a global one, set in Scoop's config file.
 			name: "scoop_unknown_root", goos: "windows",
 			exe:  `D:\scoop\apps\sq\0.58.2\sq.exe`,
 			env:  map[string]string{"USERPROFILE": `C:\Users\Neil`, "ProgramData": `C:\ProgramData`},
-			want: updatecheck.ChannelUnknown,
+			want: versioncheck.ChannelUnknown,
 		},
 		{
 			name: "windows_other", goos: "windows",
 			exe:  `C:\Program Files\sq\sq.exe`,
-			want: updatecheck.ChannelUnknown,
+			want: versioncheck.ChannelUnknown,
 		},
 		{
 			name: "apt", goos: "linux", exe: usrBin,
@@ -146,18 +154,18 @@ func TestDetectChannel(t *testing.T) {
 				dpkgSqio:                          "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
-			want: updatecheck.ChannelApt,
+			want: versioncheck.ChannelApt,
 		},
 		{
 			name: "deb_without_repo", goos: "linux", exe: usrBin,
 			files: map[string]string{dpkgSqio: ""},
-			want:  updatecheck.ChannelUnknown,
+			want:  versioncheck.ChannelUnknown,
 		},
 		{
 			// Nothing competes with sqio, so it doesn't need a pin.
 			name: "apt_without_pin", goos: "linux", exe: usrBin,
 			files: map[string]string{dpkgSqio: "", "/etc/apt/sources.list.d/sq.list": aptList},
-			want:  updatecheck.ChannelApt,
+			want:  versioncheck.ChannelApt,
 		},
 		{
 			// The empty sq package moved this install to sqio.
@@ -166,21 +174,30 @@ func TestDetectChannel(t *testing.T) {
 				"/etc/apt/preferences.d/sq": aptBlockPin, dpkgSqio: "", dpkgSq: "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
-			want: updatecheck.ChannelApt,
+			want: versioncheck.ChannelApt,
+		},
+		{
+			// As above, for an install that still uses the repo's old address.
+			name: "apt_fury_moved", goos: "linux", exe: usrBin,
+			files: map[string]string{
+				"/etc/apt/preferences.d/sq": aptFuryBlockPin, dpkgSqio: "", dpkgSq: "",
+				"/etc/apt/sources.list.d/sq.list": aptFuryList,
+			},
+			want: versioncheck.ChannelApt,
 		},
 		{
 			// The old pin doesn't rule out Sequoia if apt has no index for the repo.
 			name: "apt_moved_old_pin", goos: "linux", exe: usrBin,
 			files: map[string]string{
 				"/etc/apt/preferences.d/sq": aptOldPin, dpkgSqio: "", dpkgSq: "",
-				"/etc/apt/sources.list.d/sq.list": aptList,
+				"/etc/apt/sources.list.d/sq.list": aptFuryList,
 			},
-			want: updatecheck.ChannelAptOldPin,
+			want: versioncheck.ChannelAptOldPin,
 		},
 		{
 			name: "apt_moved_old_pin_repo_removed", goos: "linux", exe: usrBin,
 			files: map[string]string{"/etc/apt/preferences.d/sq": aptOldPin, dpkgSqio: "", dpkgSq: ""},
-			want:  updatecheck.ChannelAptOldPin,
+			want:  versioncheck.ChannelAptOldPin,
 		},
 		{
 			// The current pin doesn't protect the empty sq package.
@@ -189,23 +206,23 @@ func TestDetectChannel(t *testing.T) {
 				"/etc/apt/preferences.d/sq": aptPin, dpkgSqio: "", dpkgSq: "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
-			want: updatecheck.ChannelAptOldPin,
+			want: versioncheck.ChannelAptOldPin,
 		},
 		{
 			name: "apt_moved_without_pin", goos: "linux", exe: usrBin,
 			files: map[string]string{
 				dpkgSqio: "", dpkgSq: "", "/etc/apt/sources.list.d/sq.list": aptList,
 			},
-			want: updatecheck.ChannelAptOldPin,
+			want: versioncheck.ChannelAptOldPin,
 		},
 		{
 			// Once the empty sq package is gone, the old pin has no effect.
 			name: "apt_old_pin", goos: "linux", exe: usrBin,
 			files: map[string]string{
 				"/etc/apt/preferences.d/sq": aptOldPin, dpkgSqio: "",
-				"/etc/apt/sources.list.d/sq.list": aptList,
+				"/etc/apt/sources.list.d/sq.list": aptFuryList,
 			},
-			want: updatecheck.ChannelApt,
+			want: versioncheck.ChannelApt,
 		},
 		{
 			// This sq can't be from our .deb, which is called sqio.
@@ -214,12 +231,12 @@ func TestDetectChannel(t *testing.T) {
 				"/etc/apt/preferences.d/sq": aptPin, dpkgSq: "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
-			want: updatecheck.ChannelUnknown,
+			want: versioncheck.ChannelUnknown,
 		},
 		{
 			name: "apt_repo_removed", goos: "linux", exe: usrBin,
 			files: map[string]string{"/etc/apt/preferences.d/sq": aptPin, dpkgSqio: ""},
-			want:  updatecheck.ChannelUnknown,
+			want:  versioncheck.ChannelUnknown,
 		},
 		{
 			name: "apt_repo_commented_out", goos: "linux", exe: usrBin,
@@ -227,28 +244,36 @@ func TestDetectChannel(t *testing.T) {
 				"/etc/apt/preferences.d/sq": aptPin, dpkgSqio: "",
 				"/etc/apt/sources.list.d/sq.list": "# " + aptList,
 			},
-			want: updatecheck.ChannelUnknown,
+			want: versioncheck.ChannelUnknown,
 		},
 		{
 			name: "apt_deb822", goos: "linux", exe: usrBin,
 			files: map[string]string{
 				"/etc/apt/preferences.d/sq": aptPin, dpkgSqio: "",
+				"/etc/apt/sources.list.d/sq.sources": "Types: deb\nURIs: https://pkg.sq.io/apt/\nSuites: *\n",
+			},
+			want: versioncheck.ChannelApt,
+		},
+		{
+			name: "apt_fury_deb822", goos: "linux", exe: usrBin,
+			files: map[string]string{
+				"/etc/apt/preferences.d/sq": aptFuryBlockPin, dpkgSqio: "", dpkgSq: "",
 				"/etc/apt/sources.list.d/sq.sources": "Types: deb\nURIs: https://apt.fury.io/neilotoole/\nSuites: *\n",
 			},
-			want: updatecheck.ChannelApt,
+			want: versioncheck.ChannelApt,
 		},
 		{
 			name: "apt_deb822_disabled", goos: "linux", exe: usrBin,
 			files: map[string]string{
 				"/etc/apt/preferences.d/sq": aptPin, dpkgSqio: "",
-				"/etc/apt/sources.list.d/sq.sources": "Enabled: no\nTypes: deb\nURIs: https://apt.fury.io/neilotoole/\n",
+				"/etc/apt/sources.list.d/sq.sources": "Enabled: no\nTypes: deb\nURIs: https://pkg.sq.io/apt/\n",
 			},
-			want: updatecheck.ChannelUnknown,
+			want: versioncheck.ChannelUnknown,
 		},
 		{
 			name: "apt_pin_without_package", goos: "linux", exe: usrBin,
 			files: map[string]string{"/etc/apt/preferences.d/sq": aptPin},
-			want:  updatecheck.ChannelUnknown,
+			want:  versioncheck.ChannelUnknown,
 		},
 		{
 			name: "apt_arch_qualified", goos: "linux", exe: usrBin,
@@ -257,27 +282,27 @@ func TestDetectChannel(t *testing.T) {
 				"/var/lib/dpkg/info/sqio:amd64.list": "",
 				"/etc/apt/sources.list.d/sq.list":    aptList,
 			},
-			want: updatecheck.ChannelApt,
+			want: versioncheck.ChannelApt,
 		},
 		{
 			name: "dnf", goos: "linux", exe: usrBin,
 			files: map[string]string{"/usr/bin/dnf": "", "/etc/yum.repos.d/sq.repo": ""},
-			want:  updatecheck.ChannelDNF,
+			want:  versioncheck.ChannelDNF,
 		},
 		{
 			name: "rpm_without_repo", goos: "linux", exe: usrBin,
 			files: map[string]string{"/usr/bin/dnf": "", "/usr/lib/sysimage/rpm": ""},
-			want:  updatecheck.ChannelUnknown,
+			want:  versioncheck.ChannelUnknown,
 		},
 		{
 			name: "repo_without_dnf", goos: "linux", exe: usrBin,
 			files: map[string]string{"/usr/bin/yum": "", "/etc/yum.repos.d/sq.repo": ""},
-			want:  updatecheck.ChannelUnknown,
+			want:  versioncheck.ChannelUnknown,
 		},
 		{
 			name: "pacman", goos: "linux", exe: usrBin,
 			files: map[string]string{"/var/lib/pacman/local/sq-bin-0.58.2-1": ""},
-			want:  updatecheck.ChannelPacman,
+			want:  versioncheck.ChannelPacman,
 		},
 		{
 			name: "linux_other_path", goos: "linux", exe: "/usr/local/bin/sq",
@@ -286,31 +311,31 @@ func TestDetectChannel(t *testing.T) {
 				dpkgSqio:                          "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
-			want: updatecheck.ChannelUnknown,
+			want: versioncheck.ChannelUnknown,
 		},
 		{
 			name: "linux_usr_bin_no_package", goos: "linux", exe: usrBin,
-			want: updatecheck.ChannelUnknown,
+			want: versioncheck.ChannelUnknown,
 		},
 		{
 			name: "nix", goos: "linux",
 			exe:  "/nix/store/abc123-sq-0.58.2/bin/sq",
-			want: updatecheck.ChannelNix,
+			want: versioncheck.ChannelNix,
 		},
 		{
 			name: "image", goos: "linux", exe: "/usr/local/bin/sq",
-			files: map[string]string{updatecheck.ImageMarker: "slim\n"},
-			want:  updatecheck.ChannelImage,
+			files: map[string]string{versioncheck.ImageMarker: "slim\n"},
+			want:  versioncheck.ChannelImage,
 		},
 		{
 			name: "image_full", goos: "linux", exe: "/usr/local/bin/sq",
-			files: map[string]string{updatecheck.ImageMarker: "full\n"},
-			want:  updatecheck.ChannelImageFull,
+			files: map[string]string{versioncheck.ImageMarker: "full\n"},
+			want:  versioncheck.ChannelImageFull,
 		},
 		{
 			name: "container_other_binary", goos: "linux", exe: "/usr/local/bin/sq",
 			files: map[string]string{"/.dockerenv": "", "/entrypoint.sh": ""},
-			want:  updatecheck.ChannelUnknown,
+			want:  versioncheck.ChannelUnknown,
 		},
 		{
 			name: "container_apt", goos: "linux", exe: usrBin,
@@ -320,17 +345,17 @@ func TestDetectChannel(t *testing.T) {
 				dpkgSqio:                          "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
-			want: updatecheck.ChannelApt,
+			want: versioncheck.ChannelApt,
 		},
 		{
 			name: "container_homebrew", goos: "linux",
 			exe:   "/home/linuxbrew/.linuxbrew/Cellar/sq/0.58.2/bin/sq",
 			files: map[string]string{"/run/.containerenv": ""},
-			want:  updatecheck.ChannelHomebrew,
+			want:  versioncheck.ChannelHomebrew,
 		},
 		{
 			name: "unknown_executable", goos: "darwin", exe: "",
-			want: updatecheck.ChannelUnknown,
+			want: versioncheck.ChannelUnknown,
 		},
 	}
 
@@ -338,23 +363,9 @@ func TestDetectChannel(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			p := fakeProbe(tc.goos, tc.exe, tc.files, tc.env)
-			require.Equal(t, tc.want, updatecheck.DetectChannel(p))
+			require.Equal(t, tc.want, versioncheck.DetectChannel(p))
 		})
 	}
-}
-
-func TestInContainer(t *testing.T) {
-	t.Parallel()
-
-	docker, podman := map[string]string{"/.dockerenv": ""}, map[string]string{"/run/.containerenv": ""}
-	require.True(t, updatecheck.InContainer(fakeProbe("linux", "", docker, nil)))
-	require.True(t, updatecheck.InContainer(fakeProbe("linux", "", podman, nil)))
-	require.True(t, updatecheck.InContainer(fakeProbe("linux", "", map[string]string{updatecheck.ImageMarker: ""}, nil)))
-	require.True(t, updatecheck.InContainer(fakeProbe("linux", "", nil, map[string]string{"container": "podman"})))
-	require.True(t, updatecheck.InContainer(fakeProbe("linux", "", nil, map[string]string{"container": "oci"})))
-	require.False(t, updatecheck.InContainer(fakeProbe("linux", "", nil, nil)))
-	require.False(t, updatecheck.InContainer(fakeProbe("linux", "", nil, map[string]string{"container": "flatpak"})))
-	require.False(t, updatecheck.InContainer(fakeProbe("darwin", "", docker, nil)))
 }
 
 // TestImageMarker verifies that the sq container image has the file that
@@ -364,11 +375,11 @@ func TestImageMarker(t *testing.T) {
 
 	data, err := os.ReadFile(filepath.Join("..", "..", "packages", "docker", "alpine.Dockerfile"))
 	require.NoError(t, err)
-	require.Contains(t, string(data), "\nRUN echo slim > "+updatecheck.ImageMarker+"\n")
+	require.Contains(t, string(data), "\nRUN echo slim > "+versioncheck.ImageMarker+"\n")
 	_, full, ok := strings.Cut(string(data), "\nFROM base AS full\n")
 	require.True(t, ok)
 	full, _, _ = strings.Cut(full, "\nFROM ")
-	require.Contains(t, full, "\nRUN echo full > "+updatecheck.ImageMarker+"\n")
+	require.Contains(t, full, "\nRUN echo full > "+versioncheck.ImageMarker+"\n")
 	require.Contains(t, string(data), "/sq /usr/local/bin/sq\n")
 }
 
@@ -379,7 +390,7 @@ func TestInstallScript(t *testing.T) {
 
 	data, err := os.ReadFile(filepath.Join("..", "..", "install.sh"))
 	require.NoError(t, err)
-	require.Contains(t, string(data), " > /etc/apt/sources.list.d/sq.list\n")
+	require.Contains(t, string(data), "  echo \""+strings.TrimSpace(aptList)+"\" > /etc/apt/sources.list.d/sq.list\n")
 	require.Contains(t, string(data), " > /etc/yum.repos.d/sq.repo\n")
 
 	_, pin, ok := strings.Cut(string(data), " > /etc/apt/preferences.d/sq\n")
@@ -387,7 +398,7 @@ func TestInstallScript(t *testing.T) {
 	pin, _, ok = strings.Cut(pin, "\nEOF\n")
 	require.True(t, ok)
 	require.Contains(t, pin+"\n", "\n"+aptPin)
-	// sq v0.58.1 to v0.61.0 takes this text to mean that apt can't replace it with
+	// sq v0.58.1 to v0.62.0 takes this text to mean that apt can't replace it with
 	// Sequoia, and then its update notice suggests an apt command, which would.
 	require.NotContains(t, pin, "Pin-Priority: -1")
 
@@ -396,6 +407,7 @@ func TestInstallScript(t *testing.T) {
 	require.True(t, ok)
 	_, rule, ok := strings.Cut(before, " > /etc/apt/preferences.d/sqio\n")
 	require.True(t, ok)
+	require.Contains(t, rule, "\nPackage: sqio\nPin: origin pkg.sq.io\nPin-Priority: 501\n")
 	require.Contains(t, rule, "\nPackage: sqio\nPin: origin apt.fury.io\nPin-Priority: 501\nEOF\n")
 	require.Contains(t, string(data), "\n  apt install -y sqio sq-\n")
 
@@ -434,16 +446,17 @@ func TestDebPackage(t *testing.T) {
 
 	// The version is a literal, because the empty package is only published once.
 	require.Equal(t, "sqio", deb.PackageName)
-	require.Equal(t, []string{"sq (<< 0.62.0)", "sq (>> 0.62.0)"}, deb.Conflicts)
-	require.Equal(t, []string{"sq (<< 0.62.0)"}, deb.Replaces)
+	require.Equal(t, []string{"sq (<< 0.63.0)", "sq (>> 0.63.0)"}, deb.Conflicts)
+	require.Equal(t, []string{"sq (<< 0.63.0)"}, deb.Replaces)
 
 	data, err = os.ReadFile(filepath.Join("..", "..", "packages", "apt", "sq", "control"))
 	require.NoError(t, err)
 	control := "\n" + string(data)
 	require.Contains(t, control, "\nPackage: sq\n")
-	require.Contains(t, control, "\nVersion: 0.62.0\n")
+	require.Contains(t, control, "\nVersion: 0.63.0\n")
 	require.Contains(t, control, "\nArchitecture: all\n")
-	require.Contains(t, control, "\nDepends: sqio\n")
+	// Our repo may also have sqio 0.0.1, an empty package that reserved the name.
+	require.Contains(t, control, "\nDepends: sqio (>= 0.63.0)\n")
 	// install.sh uses the homepage to tell our sq from Sequoia.
 	require.Contains(t, control, "\nHomepage: https://sq.io\n")
 }
@@ -451,7 +464,7 @@ func TestDebPackage(t *testing.T) {
 func TestHostProbe(t *testing.T) {
 	t.Parallel()
 
-	p := updatecheck.HostProbe()
+	p := versioncheck.HostProbe()
 	require.NotEmpty(t, p.GOOS)
 	require.NotEmpty(t, p.Executable)
 	require.True(t, p.Exists(p.Executable))
@@ -460,21 +473,21 @@ func TestHostProbe(t *testing.T) {
 func TestUpgradeHint(t *testing.T) {
 	t.Parallel()
 
-	testCases := map[updatecheck.Channel]string{
-		updatecheck.ChannelHomebrew:    "brew upgrade sq",
-		updatecheck.ChannelScoop:       "scoop update sq",
-		updatecheck.ChannelScoopGlobal: "scoop update sq --global (as administrator)",
-		updatecheck.ChannelApt:         "sudo apt update && sudo apt install --only-upgrade sqio",
-		updatecheck.ChannelAptOldPin:   "run the install command again, see https://sq.io/docs/install",
-		updatecheck.ChannelDNF:         "sudo dnf upgrade sq",
-		updatecheck.ChannelPacman:      "run the install command again, see https://sq.io/docs/install",
-		updatecheck.ChannelImage:       "docker pull ghcr.io/neilotoole/sq",
-		updatecheck.ChannelImageFull:   "docker pull ghcr.io/neilotoole/sq:full",
-		updatecheck.ChannelNix:         "",
-		updatecheck.ChannelUnknown:     "see https://sq.io/docs/install#upgrade",
+	testCases := map[versioncheck.Channel]string{
+		versioncheck.ChannelHomebrew:    "brew upgrade sq",
+		versioncheck.ChannelScoop:       "scoop update sq",
+		versioncheck.ChannelScoopGlobal: "scoop update sq --global (as administrator)",
+		versioncheck.ChannelApt:         "sudo apt update && sudo apt install --only-upgrade sqio",
+		versioncheck.ChannelAptOldPin:   "run the install command again, see https://sq.io/docs/install",
+		versioncheck.ChannelDNF:         "sudo dnf upgrade sq",
+		versioncheck.ChannelPacman:      "run the install command again, see https://sq.io/docs/install",
+		versioncheck.ChannelImage:       "docker pull ghcr.io/neilotoole/sq",
+		versioncheck.ChannelImageFull:   "docker pull ghcr.io/neilotoole/sq:full",
+		versioncheck.ChannelNix:         "",
+		versioncheck.ChannelUnknown:     "see https://sq.io/docs/install#upgrade",
 	}
 
 	for ch, want := range testCases {
-		require.Equal(t, want, updatecheck.UpgradeHint(ch), string(ch))
+		require.Equal(t, want, versioncheck.UpgradeHint(ch), string(ch))
 	}
 }

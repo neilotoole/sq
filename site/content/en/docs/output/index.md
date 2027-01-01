@@ -143,6 +143,10 @@ file has a worksheet for each: `data`, `data2`, `data3` and so on.
 Dates and times in the file use Excel's own formats. To change them, see
 [Dates and times](#datetime).
 
+Excel allows 32,767 characters in a cell, and counts some characters, such as emoji, as two. If a
+value is longer, `sq` returns an error. Binary data is written as base64, so its limit is about
+24 KB.
+
 ### markdown
 
 ```shell

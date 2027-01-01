@@ -6,6 +6,67 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
+## Unreleased
+
+### Changed
+
+- ☢️ [#2490], [#2582], [#2583]: **[`sq inspect`](https://sq.io/docs/inspect) output**. On Postgres
+  and SQLite, some views and tables that `sq` can't read or count are now listed, with a row count
+  of `-1`. Before, the command failed or left them out. SVG diagrams have a new structure. See the
+  [upgrade guide](https://sq.io/docs/inspect/changelog/#unreleased).
+  (🫡: [@ump45nose](https://github.com/ump45nose))
+- [#1194]: **[SVG and PNG diagrams](https://sq.io/docs/inspect/diagrams#svg-and-png)** have a new
+  look, in color. Each line now joins the key columns of its two tables. PNGs can show names in
+  Chinese, Japanese and other scripts.
+- [#1855]: **[`sq diff --data`](https://sq.io/docs/diff#--format)**. In formats such as `json` and
+  `yaml`, each `@@` line now also gives the row numbers, as in `@@ -27,7 +27,7 @@ rows 12-14`.
+  (🫡: [@khoipn21](https://github.com/khoipn21))
+
+### Fixed
+
+- [#2571]: **[`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate)** of a SQL Server view deleted
+  the rows of the view's table, and then failed. It now refuses a view.
+- [#2375]: **Ctrl-C during a write** to
+  [MySQL or MariaDB](https://sq.io/docs/drivers/mysql#interrupted-writes),
+  [SQL Server](https://sq.io/docs/drivers/sqlserver#interrupted-writes),
+  [rqlite](https://sq.io/docs/drivers/rqlite#interrupted-writes) or
+  [Cassandra](https://sq.io/docs/drivers/cassandra#interrupted-writes). `sq` could say `canceled`
+  when the write was saved. It now waits for the outcome, and tells you if it can't find out. On
+  MySQL and MariaDB, it also stops the statement on the server. On
+  [Postgres](https://sq.io/docs/drivers/postgres#interrupted-writes), this now covers the commit of
+  an [`--insert`](https://sq.io/docs/output#insert).
+- **[`sq diff --data`](https://sq.io/docs/diff#--data)**:
+  - [#2584]: The `text` format showed the wrong rows if a value had several lines.
+  - [#2586]: In `csv` and `tsv`, only the first line of such a row had a `+` or `-`.
+  - [#2590], [#2592]: A large diff could be cut off with no error if the disk was full, or if
+    [`tuning.buffer-spill-limit`](https://sq.io/docs/config#tuningbuffer-spill-limit) was `0`.
+- [#1194]: **Startup**. Every command starts faster. On Windows, `sq` could crash at startup.
+- [#2585]: **[`sq config edit`](https://sq.io/docs/cmd/config-edit)** no longer loses your changes
+  if you make a mistake: it opens the editor again. It also reports misspelled options, which it
+  used to drop without a message.
+- [#1813], [#2594]: **Remote files**. [`sq add`](https://sq.io/docs/cmd/add) could time out on a
+  large file, and a download by another `sq` process could hold up unrelated sources.
+  (🫡: [@AdrianoMMacedo](https://github.com/AdrianoMMacedo))
+- [#2089]: **[Placeholders](https://sq.io/docs/secrets#url-encoding)** outside the username and
+  password, such as `${keyring:db}`, were sometimes URL-encoded by mistake.
+  (🫡: [@1RB](https://github.com/1RB))
+- **Databases**:
+  - [#2574]: [Postgres](https://sq.io/docs/drivers/postgres): `sq inspect` could list a table with
+    no columns if it was dropped at that moment.
+  - [#2580]: [SQL Server](https://sq.io/docs/drivers/sqlserver): `sq` could hang if the server
+    accepted the connection but didn't answer.
+  - [#2588]: [MySQL](https://sq.io/docs/drivers/mysql): `sq` crashed if the location had the
+    parameter `strict`. It now gives an error.
+  - [#2558], [#2572]: [DuckDB](https://sq.io/docs/drivers/duckdb): the error for a `sum()` that's
+    infinite or `NaN` now names the column. On every database, such errors also name the source.
+    (🫡: [@1akashkalita](https://github.com/1akashkalita))
+- [#2568]: **[`install.sh`](https://sq.io/docs/install)** on Alpine failed if GitHub's API limited
+  requests from your IP address.
+- [#1634], [#1783], [#2023]: **Tests and internals**. Fixed a flaky test, added a test for
+  Databricks, and made the tracking of downloads more reliable.
+  - 🫡: [@devkartikrathi](https://github.com/devkartikrathi),
+    [@loaff123](https://github.com/loaff123), [@mvanhorn](https://github.com/mvanhorn)
+
 ## [v0.61.0] - 2026-12-30
 
 > [!IMPORTANT]
@@ -2616,6 +2677,29 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2552]: https://github.com/neilotoole/sq/issues/2552
 [#2556]: https://github.com/neilotoole/sq/pull/2556
 [#2557]: https://github.com/neilotoole/sq/pull/2557
+[#1194]: https://github.com/neilotoole/sq/issues/1194
+[#1634]: https://github.com/neilotoole/sq/issues/1634
+[#1783]: https://github.com/neilotoole/sq/issues/1783
+[#1813]: https://github.com/neilotoole/sq/issues/1813
+[#1855]: https://github.com/neilotoole/sq/issues/1855
+[#2023]: https://github.com/neilotoole/sq/issues/2023
+[#2089]: https://github.com/neilotoole/sq/issues/2089
+[#2490]: https://github.com/neilotoole/sq/pull/2490
+[#2558]: https://github.com/neilotoole/sq/pull/2558
+[#2568]: https://github.com/neilotoole/sq/pull/2568
+[#2571]: https://github.com/neilotoole/sq/pull/2571
+[#2572]: https://github.com/neilotoole/sq/pull/2572
+[#2574]: https://github.com/neilotoole/sq/issues/2574
+[#2580]: https://github.com/neilotoole/sq/pull/2580
+[#2582]: https://github.com/neilotoole/sq/pull/2582
+[#2583]: https://github.com/neilotoole/sq/pull/2583
+[#2584]: https://github.com/neilotoole/sq/pull/2584
+[#2585]: https://github.com/neilotoole/sq/pull/2585
+[#2586]: https://github.com/neilotoole/sq/pull/2586
+[#2588]: https://github.com/neilotoole/sq/pull/2588
+[#2590]: https://github.com/neilotoole/sq/pull/2590
+[#2592]: https://github.com/neilotoole/sq/pull/2592
+[#2594]: https://github.com/neilotoole/sq/pull/2594
 [#2515]: https://github.com/neilotoole/sq/pull/2515
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

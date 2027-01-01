@@ -10,7 +10,7 @@
 # INSTALL_SH defaults to the install.sh in the repo root. Docker is required.
 # install.sh runs as it does for users, with /bin/sh -c "$(...)".
 #
-# The cases install from the real package repos (fury.io, the AUR, the
+# The cases install from the real package repos (pkg.sq.io, the AUR, the
 # distros), so they test install.sh against the current state of those repos.
 # Where we publish the repo (apt, yum, the AUR) or the package (apk), sq must
 # report the latest release's version. Right after a release, until the repos
@@ -18,7 +18,7 @@
 # sq runs: those packages are updated by others, some time after a release.
 #
 # The apt cases are the exception. Most of them install from a local copy of our
-# apt repo, which scripts/test-apt-repo/repo.py serves as apt.fury.io, because
+# apt repo, which scripts/test-apt-repo/repo.py serves as pkg.sq.io, because
 # they need the repo as it was before, during and after the .deb was renamed from
 # sq to sqio. The cases that only install (apt-ubuntu*, apt-debian*) use the real
 # repo, once the latest release has an sqio .deb. Before that, they use the local
@@ -61,6 +61,7 @@ cases=(
   apt-other-sq-unpacked
   apt-repo-down
   apt-no-sqio
+  apt-modernized
   yum-fedora
   yum-rocky-9
   yum-rocky-8
@@ -68,6 +69,8 @@ cases=(
   yum-other-sq
   yum-repo-down
   yum-wrong-key
+  yum-from-fury
+  yum-from-fury-repo-down
   apk-alpine
   apk-other-sq
   apk-github-down
@@ -152,9 +155,36 @@ echo "moi ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/moi
 run_install() { sudo -u moi /bin/sh -c "$(cat /install.sh)" < /dev/null; }
 '
 
+# The cases that start with an install from fury.io, which install.sh used before
+# v0.62.0. The yum ones use the real yum.fury.io, which still works, so a case
+# that fails at that step may mean that it no longer does.
+fury_helpers='
+install_from_fury() {
+  curl -fsSL -o /tmp/install-old.sh https://github.com/neilotoole/sq/releases/download/v0.61.0/install.sh
+  /bin/sh -c "$(cat /tmp/install-old.sh)" < /dev/null > /tmp/install-old.log 2>&1 || { cat /tmp/install-old.log; fail "v0.61.0 install.sh: exit $?"; }
+  check_sq
+  ok "installed from fury.io"
+}
+# Print our package repo config, to compare it before and after.
+repo_config() {
+  for f in /etc/apt/sources.list.d/sq.* /etc/apt/preferences.d/sq* /usr/share/keyrings/sq.gpg /etc/yum.repos.d/sq.repo; do
+    if [ -e "$f" ]; then ls -l "$f" && cksum "$f"; fi
+  done
+}
+# install_must_keep_config PATTERN: install.sh must fail, as for
+# install_must_fail, and leave the working setup as it was.
+install_must_keep_config() {
+  before=$(repo_config)
+  install_must_fail "$1"
+  [ "$(repo_config)" = "$before" ] || fail "the repo config changed: $(repo_config)"
+  grep -q "Your earlier package repository setup for sq is unchanged" /tmp/install.log || fail "install.sh didn'"'"'t say that the setup is unchanged"
+  ok "the setup is unchanged"
+}
+'
+
 # The apt cases. old_tag is the last release whose .deb is called sq.
 old_tag=v0.61.0
-apt_helpers='
+apt_helpers="$fury_helpers"'
 export DEBIAN_FRONTEND=noninteractive
 old_version='"${old_tag#v}"'
 pin=/etc/apt/preferences.d/sq
@@ -162,7 +192,7 @@ sqio_pin=/etc/apt/preferences.d/sqio
 
 # state NAME: switch the local repo to a state (see scripts/test-apt-repo/repo.py).
 state() {
-  curl -fsS "https://apt.fury.io/state/$1"
+  curl -fsS "https://pkg.sq.io/state/$1"
   apt-get update -qq
   echo "--- repo state: $1"
 }
@@ -192,10 +222,13 @@ want_sequoia() {
 want_moved() {
   want_debs "sqio=$1"
   apt-mark showmanual | grep -qx sqio || fail "sqio is not marked as manually installed"
-  printf "Package: sq\nPin: origin apt.fury.io\nPin-Priority: -2\n" > /tmp/want_pin
+  printf "Package: sq\nPin: origin %s\nPin-Priority: -2\n\n" pkg.sq.io apt.fury.io | sed "\$d" > /tmp/want_pin
   grep -v "^Explanation:" "$pin" | cmp -s - /tmp/want_pin || fail "unexpected pin: $(cat "$pin")"
-  printf "Package: sqio\nPin: origin apt.fury.io\nPin-Priority: 501\n" > /tmp/want_pin
+  printf "Package: sqio\nPin: origin %s\nPin-Priority: 501\n\n" pkg.sq.io apt.fury.io | sed "\$d" > /tmp/want_pin
   grep -v "^Explanation:" "$sqio_pin" | cmp -s - /tmp/want_pin || fail "unexpected pin: $(cat "$sqio_pin")"
+  apt-get update > /tmp/update.log 2>&1 || { cat /tmp/update.log; fail "apt-get update"; }
+  grep -q "https://pkg.sq.io/apt " /tmp/update.log || { cat /tmp/update.log; fail "apt does not use pkg.sq.io"; }
+  if grep -Eq "fury\.io|configured multiple times" /tmp/update.log; then cat /tmp/update.log; fail "apt still uses the old address, or has our repo twice"; fi
   upgrade_all
   apt-get autoremove -y -qq > /dev/null
   want_debs "sqio=$1"
@@ -271,7 +304,7 @@ case "$test_case" in
       echo "$tag has no sqio .deb, so this uses the local apt repo"
       apt_repo=local
       apt_state=later
-      sq_want=v0.63.0
+      sq_want=v0.64.0
     fi
     script="$apt_helpers"'
 install_twice
@@ -301,17 +334,17 @@ state new
 apt-get upgrade -y -qq > /dev/null
 want_debs "sq=$old_version"
 apt upgrade -y
-want_debs "sq=0.62.0 sqio=0.62.0"
-want_sq 0.62.0
+want_debs "sq=0.63.0 sqio=0.63.0"
+want_sq 0.63.0
 upgrade_all
-want_debs "sq=0.62.0 sqio=0.62.0"
+want_debs "sq=0.63.0 sqio=0.63.0"
 state later
 upgrade_all
-want_debs "sq=0.62.0 sqio=0.63.0"
-want_sq 0.63.0
+want_debs "sq=0.63.0 sqio=0.64.0"
+want_sq 0.64.0
 apt_install notice
-want_moved 0.63.0
-want_sq 0.63.0
+want_moved 0.64.0
+want_sq 0.64.0
 apt_install quiet
 [ "$(dpkg-query -W -f="\${db:Status-Status}" software-properties-common 2> /dev/null || true)" = "$spc" ] ||
   fail "software-properties-common was removed"
@@ -327,21 +360,24 @@ state old
 old_install v0.57.0
 state new
 upgrade_all
-want_debs "sq=0.62.0 sqio=0.62.0"
-want_sq 0.62.0
+want_debs "sq=0.63.0 sqio=0.63.0"
+want_sq 0.63.0
 # In a terminal, the notice has a colored heading. NO_COLOR turns that off.
 esc=$(printf "\033")
 cp -a "$pin" /tmp/old_pin
+cp -a /etc/apt/sources.list.d/sq.list /tmp/old_list
 script -qec "/bin/sh /install.sh" /dev/null < /dev/null > /tmp/tty.log
 grep -q "^$esc\[1;33m=====" /tmp/tty.log || { cat /tmp/tty.log; fail "no color in a terminal"; }
-want_moved 0.62.0
+want_moved 0.63.0
 cp -a /tmp/old_pin "$pin"
+cp -a /tmp/old_list /etc/apt/sources.list.d/sq.list
+apt-get update -qq
 apt-get install -y -qq sq > /dev/null
 NO_COLOR=1 script -qec "/bin/sh /install.sh" /dev/null < /dev/null > /tmp/tty.log
 grep -q "NOTICE: The apt package" /tmp/tty.log || fail "no notice"
 if grep -q "$esc\[1;33m" /tmp/tty.log; then fail "color in spite of NO_COLOR"; fi
 ok "the heading is colored only in a terminal, and not with NO_COLOR"
-want_moved 0.62.0
+want_moved 0.63.0
 '
     ;;
   apt-move-install-sh)
@@ -357,10 +393,10 @@ for s in gap new; do
     old_install "$tag"
     state "$s"
     apt_install notice
-    want_sq 0.62.0
-    want_moved 0.62.0
+    want_sq 0.63.0
+    want_moved 0.63.0
     apt-get purge -y -qq sqio > /dev/null
-    rm -f "$pin" /etc/apt/sources.list.d/sq.list /usr/share/keyrings/sq.gpg /var/lib/apt/lists/apt.fury.io*
+    rm -f "$pin" /etc/apt/sources.list.d/sq.list /usr/share/keyrings/sq.gpg "$sqio_pin" /var/lib/apt/lists/pkg.sq.io* /var/lib/apt/lists/apt.fury.io*
   done
 done
 '
@@ -375,8 +411,8 @@ state old
 old_install '"$old_tag"'
 state new
 apt update && apt install -y --only-upgrade sq
-want_debs "sq=0.62.0 sqio=0.62.0"
-want_sq 0.62.0
+want_debs "sq=0.63.0 sqio=0.63.0"
+want_sq 0.63.0
 '
     ;;
   apt-deb-by-hand)
@@ -387,18 +423,18 @@ want_sq 0.62.0
     script="$apt_helpers"'
 need_curl
 state new
-files=https://apt.fury.io/neilotoole/files
+files=https://pkg.sq.io/apt/files
 curl -fsS -o /tmp/old.deb "$files/old.deb"
-curl -fsS -o /tmp/sqio.deb "$files/sqio_0.62.0.deb"
+curl -fsS -o /tmp/sqio.deb "$files/sqio_0.63.0.deb"
 dpkg -i /tmp/old.deb
 want_debs "sq=$old_version"
 dpkg -i /tmp/sqio.deb
-want_debs "sqio=0.62.0"
+want_debs "sqio=0.63.0"
 upgrade_all
-want_debs "sqio=0.62.0"
-want_sq 0.62.0
+want_debs "sqio=0.63.0"
+want_sq 0.63.0
 if dpkg -i /tmp/old.deb; then fail "installed the old .deb over sqio"; fi
-want_debs "sqio=0.62.0"
+want_debs "sqio=0.63.0"
 apt-get remove -y -qq sqio > /dev/null
 apt-get install -y -qq sq > /dev/null
 want_sequoia
@@ -417,8 +453,8 @@ dpkg -i /tmp/sq.deb
 want_debs "sq=0.55.0"
 state later
 apt_install notice
-want_sq 0.63.0
-want_moved 0.63.0
+want_sq 0.64.0
+want_moved 0.64.0
 '
     ;;
   apt-back-to-old)
@@ -430,9 +466,9 @@ want_moved 0.63.0
     script="$apt_helpers"'
 need_curl
 state new
-curl -fsS -o /tmp/old.deb https://apt.fury.io/neilotoole/files/old.deb
+curl -fsS -o /tmp/old.deb https://pkg.sq.io/apt/files/old.deb
 apt_install quiet
-want_debs "sqio=0.62.0"
+want_debs "sqio=0.63.0"
 for pkg in /tmp/old.deb "sq=$old_version"; do
   apt install -y "$pkg"
   apt-mark hold sq
@@ -441,26 +477,26 @@ for pkg in /tmp/old.deb "sq=$old_version"; do
   want_sq "$old_version"
   apt-mark unhold sq
   apt_install notice
-  want_moved 0.62.0
+  want_moved 0.63.0
 done
 '
     ;;
   apt-newer-sqio)
     # Our .deb with a version newer than our repo's, as when a release .deb is
-    # installed before the repo has it: install.sh must keep it. sqio 0.63.0 is
+    # installed before the repo has it: install.sh must keep it. sqio 0.64.0 is
     # in the later state, but not in the new one.
     image=debian:stable
     apt_repo=local
     script="$apt_helpers"'
 need_curl
 state later
-curl -fsS -o /tmp/sqio.deb https://apt.fury.io/neilotoole/files/sqio_0.63.0.deb
+curl -fsS -o /tmp/sqio.deb https://pkg.sq.io/apt/files/sqio_0.64.0.deb
 dpkg -i /tmp/sqio.deb
-curl -fsS https://apt.fury.io/state/new
+curl -fsS https://pkg.sq.io/state/new
 apt_install quiet
 [ "$(apt-cache madison sqio | grep -c .)" = 1 ] || fail "the repo has more than one sqio: $(apt-cache madison sqio)"
-want_sq 0.63.0
-want_moved 0.63.0
+want_sq 0.64.0
+want_moved 0.64.0
 '
     ;;
   apt-other-sqio)
@@ -487,16 +523,16 @@ echo "deb [trusted=yes] file:$other ./" > /etc/apt/sources.list.d/other.list
 state new
 apt-cache madison sqio | grep -q "0\.70\.0-1" || fail "the other sqio is not available"
 apt_install notice
-want_moved 0.62.0
-want_sq 0.62.0
+want_moved 0.63.0
+want_sq 0.63.0
 apt-get purge -y -qq sqio > /dev/null
 rm "$pin" "$sqio_pin"
 apt_install quiet
-want_moved 0.62.0
+want_moved 0.63.0
 state later
 upgrade_all
-want_debs "sqio=0.63.0"
-want_sq 0.63.0
+want_debs "sqio=0.64.0"
+want_sq 0.64.0
 rm "$sqio_pin"
 upgrade_all
 want_debs "sqio=0.70.0-1"
@@ -521,7 +557,7 @@ want_debs "sq=$old_version"
 no_notice
 apt-mark unhold sq
 apt_install notice
-want_moved 0.62.0
+want_moved 0.63.0
 '
     ;;
   apt-sequoia-after-debian-12 | apt-sequoia-after-debian-13)
@@ -533,7 +569,7 @@ want_moved 0.62.0
 need_curl
 state new
 apt_install quiet
-want_moved 0.62.0
+want_moved 0.63.0
 apt-get install -y sq
 want_sequoia
 state later
@@ -568,33 +604,56 @@ ok "Sequoia kept, apt config unchanged"
     ;;
   apt-repo-down)
     # The key download works, but apt can't reach our repo: apt update then
-    # only warns. An apt proxy on a closed port blocks apt.fury.io for apt alone;
-    # curl ignores it.
+    # only warns. An apt proxy on a closed port blocks pkg.sq.io for apt alone;
+    # curl ignores it. A new install must add nothing, and an older one must be
+    # left with the setup that worked.
     image=debian:stable
     apt_repo=local
     script="$apt_helpers"'
-echo "Acquire::https::Proxy::apt.fury.io \"http://127.0.0.1:9\";" > /etc/apt/apt.conf.d/99-block-fury
-install_must_fail "The sqio package isn.t available from https://apt.fury.io/neilotoole"
+need_curl
+echo "Acquire::https::Proxy::pkg.sq.io \"http://127.0.0.1:9\";" > /etc/apt/apt.conf.d/99-block-pkg
+install_must_fail "The sqio package isn.t available from https://pkg.sq.io/apt"
 [ -s /usr/share/keyrings/sq.gpg ] || fail "the key download didn'"'"'t work, so the case tests nothing"
 want_debs ""
+old_install '"$old_tag"'
+install_must_keep_config "The sqio package isn.t available from https://pkg.sq.io/apt"
+want_debs "sq=$old_version"
+apt-get update -qq
+apt-cache policy sq | grep -q "https://apt.fury.io/neilotoole " || fail "the old address no longer works"
+ok "the old address still works"
 '
     ;;
   apt-no-sqio)
-    # Our repo has no sqio: install.sh must leave an older install as it is, with
-    # the pin that stops apt from replacing it with Sequoia.
+    # Our repo has no release of sqio, only the empty package that reserved the
+    # name. install.sh must leave an older install as it is, with the pin that
+    # stops apt from replacing it with Sequoia.
     image=debian:stable
     apt_repo=local
     script="$apt_helpers"'
 need_curl
 state old
 old_install '"$old_tag"'
-before=$(cksum < "$pin")
-install_must_fail "The sqio package isn.t available from https://apt.fury.io/neilotoole"
-[ "$(cksum < "$pin")" = "$before" ] || fail "the pin changed"
+apt-cache madison sqio | grep -q " 0\.0\.1 " || fail "no placeholder, so the case tests nothing"
+install_must_keep_config "The sqio package isn.t available from https://pkg.sq.io/apt"
 no_notice
 upgrade_all
 want_debs "sq=$old_version"
 want_sq "$old_version"
+'
+    ;;
+  apt-modernized)
+    # "apt modernize-sources" converts sq.list to sq.sources. install.sh must not
+    # leave both, or the old address would stay in use.
+    image=debian:stable
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+old_install '"$old_tag"'
+apt modernize-sources -y > /dev/null 2>&1 || fail "apt modernize-sources: exit $?"
+grep -q apt.fury.io /etc/apt/sources.list.d/sq.sources || fail "no sq.sources, so the case tests nothing"
+state new
+apt_install notice
+want_moved 0.63.0
 '
     ;;
   yum-fedora | yum-rocky-9 | yum-rocky-8 | yum-amazonlinux)
@@ -610,8 +669,8 @@ want_sq "$old_version"
     # that check ran. Match the key's URL, not its ID, which can change.
     script='
 install_twice
-grep -Eq "From +: https://yum\.fury\.io/neilotoole/gpg\.key" /tmp/install.log || fail "yum didn'"'"'t import our key: repo metadata not verified"
-ok "repo metadata verified with the key from yum.fury.io"
+grep -Eq "From +: https://pkg\.sq\.io/yum/gpg\.key" /tmp/install.log || fail "yum didn'"'"'t import our key: repo metadata not verified"
+ok "repo metadata verified with the key from pkg.sq.io"
 if rpm -q sequoia-sq > /dev/null; then fail "sequoia-sq was installed"; fi
 ok "$(rpm -q sq) installed"
 '
@@ -629,9 +688,9 @@ ok "$before kept, yum config unchanged"
     ;;
   yum-repo-down)
     image=fedora:latest
-    docker_args=(--add-host yum.fury.io:127.0.0.1)
+    docker_args=(--add-host pkg.sq.io:127.0.0.1)
     script='
-install_must_fail "No match for argument: sq"
+install_must_fail "Failed to download metadata|No match for argument: sq"
 for p in sq sequoia-sq; do
   if rpm -q "$p" > /dev/null; then fail "$p was installed"; fi
 done
@@ -648,7 +707,7 @@ export GNUPGHOME=/tmp/gnupg
 mkdir -m 700 "$GNUPGHOME"
 gpg -q --batch --pinentry-mode loopback --passphrase "" --quick-gen-key "wrong key <wrong@example.com>" default default never
 gpg -q --armor --export > /tmp/wrong.key
-sed "s|^gpgkey=https://yum.fury.io/neilotoole/gpg.key\$|gpgkey=file:///tmp/wrong.key|" /install.sh > /tmp/install-wrong-key.sh
+sed "s|^gpgkey=https://pkg.sq.io/yum/gpg.key\$|gpgkey=file:///tmp/wrong.key|" /install.sh > /tmp/install-wrong-key.sh
 grep -q "^gpgkey=file:///tmp/wrong.key\$" /tmp/install-wrong-key.sh || fail "can'"'"'t find the gpgkey line in install.sh"
 run_install() { /bin/sh -c "$(cat /tmp/install-wrong-key.sh)" < /dev/null; }
 install_must_fail "repomd.xml GPG signature verification error"
@@ -656,6 +715,31 @@ for p in sq sequoia-sq; do
   if rpm -q "$p" > /dev/null; then fail "$p was installed"; fi
 done
 ok "no sq package installed"
+'
+    ;;
+  yum-from-fury)
+    image=fedora:latest
+    sq_want=latest
+    script="$fury_helpers"'
+install_from_fury
+install_twice
+if grep -r fury.io /etc/yum.repos.d; then fail "yum still uses the old address"; fi
+yum upgrade -y --disablerepo="*" --enablerepo=sq --refresh sq || fail "yum upgrade: exit $?"
+check_sq
+ok "moved to pkg.sq.io"
+'
+    ;;
+  yum-from-fury-repo-down)
+    # Fedora skips a repo that's unreachable. As sq is already installed, yum
+    # would then succeed, and leave sq with an address that doesn't work.
+    image=fedora:latest
+    sq_want=latest
+    docker_args=(--add-host pkg.sq.io:127.0.0.1)
+    script="$fury_helpers"'
+install_from_fury
+install_must_keep_config "pkg\.sq\.io"
+yum makecache --disablerepo="*" --enablerepo=sq --refresh --setopt=sq.skip_if_unavailable=0 || fail "the old address no longer works"
+ok "the old address still works"
 '
     ;;
   apk-alpine)
@@ -777,7 +861,7 @@ case "$test_case" in
 esac
 
 if [ "$apt_repo" = local ]; then
-  # Serve the local apt repo as apt.fury.io, on a network of its own. The test
+  # Serve the local apt repo as pkg.sq.io and apt.fury.io, on its own network. The test
   # container trusts its certificate once ca-certificates is installed, which
   # curl brings in.
   tmp=$(mktemp -d)
@@ -800,7 +884,7 @@ if [ "$apt_repo" = local ]; then
   done
 
   docker network create "$name" > /dev/null
-  docker run -d --name "$name" --network "$name" --network-alias apt.fury.io \
+  docker run -d --name "$name" --network "$name" --network-alias pkg.sq.io --network-alias apt.fury.io \
     -v "$repo_root:/sq:ro" -v "$tmp/old.deb:/old.deb:ro" -v "$tmp/out:/out" \
     sq-test-apt-repo python3 /sq/scripts/test-apt-repo/repo.py "$apt_state" > /dev/null
   for ((i = 0; i < 120; i++)); do

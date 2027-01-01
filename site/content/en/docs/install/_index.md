@@ -93,17 +93,15 @@ If nothing happens, follow the steps for [bash](/docs/cmd/completion-bash),
 
 ## Upgrade
 
-In a terminal, `sq version` tells you when there's a new version:
+To find out if there's a new version, use `sq version --check`:
 
 ```shell
-$ sq version
+$ sq version --check
 sq v0.58.2    Update available: v0.59.0
 ```
 
-It checks at most once a day, and never when its output is piped. Other commands that you run in a
-terminal tell you too, with a [notice](/docs/cmd/version#notices) after they finish. Some installs,
-such as Docker and Nix, never check. Use `sq version --check` to look up the latest release now. See
-[update check](/docs/cmd/version#update-check) to turn it off.
+`sq` doesn't check unless you ask it to. To have it tell you about new versions, turn on
+[`version.notify`](/docs/cmd/version#notices).
 
 Before you upgrade, check the [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md)
 for breaking changes, which are marked with ☢️. Then use the command for your platform:
@@ -127,7 +125,7 @@ The Linux commands are for `sq` installed with the install command. Otherwise:
 
 On Ubuntu and Debian, run the install command again, instead of the `apt` command, in these cases:
 
-- You last ran the install command before `sq` v0.62.0, when the package
+- You last ran the install command before `sq` v0.63.0, when the package
   [was renamed](/docs/install/other#sqio) from `sq` to `sqio`.
 - The `apt` repository from the install command is missing or disabled, for example after you upgrade
   Ubuntu to a new release.

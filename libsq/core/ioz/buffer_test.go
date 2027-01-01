@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -101,6 +102,37 @@ func TestBuffers_NewMem2Disk_spillToDisk(t *testing.T) {
 	// Reset empties the (spilled) buffer.
 	buf.Reset()
 	require.Zero(t, buf.Len())
+}
+
+// TestBuffers_NewMem2Disk_smallLimit verifies that a buffer returns all its data
+// for any memory limit. With a limit of zero, the reader used to get EOF after
+// the first read.
+func TestBuffers_NewMem2Disk_smallLimit(t *testing.T) {
+	for _, memBufSize := range []int{-1, 0, 1, 2, 511, 512, 513} {
+		t.Run(strconv.Itoa(memBufSize), func(t *testing.T) {
+			bufs, err := ioz.NewBuffers(filepath.Join(tu.TempDir(t), "bufs"), memBufSize)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, bufs.Close()) })
+
+			buf := bufs.NewMem2Disk()
+			t.Cleanup(func() { require.NoError(t, buf.Close()) })
+
+			// The data is larger than what io.ReadAll gets with one read. Use the
+			// buffer again after it's been read and reset, as callers do.
+			for _, text := range []string{"abc", "defg"} {
+				want := strings.Repeat(text, 1000)
+				n, err := buf.Write([]byte(want))
+				require.NoError(t, err)
+				require.Equal(t, len(want), n)
+				require.Equal(t, int64(len(want)), buf.Len())
+
+				got, err := io.ReadAll(buf)
+				require.NoError(t, err)
+				require.Equal(t, want, string(got))
+				buf.Reset()
+			}
+		})
+	}
 }
 
 func TestBuffers_NewMem2Disk_closeWithoutRead(t *testing.T) {

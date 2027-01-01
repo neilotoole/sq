@@ -235,6 +235,16 @@ result-column kind hints are threaded as an explicit parameter rather than
 smuggled through `context.Value` (resolved in
 [#848](https://github.com/neilotoole/sq/issues/848)).
 
+### Envars
+
+Don't add an `SQ_*` envar for something that a config option or flag can do. A second way to set
+the same thing needs its own precedence rules, docs and tests, and the config upgrade can't migrate
+it if we rename it.
+
+An envar is fine if `sq` needs the value before config loads or when config can't be read
+(`SQ_CONFIG`, `SQ_LOG`), if it follows an established convention (`NO_COLOR`, `EDITOR`), or if it's
+only for tests and builds (`SQ_TEST_*`). If you think another case needs one, ask first.
+
 ### English spelling
 
 Use US English in all prose: code comments, godoc, user-facing strings,

@@ -424,12 +424,11 @@ There are some limits:
 
 ## Missing or unreadable tables
 
-| Table                                                                                         | Comparing structure                                             | Comparing rows (`--data`)                                     |
-| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- |
-| In only one source                                                                            | Its whole structure shows as removed or added                   | Its rows show as removed or added, up to the [limit](#--stop) |
-| In neither source                                                                             | Error                                                           | Error                                                         |
-| A SQLite view whose underlying table was dropped                                              | Error                                                           | Error                                                         |
-| A SQLite [virtual table](/docs/drivers/sqlite#unreadable-virtual-tables) that `sq` can't open | Compares its definition, and the reason that `sq` can't open it | Error                                                         |
+| Table                                                                                                             | Comparing structure                                             | Comparing rows (`--data`)                                     |
+| ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- |
+| In only one source                                                                                                | Its whole structure shows as removed or added                   | Its rows show as removed or added, up to the [limit](#--stop) |
+| In neither source                                                                                                 | Error                                                           | Error                                                         |
+| A SQLite or rqlite [virtual table or view](/docs/drivers/sqlite#unreadable-tables-and-views) that `sq` can't read | Compares its definition, and the reason that `sq` can't read it | Error                                                         |
 
 If there's an error, the [exit status](#exit-status) is `2`.
 

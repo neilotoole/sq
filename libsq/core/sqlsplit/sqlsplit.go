@@ -1106,6 +1106,43 @@ func isWordByte(c byte) bool {
 		(c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
+// FirstVerb returns the [Stmt.Verb] of the first statement of sql, or [io.EOF] if there's
+// none. It reads no further than it needs to, and so it's fast even if the statement has
+// a lot of data, as an INSERT can. It also doesn't see an error in what follows.
+//
+// It takes any semicolon for the end of the statement. So it's only for a database in
+// which none can come before the verb, such as SQLite or ClickHouse. In Oracle, a WITH
+// clause can have a function, with semicolons in its body.
+func FirstVerb(sql string, rules *Rules) (string, error) {
+	s := New(strings.NewReader(sql), rules)
+	scan := verbScanner{rules: rules}
+	for started := false; ; {
+		start := len(s.buf)
+		kind, err := s.token(started)
+		if errors.Is(err, io.EOF) && started {
+			return scan.verb, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		tok := string(s.buf[start:])
+		switch {
+		case kind == tokSpace:
+			continue
+		case kind == tokDelim, tok == ";":
+			if started {
+				return scan.verb, nil
+			}
+			continue // It ends an empty statement.
+		}
+		started = true
+		scan.token(kind, tok)
+		if scan.done() {
+			return scan.verb, nil
+		}
+	}
+}
+
 // HasWord returns true if stmt has any of words, which are in upper case,
 // outside quotes and comments. It can be a name there, and not a keyword.
 func HasWord(stmt Stmt, rules *Rules, words ...string) (bool, error) {
@@ -1146,6 +1183,10 @@ type verbScanner struct {
 
 	// copiesStdin is true for a statement such as "COPY t FROM STDIN".
 	copiesStdin bool
+
+	// maybeName is true if verb is a SELECT after a WITH clause, which can turn out
+	// to be a name in the clause. See Rules.OnlyQueryAfterWith.
+	maybeName bool
 }
 
 // token returns true if tok is the statement's verb.
@@ -1170,16 +1211,24 @@ func (v *verbScanner) token(kind tokenKind, tok string) (isVerb bool) {
 		v.depth++
 	case tok == ")":
 		v.depth--
-	case kind != tokWord || v.depth > 0:
+	case v.depth > 0:
+	case v.maybeName && v.verb == "INSERT" && strings.EqualFold(v.prev, "OUTFILE") &&
+		strings.EqualFold(v.prev2, "INTO") && IsClickHouseString(tok):
+		// As in "WITH 1 AS a SELECT a insert INTO OUTFILE 'b'". Without a string, OUTFILE is
+		// the name of a table.
+		v.verb = "SELECT"
+	case kind != tokWord:
 	case !v.started:
 		v.verb = strings.ToUpper(tok)
 		return true
+	case (v.verb == "WITH" || v.maybeName) && v.rules.OnlyQueryAfterWith &&
+		strings.EqualFold(tok, "INTO") && strings.EqualFold(v.prev, "INSERT"):
+		// If there was a SELECT before, it was a name, as in "WITH 1 AS select, 1 + select
+		// AS a INSERT INTO t SELECT a".
+		v.verb = "INSERT"
 	case v.verb == "WITH" && v.rules.OnlyQueryAfterWith:
-		switch {
-		case strings.EqualFold(tok, "INTO") && strings.EqualFold(v.prev, "INSERT"):
-			v.verb = "INSERT"
-		case strings.EqualFold(tok, "SELECT") && !isAnyOf(v.prev, "WITH", "RECURSIVE", ",", "AS"):
-			v.verb = "SELECT"
+		if strings.EqualFold(tok, "SELECT") && !isAnyOf(v.prev, "WITH", "RECURSIVE", ",", "AS") {
+			v.verb, v.maybeName = "SELECT", true
 			return true
 		}
 	case v.verb == "WITH":
@@ -1193,6 +1242,20 @@ func (v *verbScanner) token(kind tokenKind, tok string) (isVerb bool) {
 		v.copiesStdin = true
 	}
 	return false
+}
+
+// done returns true if no token that follows can change verb.
+func (v *verbScanner) done() bool {
+	switch {
+	case !v.started, v.verb == "WITH", v.verb == "EXECUTE" && v.rules.ExecuteAs:
+		return false
+	case !v.maybeName:
+		return true
+	default:
+		// After "INSERT INTO", a file can follow. See token.
+		return v.verb == "INSERT" && !strings.EqualFold(v.prev, "INTO") &&
+			(!strings.EqualFold(v.prev, "OUTFILE") || !strings.EqualFold(v.prev2, "INTO"))
+	}
 }
 
 // isAfterUser returns true if tok starts the statement that follows a clause such

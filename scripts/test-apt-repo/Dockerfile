@@ -1,4 +1,4 @@
-# A local stand-in for our apt repo (apt.fury.io/neilotoole), for
+# A local stand-in for our apt repo (pkg.sq.io/apt), for
 # scripts/test-install-sh.sh. See repo.py.
 FROM debian:stable-slim
 RUN apt-get update \

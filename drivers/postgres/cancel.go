@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -33,6 +34,11 @@ const (
 	cancelSettle = 100 * time.Millisecond
 
 	cancelMsg = "Waiting for Postgres to cancel the statement"
+
+	// committingKey is in the custom data of a connection while tx.Commit runs. A commit
+	// is usually quick, and to close the connection doesn't stop it. So the driver waits
+	// for the server's answer, even if the server can't be asked to cancel the commit.
+	committingKey = "sq_committing"
 )
 
 var _ ctxwatch.Handler = (*cancelHandler)(nil)
@@ -46,7 +52,8 @@ var _ ctxwatch.Handler = (*cancelHandler)(nil)
 // HandleCancel.
 //
 // It differs from [pgconn.CancelRequestContextWatcherHandler] in that it doesn't wait if
-// the context's deadline passed, or if the server can't be asked.
+// the context's deadline passed, or if the server can't be asked. But it does wait for a
+// commit that the server can't be asked to cancel: see committingKey.
 type cancelHandler struct {
 	conn  *pgconn.PgConn
 	log   *slog.Logger
@@ -80,12 +87,15 @@ func (h *cancelHandler) HandleCancel(ctx context.Context) {
 	_ = h.conn.Conn().SetDeadline(deadline)
 	reqCtx, cancelReq := context.WithDeadline(context.Background(), deadline)
 	reqDone := make(chan struct{})
+	_, committing := h.conn.CustomData()[committingKey]
 	go func() {
 		defer close(reqDone)
 		if err := h.conn.CancelRequest(reqCtx); err != nil && reqCtx.Err() == nil {
 			// For example, a proxy may not support it.
 			h.log.Debug("Failed to ask Postgres to cancel the statement", lga.Err, err)
-			h.stopWaiting()
+			if !committing {
+				h.stopWaiting()
+			}
 			return
 		}
 		time.Sleep(cancelSettle)
@@ -115,6 +125,7 @@ func (h *cancelHandler) stopWaiting() {
 // connector wraps the connections of a pgx connector in conn.
 type connector struct {
 	sqldriver.Connector
+	grace *shutdown.Grace
 }
 
 // Connect implements [sqldriver.Connector].
@@ -129,7 +140,7 @@ func (c connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 		_ = dc.Close()
 		return nil, errz.Errorf("unexpected Postgres connection type %T", dc)
 	}
-	return &conn{pgxConn}, nil
+	return &conn{stdlibConn: pgxConn, grace: c.grace}, nil
 }
 
 // conn is a pgx connection whose errors say what became of a statement that was
@@ -137,6 +148,7 @@ func (c connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 // that it implements.
 type conn struct {
 	*stdlibConn
+	grace *shutdown.Grace
 }
 
 // stdlibConn is an alias so that the field of conn doesn't hide the Conn method, which
@@ -182,8 +194,56 @@ func (c *conn) PrepareContext(ctx context.Context, query string) (sqldriver.Stmt
 
 // BeginTx implements [sqldriver.ConnBeginTx].
 func (c *conn) BeginTx(ctx context.Context, opts sqldriver.TxOptions) (sqldriver.Tx, error) {
-	tx, err := c.stdlibConn.BeginTx(ctx, opts)
-	return tx, canceledErr(ctx, "", false, err)
+	// pgx keeps the context for the commit and the rollback.
+	txCtx, cancel := context.WithCancel(ctx)
+	pgxTx, err := c.stdlibConn.BeginTx(txCtx, opts)
+	if err != nil {
+		cancel()
+		return nil, canceledErr(ctx, "", false, err)
+	}
+	return &tx{Tx: pgxTx, conn: c, ctx: txCtx, cancel: cancel, readOnly: opts.ReadOnly}, nil
+}
+
+// tx is a transaction of a conn.
+type tx struct {
+	sqldriver.Tx
+	conn *conn
+	ctx  context.Context //nolint:containedctx // Commit has no ctx parameter.
+
+	// cancel cancels ctx.
+	cancel context.CancelFunc
+
+	readOnly bool
+}
+
+// Commit implements [sqldriver.Tx]. It can take long, for example if the server waits for
+// a replica, or runs deferred triggers. If the user interrupts sq, Commit is canceled like
+// any other statement, although the context of the transaction usually isn't: see
+// libsq.DBWriter.
+func (t *tx) Commit() error {
+	defer t.cancel()
+	custom := t.conn.Conn().PgConn().CustomData()
+	custom[committingKey] = true
+	defer delete(custom, committingKey)
+	stop := t.conn.grace.OnInterrupt(t.cancel)
+	defer stop()
+
+	query := "COMMIT"
+	if t.readOnly {
+		query = "" // There's nothing to save.
+	}
+	err := t.Tx.Commit()
+	stop() // For canceledErr, t.ctx must be canceled if sq has been interrupted.
+	if errors.Is(err, pgx.ErrTxCommitRollback) {
+		return err // The server's answer is that it rolled back.
+	}
+	return canceledErr(t.ctx, query, true, err)
+}
+
+// Rollback implements [sqldriver.Tx].
+func (t *tx) Rollback() error {
+	defer t.cancel()
+	return t.Tx.Rollback()
 }
 
 // inTx returns true if a transaction is open.
@@ -309,8 +369,8 @@ func (d *driveri) QueryMayWrite(query string, started bool) bool {
 var readVerbs = []string{"SELECT", "WITH", "TABLE", "VALUES", "(", "SHOW", "EXPLAIN"}
 
 // writeWords are the tokens that a statement such as WITH, "SELECT INTO" or EXPLAIN
-// ANALYZE has if it writes.
-var writeWords = []string{"INSERT", "UPDATE", "DELETE", "MERGE", "INTO", "CREATE", "REFRESH", "EXECUTE"}
+// ANALYZE has if it writes. INSERT and MERGE always have an INTO.
+var writeWords = []string{"UPDATE", "DELETE", "INTO", "CREATE", "REFRESH", "EXECUTE"}
 
 // mayWrite returns true if the statement with toks isn't known to only read. It doesn't
 // know what a function does.
@@ -318,20 +378,72 @@ func mayWrite(toks []string) bool {
 	if len(toks) == 0 {
 		return false
 	}
-	if !slices.Contains(readVerbs, strings.ToUpper(toks[0])) {
+	verb := strings.ToUpper(toks[0])
+	if !slices.Contains(readVerbs, verb) {
 		return true
 	}
+	if verb == "EXPLAIN" && !explainRuns(toks) {
+		return false
+	}
 	for i, tok := range toks {
-		if !slices.Contains(writeWords, strings.ToUpper(tok)) {
+		word := strings.ToUpper(tok)
+		if !slices.Contains(writeWords, word) {
 			continue
 		}
-		// The UPDATE of "SELECT ... FOR UPDATE" and "FOR NO KEY UPDATE" only locks.
-		prev := strings.ToUpper(toks[max(i-1, 0)])
-		if !strings.EqualFold(tok, "UPDATE") || (prev != "FOR" && prev != "KEY") {
+		if word == "INTO" {
+			// It's always taken for a write, because the word before it can be the name of a
+			// column, as in "SELECT 1 AS distinct INTO a".
 			return true
 		}
+		var prev, next string
+		if i > 0 {
+			prev = strings.ToUpper(toks[i-1])
+		}
+		if i < len(toks)-1 {
+			next = strings.ToUpper(toks[i+1])
+		}
+		if slices.Contains([]string{"AS", ".", ",", "SELECT", "DISTINCT"}, prev) {
+			continue // It's the name of a column, as in "SELECT 1 AS delete".
+		}
+		switch word {
+		case "DELETE":
+			if next != "FROM" {
+				continue
+			}
+		case "UPDATE":
+			// The one of "SELECT ... FOR UPDATE" and "FOR NO KEY UPDATE" only locks.
+			if prev == "FOR" || (prev == "KEY" && strings.EqualFold(toks[i-2], "NO")) || !canStartName(next) {
+				continue
+			}
+		default:
+		}
+		return true
 	}
 	return false
+}
+
+// explainRuns returns true if the EXPLAIN statement with toks runs its statement: it has
+// the option ANALYZE, as in "EXPLAIN ANALYZE a" or "EXPLAIN (COSTS off, ANALYZE) a".
+func explainRuns(toks []string) bool {
+	opts := toks[1:min(2, len(toks))]
+	if len(opts) != 0 && opts[0] == "(" {
+		opts = toks[1:]
+		if end := slices.Index(opts, ")"); end >= 0 {
+			opts = opts[:end]
+		}
+	}
+	return slices.ContainsFunc(opts, func(tok string) bool {
+		tok = strings.Trim(tok, `"`) // As in `EXPLAIN ("analyze") a`.
+		return strings.EqualFold(tok, "ANALYZE") || strings.EqualFold(tok, "ANALYSE")
+	})
+}
+
+// canStartName returns true if tok, in uppercase, can be the start of the name of a
+// table, or the ONLY before it. It's for what follows UPDATE, which can also be the name
+// of a column, as in "WHERE (update IS NULL)".
+func canStartName(tok string) bool {
+	return tok != "" && (tok[0] == '"' || tok[0] == '_' || tok[0] >= 0x80 || (tok[0] >= 'A' && tok[0] <= 'Z')) &&
+		!slices.Contains([]string{"AND", "AS", "ASC", "DESC", "FROM", "IN", "IS", "LIKE", "NOT", "OR", "THEN"}, tok)
 }
 
 // commitsPartway returns true if the statement with toks can keep some of its changes

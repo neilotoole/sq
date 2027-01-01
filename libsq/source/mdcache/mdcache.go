@@ -254,8 +254,8 @@ func (c *Cache) fetchSourceMeta(ctx context.Context, key sourceMetaKey) (*metada
 
 	// Unlike the table fetches, a not-found error isn't reported as nil
 	// metadata: the source exists, so the error is for something in it, such
-	// as a SQLite view whose underlying table was dropped. Nil metadata would
-	// present the source as empty.
+	// as a dropped table that a view reads. Nil metadata would present the
+	// source as empty.
 	return grip.SourceMetadata(ctx, false, key.counts)
 }
 

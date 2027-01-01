@@ -274,7 +274,7 @@ func TestFiles_CacheClearAll_NestedDirs(t *testing.T) {
 
 	// A leaf with only an empty dir in it.
 	require.NoError(t, os.MkdirAll(filepath.Join(fs.CacheDir(), "sources", "empty", "abcd1234", "x"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(fs.CacheDir(), "update-check.json"), []byte("{}"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(fs.CacheDir(), "version-check.json"), []byte("{}"), 0o600))
 
 	require.NoError(t, fs.CacheClearAll(ctx))
 

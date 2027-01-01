@@ -47,6 +47,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, its GoReleaser configs, workflow or scripts; dispatch | Builds both image variants for both platforms and smoke-tests them                           | nothing                                            |
 | Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh`, `.deb` config or tests, Wed 08:41 UTC, dispatch          | Runs the checked-out `install.sh` in containers, one job per case                            | nothing                                            |
 | Repology check              | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch                               | Reports downstream packages behind the latest release                                        | nothing                                            |
+| Package repos               | `pkg-repos.yml`             | PR on its script or workflow, daily 08:29 UTC, dispatch                           | Checks that `pkg.sq.io`, the address of the apt and yum repos, works                         | nothing                                            |
 | Site CI                     | `site-ci.yml`               | push/PR on `site/**` or `jsonschema/**`                                           | Lint and build the site (`make ci`)                                                          | nothing                                            |
 | Site Publish (dispatch)     | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                                           | Manual production publish                                                                    | n/a                                                |
 | Site Publish (release)      | `site-publish-release.yml`  | stable release published                                                          | Auto-publish sq.io                                                                           | n/a                                                |
@@ -128,6 +129,7 @@ All times UTC.
 | 07:00 daily               | Site data (nightly)        | refresh `site/data/github.toml`, commit if changed                                       |
 | 07:15 daily               | Site Links (nightly)       | lychee external link crawl                                                               |
 | 07:23 Monday              | SLQ parse corpus           | refresh the corpus and open or update a PR if needed                                     |
+| 08:29 daily               | Package repos              | `pkg.sq.io`: certificate, packages, signing keys and downloads                           |
 | 08:41 Wednesday           | Test install.sh            | every `install.sh` case, against the package repos as they are now                       |
 | 08:53 Thursday            | Repology check             | downstream packages behind the latest release; updates the tracking issue                |
 | 09:17 daily               | Main Pipeline              | full suite (no `-short`) on Linux, macOS, Windows; also with `-race` on Linux            |
@@ -180,6 +182,7 @@ flowchart LR
 | Test install.sh                        | none                                                         | test a branch's `install.sh`                                                           |
 | Docker Smoke                           | none                                                         | build and smoke-test a branch's Docker images                                          |
 | Repology check                         | none                                                         | check downstream packages, e.g. a few days after a release                             |
+| Package repos                          | none                                                         | check `pkg.sq.io` now                                                                  |
 | SLQ parse corpus                       | none                                                         | refresh the corpus from `master` on demand                                             |
 | Site Publish (dispatch)                | `confirm: DEPLOY`, optional message                          | publish sq.io from `master` between releases                                           |
 | Site data, Site link cards, Site Links | none                                                         | on demand                                                                              |
@@ -617,16 +620,17 @@ The binaries are signed as `Developer ID Application: Neil O'Toole (KY4LAGE98R)`
 `MACOS_*` secrets are in the [secrets inventory](#secrets-inventory). Without `MACOS_SIGN_P12`, as in
 a local build, GoReleaser skips signing.
 
-Notarization requires the hardened runtime, which restricts what a process can do. `sq` needs two
-exceptions, in [`packages/macos/sq.entitlements`](../packages/macos/sq.entitlements):
+Notarization requires the hardened runtime, which restricts what a process can do. `sq` needs an
+exception, in [`packages/macos/sq.entitlements`](../packages/macos/sq.entitlements):
 
-| Entitlement                        | Why `sq` needs it                                                                                                               |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `allow-unsigned-executable-memory` | `go-graphviz` uses `wazero`, which generates machine code when `sq` starts. Without this, macOS kills `sq` at startup on arm64. |
-| `disable-library-validation`       | DuckDB extensions aren't signed by our team. Without this, they fail to load.                                                   |
+| Entitlement                  | Why `sq` needs it                                                             |
+| ---------------------------- | ----------------------------------------------------------------------------- |
+| `disable-library-validation` | DuckDB extensions aren't signed by our team. Without this, they fail to load. |
 
-A new dependency that generates code or loads libraries may need another one. Keep comments out of
-the entitlements file, because it's embedded in the signature as is.
+A new dependency that generates code or loads libraries may need another one. For example,
+`wazero`, which `sq` no longer uses, needs `allow-unsigned-executable-memory`: without it, macOS
+kills `sq` on arm64. Keep comments out of the entitlements file, because it's embedded in the
+signature as is.
 
 GoReleaser fails if Apple rejects a binary or takes over 18 minutes, but not if a missing secret
 makes it skip signing or notarization. So
@@ -841,19 +845,19 @@ in containers, so a change is tested before it ships with a release
 leg per case, so adding a case to the script adds a leg.
 
 Each case starts from a fresh container and runs `install.sh` as a user would. The cases cover each
-package manager path except paru, an older or newer release already installed, our repo or GitHub
-being unreachable, and a wrong signing key, and they check that `install.sh` never installs Sequoia,
-the distros' own `sq`, nor replaces it. With apt, yum, apk, pacman and xbps, if Sequoia is installed,
-`install.sh` must stop before it changes anything. A case where `install.sh` must fail also checks
-for the expected error, so it can't pass by failing for another reason. See the script for the
-cases.
+package manager path except paru, an older or newer release already installed, an install from the
+old `fury.io` [address](#package-repos), our repo or GitHub being unreachable, and a wrong signing
+key, and they check that `install.sh` never installs Sequoia, the distros' own `sq`, nor replaces
+it. With apt, yum, apk, pacman and xbps, if Sequoia is installed, `install.sh` must stop before it
+changes anything. A case where `install.sh` must fail also checks for the expected error, so it
+can't pass by failing for another reason. See the script for the cases.
 
 Most cases install from the real package repos, not this checkout's build, so they also catch
 changes on the repos' side, which is what the weekly run is for. Right after a release, until the
 repos have it, the version checks fail.
 
 Most `apt-*` cases use a local copy of our apt repo instead, which
-[`scripts/test-apt-repo/repo.py`](../scripts/test-apt-repo/repo.py) serves as `apt.fury.io`. They
+[`scripts/test-apt-repo/repo.py`](../scripts/test-apt-repo/repo.py) serves as `pkg.sq.io`. They
 cover how an older install, whose package is called `sq`, moves to
 [`sqio`](./RELEASING.md#the-sqio-deb), on each supported Debian and Ubuntu release. They need the repo
 as it was before, during and after the rename. Set `SQ_TEST_IMAGE` to run one on another image, such
@@ -861,6 +865,34 @@ as `debian:testing`.
 
 Run a case locally with `scripts/test-install-sh.sh CASE` (Docker required; the Arch images are
 amd64 only). `docker pull` the image first to test the current one.
+
+### Package repos
+
+`install.sh` sets up our apt and yum repos from `https://pkg.sq.io/apt/` and
+`https://pkg.sq.io/yum/`. [Gemfury](https://gemfury.com) hosts them. `pkg.sq.io` is a Gemfury custom
+domain: a CNAME record, in the `sq.io` zone in Route 53, that points to Gemfury, which also issues
+and renews the certificate. It redirects `.deb` downloads to a host of its own.
+
+**Treat these addresses as permanent.** They're in the package manager config of everyone who ran
+`install.sh`. If we move to another host, it must serve the same paths, and be signed with the same
+key, or existing installs stop getting updates.
+
+Before v0.62.0, `install.sh` used `https://apt.fury.io/neilotoole/` and
+`https://yum.fury.io/neilotoole/`. They serve the same packages, and must keep working for those who
+haven't run `install.sh` since.
+
+[`pkg-repos.yml`](../.github/workflows/pkg-repos.yml) runs
+[`scripts/check-pkg-repos.sh`](../scripts/check-pkg-repos.sh) daily. It checks that the certificate
+isn't about to expire, that `pkg.sq.io` serves the same packages and keys as the `fury.io` addresses,
+and that the newest packages can be downloaded. If it fails:
+
+1. Run the script locally, in case the failure was temporary. During a release, the two addresses can
+   differ for a moment.
+2. Check the CNAME record with `dig pkg.sq.io CNAME`, and the domain's status on the Gemfury
+   dashboard.
+3. If it can't be fixed soon, change `install.sh` back to the `fury.io` addresses, and
+   [replace the released copy](./RELEASING.md#installsh). Users who already moved to `pkg.sq.io` keep
+   a working `sq`, but get no updates until they run `install.sh` again, or `pkg.sq.io` is back.
 
 ### `repology`, downstream package versions
 
@@ -898,13 +930,11 @@ Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). T
   results with its base branch's, so both workflows run on every PR: with one missing, it can't
   tell which alerts are new. Both are advisory, so an alert, or a false positive, doesn't block a merge.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
-  dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
-- **OSV Scanner ignore files** (`osv-scanner.toml`, `site/osv-scanner.toml`): advisories that
-  don't affect `sq` or the site build, each with a reason. OSV Scanner, and OpenSSF Scorecard's
-  Vulnerabilities check, apply each file only to the manifests in its own directory. The root
-  file covers `go.mod` and matches the Dependency Review allowlist. The site file covers
-  `site/bun.lock`; its entries expire, so they come back for review (see
-  [`site/AGENTS.md`](../site/AGENTS.md)).
+  dependency changes on PRs. No advisories are allow-listed.
+- **OSV Scanner ignore file** (`site/osv-scanner.toml`): advisories that don't affect the site
+  build, each with a reason. OSV Scanner, and OpenSSF Scorecard's Vulnerabilities check, apply the
+  file only to the manifests in its own directory, so it covers `site/bun.lock` but not `go.mod`.
+  Its entries expire, so they come back for review (see [`site/AGENTS.md`](../site/AGENTS.md)).
 - **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the `sq` module and the
   `tools/*` modules), root Bun packages, `site/` Bun packages, Dockerfiles, and GitHub Actions
   pins. Triage with the [`sq-dependabot`](../.agents/skills/sq-dependabot/) maintainer skill.

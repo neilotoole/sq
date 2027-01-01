@@ -1,4 +1,4 @@
-package updatecheck
+package versioncheck
 
 import (
 	"os"
@@ -35,7 +35,7 @@ const (
 	// unrelated package named sq (Sequoia).
 	debPackage = "sqio"
 
-	// debOldPackage was the name of the .deb package before v0.62.0. The sq apt
+	// debOldPackage was the name of the .deb package before v0.63.0. The sq apt
 	// repo has an empty package with that name, which moves older installs to
 	// debPackage. It stays installed until install.sh is run again.
 	debOldPackage = "sq"
@@ -46,7 +46,7 @@ const (
 	aptPin = "/etc/apt/preferences.d/sq"
 
 	// aptPinBlock is the line in aptPin that stops apt from installing anyone
-	// else's debOldPackage. Only install.sh v0.58.1 to v0.61.0 wrote it. The pin
+	// else's debOldPackage. Only install.sh v0.58.1 to v0.62.0 wrote it. The pin
 	// before that doesn't work if the sq repo is disabled or unreachable. The
 	// current one is for when debOldPackage isn't installed: it keeps apt from
 	// installing the sq repo's.
@@ -57,8 +57,10 @@ const (
 	aptList    = "/etc/apt/sources.list.d/sq.list"
 	aptSources = "/etc/apt/sources.list.d/sq.sources"
 
-	// aptRepo is part of the URL of the sq apt repo.
-	aptRepo = "//apt.fury.io/neilotoole"
+	// aptRepo is part of the URL of the sq apt repo, and aptOldRepo is part of
+	// the URL that install.sh used before v0.62.0. Both serve the same packages.
+	aptRepo    = "//pkg.sq.io/apt"
+	aptOldRepo = "//apt.fury.io/neilotoole"
 
 	// yumRepo is the yum repo config that install.sh writes.
 	yumRepo = "/etc/yum.repos.d/sq.repo"
@@ -67,7 +69,7 @@ const (
 // installDocsURL is the Upgrade section of the install docs.
 const installDocsURL = "https://sq.io/docs/install#upgrade"
 
-// Probe is what DetectChannel and InContainer need to know about the host.
+// Probe is what DetectChannel needs to know about the host.
 // HostProbe returns the real one; tests construct their own.
 type Probe struct {
 	// Getenv is typically os.Getenv.
@@ -124,8 +126,7 @@ func HostProbe() Probe {
 // DetectChannel returns the way sq was installed, judging by where the
 // executable is and what the host's package databases say about it. The
 // first match wins. Running in a container doesn't decide the channel, because
-// sq can be installed with a package manager there, as in a dev container. See
-// InContainer.
+// sq can be installed with a package manager there, as in a dev container.
 //
 // The apt and dnf channels need the repo config from install.sh. A .deb or
 // .rpm that was installed directly has no repo to upgrade from.
@@ -158,22 +159,6 @@ func DetectChannel(p Probe) Channel {
 	}
 }
 
-// InContainer reports whether sq is running in the sq container image, or in
-// any Linux container run by Docker or Podman, judging by the marker files that
-// they create. Podman leaves its file out if there's a mount at /run, but envar
-// "container" is also set, by Podman or by the image: Red Hat's images set it to
-// "oci". Other runtimes, such as containerd under Kubernetes, may be detected
-// only for the sq image.
-func InContainer(p Probe) bool {
-	if p.GOOS != "linux" {
-		return false
-	}
-	if env := p.Getenv("container"); env == "podman" || env == "oci" {
-		return true
-	}
-	return p.Exists("/.dockerenv") || p.Exists("/run/.containerenv") || p.Exists(ImageMarker)
-}
-
 // hasDeb reports whether the .deb package with the given name is installed.
 // dpkg adds the architecture to the file name for some packages.
 func hasDeb(p Probe, name string) bool {
@@ -199,7 +184,7 @@ func detectApt(p Probe) Channel {
 // disables other repos when it upgrades to a new release.
 func aptRepoEnabled(p Probe) bool {
 	for line := range strings.Lines(p.ReadFile(aptList)) {
-		if strings.HasPrefix(strings.TrimSpace(line), "deb ") && strings.Contains(line, aptRepo) {
+		if strings.HasPrefix(strings.TrimSpace(line), "deb ") && hasAptRepo(line) {
 			return true
 		}
 	}
@@ -212,7 +197,7 @@ func aptRepoEnabled(p Probe) bool {
 			case "enabled":
 				enabled = strings.EqualFold(strings.TrimSpace(value), "yes")
 			case "uris":
-				isSQ = strings.Contains(value, aptRepo)
+				isSQ = hasAptRepo(value)
 			}
 		}
 		if enabled && isSQ {
@@ -220,6 +205,11 @@ func aptRepoEnabled(p Probe) bool {
 		}
 	}
 	return false
+}
+
+// hasAptRepo reports whether s has the URL of the sq apt repo, old or new.
+func hasAptRepo(s string) bool {
+	return strings.Contains(s, aptRepo) || strings.Contains(s, aptOldRepo)
 }
 
 // detectScoop returns the Scoop channel for the executable at path, with

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -397,4 +398,83 @@ func TestDiff_ModeFlags_Invalid(t *testing.T) {
 			require.EqualError(t, err, tc.wantErr)
 		})
 	}
+}
+
+// TestDiff_DBProps_SQLiteModuleList verifies that a diff of two SQLite databases
+// with the same content has no difference in module_list. The other parts of the
+// diff run queries at the same time as the dbprops are read, and some SQLite
+// modules are added to a connection only when it first uses them.
+func TestDiff_DBProps_SQLiteModuleList(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`
+
+	th := testh.New(t)
+	left := newSQLiteSource(t, th, "@left", ddl)
+	right := newSQLiteSource(t, th, "@right", ddl)
+
+	for _, args := range [][]string{{"--all"}, {"--schema", "--dbprops"}, {"--data", "--dbprops"}} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Hush().Add(left, right)
+			// The databases have different file paths, so there's always a difference.
+			err := tr.Exec(append([]string{"diff", left.Handle, right.Handle}, args...)...)
+			require.Equal(t, 1, errz.ExitCode(err))
+			out := tr.Out.String()
+			require.Contains(t, out, "right.db")
+			require.NotRegexp(t, `(?m)^[-+]- (pragma|json)_`, out)
+		})
+	}
+}
+
+// TestDiff_DBProps_SQLiteBrokenView verifies that a diff of two SQLite databases
+// with the same views has no difference in table_list, if one of the views is
+// broken and the views were created in a different order.
+func TestDiff_DBProps_SQLiteBrokenView(t *testing.T) {
+	const (
+		ddlTable = "CREATE TABLE t (a, b)"
+		ddlView  = "CREATE VIEW v AS SELECT * FROM t"
+		ddlBad   = "CREATE VIEW bad AS SELECT * FROM missing"
+	)
+
+	th := testh.New(t)
+	left := newSQLiteSource(t, th, "@left", ddlTable, ddlView, ddlBad)
+	right := newSQLiteSource(t, th, "@right", ddlTable, ddlBad, ddlView)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(left, right)
+	// The databases have different file paths, so there's always a difference.
+	err := tr.Exec("diff", left.Handle, right.Handle, "--dbprops")
+	require.Equal(t, 1, errz.ExitCode(err))
+	out := tr.Out.String()
+	require.Contains(t, out, "right.db")
+	require.NotContains(t, out, "ncol")
+}
+
+// TestDiff_DBProps_IngestCache verifies that the dbprops of a document source
+// don't depend on whether it was already in the ingest cache.
+func TestDiff_DBProps_IngestCache(t *testing.T) {
+	th := testh.New(t)
+	base := testrun.New(th.Context, t, nil).Hush()
+	for _, name := range []string{"left", "right"} {
+		fpath := filepath.Join(tu.TempDir(t), name+".csv")
+		require.NoError(t, os.WriteFile(fpath, []byte("id,v\n1,a\n"), 0o600))
+		base.Add(source.Source{Handle: "@" + name, Location: location.Parse(drivertype.CSV, fpath)})
+	}
+
+	// Ingest only the left source before the diff.
+	require.NoError(t, testrun.New(th.Context, t, base).Hush().Exec("inspect", "@left"))
+
+	tr := testrun.New(th.Context, t, base).Hush()
+	// The cache databases have different file paths, so there's always a difference.
+	err := tr.Exec("diff", "@left", "@right", "--dbprops")
+	require.Equal(t, 1, errz.ExitCode(err))
+	var changed []string
+	for line := range strings.Lines(tr.Out.String()) {
+		if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ") {
+			continue
+		}
+		if line[0] == '-' || line[0] == '+' {
+			changed = append(changed, line)
+		}
+	}
+	require.Len(t, changed, 2, "only the file in database_list should differ")
+	require.Contains(t, changed[0], "-- file: ")
+	require.Contains(t, changed[1], "+- file: ")
 }

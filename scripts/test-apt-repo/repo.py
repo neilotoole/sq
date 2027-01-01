@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """A local stand-in for our apt repo, for scripts/test-install-sh.sh.
 
-It answers as https://apt.fury.io/neilotoole/, signed with its own key, so that
-an unmodified install.sh, old or new, installs from it. Nothing is uploaded.
+It answers as https://pkg.sq.io/apt/, and as https://apt.fury.io/neilotoole/, the
+address that install.sh used before v0.62.0. It's signed with its own key. So an
+unmodified install.sh, old or new, installs from it. Nothing is uploaded.
 
 The sqio package gets its name, Conflicts and Replaces from .goreleaser.yml, and
 the empty sq package is built by scripts/build-apt-sq.sh, so the tests use the
@@ -14,10 +15,11 @@ Usage: repo.py [STATE]
 The repo has these states. It starts in STATE, or else old, and GET /state/NAME
 switches to another:
 
-  old    sq OLD_VERSION, our last .deb with that name
-  gap    plus sqio 0.62.0, before we publish the empty sq
-  new    plus the empty sq
-  later  plus sqio 0.63.0
+  old    sq OLD_VERSION, our last .deb with that name, and sqio 0.0.1, the empty
+         package that reserved the new name
+  gap    plus sqio 0.63.0, before we publish the empty sq
+  new    plus the empty sq, and without sqio 0.0.1
+  later  plus sqio 0.64.0
 """
 
 import datetime
@@ -34,12 +36,12 @@ import urllib.parse
 
 import yaml
 
-HOST = "apt.fury.io"
+HOSTS = ["pkg.sq.io", "apt.fury.io"]
 ROOT = pathlib.Path("/srv")
 SQ = pathlib.Path("/sq")
 OUT = pathlib.Path("/out")
 OLD_DEB = pathlib.Path("/old.deb")
-NEW_VERSION, LATER_VERSION = "0.62.0", "0.63.0"
+NEW_VERSION, LATER_VERSION = "0.63.0", "0.64.0"
 
 current = sys.argv[1] if len(sys.argv) > 1 else "old"
 
@@ -74,6 +76,18 @@ def build_sqio(version):
     (tree / "DEBIAN/md5sums").unlink(missing_ok=True)
 
     deb = ROOT / f"{fields['package_name']}_{version}.deb"
+    run("dpkg-deb", "--root-owner-group", "-Zgzip", "-b", str(tree), str(deb))
+    return deb
+
+
+def build_placeholder():
+    """Build sqio 0.0.1, like the package that reserved the name on Gemfury."""
+    tree = pathlib.Path("/tmp/placeholder")
+    (tree / "DEBIAN").mkdir(parents=True)
+    (tree / "DEBIAN/control").write_text(
+        "Package: sqio\nVersion: 0.0.1\nArchitecture: all\n"
+        "Maintainer: Test <test@example.com>\nHomepage: https://sq.io\nDescription: placeholder\n")
+    deb = ROOT / "sqio_0.0.1.deb"
     run("dpkg-deb", "--root-owner-group", "-Zgzip", "-b", str(tree), str(deb))
     return deb
 
@@ -119,13 +133,13 @@ def build_state(name, debs, age_minutes):
 
 
 def make_certs():
-    """Make a CA, which the test container trusts, and a certificate for HOST."""
+    """Make a CA, which the test container trusts, and a certificate for HOSTS."""
     os.chdir("/tmp")
     run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=sq test CA",
         "-keyout", "ca.key", "-out", "ca.crt", stderr=subprocess.DEVNULL)
-    run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={HOST}",
+    run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={HOSTS[0]}",
         "-keyout", "tls.key", "-out", "tls.csr", stderr=subprocess.DEVNULL)
-    pathlib.Path("ext").write_text(f"subjectAltName=DNS:{HOST}\n")
+    pathlib.Path("ext").write_text("subjectAltName=" + ",".join(f"DNS:{h}" for h in HOSTS) + "\n")
     run("openssl", "x509", "-req", "-in", "tls.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial",
         "-days", "2", "-extfile", "ext", "-out", "tls.crt", stderr=subprocess.DEVNULL)
 
@@ -151,6 +165,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def translate_path(self, path):
         path = urllib.parse.unquote(urllib.parse.urlsplit(path).path)
+        if path.startswith("/apt/"):
+            path = "/neilotoole/" + path.removeprefix("/apt/")
         return str(ROOT / current / os.path.normpath("/" + path).lstrip("/"))
 
 
@@ -162,11 +178,14 @@ def main():
 
     transition = pathlib.Path(
         run("bash", str(SQ / "scripts/build-apt-sq.sh"), str(ROOT)).split()[-1])
-    states = [("old", [OLD_DEB]), ("gap", [build_sqio(NEW_VERSION)]),
+    placeholder = build_placeholder()
+    states = [("old", [OLD_DEB, placeholder]), ("gap", [build_sqio(NEW_VERSION)]),
               ("new", [ROOT / transition]), ("later", [build_sqio(LATER_VERSION)])]
     debs = []
     for i, (name, added) in enumerate(states):
         debs = debs + added
+        if name == "new":
+            debs.remove(placeholder)
         build_state(name, debs, 10 * (len(states) - i))
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

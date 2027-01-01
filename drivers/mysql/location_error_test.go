@@ -25,6 +25,9 @@ func TestLocationErrors(t *testing.T) {
 	testCases := []loccorpus.ErrorCase{
 		{Location: base + "?parseTime=hunter2", Want: prefix + ": invalid param {parseTime}"},
 		{Location: base + "?tinyInt1IsBool=hunter2", Want: prefix + ": invalid param {tinyInt1IsBool}"},
+		// The library panics for this one.
+		{Location: base + "?strict=hunter2", Want: prefix + ": invalid param {strict}"},
+		{Location: base + "?timeout=1s&strict=true", Want: prefix + ": invalid param {strict}"},
 		{Location: base + "?tls=hunter2", Want: prefix + ": invalid param {tls}"},
 		{
 			Location: base + "?charset=gbk&interpolateParams=true",

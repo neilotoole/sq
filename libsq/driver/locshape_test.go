@@ -482,6 +482,17 @@ func TestLocationShape_Validate(t *testing.T) {
 			},
 			wantMsg: "Placeholder on kind",
 		},
+		{
+			name: "no localhost on wrong kind",
+			shape: LocationShape{
+				Type:    drivertype.Pg,
+				Schemes: []string{"x"},
+				Segments: []Segment{
+					{Kind: SegPathName, NoLocalhost: true},
+				},
+			},
+			wantMsg: "NoLocalhost on kind",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

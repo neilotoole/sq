@@ -135,6 +135,24 @@ It supports these package managers:
 | `brew`          | Linux                                | `arm64` `amd64` | Homebrew's `sq` formula                           |
 | `nix`           | Linux with Nix installed             | `arm64` `amd64` | the nixpkgs `sq` package                          |
 
+### Package repositories {#repos}
+
+For `apt` and `yum`, `install.sh` uses the `sq` project's own repositories:
+
+| Package Manager | Repository               | Config file                       |
+| --------------- | ------------------------ | --------------------------------- |
+| `apt`           | `https://pkg.sq.io/apt/` | `/etc/apt/sources.list.d/sq.list` |
+| `yum`           | `https://pkg.sq.io/yum/` | `/etc/yum.repos.d/sq.repo`        |
+
+Before v0.62.0, `install.sh` used `apt.fury.io` and `yum.fury.io`. Those addresses still work, so you
+don't need to do anything. To switch to the new one, run the [install command](/docs/install) again.
+
+If your network only allows approved hosts, allow `pkg.sq.io`. For `apt`, also allow
+`gemfury.s3-accelerate.dualstack.amazonaws.com`, which the `.deb` files come from. Keep the `fury.io`
+address for machines that still use it.
+
+### Source
+
 `sq.io/install.sh` serves the copy of `install.sh` attached to the
 [latest release](https://github.com/neilotoole/sq/releases/latest). You can view its source on
 [GitHub](https://github.com/neilotoole/sq/blob/master/install.sh).
@@ -161,7 +179,7 @@ To keep both, [download a binary](#binaries) of this project's `sq`, and give it
 
 ## The `sqio` package on Debian and Ubuntu {#sqio}
 
-Starting with v0.62.0, this project's `.deb` package is called `sqio` instead of `sq`. Only the name
+Starting with v0.63.0, this project's `.deb` package is called `sqio` instead of `sq`. Only the name
 of the package is different. The command is still `sq`, your config and data sources don't change, and
 the packages for other systems are still called `sq`.
 
@@ -193,7 +211,7 @@ again.
 
 ### Older versions
 
-Before v0.62.0, the `.deb` was called `sq`, so on Debian 13, Ubuntu 26.04 and later, `apt upgrade`
+Before v0.63.0, the `.deb` was called `sq`, so on Debian 13, Ubuntu 26.04 and later, `apt upgrade`
 can replace it with Sequoia. If you need an older version, put the package on hold after you install
 it:
 
@@ -244,19 +262,13 @@ $ scoop install sq
 
 ## Packaging `sq` {#packaging}
 
-A build from source doesn't check for new releases automatically, so a distribution package
-doesn't need a patch to stop `sq` from contacting the network. To turn on the
-[update check](/docs/cmd/version#update-check), as the `sq` release builds do, add this ldflag:
+`sq` doesn't [look up its latest release](/docs/cmd/version#update-check) unless the user asks it to,
+so a distribution package doesn't need a patch or a build flag to stop it.
+
+The build must set `buildinfo.Version` to the release version, such as `v0.59.0`. Otherwise `sq`
+treats it as a development build, which never shows [notices](/docs/cmd/version#notices) about new
+releases. Use this ldflag:
 
 ```shell
--X github.com/neilotoole/sq/cli/buildinfo.UpdateCheck=enabled
+-X github.com/neilotoole/sq/cli/buildinfo.Version=v0.59.0
 ```
-
-The build must also set `buildinfo.Version` to the release version, such as `v0.59.0`. Otherwise
-it's a development build, which doesn't check.
-
-Homebrew builds check unless the ldflag sets `UpdateCheck=disabled`, because `sq` detects them at
-runtime. Nix installs never check automatically, and neither does `sq` in a Linux container run by
-Docker or Podman. With other container runtimes, such as those under Kubernetes, `sq` may only
-recognize its own Docker image, and it doesn't recognize Windows containers. To be sure, set
-`SQ_NO_UPDATE_CHECK=1` there. Whatever the build, the user can run `sq version --check`.

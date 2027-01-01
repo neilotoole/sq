@@ -146,6 +146,8 @@ past drivers shipped without some of them. Work through the list.
    declares; add a `TestDriverShape_{Driver}` to
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
    ([#741](https://github.com/neilotoole/sq/issues/741) was ClickHouse and Oracle missing it);
+   set `NoLocalhost` on the shape's `SegAuthority` segment if the database never runs on
+   `localhost`, as with `bigquery` and `databricks`, or completion suggests it;
    and add the scheme to `locSchemes` in
    [`cli/complete_location_test.go`](../cli/complete_location_test.go).
 6. **Tests** (see [Test handles](#test-handles)):
@@ -593,6 +595,10 @@ seconds in all. The BigQuery, Postgres, MySQL and rqlite drivers are examples.
   answer.
 - **Use `Interrupted` for work whose context isn't canceled,** such as a slow rollback, to cut it
   short when the user interrupts `sq`.
+- **Handle the commit of a transaction too.** `--insert` begins its transaction with a context that
+  isn't canceled, and `Commit` has no context. So if the commit can take long, cancel it or limit the
+  wait for it from `OnInterrupt` or `Interrupted`. The Postgres, MySQL and SQL Server drivers are
+  examples.
 - **Give the driver's own wait a lower limit,** such as 8 seconds, so that there's time to print the
   outcome.
 - **If the outcome isn't known, return `driver.NewCanceledWriteError`.** `sq` then says that the write

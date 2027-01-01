@@ -35,9 +35,29 @@ import (
 var (
 	KindFromDBTypeName = kindFromDBTypeName
 	RTypeNullTime      = rtypeNullTime
-	GetTblRowCounts    = getTblRowCounts
 	ContainsDML        = containsDML
 )
+
+// GetTblRowCounts returns the results of getTblRowCounts, with -1 for a table that
+// doesn't exist. Exported for external_test consumers.
+func GetTblRowCounts(ctx context.Context, db sqlz.DB, names []string) ([]int64, error) {
+	results, err := getTblRowCounts(ctx, db, names)
+	if err != nil {
+		return nil, err
+	}
+	counts := make([]int64, len(results))
+	for i, result := range results {
+		switch {
+		case result.err == nil:
+			counts[i] = result.val
+		case errz.Has[*driver.NotExistError](result.err):
+			counts[i] = -1
+		default:
+			return nil, result.err
+		}
+	}
+	return counts, nil
+}
 
 // SQLTokens returns the tokens sqlTokens yields for text. Exported for
 // external_test consumers.
@@ -518,28 +538,25 @@ func TestGetTblRowCounts_Batches(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, err := sql.Open("sqlite3", ":memory:")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	s := newSQLiteServer(t)
+	db := s.db
 
 	names := make([]string, 1100)
 	want := make([]int64, len(names))
 	for i := range names {
 		names[i] = fmt.Sprintf(`t "%d"`, i)
 		want[i] = int64(i % 7)
-		_, err = db.ExecContext(ctx, fmt.Sprintf(
+		s.exec(t, fmt.Sprintf(
 			`CREATE TABLE %[1]s AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 10)
 SELECT x FROM c WHERE x <= %[2]d`, stringz.DoubleQuote(names[i]), want[i],
 		))
-		require.NoError(t, err)
 	}
 
-	got, err := getTblRowCounts(ctx, db, names)
+	got, err := GetTblRowCounts(ctx, db, names)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 
-	got, err = getTblRowCounts(ctx, db, nil)
+	got, err = GetTblRowCounts(ctx, db, nil)
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
@@ -941,10 +958,8 @@ func TestMetadataForeignKeysAndIndexes(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, err := sql.Open("sqlite3", ":memory:")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	s := newSQLiteServer(t)
+	db := s.db
 
 	for _, stmt := range []string{
 		`CREATE TABLE parent (
@@ -961,8 +976,7 @@ func TestMetadataForeignKeysAndIndexes(t *testing.T) {
 		`CREATE INDEX idx_child_parent ON child(parent_id)`,
 		`CREATE VIEW child_view AS SELECT id, parent_id FROM child`,
 	} {
-		_, err = db.ExecContext(ctx, stmt)
-		require.NoError(t, err, stmt)
+		s.exec(t, stmt)
 	}
 
 	// Single-table path: parent should have incoming FK, unique constraint, and indexes.
@@ -1041,10 +1055,8 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, err := sql.Open("sqlite3", ":memory:")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	s := newSQLiteServer(t)
+	db := s.db
 
 	for _, stmt := range []string{
 		`CREATE TABLE parent (id INTEGER PRIMARY KEY)`,
@@ -1055,8 +1067,7 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 		// SQLite allows a foreign key to a table that doesn't exist.
 		`CREATE TABLE orphan (missing_id INTEGER REFERENCES missing)`,
 	} {
-		_, err = db.ExecContext(ctx, stmt)
-		require.NoError(t, err, stmt)
+		s.exec(t, stmt)
 	}
 
 	allTables, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
@@ -1100,51 +1111,23 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 	}
 }
 
-// countingDB is a sqlz.DB that counts the queries made through it. Over
-// rqlite's HTTP API, each query is a request.
-type countingDB struct {
-	sqlz.DB
-	queries int
-}
-
-func (c *countingDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	c.queries++
-	return c.DB.QueryContext(ctx, query, args...)
-}
-
-func (c *countingDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	c.queries++
-	return c.DB.QueryRowContext(ctx, query, args...)
-}
-
-// TestMetadata_QueryCount verifies that reading a source's metadata doesn't take
-// more queries when it has more tables, and that reading a table's doesn't take
+// TestMetadata_RequestCount verifies that reading a source's metadata doesn't take
+// more requests when it has more tables, and that reading a table's doesn't take
 // more when it has more indexes (gh2262).
-func TestMetadata_QueryCount(t *testing.T) {
+func TestMetadata_RequestCount(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	count := func(tables, indexes int) (srcQueries, tblQueries int) {
-		db, err := sql.Open("sqlite3", ":memory:")
-		require.NoError(t, err)
-		defer func() { require.NoError(t, db.Close()) }()
-		db.SetMaxOpenConns(1)
-
-		_, err = db.ExecContext(ctx, `CREATE TABLE parent (id INTEGER PRIMARY KEY)`)
-		require.NoError(t, err)
+	count := func(tables, indexes int) (srcRequests, tblRequests int64) {
+		s := newSQLiteServer(t, `CREATE TABLE parent (id INTEGER PRIMARY KEY)`)
 		for i := range tables {
-			_, err = db.ExecContext(ctx, fmt.Sprintf(
-				`CREATE TABLE t%d (a INTEGER REFERENCES parent, b TEXT UNIQUE)`, i,
-			))
-			require.NoError(t, err)
+			s.exec(t, fmt.Sprintf(`CREATE TABLE t%d (a INTEGER REFERENCES parent, b TEXT UNIQUE)`, i))
 			for j := range indexes {
-				_, err = db.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX t%d_%d ON t%d (a, b)`, i, j, i))
-				require.NoError(t, err)
+				s.exec(t, fmt.Sprintf(`CREATE INDEX t%d_%d ON t%d (a, b)`, i, j, i))
 			}
 		}
 
-		cdb := &countingDB{DB: db}
-		all, err := getAllTableMetadata(ctx, cdb, "main", driver.WithRowCounts)
+		all, err := getAllTableMetadata(ctx, s.db, "main", driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Len(t, all, tables+1)
 		for _, tbl := range all[1:] {
@@ -1153,12 +1136,12 @@ func TestMetadata_QueryCount(t *testing.T) {
 			require.Len(t, tbl.UniqueConstraints, 1)
 			require.Len(t, tbl.Indexes, indexes+1)
 		}
-		srcQueries, cdb.queries = cdb.queries, 0
+		srcRequests = s.requests.Swap(0)
 
-		tbl, err := getTableMetadata(ctx, cdb, "t0", driver.WithRowCounts)
+		tbl, err := getTableMetadata(ctx, s.db, "t0", driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Len(t, tbl.Indexes, indexes+1)
-		return srcQueries, cdb.queries
+		return srcRequests, s.requests.Load()
 	}
 
 	fewSource, fewTable := count(2, 1)
@@ -1173,10 +1156,8 @@ func TestMetadata_BulkMatchesSingleTable(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, err := sql.Open("sqlite3", ":memory:")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	s := newSQLiteServer(t)
+	db := s.db
 
 	for _, stmt := range []string{
 		`CREATE TABLE a (x INTEGER, y TEXT, z TEXT, PRIMARY KEY (y, x), UNIQUE (z, x))`,
@@ -1194,8 +1175,7 @@ func TestMetadata_BulkMatchesSingleTable(t *testing.T) {
 		`CREATE TABLE plain (v TEXT)`,
 		`CREATE VIEW b_view AS SELECT * FROM b`,
 	} {
-		_, err = db.ExecContext(ctx, stmt)
-		require.NoError(t, err, stmt)
+		s.exec(t, stmt)
 	}
 
 	all, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
@@ -1227,17 +1207,14 @@ func TestMetadataForeignKeys_CaseInsensitive(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, err := sql.Open("sqlite3", ":memory:")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	s := newSQLiteServer(t)
+	db := s.db
 
 	for _, stmt := range []string{
 		`CREATE TABLE parent (id INTEGER PRIMARY KEY, code TEXT UNIQUE)`,
 		`CREATE TABLE child (parent_id INTEGER REFERENCES PARENT)`,
 	} {
-		_, err = db.ExecContext(ctx, stmt)
-		require.NoError(t, err, stmt)
+		s.exec(t, stmt)
 	}
 
 	allTables, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)

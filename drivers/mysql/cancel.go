@@ -241,6 +241,11 @@ type cancelConn struct {
 	connector *connector
 	netConn   *greetedConn
 	sess      session
+
+	// committing is true while cancelTx.Commit runs. A commit is usually quick, and to close the
+	// connection doesn't stop it. So the driver waits for the server's answer, even if the server
+	// can't be asked to stop the commit.
+	committing bool
 }
 
 // BeginTx implements sqldriver.ConnBeginTx.
@@ -249,13 +254,45 @@ func (c *cancelConn) BeginTx(ctx context.Context, opts sqldriver.TxOptions) (sql
 	if err != nil {
 		return nil, err
 	}
-	return &cancelTx{Tx: tx, conn: c}, nil
+	return &cancelTx{Tx: tx, conn: c, ctx: ctx, readOnly: opts.ReadOnly}, nil
 }
 
 // cancelTx is a transaction of a cancelConn.
 type cancelTx struct {
 	sqldriver.Tx
-	conn *cancelConn
+	conn     *cancelConn
+	ctx      context.Context //nolint:containedctx // Commit has no ctx parameter.
+	readOnly bool
+}
+
+// Commit implements sqldriver.Tx. It can take long, for example if the server waits for a replica,
+// or another session has locked the server for a backup. If the user interrupts sq, Commit is
+// canceled like any other statement, although the context of the transaction usually isn't: see
+// libsq.DBWriter.
+func (t *cancelTx) Commit() error {
+	ctx, cancel := context.WithCancel(t.ctx)
+	defer cancel()
+	stop := t.conn.connector.grace.OnInterrupt(cancel)
+	defer stop()
+	t.conn.committing = true
+	defer func() { t.conn.committing = false }()
+
+	query := "COMMIT"
+	if t.readOnly {
+		query = "" // There's nothing to save.
+	}
+	_, err := t.conn.exec(ctx, query, func(ctx context.Context) (sqldriver.Result, error) {
+		// The Commit method of go-sql-driver's transaction does the same, but has no context.
+		res, err := t.conn.implConn.ExecContext(ctx, "COMMIT", nil)
+		if err != nil {
+			stop() // For canceledErr, the context must be canceled if sq has been interrupted.
+		}
+		return res, err
+	})
+	if err != nil && ctx.Err() != nil {
+		_ = t.conn.Close() // In case the transaction is still open.
+	}
+	return err
 }
 
 // rollbackLimit is how long a rollback can take once the user has interrupted sq. It must be less
@@ -446,7 +483,8 @@ const closingLimit = 100 * time.Millisecond
 // handleCancel is called when ctx, the context of the statement, has ended. If it was
 // canceled, handleCancel asks the server to stop the statement, and waits for it to end.
 // If that takes too long, or the server can't be asked, it has go-sql-driver close the
-// connection.
+// connection. But it waits for a commit even if the server can't be asked: see
+// cancelConn.committing.
 func (w *watch) handleCancel(ctx context.Context) {
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		return // The deadline passed, and implCtx has the same one.
@@ -460,8 +498,10 @@ func (w *watch) handleCancel(ctx context.Context) {
 
 	if err := w.kill(limitCtx); err != nil {
 		w.conn.connector.log.Warn("Failed to ask "+w.conn.sess.product()+" to cancel the statement", lga.Err, err)
-		w.closeImpl()
-		return
+		if !w.conn.committing {
+			w.closeImpl()
+			return
+		}
 	}
 	select {
 	case <-w.finished:
@@ -693,16 +733,27 @@ func mayWrite(toks []string) bool {
 	if len(toks) == 0 {
 		return false
 	}
-	if !slices.Contains(readVerbs, strings.ToUpper(toks[0])) {
+	verb := strings.ToUpper(toks[0])
+	if !slices.Contains(readVerbs, verb) {
 		return true
 	}
+	if slices.Contains([]string{"EXPLAIN", "DESCRIBE", "DESC"}, verb) &&
+		!slices.ContainsFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "ANALYZE") }) {
+		return false // It doesn't run the statement.
+	}
 	for i, tok := range toks {
+		isField := i > 0 && toks[i-1] == "." // As in "SELECT a.delete FROM a".
 		switch strings.ToUpper(tok) {
-		case "INTO", "DELETE":
+		case "INTO":
+			// Before it, the dot can also be that of a number, or of a variable such as "@a.".
 			return true
+		case "DELETE":
+			if !isField {
+				return true
+			}
 		case "UPDATE":
 			// The one of "SELECT ... FOR UPDATE" only locks.
-			if !strings.EqualFold(toks[max(i-1, 0)], "FOR") {
+			if !isField && !strings.EqualFold(toks[max(i-1, 0)], "FOR") {
 				return true
 			}
 		default:

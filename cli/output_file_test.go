@@ -3,12 +3,14 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -297,34 +299,149 @@ func TestCmdDBDump_OutputFile(t *testing.T) {
 // nothing was saved.
 func TestOutputFile_CanceledAfterWrite(t *testing.T) {
 	t.Parallel()
-	for query, want := range map[string]string{
-		"CREATE TABLE a (b INT)":               "canceled: the write may have been saved",
-		"INSERT INTO t VALUES (1) RETURNING a": "canceled: the write may have been saved",
-		"SELECT 1":                             "canceled",
+	const canceled, maybeSaved = "canceled", "canceled: the write may have been saved"
+	for _, tc := range []struct {
+		typ   drivertype.Type
+		query string
+		want  string
+	}{
+		{drivertype.SQLite, "SELECT 1", canceled},
+		{drivertype.SQLite, "CREATE TABLE a (b INT)", maybeSaved},
+		{drivertype.SQLite, "INSERT INTO t VALUES (1) RETURNING a", maybeSaved},
+		{drivertype.SQLite, "PRAGMA busy_timeout = 5000", canceled},
+		{drivertype.SQLite, "PRAGMA journal_mode(WAL)", maybeSaved},
+		{drivertype.SQLite, `PRAGMA main."optimize"`, maybeSaved},
 		// The comment isn't closed, so sq can't split it into statements.
-		"SELECT 1; CREATE TABLE a (b INT) /* c": "canceled: the write may have been saved",
+		{drivertype.SQLite, "SELECT 1; CREATE TABLE a (b INT) /* c", maybeSaved},
+		{drivertype.SQLite, "WITH x AS (SELECT 1 AS a) INSERT INTO t SELECT a FROM x RETURNING a /* c", maybeSaved},
+
+		{drivertype.DuckDB, "EXPLAIN ANALYZE SELECT 1", canceled},
+		{drivertype.DuckDB, "SELECT CAST(copy AS VARCHAR) FROM (SELECT 1 AS copy)", canceled},
+		{drivertype.DuckDB, "EXPLAIN ANALYSE INSERT INTO t VALUES (1)", maybeSaved},
+		{drivertype.DuckDB, "WITH x AS (INSERT INTO t VALUES (1) RETURNING a) SELECT a FROM x", maybeSaved},
 	} {
-		t.Run(query, func(t *testing.T) {
+		t.Run(tc.typ.String()+"/"+tc.query, func(t *testing.T) {
 			t.Parallel()
-			src := &source.Source{
-				Handle:   "@new",
-				Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "new.db")),
-			}
+			src := newFileSource(t, "@new", tc.typ)
 			require.NoError(t, testrun.New(t.Context(), t, nil).Add(*src).Exec("sql", "CREATE TABLE t (a INT)"))
-			requireCanceledOutput(t, src, query, want)
+			requireCanceledOutput(t, src, tc.query, tc.want)
 		})
 	}
 }
 
-// TestOutputFile_CanceledAfterBlock is like TestOutputFile_CanceledAfterWrite, for a
-// block, which can both change something and return results.
-func TestOutputFile_CanceledAfterBlock(t *testing.T) {
+// newFileSource returns a source of type typ, SQLite or DuckDB, whose file doesn't exist.
+func newFileSource(t *testing.T, handle string, typ drivertype.Type) *source.Source {
+	t.Helper()
+	fpath := filepath.ToSlash(filepath.Join(tu.TempDir(t), "new.db"))
+	return &source.Source{Handle: handle, Location: location.Parse(typ, typ.String()+"://"+fpath)}
+}
+
+// TestCmdSQL_Insert_CanceledAfterWrite verifies that if the query of an --insert also
+// writes, and the user interrupts sq while it's still inserting the rows, the error says
+// that the write may have been saved. The rows are gone from the source then.
+func TestCmdSQL_Insert_CanceledAfterWrite(t *testing.T) {
 	t.Parallel()
-	src := testh.New(t).Source(sakila.Maria)
-	requireCanceledOutput(t, src,
-		"BEGIN NOT ATOMIC CREATE TEMPORARY TABLE tmp(a INT); INSERT INTO tmp VALUES (1); SELECT a FROM tmp; END",
-		"canceled: the write may have been saved")
-	requireCanceledOutput(t, src, "SELECT 1", "canceled")
+	for query, want := range map[string]string{
+		"SELECT a FROM t":           "canceled",
+		"DELETE FROM t RETURNING a": "canceled: the write may have been saved",
+	} {
+		t.Run(query, func(t *testing.T) {
+			t.Parallel()
+			src, dest := newFileSource(t, "@src", drivertype.SQLite), newFileSource(t, "@dest", drivertype.SQLite)
+			exec := func(ctx context.Context, args ...string) (*testrun.TestRun, error) {
+				tr := testrun.New(ctx, t, nil).Hush().Add(*src, *dest)
+				return tr, tr.Exec(args...)
+			}
+			const numbers = "WITH RECURSIVE x(a) AS (SELECT 1 UNION ALL SELECT a + 1 FROM x WHERE a < 300) "
+			for handle, stmts := range map[string][]string{
+				"@src": {"CREATE TABLE t (a INT)", numbers + "INSERT INTO t SELECT a FROM x"},
+				// Each insert takes several milliseconds or more, so all of them take long.
+				"@dest": {
+					"CREATE TABLE t (a INT)", "CREATE TABLE n (a INT)", numbers + "INSERT INTO n SELECT a FROM x",
+					"CREATE TRIGGER slow BEFORE INSERT ON t BEGIN " +
+						"SELECT COUNT(*) FROM n x, n y, n z WHERE x.a + y.a + z.a = 1 AND z.a < 50; END",
+				},
+			} {
+				for _, stmt := range stmts {
+					_, err := exec(t.Context(), "sql", "--src", handle, stmt)
+					require.NoError(t, err)
+				}
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			errCh := make(chan error, 1)
+			go func() {
+				_, err := exec(ctx, "sql", "--src", "@src", "--insert", "@dest.t", query)
+				errCh <- err
+			}()
+			srcPath := strings.TrimPrefix(src.Location.Reveal(), "sqlite3://")
+			destPath := strings.TrimPrefix(dest.Location.Reveal(), "sqlite3://")
+			require.Eventually(t, func() bool {
+				_, err := os.Stat(destPath + "-journal") // It exists while rows are inserted.
+				return err == nil
+			}, time.Minute, 5*time.Millisecond)
+			if strings.HasPrefix(query, "DELETE") {
+				// SQLite commits the DELETE once sq has read all of its rows.
+				db, err := sql.Open("sqlite3", "file:"+srcPath+"?mode=ro")
+				require.NoError(t, err)
+				defer func() { require.NoError(t, db.Close()) }()
+				require.Eventually(t, func() bool {
+					n := -1
+					return db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM t").Scan(&n) == nil && n == 0
+				}, time.Minute, 20*time.Millisecond)
+				time.Sleep(100 * time.Millisecond) // Let sq notice that the query has completed.
+			}
+			cancel()
+			err := <-errCh
+			require.ErrorIs(t, err, context.Canceled)
+			require.EqualError(t, cli.HumanizeError(err), want)
+
+			tr, err := exec(t.Context(), "sql", "--src", "@dest", "--csv", "--no-header", "SELECT COUNT(*) FROM t")
+			require.NoError(t, err)
+			require.Equal(t, "0", strings.TrimSpace(tr.Out.String()), "it was interrupted too late")
+		})
+	}
+}
+
+// TestOutputFile_CanceledAfterResults is like TestOutputFile_CanceledAfterWrite, for
+// statements that return results, and can change something without a count of it. These
+// don't change anything that lasts.
+func TestOutputFile_CanceledAfterResults(t *testing.T) {
+	t.Parallel()
+	// These look like writes, but aren't.
+	reads := map[string][]string{
+		sakila.My: {"EXPLAIN FORMAT=JSON UPDATE actor SET first_name = 'a' WHERE actor_id = 1"},
+		sakila.Pg: {
+			"EXPLAIN UPDATE actor SET first_name = 'a' WHERE actor_id = 1",
+			"SELECT x.update AS delete FROM (SELECT 1 AS update) x",
+		},
+		sakila.Ora: {"WITH FUNCTION f(a INT) RETURN INT IS BEGIN RETURN a; END; SELECT f(1) AS a FROM dual"},
+	}
+	for handle, queries := range map[string][]string{
+		sakila.Maria: {
+			"CALL film_in_stock(1, 1, @a)",
+			"BEGIN NOT ATOMIC CREATE TEMPORARY TABLE tmp(a INT); INSERT INTO tmp VALUES (1); SELECT a FROM tmp; END",
+		},
+		sakila.My: {"CALL film_in_stock(1, 1, @a)"},
+		sakila.Pg: {
+			"WITH x AS (DELETE FROM actor WHERE false RETURNING actor_id) SELECT COUNT(*) FROM x",
+			`EXPLAIN ("analyze") DELETE FROM actor WHERE false`,
+		},
+		sakila.MS:  {"EXEC sp_executesql N'SELECT 1 AS a'"},
+		sakila.Ora: {"DECLARE c SYS_REFCURSOR; BEGIN OPEN c FOR SELECT 1 AS a FROM dual; DBMS_SQL.RETURN_RESULT(c); END;"},
+	} {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+			src := testh.New(t).Source(handle)
+			for _, query := range queries {
+				requireCanceledOutput(t, src, query, "canceled: the write may have been saved")
+			}
+			for _, query := range append(reads[handle], "SELECT actor_id FROM actor") {
+				requireCanceledOutput(t, src, query, "canceled")
+			}
+		})
+	}
 }
 
 // requireCanceledOutput requires that "sq sql query" fails with the wanted error if the

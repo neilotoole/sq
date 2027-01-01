@@ -20,7 +20,7 @@ RUN --mount=type=bind,source=packages/docker,target=/tmp/docker-packaging \
 # Set its permissions in the COPY layer so the binary occupies one layer.
 COPY --chmod=0755 $TARGETPLATFORM/sq /usr/local/bin/sq
 # Tells sq that it is running in this image, and which variant: see
-# cli/updatecheck/channel.go.
+# cli/versioncheck/channel.go.
 RUN echo slim > /etc/sq-image
 RUN mkdir -p /etc/bash_completion.d/ \
     && sq completion bash > /etc/bash_completion.d/sq \

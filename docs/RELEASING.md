@@ -335,8 +335,7 @@ Releases are cut by pushing a `v*` tag. A maintainer:
    make release-verify VERSION=vX.Y.Z
    ```
 
-   For the first release with `sqio`, this fails until you've
-   [created `sqio` on Gemfury](#before-the-first-release-create-sqio-on-gemfury).
+   `make release-verify` also fails if [`sqio`](#the-sqio-deb) isn't public in our apt repo.
 
 6. **Tags the verified commit and pushes the tag.** Use the version as the tag message.
 
@@ -390,7 +389,7 @@ inside the zip, breaks Windows updates, and nothing on our side fails. If a chan
 ### The sqio .deb
 
 Debian and Ubuntu have an unrelated package called `sq`
-([Sequoia](https://sequoia-pgp.org/), an OpenPGP tool), so since v0.62.0 our `.deb` is called `sqio`
+([Sequoia](https://sequoia-pgp.org/), an OpenPGP tool), so since v0.63.0 our `.deb` is called `sqio`
 ([#2569](https://github.com/neilotoole/sq/issues/2569)). The command is still `sq`, and the packages
 for other systems keep that name.
 
@@ -401,13 +400,13 @@ switched someone to it, their `sq` command would disappear.
 If the name `sq` is taken on another platform, use `sqio` there too. Don't raise our version, for
 example with an epoch, to win over the other package.
 
-Our apt repo (Gemfury) also has an empty package called `sq`, version `0.62.0`, which depends on
+Our apt repo (Gemfury) also has an empty package called `sq`, version `0.63.0`, which depends on
 `sqio`. It moves people who installed an older release from our repo, when they next run
 `apt upgrade`. For that to keep working:
 
-- **Never publish another `.deb` called `sq`** with version `0.62.0` or higher. `sqio` conflicts with
+- **Never publish another `.deb` called `sq`** with version `0.63.0` or higher. `sqio` conflicts with
   every `sq` except the empty one, so apt would leave those people on their old version.
-- **Don't delete the empty package**, and don't change `0.62.0` in
+- **Don't delete the empty package**, and don't change `0.63.0` in
   [`packages/apt/sq/control`](../packages/apt/sq/control) or in `overrides.deb` in `.goreleaser.yml`.
   `TestDebPackage` checks that they match.
 
@@ -415,73 +414,41 @@ Gemfury makes a new package private until someone changes it. `make release-veri
 workflow run [`scripts/check-apt-repo.sh`](../scripts/check-apt-repo.sh), which fails if `sqio` isn't
 public, because `install.sh` would then have nothing to install.
 
-The next two sections are for the first release with this name, and can be removed after that.
+Before v0.63.0, we uploaded an empty `sqio` `0.0.1`, to make the name public. `install.sh` ignores that
+version, and the empty `sq` needs `sqio` `0.63.0` or later, so neither can install it by mistake.
 
-#### Before the first release: create `sqio` on Gemfury
-
-Upload v0.61.0 as `sqio`, and make it public. Nobody gets it until `install.sh` looks for `sqio`,
-which starts with the release. Later versions of a public package are public too.
-
-1. Repackage the v0.61.0 `.deb` files. This writes them to `dist-apt/`:
-
-   ```shell
-   mkdir -p dist-apt
-   gh release download v0.61.0 -R neilotoole/sq -p 'sq_*.deb' -D dist-apt
-   docker run --rm -v "$PWD/dist-apt:/debs" -w /debs debian:stable-slim bash -euc '
-     for arch in amd64 arm64; do
-       dpkg-deb -R "sq_0.61.0_linux_$arch.deb" "/tmp/$arch"
-       sed -i -e "s/^Package: sq\$/Package: sqio/" \
-         -e "/^Description:/i Conflicts: sq (<< 0.62.0), sq (>> 0.62.0)" \
-         -e "/^Description:/i Replaces: sq (<< 0.62.0)" "/tmp/$arch/DEBIAN/control"
-       dpkg-deb --root-owner-group -b "/tmp/$arch" "sqio_0.61.0_linux_$arch.deb"
-     done'
-   ```
-
-2. Upload both. `FURY_TOKEN` is a Gemfury push token:
-
-   ```shell
-   for arch in amd64 arm64; do
-     curl -f -F "package=@dist-apt/sqio_0.61.0_linux_$arch.deb" \
-       "https://$FURY_TOKEN@push.fury.io/neilotoole/"
-   done
-   ```
-
-3. On the Gemfury dashboard, select `sqio`, and make it public.
-4. Run `scripts/check-apt-repo.sh`. Then try the new `install.sh` with the real repo, on `amd64` and
-   `arm64`:
-
-   ```shell
-   docker run --rm -v "$PWD/install.sh:/install.sh:ro" debian:stable sh -c 'sh /install.sh && dpkg -l sqio'
-   ```
+The next section is for the first release with this name, and can be removed after that.
 
 #### After the first release: publish the empty `sq`
 
 Until this is done, people with an older install stay on it, unless they rerun `install.sh`.
 
-1. Check that the new release's `sqio` is in our apt repo for both architectures. Otherwise, the
-   empty package moves people to the repackaged v0.61.0.
+1. Check that `sqio` `0.63.0` is in our apt repo for both architectures. Otherwise, apt can't install
+   the empty `sq`, so nobody moves.
 
    ```shell
    for arch in amd64 arm64; do
-     curl -fsSL -g "https://apt.fury.io/neilotoole/dists/*/*/binary-$arch/Packages" |
+     curl -fsSL -g "https://pkg.sq.io/apt/dists/*/*/binary-$arch/Packages" |
        awk -v RS= '/(^|\n)Package: sqio\n/'
    done
    ```
 
-2. Build the package. This writes `dist-apt/sq_0.62.0_all.deb`:
+2. On the Gemfury dashboard, delete version `0.0.1` of `sqio`. Check that `sqio` is still public, with
+   `scripts/check-apt-repo.sh`.
+3. Build the package. This writes `dist-apt/sq_0.63.0_all.deb`:
 
    ```shell
    scripts/build-apt-sq.sh
    ```
 
-3. Upload it to Gemfury, and not to the GitHub release:
+4. Upload it to Gemfury, and not to the GitHub release:
 
    ```shell
-   curl -f -F package=@dist-apt/sq_0.62.0_all.deb "https://$FURY_TOKEN@push.fury.io/neilotoole/"
+   curl -f -F package=@dist-apt/sq_0.63.0_all.deb "https://$FURY_TOKEN@push.fury.io/neilotoole/"
    ```
 
    It should be public straight away, because `sq` already is.
-4. Check that the index for each architecture lists `sq` `0.62.0`, with `Depends: sqio` and
+5. Check that the index for each architecture lists `sq` `0.63.0`, with `Depends: sqio (>= 0.63.0)` and
    `Homepage: https://sq.io`. Then test the move in containers, on `amd64` and `arm64`. That
    release's `install.sh` now installs `sqio` straight away, so go back to v0.61.0 first:
 
@@ -494,7 +461,7 @@ Until this is done, people with an older install stay on it, unless they rerun `
      dpkg -l sq sqio && sq version'
    ```
 
-If something is wrong, delete version `0.62.0` of `sq` on Gemfury. People who haven't upgraded yet
+If something is wrong, delete version `0.63.0` of `sq` on Gemfury. People who haven't upgraded yet
 then stay on their old version. For those who have, `sqio` keeps working.
 
 ### Renewing the Apple certificate

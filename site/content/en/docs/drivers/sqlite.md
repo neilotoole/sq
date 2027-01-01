@@ -81,8 +81,8 @@ $ sq sql --src @sakila/sl3 --readonly 'DELETE FROM actor'
 sq: SQL stmt against @sakila/sl3 failed: DELETE FROM actor: attempt to write a readonly database
 ```
 
-`--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode` and
-`_auto_vacuum`. It also refuses:
+`--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode`,
+`_auto_vacuum` and `_synchronous`. It also refuses:
 
 - Writes to temporary tables, and to files that the SQL attaches.
 - `VACUUM INTO`, which writes a copy of the database.
@@ -165,13 +165,19 @@ There is already a [feature request](https://github.com/neilotoole/sq/issues/86)
 add [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite/index) support.
 {{< /alert >}}
 
-### Unreadable virtual tables
+### Unreadable tables and views
 
 A virtual table can be read only if `sq` has the module and tokenizer that the table uses. For
 example, `sq` can't read a table that uses the SpatiaLite extension, or an FTS4 table that uses the
-`icu` tokenizer.
+`icu` tokenizer. It also can't read a virtual table whose data is damaged, or an FTS5 table whose
+content table is missing.
 
-[`sq inspect`](/docs/inspect) lists such a table with the reason, and prints a warning to `stderr`:
+A view can't be read if its query fails. For example, it may read a table that was dropped, or a
+virtual table that can't be read, or it may call a function that fails on one of the values.
+`sq inspect` counts a view's rows, but doesn't read every value, so it can miss an error that only a
+query of the view finds.
+
+[`sq inspect`](/docs/inspect) lists such a table or view with the reason, and prints a warning to `stderr`:
 
 ```shell
 $ sq inspect @docs
@@ -185,8 +191,8 @@ sq: warning: failed to read @docs.search: unknown tokenizer: icu
 ```
 
 In JSON and YAML, the table has an [`error`](/docs/inspect/table#table-error) field, and a
-[`definition`](/docs/inspect/table#table-definition) field with the statement that declares it. For
-text output, add `--verbose` to see the declaration.
+[`definition`](/docs/inspect/table#table-definition) field with the statement that declares it. Its
+columns aren't listed. For text output, add `--verbose` to see the declaration.
 
 If you inspect the table by name, as in `sq inspect @docs.search`, `sq` prints the same details, but
 the command fails. With `--output`, it doesn't write the file. A query on the table also fails.
@@ -256,5 +262,5 @@ functions, and the database file itself.
 | ------------ | -------------------------------------------------------------------------------------- |
 | `row_count`  | live `SELECT COUNT(*) FROM "tbl"`; `-1` if the table has an `error`                    |
 | `size`       | not reported: SQLite does not expose per-table storage                                 |
-| `error`      | SQLite's error, for a [virtual table](#unreadable-virtual-tables) that can't be opened |
+| `error`      | SQLite's error, for a [table or view](#unreadable-tables-and-views) that can't be read |
 | `definition` | `sql` from `sqlite_master`, only if the table has an `error`                           |

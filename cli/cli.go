@@ -387,6 +387,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	// the command tree when ExecuteWith looks for the command that the args
 	// invoke, as in "sq --config X completion bash".
 	rootCmd.InitDefaultCompletionCmd()
+	fixBashCompletion(rootCmd)
 
 	return rootCmd, registry
 }

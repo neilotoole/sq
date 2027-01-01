@@ -10,7 +10,7 @@ import (
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
@@ -19,17 +19,20 @@ import (
 // noticeIsTerminal is a seam for testing.
 var noticeIsTerminal = termz.IsTerminal
 
-// startUpdateSession starts the background update check for cmd, and
+// noticeIsGroupLeader is a seam for testing.
+var noticeIsGroupLeader = versioncheck.IsProcessGroupLeader
+
+// startUpdateSession starts the background version check for cmd, and
 // returns nil if the command, the user or the build doesn't allow it. All
 // of those are decided here, before any request starts.
 func startUpdateSession(
 	ctx context.Context, ru *run.Run, cmd *cobra.Command, o options.Options, completing bool,
-) *updatecheck.Session {
-	if ru.UpdateChecker == nil {
+) *versioncheck.Session {
+	if ru.UpdateChecker == nil || !OptVersionNotify.Get(o) {
 		return nil
 	}
 
-	inv := updatecheck.Invocation{
+	inv := versioncheck.Invocation{
 		Getenv:     os.Getenv,
 		Command:    cmd.CommandPath(),
 		Completing: completing,
@@ -39,21 +42,21 @@ func startUpdateSession(
 		// themselves, so ru.Stdout is still the terminal.
 		StdoutTerminal: noticeIsTerminal(ru.Stdout) && !cmdFlagChanged(cmd, flag.FileOutput),
 		StderrTerminal: noticeIsTerminal(ru.Stderr),
+		GroupLeader:    noticeIsGroupLeader(),
 	}
-	if !updatecheck.InvocationAllows(inv) {
-		return nil
+	allowed, reason := versioncheck.InvocationAllows(inv)
+	if allowed && versioncheck.IsDevVersion(buildinfo.Version) {
+		allowed, reason = false, reasonDevBuild
 	}
-
-	ch, inContainer := versionChannel()
-	if reason := versionOffReason(buildinfo.Version, ch, inContainer, OptUpdateCheck.Get(o)); reason != "" {
-		lg.FromContext(ctx).Debug("Update check off", "reason", reason)
+	if !allowed {
+		lg.FromContext(ctx).Debug("Version check skipped", "reason", reason)
 		return nil
 	}
 
 	return ru.UpdateChecker.Start(ctx, buildinfo.Version)
 }
 
-// printUpdateNotice finishes the command's update check, and tells the user
+// printUpdateNotice finishes the command's version check, and tells the user
 // on stderr if a new release is available. Call it only after the command
 // has succeeded and the run is closed, so that the notice can't land above
 // an error or among progress bars.
@@ -62,7 +65,7 @@ func printUpdateNotice(ctx context.Context, ru *run.Run) {
 		return
 	}
 
-	latest := ru.UpdateSession.Finish(ctx, updatecheck.ExitGrace)
+	latest := ru.UpdateSession.Finish(ctx, versioncheck.ExitGrace)
 	if latest == "" || ru.ErrOut == nil || ru.Writers == nil || ru.Writers.PrErr == nil {
 		return
 	}
@@ -72,11 +75,10 @@ func printUpdateNotice(ctx context.Context, ru *run.Run) {
 	pr.Muted.Fprint(w, "sq ")
 	pr.UpdateAvailable.Fprint(w, latest)
 	pr.Muted.Fprintf(w, " is available (you have %s).", buildinfo.Version)
-	ch, _ := versionChannel()
-	if hint := updatecheck.UpgradeHint(ch); hint != "" {
+	if hint := versioncheck.UpgradeHint(versionChannel()); hint != "" {
 		pr.Muted.Fprint(w, " To upgrade: "+hint)
 	}
 	fmt.Fprintln(w)
 	pr.Muted.Fprintln(w, "Check the CHANGELOG first: https://sq.io/changelog. To turn off these notices: "+
-		updatecheck.EnvarNoUpdateCheck+"=1")
+		"sq config set "+OptVersionNotify.Key()+" false")
 }

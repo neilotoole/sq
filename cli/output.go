@@ -307,6 +307,10 @@ or "Unix", or a strftime format such as "%Y-%m-%d". Note that time values are
 sometimes programmatically indistinguishable from datetime values. In that
 situation, use format.datetime instead.
 
+Some databases, such as SQLite and Postgres, return a time as text. If this
+option isn't set, that text is printed as it is, including any fractional
+seconds.
+
 `+timeLayoutsList,
 		options.TagOutput,
 	)
@@ -407,6 +411,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		Keyring: tablew.NewKeyringWriter(outCfg.out, outCfg.outPr),
 		Theme:   tablew.NewThemeWriter(outCfg.out, outCfg.outPr),
 		SQL:     sqlw.NewTextWriter(outCfg.out, outCfg.outPr),
+		Tbl:     tablew.NewTblWriter(outCfg.out),
 	}
 
 	if OptErrorFormat.Get(o) == format.JSON {
@@ -427,6 +432,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		w.Keyring = jsonw.NewKeyringWriter(outCfg.out, outCfg.outPr)
 		w.Theme = jsonw.NewThemeWriter(outCfg.out, outCfg.outPr)
 		w.SQL = sqlw.NewJSONWriter(outCfg.out, outCfg.outPr)
+		w.Tbl = jsonw.NewTblWriter(outCfg.out, outCfg.outPr)
 
 	case format.JSONL:
 		w.SQL = sqlw.NewJSONLWriter(outCfg.out, outCfg.outPr)
@@ -457,11 +463,18 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	case format.MermaidERD:
 		w.Metadata = mermaidw.NewMetadataWriter(outCfg.out, outCfg.outPr)
 
-	case format.PNGERD:
-		w.Metadata = erdimgw.NewPNGMetadataWriter(outCfg.out, outCfg.outPr)
-
-	case format.SVGERD:
-		w.Metadata = erdimgw.NewSVGMetadataWriter(outCfg.out, outCfg.outPr)
+	case format.PNGERD, format.SVGERD:
+		// These write warnings to errOut while there's a progress bar. The bar has to
+		// make way, or its next frame could erase the warning.
+		errOut := outCfg.errOut
+		if cmd != nil {
+			errOut = progress.FromContext(cmd.Context()).HideOnWriter(errOut)
+		}
+		newWriter := erdimgw.NewPNGMetadataWriter
+		if fm == format.SVGERD {
+			newWriter = erdimgw.NewSVGMetadataWriter
+		}
+		w.Metadata = newWriter(outCfg.out, errOut, outCfg.outPr)
 	default:
 	}
 
@@ -695,6 +708,9 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 	pr.FormatDatetimeAsNumber = OptDatetimeFormatAsNumber.Get(o)
 	pr.FormatTime = timez.FormatFunc(OptTimeFormat.Get(o))
 	pr.FormatTimeAsNumber = OptTimeFormatAsNumber.Get(o)
+	// If format.time isn't set, a time that the driver returns as text is printed
+	// as it is, because the default format would drop its fractional seconds.
+	pr.FormatTimeText = o.IsSet(OptTimeFormat)
 	pr.FormatDate = timez.FormatFunc(OptDateFormat.Get(o))
 	pr.FormatDateAsNumber = OptDateFormatAsNumber.Get(o)
 	pr.DecimalAsNumber = OptFormatDecimal.Get(o) == "number"
