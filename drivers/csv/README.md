@@ -15,7 +15,7 @@ user docs are at [Header row](https://sq.io/docs/detect#header-row).
    data if every column is text and the first row has a date, email address, URL, null marker or
    number with an exponent.
 2. **A model** decides the rest: 100 small decision trees in
-   [`libsq/driver/internal/headermodel`](../../libsq/driver/internal/headermodel). It looks at how the
+   [`internal/headerdetect`](../../internal/headerdetect). It looks at how the
    first row differs from the rows below it. The strongest sign is a value that doesn't fit its column,
    such as `actor_id` above numbers. Others are the length of the values, their share of digits and
    capitals, whether they appear again below, and whether they have words that column names often have.

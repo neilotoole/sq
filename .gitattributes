@@ -9,4 +9,4 @@ drivers/csv/testdata/actor_excel_csv_utf8_bom.csv -text
 **/testdata/location_golden.txt linguist-generated=true
 
 # The model that detects a header row, as its training script wrote it.
-libsq/driver/internal/headermodel/model.json linguist-generated=true
+internal/headerdetect/model.json linguist-generated=true

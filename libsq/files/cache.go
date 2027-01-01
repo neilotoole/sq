@@ -462,7 +462,7 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     changes CSV, TSV and XLSX, and strings such as "yes" in JSON, JSONA and
 //     JSONL.
 //   - v7 detects the header row of CSV, TSV and XLSX with a model, which
-//     decides differently for some files. See package headermodel.
+//     decides differently for some files. See package headerdetect.
 const (
 	cacheDBName        = "cache.v7.sqlite.db"
 	cacheChecksumsName = "checksums.v7.txt"

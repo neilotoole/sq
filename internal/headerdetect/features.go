@@ -1,4 +1,4 @@
-package headermodel
+package headerdetect
 
 import (
 	"bytes"
@@ -18,14 +18,17 @@ const (
 	numRowShape = 12
 	numFit      = 14
 	numShape    = 2*numRowShape + numFit
-	numNames    = 4
+
+	// NumNameFeatures is how many numbers NameFeatures returns.
+	NumNameFeatures = 4
 )
 
-// features returns what the model looks at: the shape of the first row, how
+// Features returns what the model looks at: the shape of the first row, how
 // that differs from the average of a few rows below it, how each value in the
 // first row fits its column, the evidence that the rules found, and how much of
-// the first row is in names.
-func features(rows [][]string, ev Evidence, names map[string]bool) []float32 {
+// the first row is in names. There must be at least two rows, and the first
+// must have a column.
+func Features(rows [][]string, ev Evidence, names map[string]bool) []float32 {
 	rows = trim(rows)
 	width := len(rows[0])
 	first := rowShape(rows[0], width)
@@ -37,7 +40,7 @@ func features(rows [][]string, ev Evidence, names map[string]bool) []float32 {
 		}
 	}
 
-	x := make([]float32, 0, numFeatures)
+	x := make([]float32, 0, NumFeatures)
 	x = append(x, first...)
 	x = append(x, diff...)
 	x = append(x, columnFit(rows)...)
@@ -211,6 +214,22 @@ func columnFit(rows [][]string) []float32 {
 		oneRepeated,
 		maxRepeat,
 	}
+}
+
+// NameFeatures returns the last NumNameFeatures numbers of Features, which are
+// the only ones that depend on names. Training uses it to try more than one list
+// of names.
+func NameFeatures(rows [][]string, names map[string]bool) []float32 {
+	rows = trim(rows)
+	return nameFit(rows[0], someBelow(rows), names)
+}
+
+// NameParts returns the words in s that names are compared with, in lowercase.
+// Training builds the list of names from these.
+func NameParts(s string) []string {
+	var parts []string
+	eachNamePart(s, func(word string) { parts = append(parts, word) })
+	return parts
 }
 
 // nameFit returns the share of the values in the first row that are made only of

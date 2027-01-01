@@ -1,12 +1,10 @@
-package driver
+package headerdetect
 
 import (
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/neilotoole/sq/libsq/driver/internal/headermodel"
 )
 
 // TestIsSureData verifies that a date or time in the first row marks it as data
@@ -101,7 +99,7 @@ func TestIsSureData(t *testing.T) {
 			if !tc.want {
 				return
 			}
-			got, err := DetectHeaderRow([][]string{{tc.val, "name"}, {"foo", "db"}, {"bar", "api"}})
+			got, err := Detect([][]string{{tc.val, "name"}, {"foo", "db"}, {"bar", "api"}})
 			require.NoError(t, err)
 			require.False(t, got)
 		})
@@ -113,27 +111,27 @@ func TestHeaderEvidence(t *testing.T) {
 	testCases := []struct {
 		name string
 		rows [][]string
-		want headermodel.Evidence
+		want Evidence
 	}{
-		{"text_over_ints", [][]string{{"id", "name"}, {"1", "Alice"}}, headermodel.OtherKind},
-		{"text_over_money", [][]string{{"price"}, {"$1,234.50"}}, headermodel.OtherKind},
-		{"percent_over_ints", [][]string{{"25%", "50%"}, {"1", "2"}}, headermodel.OtherKind},
-		{"percent_over_percents", [][]string{{"25%", "50%"}, {"1", "2%"}, {"3%", "4"}}, headermodel.SameKinds},
-		{"int_over_ints", [][]string{{"1", "Alice"}, {"2", "Bob"}}, headermodel.SameKinds},
-		{"int_over_text", [][]string{{"1", "x"}, {"foo", "2"}}, headermodel.OtherKind},
-		{"blank_over_ints", [][]string{{"", "name"}, {"1", "Alice"}}, headermodel.SameKinds},
-		{"narrower_first_row", [][]string{{"a"}, {"b", "c"}}, headermodel.SameKinds},
+		{"text_over_ints", [][]string{{"id", "name"}, {"1", "Alice"}}, OtherKind},
+		{"text_over_money", [][]string{{"price"}, {"$1,234.50"}}, OtherKind},
+		{"percent_over_ints", [][]string{{"25%", "50%"}, {"1", "2"}}, OtherKind},
+		{"percent_over_percents", [][]string{{"25%", "50%"}, {"1", "2%"}, {"3%", "4"}}, SameKinds},
+		{"int_over_ints", [][]string{{"1", "Alice"}, {"2", "Bob"}}, SameKinds},
+		{"int_over_text", [][]string{{"1", "x"}, {"foo", "2"}}, OtherKind},
+		{"blank_over_ints", [][]string{{"", "name"}, {"1", "Alice"}}, SameKinds},
+		{"narrower_first_row", [][]string{{"a"}, {"b", "c"}}, SameKinds},
 
-		{"names", [][]string{{"name", "city"}, {"Alice", "Paris"}}, headermodel.AllText},
-		{"duplicate_names", [][]string{{"name", "name"}, {"Alice", "Bob"}}, headermodel.AllText},
-		{"names_over_blanks", [][]string{{"name", "note"}, {"Alice", ""}}, headermodel.AllText},
-		{"repeated", [][]string{{"Paris"}, {"Oslo"}, {"Paris"}}, headermodel.Repeats},
-		{"repeated_with_spaces", [][]string{{"Paris "}, {"Oslo"}, {" Paris"}}, headermodel.Repeats},
-		{"blank_name", [][]string{{"name", " "}, {"Alice", "Paris"}}, headermodel.OddName},
-		{"no_letters", [][]string{{"name", "#"}, {"Alice", "Paris"}}, headermodel.OddName},
-		{"bool_name", [][]string{{"name", "no"}, {"Alice", "Paris"}}, headermodel.OddName},
-		{"len_100", [][]string{{strings.Repeat("é", 100)}, {"Alice"}}, headermodel.AllText},
-		{"len_101", [][]string{{strings.Repeat("é", 101)}, {"Alice"}}, headermodel.OddName},
+		{"names", [][]string{{"name", "city"}, {"Alice", "Paris"}}, AllText},
+		{"duplicate_names", [][]string{{"name", "name"}, {"Alice", "Bob"}}, AllText},
+		{"names_over_blanks", [][]string{{"name", "note"}, {"Alice", ""}}, AllText},
+		{"repeated", [][]string{{"Paris"}, {"Oslo"}, {"Paris"}}, Repeats},
+		{"repeated_with_spaces", [][]string{{"Paris "}, {"Oslo"}, {" Paris"}}, Repeats},
+		{"blank_name", [][]string{{"name", " "}, {"Alice", "Paris"}}, OddName},
+		{"no_letters", [][]string{{"name", "#"}, {"Alice", "Paris"}}, OddName},
+		{"bool_name", [][]string{{"name", "no"}, {"Alice", "Paris"}}, OddName},
+		{"len_100", [][]string{{strings.Repeat("é", 100)}, {"Alice"}}, AllText},
+		{"len_101", [][]string{{strings.Repeat("é", 101)}, {"Alice"}}, OddName},
 	}
 
 	for _, tc := range testCases {

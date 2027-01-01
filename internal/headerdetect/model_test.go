@@ -1,4 +1,4 @@
-package headermodel
+package headerdetect
 
 import (
 	"math"
@@ -10,7 +10,7 @@ import (
 
 // TestModel verifies that model.json fits the code, and that every tree ends.
 func TestModel(t *testing.T) {
-	m, err := load()
+	m, err := Default()
 	require.NoError(t, err)
 	require.Equal(t, 0.5, m.Threshold)
 	require.Len(t, m.Trees, 100)
@@ -30,7 +30,7 @@ func TestModel(t *testing.T) {
 			require.Greater(t, n.Right, j, "tree %d, node %d", i, j)
 			require.Less(t, max(n.Left, n.Right), len(tree), "tree %d, node %d", i, j)
 			require.GreaterOrEqual(t, n.Feature, 0, "tree %d, node %d", i, j)
-			require.Less(t, n.Feature, numFeatures, "tree %d, node %d", i, j)
+			require.Less(t, n.Feature, NumFeatures, "tree %d, node %d", i, j)
 		}
 	}
 }
@@ -60,7 +60,7 @@ func TestScore(t *testing.T) {
 				"刘洋,深圳,启用/陈静,杭州,停用", AllText, 0.5568237,
 		},
 	}
-	m, err := load()
+	m, err := Default()
 	require.NoError(t, err)
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,7 +68,7 @@ func TestScore(t *testing.T) {
 			for line := range strings.SplitSeq(tc.csv, "/") {
 				rows = append(rows, strings.Split(line, ","))
 			}
-			require.InDelta(t, tc.want, m.score(rows, tc.ev), 1e-6)
+			require.InDelta(t, tc.want, m.Score(rows, tc.ev), 1e-6)
 		})
 	}
 }
@@ -91,13 +91,14 @@ func TestFeatures_OddInput(t *testing.T) {
 	for name, rows := range testCases {
 		t.Run(name, func(t *testing.T) {
 			for ev := range Evidence(numEvidence) {
-				x := features(rows, ev, map[string]bool{"a": true})
-				require.Len(t, x, numFeatures)
+				x := Features(rows, ev, map[string]bool{"a": true})
+				require.Len(t, x, NumFeatures)
 				for i, v := range x {
 					require.False(t, math.IsNaN(float64(v)), "feature %d", i)
 				}
-				_, err := IsHeader(rows, ev)
+				m, err := Default()
 				require.NoError(t, err)
+				m.Score(rows, ev)
 			}
 		})
 	}
