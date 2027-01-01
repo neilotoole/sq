@@ -100,11 +100,13 @@ clear enough for a rule. The first row is a header if:
 
 - only its first value is blank, above a column that counts up by one, as in many files that pandas and
   R write, or
-- it has consecutive years, such as `2023` and `2024`, above columns of something else.
+- it has three or more consecutive years, such as `2022`, `2023` and `2024`, above columns of
+  something else.
 
 The first row is data if every column is text, or holds [UUIDs](#uuid-detection), and one of its values
 is a date or time, an email address, a URL, a null marker such as `NULL` or `N/A`, or a number with an
-exponent, such as `1e5`. In a date, only English month names are recognized.
+exponent, such as `1e5`. In a date, only English month names are recognized. The first row is also
+data if it has a null marker above numbers or dates, and no other value in it stands out.
 
 For any other file, a small model that's part of `sq` decides. It learned from thousands of public CSV
 files what sets a header apart from data: the text `actor_id` above a column of numbers, for example, or
@@ -116,10 +118,12 @@ there.
 - For `actor_no_header.csv`, `sq` generates the column names `A`, `B`, `C` and so on. You can
   [configure](/docs/config/#ingestcolumnrename) the generated names.
 
-The model can be wrong. `sq` is most likely to miss a header, or to take data for a header, if every
-column is text and there are only a few rows, or if every column is text and isn't in English. If data
-is taken for a header, the first row becomes the column names, and is missing from the rows. `sq` also
-can't find a header if the file has nothing below it.
+The model can be wrong, most often if every column is text, as then every value fits its column. Such
+a header can be missed even in a file with many rows, most of all if its names aren't English words,
+such as `Vorname`, `Stadt` and `Beruf`. `sq` then keeps every row, and names the columns `A`, `B`, `C`.
+The opposite mistake is rarer: data is taken for a header, so the first row becomes the column names,
+and is missing from the rows. A table with only two year columns, such as `state`, `2023` and `2024`,
+can be read as data too. `sq` also can't find a header if the file has nothing below it.
 
 If either happens, tell `sq` whether there's a header row:
 

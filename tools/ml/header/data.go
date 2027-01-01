@@ -82,7 +82,8 @@ func fetch(baseURL, from, name, path string) (err error) {
 		}
 		if resp.StatusCode != http.StatusOK {
 			_ = resp.Body.Close()
-			return errz.Errorf("%s%s: %s", baseURL, name, resp.Status)
+			return errz.Errorf("%s%s: %s: or set SQ_ML_DATA to a directory with the files",
+				baseURL, name, resp.Status)
 		}
 		src = resp.Body
 	default:

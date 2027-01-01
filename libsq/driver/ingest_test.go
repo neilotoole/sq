@@ -65,7 +65,7 @@ func TestDetectHeaderRow(t *testing.T) {
 
 		// Header: these names fit the columns below them.
 		{"bool_name_over_text", [][]string{{"no", "name"}, {"A1", "Alice"}, {"A2", "Bob"}}, true},
-		{"year_over_text", [][]string{{"2024", "2025", "2026"}, {"open", "closed", "open"}, {"pending", "open", "closed"}}, true},
+		{"year_over_text", [][]string{{"2024", "2025", "2026"}, {"a", "b", "a"}, {"c", "a", "b"}}, true},
 		{"year_over_ints", [][]string{{"2022", "2023", "2024"}, {"5", "7", "9"}, {"11", "3", "4"}}, true},
 		{"year_name_over_blank_col", [][]string{{"2024", "name"}, {"", "Alice"}, {"", "Bob"}}, true},
 

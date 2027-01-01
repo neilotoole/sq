@@ -452,7 +452,7 @@ The gaps that table papers over:
    in `drivers/json/ingest.go`.
 5. **Header row detection**: CSV, TSV and XLSX all use `driver.DetectHeaderRow` in
    `libsq/driver/ingest.go`. A few rules settle the clear cases, and a small model decides the rest
-   (`internal/headerdetect`). One of the things it looks at is whether, in some column,
+   (`internal/headerdetect`, trained and measured by `tools/ml`). One of the things it looks at is whether, in some column,
    the first row's value is a different kind from the values below it and doesn't fit them
    (`headerEvidence`). That builds on `headerdetect.DetectHeaderKinds`, which uses
    `headerdetect.HeaderDetectKind` to count UUIDs as text and compare numeric kinds alike, even when a

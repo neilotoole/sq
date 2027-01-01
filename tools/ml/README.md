@@ -29,9 +29,13 @@ It takes a few minutes.
 
 Then update the expected scores in `TestScore` in `internal/headerdetect/model_test.go`.
 
-The same data and settings give about the same accuracy, not always the same bytes. A model is as
-good as the one in the record if, on each test set, its errors on whole files are within 15% of the
-recorded ones.
+The same data and settings gave the same `model.json`, byte for byte, when trained twice on an Apple
+Silicon Mac. Other machines may differ in the last digits. A change to the data moves the scores more:
+in three runs that each left out a random 1% of the training files, the errors on whole files were 77
+to 80 on the GitTables test files, and 44 to 46 on the Wiki ones.
+
+The model in `sq` has 82 and 38 errors on those. Count a retrained model as about as good if it has no
+more than 25% above that on either, and look into it if it does.
 
 ## Evaluate a model
 
@@ -58,25 +62,38 @@ Run these from `tools/ml`.
 
 ## The data
 
-The snapshot is a set of files that doesn't change. Each test and training file has one line of JSON
+The snapshot is a set of files that doesn't change, published as the files of a release of
+[sq-bench](https://github.com/neilotoole/sq-bench). Each test and training file has one line of JSON
 per CSV file, with its first 260 rows. `make ml-header-train` and `make ml-header-eval` download
-them to `.data/`. To use copies that you already have, set `SQ_ML_DATA` to their directory.
+them to `.data/`, and check them against the checksums in `header/data.json`. To use copies that you
+already have, set `SQ_ML_DATA` to their directory.
 
-| File                      | What it is                                                                        |
-| ------------------------- | --------------------------------------------------------------------------------- |
-| `datagov-train.jsonl.gz`  | Training: CSV files from [Data.gov](https://catalog.data.gov) with open licenses. |
-| `datagov-train-files.csv` | The publisher, URL and license of each training file.                             |
-| `wiki-test.jsonl.gz`      | Test: [WikiDBs-10k](https://zenodo.org/records/8227452), CC BY 4.0.               |
-| `gittables-test.jsonl.gz` | Test: a sample of [GitTables](https://zenodo.org/records/6515973), CC0.           |
+| File                      | What it is                                                              |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `datagov-train.jsonl.gz`  | Training: 7,582 CSV files from [Data.gov](https://catalog.data.gov).    |
+| `datagov-train-files.csv` | The publisher, URL and license of each training file.                   |
+| `wiki-test.jsonl.gz`      | Test: [WikiDBs-10k](https://zenodo.org/records/8227452), CC BY 4.0.     |
+| `gittables-test.jsonl.gz` | Test: a sample of [GitTables](https://zenodo.org/records/6515973), CC0. |
 
 Never train on a test file.
+
+The training files are those with these licenses. The other 744 of the 8,326 files in the sample have
+the publisher's own terms, a share-alike, non-commercial or no-derivatives license, or aren't marked
+as public.
+
+| License                                  | Files |
+| ---------------------------------------- | ----- |
+| Public domain, including CC0 and PDDL    | 3,360 |
+| Attribution only, such as CC BY          | 954   |
+| None stated, state and local governments | 2,750 |
+| None stated, federal agencies            | 518   |
 
 Which GitTables files have no header row was labeled by an AI, not by a person. Where `sq`'s old
 rule and the first model agreed and nobody looked, the label is their answer.
 
-To make a new snapshot, collect the samples and the list of files whose licenses allow publishing
-them, then run [`header/snapshot.py`](header/snapshot.py) and put the checksums that it prints in
-`header/data.json`. Data.gov files change and disappear, so publish the new snapshot instead of
+To make a new snapshot, collect the samples and the list of files to publish, then run
+[`header/snapshot.py`](header/snapshot.py), publish what it writes as a new release, and put the
+release's address and the checksums that it prints in `header/data.json`. Data.gov files change and disappear, so publish the new snapshot instead of
 downloading the files again at training time.
 
 ## Check these tools

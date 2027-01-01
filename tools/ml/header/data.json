@@ -1,5 +1,5 @@
 {
-  "base_url": "",
+  "base_url": "https://github.com/neilotoole/sq-bench/releases/download/ml-header-data-v1/",
   "files": [
     {
       "name": "datagov-train.jsonl.gz",
