@@ -134,12 +134,12 @@ func TestGrip_NoRowCounts_ViewNotRun(t *testing.T) {
 			grip := th.Open(src)
 
 			for _, name := range wantNames[1:] {
-				_, err := grip.TableMetadata(th.Context, name, driver.WithRowCounts)
-				require.Error(t, err, "the query of %s should fail", name)
+				require.Error(t, readTableErr(th, grip, name, driver.WithRowCounts), "the query of %s should fail", name)
 
 				tblMD, err := grip.TableMetadata(th.Context, name, driver.NoRowCounts)
 				require.NoError(t, err, name)
 				require.Equal(t, int64(-1), tblMD.RowCount)
+				require.Empty(t, tblMD.Error)
 				require.Len(t, tblMD.Columns, 1)
 			}
 
@@ -168,13 +168,24 @@ func TestGrip_NoRowCounts_BrokenView(t *testing.T) {
 			th.ExecSQL(src, "DROP TABLE tbl")
 			grip := th.Open(src)
 
-			_, wantErr := grip.TableMetadata(th.Context, "vw", driver.WithRowCounts)
+			wantErr := readTableErr(th, grip, "vw", driver.WithRowCounts)
 			require.Error(t, wantErr)
-			_, gotErr := grip.TableMetadata(th.Context, "vw", driver.NoRowCounts)
+			gotErr := readTableErr(th, grip, "vw", driver.NoRowCounts)
 			require.EqualError(t, gotErr, wantErr.Error())
 			require.Equal(t, errz.Has[*driver.NotExistError](wantErr), errz.Has[*driver.NotExistError](gotErr))
 		})
 	}
+}
+
+// readTableErr returns the reason that tblName's metadata can't be read, or nil.
+// SQLite reports it in the metadata of the table, and the other drivers return it
+// as an error.
+func readTableErr(th *testh.Helper, grip driver.Grip, tblName string, counts driver.RowCounts) error {
+	tblMD, err := grip.TableMetadata(th.Context, tblName, counts)
+	if err == nil && tblMD.Error != "" {
+		return errz.New(tblMD.Error)
+	}
+	return err
 }
 
 // newScratchSource returns a source for an empty database of its own, of the
