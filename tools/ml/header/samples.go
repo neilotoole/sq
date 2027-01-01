@@ -73,6 +73,9 @@ type fileCopy struct {
 // copiesOf returns the two copies of s. If language isn't blank, the words are
 // replaced with made-up ones; see disguise.go.
 func copiesOf(s *sample, language string) ([]*fileCopy, error) {
+	if s.Cut < 1 || s.Cut > len(s.Text) {
+		return nil, errz.Errorf("cut is %d, but has to be from 1 to %d, the length of the text", s.Cut, len(s.Text))
+	}
 	copies := []*fileCopy{{name: "header", header: s.Label != "data"}, {name: "data"}}
 	copies[0].rows, copies[0].err = readRows(s.Text)
 	copies[1].rows, copies[1].err = readRows(s.Text[s.Cut:])

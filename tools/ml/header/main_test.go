@@ -63,6 +63,17 @@ func TestEval(t *testing.T) {
 		err := run(append(append([]string{"eval", "-model", model}, args...), set), out)
 		require.ErrorContains(t, err, `two models are called "built-in"`)
 	}
+	require.ErrorContains(t, run([]string{"eval", "-model", model, set, set}, out), `two files are called "set"`)
+}
+
+func TestCopiesOf_Cut(t *testing.T) {
+	for _, cut := range []int{-1, 0, 5} {
+		_, err := copiesOf(&sample{Text: "a\n1\n", Cut: cut}, "")
+		require.ErrorContains(t, err, "cut is")
+	}
+	copies, err := copiesOf(&sample{Text: "a\n1\n", Cut: 2}, "")
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"1"}}, copies[1].rows)
 }
 
 func TestReport(t *testing.T) {
