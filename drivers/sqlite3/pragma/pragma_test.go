@@ -3,6 +3,7 @@ package pragma_test
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -69,6 +70,43 @@ func TestProperties_ModuleList(t *testing.T) {
 		require.True(t, ok)
 		require.Equal(t, want, got, "after use of %s", fn)
 	}
+}
+
+// TestProperties_TableListOrder verifies that table_list is sorted by name. The
+// order in which SQLite lists tables depends on the order in which they were
+// created.
+func TestProperties_TableListOrder(t *testing.T) {
+	stmts := []string{
+		"CREATE TABLE t1 (a)", "CREATE TABLE t2 (a)", "CREATE VIEW v1 AS SELECT 1", "CREATE TABLE T0 (a)",
+		"CREATE TEMP TABLE a1 (a)",
+	}
+	tableNames := func() []string {
+		db, err := sql.Open("sqlite3", ":memory:")
+		require.NoError(t, err)
+		defer func() { require.NoError(t, db.Close()) }()
+		db.SetMaxOpenConns(1)
+		for _, stmt := range stmts {
+			_, err = db.ExecContext(t.Context(), stmt)
+			require.NoError(t, err)
+		}
+
+		val, ok, err := pragma.Read(t.Context(), db, "table_list", wrapError)
+		require.NoError(t, err)
+		require.True(t, ok)
+		var names []string
+		for _, item := range val.([]any) {
+			row := item.(map[string]any)
+			names = append(names, row["schema"].(string)+"."+row["name"].(string))
+		}
+		return names
+	}
+
+	want := []string{
+		"main.T0", "main.sqlite_schema", "main.t1", "main.t2", "main.v1", "temp.a1", "temp.sqlite_temp_schema",
+	}
+	require.Equal(t, want, tableNames())
+	slices.Reverse(stmts)
+	require.Equal(t, want, tableNames())
 }
 
 // An application table or view can have the same name as a pragma function.
