@@ -73,6 +73,9 @@ These changes affect `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbp
   position, use its `schema` and `name` instead. ([#2599])
 - ☢️ CSV, Excel and other document sources: `synchronous` is now always `1`. Before, it was `0`
   unless the file was already in the cache. ([#2599])
+- SQLite and rqlite: `ncol` in `table_list` is now right for a valid view if another view is broken,
+  such as one that reads a dropped table. Before, it could be `0`. It's still `0` for the broken
+  view. The same goes for virtual tables. ([#2603])
 
 ## v0.61.0 {#v0-61-0}
 
@@ -510,3 +513,4 @@ each revision.
 [#2583]: https://github.com/neilotoole/sq/pull/2583
 [#2595]: https://github.com/neilotoole/sq/pull/2595
 [#2599]: https://github.com/neilotoole/sq/pull/2599
+[#2603]: https://github.com/neilotoole/sq/pull/2603
