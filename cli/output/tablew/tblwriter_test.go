@@ -20,10 +20,11 @@ func TestTblWriter(t *testing.T) {
 		buf := &bytes.Buffer{}
 		w := tablew.NewTblWriter(buf, output.NewPrinting())
 		err := w.Copied(output.TblCopyResult{
-			From:       "@demo.t",
-			To:         "@demo.t_copy",
-			Data:       true,
-			RowsCopied: &rows,
+			Target:       "@demo",
+			FromTable:    "t",
+			ToTable:      "t_copy",
+			DataCopied:   true,
+			RowsAffected: &rows,
 		})
 		require.NoError(t, err)
 		require.Equal(t, "Copied table: @demo.t --> @demo.t_copy (2 rows copied)\n", buf.String())
@@ -35,9 +36,10 @@ func TestTblWriter(t *testing.T) {
 		buf := &bytes.Buffer{}
 		w := tablew.NewTblWriter(buf, output.NewPrinting())
 		err := w.Copied(output.TblCopyResult{
-			From: "@demo.t",
-			To:   "@demo.t_copy",
-			Data: false,
+			Target:     "@demo",
+			FromTable:  "t",
+			ToTable:    "t_copy",
+			DataCopied: false,
 		})
 		require.NoError(t, err)
 		require.Equal(t, "Copied table: @demo.t --> @demo.t_copy\n", buf.String())
@@ -49,9 +51,10 @@ func TestTblWriter(t *testing.T) {
 		buf := &bytes.Buffer{}
 		w := tablew.NewTblWriter(buf, output.NewPrinting())
 		err := w.Copied(output.TblCopyResult{
-			From: "@demo.t",
-			To:   "@demo.t_copy",
-			Data: true,
+			Target:     "@demo",
+			FromTable:  "t",
+			ToTable:    "t_copy",
+			DataCopied: true,
 		})
 		require.NoError(t, err)
 		require.Equal(t, "Copied table: @demo.t --> @demo.t_copy (rows copied: unsupported)\n", buf.String())

@@ -24,15 +24,16 @@ func NewTblWriter(out io.Writer, pr *output.Printing) output.TblWriter {
 
 // Copied implements output.TblWriter.
 func (w *tblWriter) Copied(result output.TblCopyResult) error {
-	msg := fmt.Sprintf("Copied table: %s --> %s", result.From, result.To)
-	if result.Data {
+	msg := fmt.Sprintf("Copied table: %s.%s --> %s.%s",
+		result.Target, result.FromTable, result.Target, result.ToTable)
+	if result.DataCopied {
 		switch {
-		case result.RowsCopied == nil:
+		case result.RowsAffected == nil:
 			msg += " (rows copied: unsupported)"
-		case *result.RowsCopied == 1:
+		case *result.RowsAffected == 1:
 			msg += " (1 row copied)"
 		default:
-			msg += fmt.Sprintf(" (%d rows copied)", *result.RowsCopied)
+			msg += fmt.Sprintf(" (%d rows copied)", *result.RowsAffected)
 		}
 	}
 	_, err := fmt.Fprintln(w.out, msg)

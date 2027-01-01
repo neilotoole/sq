@@ -22,26 +22,28 @@ func NewTblWriter(out io.Writer, pr *output.Printing) output.TblWriter {
 
 // Copied implements output.TblWriter.
 func (w *tblWriter) Copied(result output.TblCopyResult) error {
-	type copyOutput struct {
-		RowsCopied *int64 `json:"rows_copied"`
-		From       string `json:"from"`
-		To         string `json:"to"`
-		Data       bool   `json:"data"`
+	type copyOutput struct { //nolint:govet // The field order is that of the output.
+		Target       string `json:"target"`
+		FromTable    string `json:"from_table"`
+		ToTable      string `json:"to_table"`
+		DataCopied   bool   `json:"data_copied"`
+		RowsAffected *int64 `json:"rows_affected"`
 	}
 	return writeJSON(w.out, w.pr, copyOutput{
-		From:       result.From,
-		To:         result.To,
-		Data:       result.Data,
-		RowsCopied: result.RowsCopied,
+		Target:       result.Target,
+		FromTable:    result.FromTable,
+		ToTable:      result.ToTable,
+		DataCopied:   result.DataCopied,
+		RowsAffected: result.RowsAffected,
 	})
 }
 
 // Truncated implements output.TblWriter.
 func (w *tblWriter) Truncated(results []output.TblTruncateResult) error {
-	type truncateOutput struct {
-		RowsAffected *int64 `json:"rows_affected"`
+	type truncateOutput struct { //nolint:govet // The field order is that of the output.
 		Target       string `json:"target"`
 		Table        string `json:"table"`
+		RowsAffected *int64 `json:"rows_affected"`
 	}
 	out := make([]truncateOutput, len(results))
 	for i, result := range results {

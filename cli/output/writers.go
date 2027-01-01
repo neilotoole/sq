@@ -240,15 +240,18 @@ type ConfigWriter interface {
 
 // TblCopyResult describes the result of "sq tbl copy".
 type TblCopyResult struct {
-	// RowsCopied is the number of rows copied, or nil when data was not
+	// RowsAffected is the number of rows copied, or nil when data was not
 	// copied or the driver cannot report a row count.
-	RowsCopied *int64
-	// From is the source table in "@handle.table" form.
-	From string
-	// To is the destination table in "@handle.table" form.
-	To string
-	// Data indicates whether table data was copied.
-	Data bool
+	RowsAffected *int64
+	// Target is the handle of the source that holds both tables.
+	Target string
+	// FromTable is the name of the table that was copied.
+	FromTable string
+	// ToTable is the name of the new table.
+	ToTable string
+	// DataCopied is true if the table's rows were copied, and false if only
+	// its structure was.
+	DataCopied bool
 }
 
 // TblTruncateResult describes the result of truncating one table in
@@ -268,7 +271,9 @@ type TblWriter interface {
 	// Copied outputs the result of "sq tbl copy".
 	Copied(result TblCopyResult) error
 	// Truncated outputs the results of "sq tbl truncate". A single call
-	// may include multiple tables so that JSON output is one document.
+	// may include multiple tables so that JSON output is one document. If
+	// the command failed partway, results has the tables truncated before
+	// the failure.
 	Truncated(results []TblTruncateResult) error
 }
 

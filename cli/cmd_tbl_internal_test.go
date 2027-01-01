@@ -55,24 +55,25 @@ func TestCmdTblTruncate_ResolvesSecrets(t *testing.T) {
 
 func TestNewTblCopyResult(t *testing.T) {
 	t.Run("with data", func(t *testing.T) {
-		got := newTblCopyResult("@s.t", "@s.t2", true, 2)
-		require.Equal(t, "@s.t", got.From)
-		require.Equal(t, "@s.t2", got.To)
-		require.True(t, got.Data)
-		require.NotNil(t, got.RowsCopied)
-		require.Equal(t, int64(2), *got.RowsCopied)
+		got := newTblCopyResult("@s", "t", "t2", true, 2)
+		require.Equal(t, "@s", got.Target)
+		require.Equal(t, "t", got.FromTable)
+		require.Equal(t, "t2", got.ToTable)
+		require.True(t, got.DataCopied)
+		require.NotNil(t, got.RowsAffected)
+		require.Equal(t, int64(2), *got.RowsAffected)
 	})
 
 	t.Run("without data", func(t *testing.T) {
-		got := newTblCopyResult("@s.t", "@s.t2", false, 0)
-		require.False(t, got.Data)
-		require.Nil(t, got.RowsCopied)
+		got := newTblCopyResult("@s", "t", "t2", false, 0)
+		require.False(t, got.DataCopied)
+		require.Nil(t, got.RowsAffected)
 	})
 
 	t.Run("unsupported row count", func(t *testing.T) {
-		got := newTblCopyResult("@s.t", "@s.t2", true, dialect.RowsAffectedUnsupported)
-		require.True(t, got.Data)
-		require.Nil(t, got.RowsCopied)
+		got := newTblCopyResult("@s", "t", "t2", true, dialect.RowsAffectedUnsupported)
+		require.True(t, got.DataCopied)
+		require.Nil(t, got.RowsAffected)
 	})
 }
 

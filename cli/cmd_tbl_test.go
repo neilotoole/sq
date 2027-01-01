@@ -3,6 +3,7 @@ package cli_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -505,17 +506,19 @@ func TestCmdTblCopyJSON(t *testing.T) {
 		require.NoError(t, err)
 
 		var got struct {
-			From       string `json:"from"`
-			To         string `json:"to"`
-			Data       bool   `json:"data"`
-			RowsCopied *int64 `json:"rows_copied"`
+			Target       string `json:"target"`
+			FromTable    string `json:"from_table"`
+			ToTable      string `json:"to_table"`
+			DataCopied   bool   `json:"data_copied"`
+			RowsAffected *int64 `json:"rows_affected"`
 		}
 		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
-		require.Equal(t, srcTblHandle, got.From)
-		require.Equal(t, src.Handle+"."+destTbl, got.To)
-		require.True(t, got.Data)
-		require.NotNil(t, got.RowsCopied)
-		require.Equal(t, int64(sakila.TblActorCount), *got.RowsCopied)
+		require.Equal(t, src.Handle, got.Target)
+		require.Equal(t, sakila.TblActor, got.FromTable)
+		require.Equal(t, destTbl, got.ToTable)
+		require.True(t, got.DataCopied)
+		require.NotNil(t, got.RowsAffected)
+		require.Equal(t, int64(sakila.TblActorCount), *got.RowsAffected)
 		require.NotContains(t, tr.Out.String(), "Copied table:")
 	})
 
@@ -528,16 +531,18 @@ func TestCmdTblCopyJSON(t *testing.T) {
 		require.NoError(t, err)
 
 		var got struct {
-			From       string `json:"from"`
-			To         string `json:"to"`
-			Data       bool   `json:"data"`
-			RowsCopied *int64 `json:"rows_copied"`
+			Target       string `json:"target"`
+			FromTable    string `json:"from_table"`
+			ToTable      string `json:"to_table"`
+			DataCopied   bool   `json:"data_copied"`
+			RowsAffected *int64 `json:"rows_affected"`
 		}
 		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
-		require.Equal(t, srcTblHandle, got.From)
-		require.Equal(t, src.Handle+"."+destTbl, got.To)
-		require.False(t, got.Data)
-		require.Nil(t, got.RowsCopied)
+		require.Equal(t, src.Handle, got.Target)
+		require.Equal(t, sakila.TblActor, got.FromTable)
+		require.Equal(t, destTbl, got.ToTable)
+		require.False(t, got.DataCopied)
+		require.Nil(t, got.RowsAffected)
 		require.Equal(t, int64(0), th.RowCount(src, destTbl))
 	})
 }
@@ -579,4 +584,67 @@ func TestCmdTblTruncateJSON(t *testing.T) {
 		require.Equal(t, int64(0), th.RowCount(src, wantTbl))
 	}
 	require.NotContains(t, tr.Out.String(), "Truncated")
+}
+
+// TestCmdTblTruncate_PartialFailure tests that if a table can't be truncated,
+// the command still reports the tables that it truncated before that one.
+func TestCmdTblTruncate_PartialFailure(t *testing.T) {
+	const missingTbl = "no_such_table"
+
+	testCases := []struct {
+		name string
+		args []string
+		// want returns the expected stdout, given the truncated table.
+		want func(handle, tbl string) string
+	}{
+		{
+			name: "text",
+			args: []string{"--text"},
+			want: func(handle, tbl string) string {
+				return fmt.Sprintf("Truncated %d rows from %s.%s\n", sakila.TblActorCount, handle, tbl)
+			},
+		},
+		{
+			name: "json",
+			args: []string{"--json"},
+			want: func(handle, tbl string) string {
+				return fmt.Sprintf(`[
+  {
+    "target": %q,
+    "table": %q,
+    "rows_affected": %d
+  }
+]
+`, handle, tbl, sakila.TblActorCount)
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.SL3)
+			tbl1 := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
+			tbl3 := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
+
+			// The missing table comes second, so tbl3 is never reached.
+			args := append([]string{"tbl", "truncate"}, tc.args...)
+			args = append(args, src.Handle+"."+tbl1, src.Handle+"."+missingTbl, src.Handle+"."+tbl3)
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			err := tr.Exec(args...)
+			require.ErrorContains(t, err, missingTbl)
+			require.Equal(t, tc.want(src.Handle, tbl1), tr.Out.String())
+			require.Equal(t, int64(0), th.RowCount(src, tbl1))
+			require.Equal(t, int64(sakila.TblActorCount), th.RowCount(src, tbl3))
+		})
+	}
+
+	t.Run("first_table_fails", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.SL3)
+		tr := testrun.New(th.Context, t, nil).Add(*src)
+		err := tr.Exec("tbl", "truncate", "--json", src.Handle+"."+missingTbl)
+		require.ErrorContains(t, err, missingTbl)
+		require.Empty(t, tr.Out.String())
+	})
 }

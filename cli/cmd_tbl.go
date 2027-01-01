@@ -154,8 +154,9 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 	}
 
 	return ru.Writers.Tbl.Copied(newTblCopyResult(
-		fmt.Sprintf("%s.%s", tblHandles[0].handle, tblHandles[0].tbl),
-		fmt.Sprintf("%s.%s", tblHandles[1].handle, tblHandles[1].tbl),
+		tblHandles[0].handle,
+		tblHandles[0].tbl,
+		tblHandles[1].tbl,
 		copyData,
 		copied,
 	))
@@ -203,11 +204,26 @@ func execTblTruncate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	results := make([]output.TblTruncateResult, 0, len(tblHandles))
+	results, err := truncateTables(ctx, ru, tblHandles)
+	if len(results) == 0 {
+		return err
+	}
+
+	// If a table failed, still report those already truncated.
+	return errz.Append(err, ru.Writers.Tbl.Truncated(results))
+}
+
+// truncateTables truncates each of tblHandles in turn, stopping at the first
+// error. The returned results describe the tables that were truncated, and are
+// valid even if err is non-nil.
+func truncateTables(ctx context.Context, ru *run.Run, tblHandles []tblHandle) (
+	results []output.TblTruncateResult, err error,
+) {
+	results = make([]output.TblTruncateResult, 0, len(tblHandles))
 	for _, tblH := range tblHandles {
 		var affected int64
 		if !tblH.drvr.DriverMetadata().IsSQL {
-			return errz.Errorf("driver {%s} for source %s doesn't support truncate",
+			return results, errz.Errorf("driver {%s} for source %s doesn't support truncate",
 				tblH.drvr.DriverMetadata().Type, tblH.src.Handle)
 		}
 
@@ -215,13 +231,13 @@ func execTblTruncate(cmd *cobra.Command, args []string) error {
 		affected, err = truncateTable(ctx, ru.SecretRegistry, tblH.drvr.(driver.SQLDriver), tblH.src, tblH.tbl)
 		bar.Stop()
 		if err != nil {
-			return err
+			return results, err
 		}
 
 		results = append(results, newTblTruncateResult(tblH.src.Handle, tblH.tbl, affected))
 	}
 
-	return ru.Writers.Tbl.Truncated(results)
+	return results, nil
 }
 
 // truncateTable truncates table tbl of src, using drvr. A driver's Truncate
@@ -238,12 +254,12 @@ func truncateTable(ctx context.Context, reg *secret.Registry, drvr driver.SQLDri
 }
 
 // newTblCopyResult builds the copy result passed to the output writer.
-// RowsCopied is nil when data was not copied or the driver cannot report
+// RowsAffected is nil when data was not copied or the driver cannot report
 // a row count.
-func newTblCopyResult(from, to string, copyData bool, copied int64) output.TblCopyResult {
-	result := output.TblCopyResult{From: from, To: to, Data: copyData}
+func newTblCopyResult(handle, fromTbl, toTbl string, copyData bool, copied int64) output.TblCopyResult {
+	result := output.TblCopyResult{Target: handle, FromTable: fromTbl, ToTable: toTbl, DataCopied: copyData}
 	if copyData && copied != dialect.RowsAffectedUnsupported {
-		result.RowsCopied = &copied
+		result.RowsAffected = &copied
 	}
 	return result
 }
