@@ -103,8 +103,11 @@ by their context.
 
 ### Memory
 
-Nothing in the pipeline holds a whole table in memory. Memory is bounded by the channel buffers
-(`tuning.record-buffer`) and the size of the largest hunk (`diff.max-hunk-size`).
+Nothing in the pipeline holds a whole table in memory, except a keyless
+`--data` diff of two tables on the same PostgreSQL source: that path buffers
+the first side until its transaction ends (see [Stable reads](#stable-reads)).
+Otherwise memory is bounded by the channel buffers (`tuning.record-buffer`)
+and the size of the largest hunk (`diff.max-hunk-size`).
 
 ## Row matching
 
@@ -224,6 +227,17 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   gives the order, would cost a full sort of the table before the first row arrives: on 5M rows, an
   early `--stop` took 1.4 s with an integer first column and about 9 s with a text first column,
   against 0.2 to 0.5 s unordered.
+  A keyless diff of two tables on the same PostgreSQL source reads them one
+  after the other. Each of those reads holds its transaction until rollback,
+  and a view that locks rows (`SELECT ... FOR UPDATE`) would otherwise make
+  the two reads wait on each other
+  ([#1772](https://github.com/neilotoole/sq/issues/1772)). The first side is
+  read to the end and buffered in memory, which ends the transaction and
+  releases the locks; then the second side is streamed while the buffer is
+  replayed. Memory therefore holds one side's rows. `--stop` still finishes
+  the first read, so the locks are released; the replay of the buffer then
+  observes the stop. Diffs with a usable primary key, and diffs of two
+  handles, stay concurrent.
 - **ClickHouse** orders the query by the table's columns (`StableRead.OrderByColumns`), except those
   whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction`, `QBit` and
   `Geometry`, alone or nested). The columns of the table's sorting key come first, as `sq inspect`
@@ -473,7 +487,9 @@ Changes to this package must preserve these:
 
 - **No whole-table buffering.** Rows are streamed, and memory is bounded by the hunk size
   (`diff.max-hunk-size`). An earlier version ran out of memory on large tables
-  ([#353](https://github.com/neilotoole/sq/issues/353)).
+  ([#353](https://github.com/neilotoole/sq/issues/353)). The exception is a
+  keyless diff of two tables on the same PostgreSQL source, which buffers the
+  first side until that read's transaction ends (see [Stable reads](#stable-reads)).
 - **`--stop` is never silent.** `--stop N` stops after N differences, plus up to `-U` lines of
   trailing context. A difference found while collecting that context is not shown as context: it
   is a truncated difference, and the diff stops there. Otherwise both collation paths keep
@@ -540,8 +556,10 @@ Changes to this package must preserve these:
   the catalog to verify that error, the lookup gets first use of the shared pool, including any
   bad-connection retries. It
   publishes the one-sided data diff only after confirming the table is missing.
-- **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
-  mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
+- **One `QueryContext` per query.** The two table queries usually run concurrently, and preparing a query
+  mutates its `libsq.QueryContext`, so each query must get its own. A keyless
+  same-source PostgreSQL diff reads the sides one after the other, and still
+  uses a separate context for each query. Run `go test -race` on this
   package after changing the pipeline: CI runs the race detector on master merges and nightly,
   but not on pull requests. To run it in CI on a branch, dispatch the workflow
   (`gh workflow run main.yml --ref <branch>`).
@@ -602,4 +620,6 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
   `TestDiff_Data_StopCancelsQueryAllDrivers` and `TestDiff_Table_MissingOneSide_AllDrivers` run
   against every SQL driver's test database. The `TestDiff_Data_StableRead_ClickHouse*` tests run
   against the ClickHouse test database, and the `TestDiff_Data_StableRead_Postgres*` tests and
-  `TestDiff_Table_CaseMismatchExactEngine` against the Postgres one.
+  `TestDiff_Table_CaseMismatchExactEngine` against the Postgres one. The
+  `TestDiff_Data_StableRead_Postgres_LockingView_ForUpdate*` tests cover the
+  sequential keyless read of views that lock rows.

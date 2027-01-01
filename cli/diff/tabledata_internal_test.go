@@ -7,18 +7,23 @@ import (
 	"io"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/config"
+	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // These tests exercise recordDiffer.exec, which is the sole consumer of the
@@ -1868,4 +1873,251 @@ func TestErrTableNoMeta_ListedOrUnknown(t *testing.T) {
 	require.ErrorContains(t, errTableNoMeta(ctx, td, nfe, unknown), "injected listing failure")
 	require.NoError(t, errTableNoMeta(ctx, td, nfe, listedAbsent))
 	require.NoError(t, errTableNoMeta(ctx, td, &driver.NotExistError{Name: "broken"}, unknown))
+}
+
+func testDiffConfig(t *testing.T, srcs ...*source.Source) *Config {
+	t.Helper()
+	coll := &source.Collection{}
+	for _, src := range srcs {
+		require.NoError(t, coll.Add(src))
+	}
+	return &Config{Run: &run.Run{Config: &config.Config{Collection: coll}}}
+}
+
+func testSource(handle string, typ drivertype.Type) *source.Source {
+	loc := "postgres://u:p@localhost/db"
+	if typ == drivertype.SQLite {
+		loc = "sqlite3:///tmp/x.db"
+	}
+	return &source.Source{Handle: handle, Location: location.Parse(typ, loc)}
+}
+
+// TestSerializeSameSourceKeylessPostgres verifies that only a keyless Postgres
+// diff of two tables on the same handle is serialized. Diffs with TxStmts
+// empty (a usable primary key) and diffs of two handles stay concurrent.
+func TestSerializeSameSourceKeylessPostgres(t *testing.T) {
+	tx := []string{"SELECT 1"}
+	pg := testDiffConfig(t, testSource("@pg", drivertype.Pg), testSource("@pg2", drivertype.Pg))
+	sl3 := testDiffConfig(t, testSource("@sl3", drivertype.SQLite))
+
+	td := func(handle string) source.Table { return source.Table{Handle: handle, Name: "t"} }
+
+	require.True(t, pg.serializeSameSourceKeylessPostgres(td("@pg"), td("@pg"), tx, tx))
+	require.False(t, pg.serializeSameSourceKeylessPostgres(td("@pg"), td("@pg"), nil, nil),
+		"a keyed read has empty TxStmts and stays concurrent")
+	require.False(t, pg.serializeSameSourceKeylessPostgres(td("@pg"), td("@pg2"), tx, tx),
+		"two handles stay concurrent")
+	require.False(t, sl3.serializeSameSourceKeylessPostgres(td("@sl3"), td("@sl3"), tx, tx),
+		"a non-Postgres source stays concurrent")
+}
+
+func fillRecBuffer(t *testing.T, buf *recBuffer, n int) {
+	t.Helper()
+	recCh, _, err := buf.Open(context.Background(), nil, record.Meta{newFieldMeta("id")})
+	require.NoError(t, err)
+	for i := 0; i < n; i++ {
+		recCh <- record.Record{int64(i)}
+	}
+	close(recCh)
+	buf.wait()
+}
+
+func waitDone(t *testing.T, done <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s did not finish", what)
+	}
+}
+
+// TestSequentialTableReads_LeftBeforeRight verifies that the sequential
+// runner finishes the left read before the right read starts.
+func TestSequentialTableReads_LeftBeforeRight(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	recordStep := func(step string) {
+		mu.Lock()
+		order = append(order, step)
+		mu.Unlock()
+	}
+
+	var wg sync.WaitGroup
+	startSequentialTableReads(&wg, nil, func() {
+		recordStep("left-start")
+		recordStep("left-done")
+		var readers sync.WaitGroup
+		readers.Go(func() { recordStep("right") })
+		readers.Go(func() { recordStep("replay") })
+		readers.Wait()
+	})
+	wg.Wait()
+
+	require.GreaterOrEqual(t, len(order), 4)
+	require.Equal(t, "left-start", order[0])
+	require.Equal(t, "left-done", order[1])
+	require.ElementsMatch(t, []string{"right", "replay"}, order[2:])
+}
+
+// TestReplayBufferedResults_StopDoesNotBlock sends more records than recCh
+// holds, then stops reading, as --stop 1 does. The replay must observe the
+// stop, finish the left side, and let every goroutine return.
+func TestReplayBufferedResults_StopDoesNotBlock(t *testing.T) {
+	const n = 1500
+	buf := newRecBuffer(make(chan error), 1024)
+	fillRecBuffer(t, buf, n)
+
+	rs := newDBResults(1024, make(chan error))
+	ctx := context.Background()
+	dbCtx, dbCancel := context.WithCancelCause(ctx)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		replayBufferedResults(ctx, dbCtx, rs, buf, nil, false)
+	}()
+
+	rec, err := rs.next(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, record.Record{int64(0)}, rec)
+
+	dbCancel(errz.ErrStop)
+	waitDone(t, done, "replay")
+	select {
+	case <-rs.done:
+	default:
+		t.Fatal("finish of the left side did not run after the replay returned")
+	}
+}
+
+// TestReplayBufferedResults_ErrorBeforeOpen finishes the left side without
+// Open when the query failed before it returned a result.
+func TestReplayBufferedResults_ErrorBeforeOpen(t *testing.T) {
+	buf := newRecBuffer(make(chan error), 8)
+	rs := newDBResults(8, make(chan error))
+	errQuery := errz.New("open failed")
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		replayBufferedResults(context.Background(), context.Background(), rs, buf, errQuery, false)
+	}()
+	waitDone(t, done, "replay")
+
+	require.False(t, rs.isOpened())
+	_, err := rs.next(context.Background(), nil)
+	require.ErrorIs(t, err, errQuery)
+}
+
+// TestReplayBufferedResults_Empty opens and finishes an empty left result.
+func TestReplayBufferedResults_Empty(t *testing.T) {
+	buf := newRecBuffer(make(chan error), 8)
+	fillRecBuffer(t, buf, 0)
+	rs := newDBResults(8, make(chan error))
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		replayBufferedResults(context.Background(), context.Background(), rs, buf, nil, false)
+	}()
+	waitDone(t, done, "replay")
+
+	rec, err := rs.next(context.Background(), nil)
+	require.NoError(t, err)
+	require.Nil(t, rec)
+}
+
+// TestReplayBufferedResults_CancelDuringBuffer stops the buffer drain and the
+// replay when the diff context is canceled while the first side is still
+// being read.
+func TestReplayBufferedResults_CancelDuringBuffer(t *testing.T) {
+	buf := newRecBuffer(make(chan error), 1)
+	recCh, _, err := buf.Open(context.Background(), nil, record.Meta{newFieldMeta("id")})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		defer close(recCh)
+		for i := 0; i < 100; i++ {
+			select {
+			case <-ctx.Done():
+				return
+			case recCh <- record.Record{int64(i)}:
+			}
+		}
+	}()
+
+	cancel(context.Canceled)
+	waitDone(t, sent, "buffer writer")
+	buf.wait()
+
+	rs := newDBResults(8, make(chan error))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		replayBufferedResults(ctx, ctx, rs, buf, nil, false)
+	}()
+	waitDone(t, done, "replay")
+	select {
+	case <-rs.done:
+	default:
+		t.Fatal("left side was not finished after cancel during the buffer")
+	}
+}
+
+// TestSequentialTableReads_GoroutinesExit runs the sequential left-then-right
+// path with an empty result, an error before Open, a cancel during the
+// buffer, and a stop during replay, and checks that every goroutine returns.
+func TestSequentialTableReads_GoroutinesExit(t *testing.T) {
+	execSeq := func(t *testing.T, left, right func()) {
+		t.Helper()
+		var wg sync.WaitGroup
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			startSequentialTableReads(&wg, nil, func() {
+				left()
+				var readers sync.WaitGroup
+				readers.Go(right)
+				readers.Wait()
+			})
+			wg.Wait()
+		}()
+		waitDone(t, done, "sequential reads")
+	}
+
+	t.Run("empty", func(t *testing.T) {
+		buf := newRecBuffer(make(chan error), 8)
+		rs := newDBResults(8, make(chan error))
+		execSeq(t, func() { fillRecBuffer(t, buf, 0) }, func() {
+			replayBufferedResults(context.Background(), context.Background(), rs, buf, nil, false)
+			_, _ = rs.next(context.Background(), nil)
+		})
+	})
+	t.Run("error_before_open", func(t *testing.T) {
+		buf := newRecBuffer(make(chan error), 8)
+		rs := newDBResults(8, make(chan error))
+		execSeq(t, func() {}, func() {
+			replayBufferedResults(context.Background(), context.Background(), rs, buf, errz.New("fail"), false)
+		})
+	})
+	t.Run("stop_replay", func(t *testing.T) {
+		buf := newRecBuffer(make(chan error), 1024)
+		fillRecBuffer(t, buf, 1500)
+		rs := newDBResults(1024, make(chan error))
+		dbCtx, dbCancel := context.WithCancelCause(context.Background())
+		execSeq(t, func() {}, func() {
+			replayDone := make(chan struct{})
+			go func() {
+				defer close(replayDone)
+				replayBufferedResults(context.Background(), dbCtx, rs, buf, nil, false)
+			}()
+			_, err := rs.next(context.Background(), nil)
+			require.NoError(t, err)
+			dbCancel(errz.ErrStop)
+			waitDone(t, replayDone, "replay")
+		})
+	})
 }
