@@ -81,9 +81,13 @@ func read(ctx context.Context, db sqlz.DB, name string, errw func(error) error,
 	// Call the function explicitly. A bare name can read application rows
 	// from a table or view with the same name.
 	query := "SELECT * FROM " + stringz.DoubleQuote(table) + "()"
-	if name == "module_list" {
+	switch name {
+	case "module_list":
 		// SQLite does not enumerate modules in a stable order across connections.
 		query += " WHERE " + notOnDemandModule + " ORDER BY 1"
+	case "table_list":
+		// SQLite's order can depend on the order in which the tables were created.
+		query += " ORDER BY schema, name"
 	}
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {

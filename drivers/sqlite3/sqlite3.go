@@ -1446,6 +1446,12 @@ func normalizeQuery(handle string, u *url.URL, accessMode driver.AccessMode) (st
 			case "_journal_mode", "_journal", "_auto_vacuum", "_vacuum":
 				// Changing either setting is a write, and would fail.
 				continue
+			case "_synchronous", "_sync":
+				// This has no effect without writes. Dropping it means that an
+				// ingest cache has the same PRAGMA synchronous value whether
+				// it was just ingested, with the scratch database's params, or
+				// opened from the cache, without them.
+				continue
 			}
 		}
 		if name == "cache" {
