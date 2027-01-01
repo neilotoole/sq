@@ -84,7 +84,8 @@ func (d *driveri) LocationShape() driver.LocationShape {
 		Segments: []driver.Segment{
 			// Credentials are optional: sq add -p fills them in.
 			{Kind: driver.SegCredentials, Optional: true},
-			{Kind: driver.SegAuthority},
+			// Databricks is a hosted service, so the host is never localhost.
+			{Kind: driver.SegAuthority, NoLocalhost: true},
 			// The HTTP path is required.
 			{Kind: driver.SegPathName, Placeholder: "sql/1.0/warehouses/id"},
 			{Kind: driver.SegConnParams, Optional: true},

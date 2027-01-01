@@ -228,9 +228,12 @@ files that training makes and keeps the download.
 ## Where to go next
 
 You can now change the model and see what that does. The settings are at the top of
-[`header/train.py`](header/train.py), and what the model looks at is in
-[`features.go`](../../internal/headerdetect/features.go). Repeat steps 3 and 5 after a change: the
-**change** column shows whether the model got better or worse.
+[`header/train.py`](header/train.py). Repeat steps 3 and 5 after a change: the **change** column shows
+whether the model got better or worse.
+
+What the model looks at is in [`features.go`](../../internal/headerdetect/features.go). Before you
+change that, save the numbers of errors, as [Evaluate a model](README.md#evaluate-a-model) explains.
+The model in the last commit can't be measured with other features than those that it learned.
 
 For example, the model is made of 600 small decision trees. Set `max_iter` to 30 in `train.py`, and
 it has only 30. That makes it worse: the errors on whole files go from 71 to 140 in `gittables-test`,

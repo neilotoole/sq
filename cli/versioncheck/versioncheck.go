@@ -1,5 +1,5 @@
-// Package updatecheck fetches and caches the latest sq release version.
-package updatecheck
+// Package versioncheck fetches and caches the latest sq release version.
+package versioncheck
 
 import (
 	"bufio"
@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	cacheFileName = "update-check.json"
+	cacheFileName = "version-check.json"
 
 	// CheckInterval is the minimum time between automatic lookups.
 	CheckInterval = 24 * time.Hour
@@ -93,6 +93,10 @@ type Checker struct {
 	// CacheDir is the dir that holds the cache file. If empty, nothing is
 	// cached, and only ModeFetch makes a request.
 	CacheDir string
+
+	// BackgroundTimeout bounds the lookup that a Session makes while a command
+	// runs. If zero, it's 5 seconds.
+	BackgroundTimeout time.Duration
 }
 
 // Latest returns the latest known sq release, as "vX.Y.Z", or the empty
@@ -114,7 +118,7 @@ type Checker struct {
 func (c *Checker) Latest(ctx context.Context, mode Mode, current string, timeout time.Duration) (string, error) {
 	if c == nil {
 		if mode == ModeFetch {
-			return "", errz.New("update check isn't available")
+			return "", errz.New("version check isn't available")
 		}
 		return "", nil
 	}
@@ -128,13 +132,13 @@ func (c *Checker) Latest(ctx context.Context, mode Mode, current string, timeout
 	case ModeCacheOrFetch:
 		if !c.requestDue(entry, current) {
 			latest := c.known(entry, current)
-			log.Debug("Update check: no request needed", lga.Val, latest)
+			log.Debug("Version check: no request needed", lga.Val, latest)
 			return latest, nil
 		}
 
 		entry.AttemptedAt, entry.AttemptedBy = c.now().UTC(), current
 		if err := writeCache(c.CacheDir, entry); err != nil {
-			lg.WarnIfError(log, "Update check skipped: write update check cache", err)
+			lg.WarnIfError(log, "Version check skipped: write version check cache", err)
 			return c.known(entry, current), nil
 		}
 	case ModeFetch:
@@ -149,7 +153,7 @@ func (c *Checker) Latest(ctx context.Context, mode Mode, current string, timeout
 		if mode == ModeFetch {
 			return "", errz.Wrap(err, "check for latest sq version")
 		}
-		lg.WarnIfError(log, "Update check", err)
+		lg.WarnIfError(log, "Version check", err)
 		return c.known(entry, current), nil
 	}
 
@@ -158,7 +162,7 @@ func (c *Checker) Latest(ctx context.Context, mode Mode, current string, timeout
 		entry.CheckedBy = current
 	}
 	if c.CacheDir != "" {
-		lg.WarnIfError(log, "Write update check cache", writeCache(c.CacheDir, entry))
+		lg.WarnIfError(log, "Write version check cache", writeCache(c.CacheDir, entry))
 	}
 
 	if !IsDevVersion(current) && semver.Compare(latest, current) < 0 {

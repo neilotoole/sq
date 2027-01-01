@@ -1,5 +1,9 @@
 package sqlsplit
 
+import (
+	"strings"
+)
+
 // ClickHouse returns the rules for ClickHouse. No statement has semicolons in its
 // body.
 func ClickHouse() *Rules {
@@ -20,6 +24,18 @@ func ClickHouse() *Rules {
 		OnlyQueryAfterWith:  true,
 		ExecuteAs:           true,
 	}
+}
+
+// ClickHouseVerb is [FirstVerb] for ClickHouse.
+func ClickHouseVerb(sql string) (string, error) {
+	return FirstVerb(sql, ClickHouse())
+}
+
+// IsClickHouseString returns true if tok, from Tokens, is a string, and not a quoted
+// name. It can be in dollar quotes, but "$" can also be in a name.
+func IsClickHouseString(tok string) bool {
+	return strings.HasPrefix(tok, "'") || strings.HasPrefix(tok, "‘") ||
+		(len(tok) > 1 && strings.HasPrefix(tok, "$") && strings.HasSuffix(tok, "$"))
 }
 
 // isClickHouseSpace implements Rules.ExtraSpace. The characters aren't the same

@@ -1,4 +1,4 @@
-package updatecheck
+package versioncheck
 
 import (
 	"context"
@@ -14,9 +14,8 @@ const (
 	// release. A newer release gets a notice right away.
 	noticeInterval = 24 * time.Hour
 
-	// backgroundTimeout bounds the lookup that a Session makes while a
-	// command runs.
-	backgroundTimeout = 5 * time.Second
+	// defaultBackgroundTimeout is the default for Checker.BackgroundTimeout.
+	defaultBackgroundTimeout = 5 * time.Second
 
 	// ExitGrace is how long a command waits at exit for a Session's lookup
 	// that's still in flight. It's short, and applies at most once per
@@ -24,7 +23,7 @@ const (
 	ExitGrace = 250 * time.Millisecond
 )
 
-// Session is the update check for one sq command. Start it when the command
+// Session is the version check for one sq command. Start it when the command
 // starts, and call Finish when the command succeeds, or Stop when it fails.
 // A nil Session does nothing.
 type Session struct {
@@ -49,12 +48,16 @@ func (c *Checker) Start(ctx context.Context, version string) *Session {
 		return s
 	}
 
+	timeout := c.BackgroundTimeout
+	if timeout == 0 {
+		timeout = defaultBackgroundTimeout
+	}
 	ctx, s.cancel = context.WithCancel(ctx)
 	s.done = make(chan struct{})
 	go func() {
 		defer close(s.done)
 		// ModeCacheOrFetch logs a failed lookup, and never returns an error.
-		_, _ = c.Latest(ctx, ModeCacheOrFetch, version, backgroundTimeout)
+		_, _ = c.Latest(ctx, ModeCacheOrFetch, version, timeout)
 	}()
 	return s
 }
@@ -82,7 +85,7 @@ func (s *Session) Finish(ctx context.Context, grace time.Duration) string {
 		select {
 		case <-s.done:
 		case <-t.C:
-			lg.FromContext(ctx).Debug("Update check: lookup still in flight at exit")
+			lg.FromContext(ctx).Debug("Version check: lookup still in flight at exit")
 		}
 		t.Stop()
 		s.Stop()
@@ -112,7 +115,7 @@ func (c *Checker) takeNotice(ctx context.Context, version string) string {
 
 	entry.NotifiedAt, entry.NotifiedVersion = c.now().UTC(), latest
 	if err := writeCache(c.CacheDir, entry); err != nil {
-		lg.WarnIfError(lg.FromContext(ctx), "Update notice skipped: write update check cache", err)
+		lg.WarnIfError(lg.FromContext(ctx), "Version notice skipped: write version check cache", err)
 		return ""
 	}
 	return latest

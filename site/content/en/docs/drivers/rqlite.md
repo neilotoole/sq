@@ -365,10 +365,24 @@ rqlite v10.11.2 and later refuse some, such as `cache_size`.
 
 ### Per-table fields
 
-| Field       | Source                                                  |
-| ----------- | ------------------------------------------------------- |
-| `row_count` | live `SELECT COUNT(*) FROM "tbl"` per table             |
-| `size`      | not reported. rqlite does not expose per-table storage. |
+| Field        | Source                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `row_count`  | live `SELECT COUNT(*) FROM "tbl"` per table; `-1` if the table has an `error`          |
+| `size`       | not reported. rqlite does not expose per-table storage.                                |
+| `error`      | SQLite's error, for a [table or view](#unreadable-tables-and-views) that can't be read |
+| `definition` | `sql` from `sqlite_master`, only if the table has an `error`                           |
+
+### Unreadable tables and views
+
+`sq inspect` lists a view or virtual table that can't be read, such as a view that reads a dropped
+table, with the reason, and prints a warning to `stderr`. This works in the same way
+[as for SQLite](/docs/drivers/sqlite#unreadable-tables-and-views), but it's the rqlite server, not
+`sq`, that must have a virtual table's module and tokenizer. A view also can't be read if it uses a
+pragma that the server refuses.
+
+Servers older than rqlite v10.6.0 don't return SQLite's error codes. On those, `sq` recognizes only
+an error for something that's missing, such as a table or function. With any other error,
+`sq inspect` of the whole source fails.
 
 ## Example usage
 

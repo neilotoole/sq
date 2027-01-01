@@ -424,6 +424,29 @@ func TestDiff_DBProps_SQLiteModuleList(t *testing.T) {
 	}
 }
 
+// TestDiff_DBProps_SQLiteBrokenView verifies that a diff of two SQLite databases
+// with the same views has no difference in table_list, if one of the views is
+// broken and the views were created in a different order.
+func TestDiff_DBProps_SQLiteBrokenView(t *testing.T) {
+	const (
+		ddlTable = "CREATE TABLE t (a, b)"
+		ddlView  = "CREATE VIEW v AS SELECT * FROM t"
+		ddlBad   = "CREATE VIEW bad AS SELECT * FROM missing"
+	)
+
+	th := testh.New(t)
+	left := newSQLiteSource(t, th, "@left", ddlTable, ddlView, ddlBad)
+	right := newSQLiteSource(t, th, "@right", ddlTable, ddlBad, ddlView)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(left, right)
+	// The databases have different file paths, so there's always a difference.
+	err := tr.Exec("diff", left.Handle, right.Handle, "--dbprops")
+	require.Equal(t, 1, errz.ExitCode(err))
+	out := tr.Out.String()
+	require.Contains(t, out, "right.db")
+	require.NotContains(t, out, "ncol")
+}
+
 // TestDiff_DBProps_IngestCache verifies that the dbprops of a document source
 // don't depend on whether it was already in the ingest cache.
 func TestDiff_DBProps_IngestCache(t *testing.T) {

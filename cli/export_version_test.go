@@ -3,7 +3,7 @@ package cli
 import (
 	"io"
 
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 )
 
 // SetVersionIsTerminalForTest replaces the terminal check that "sq version"
@@ -16,19 +16,26 @@ func SetVersionIsTerminalForTest(isTerminal func(io.Writer) bool) (restore func(
 }
 
 // SetVersionChannelForTest replaces the install channel that "sq version"
-// detects, and whether it's running in a container, for tests in package
-// cli_test. Call restore to undo it.
-func SetVersionChannelForTest(ch updatecheck.Channel, inContainer bool) (restore func()) {
+// detects, for tests in package cli_test. Call restore to undo it.
+func SetVersionChannelForTest(ch versioncheck.Channel) (restore func()) {
 	old := versionChannel
-	versionChannel = func() (updatecheck.Channel, bool) { return ch, inContainer }
+	versionChannel = func() versioncheck.Channel { return ch }
 	return func() { versionChannel = old }
 }
 
 // SetNoticeIsTerminalForTest replaces the terminal check that decides
-// whether a command may show an update notice, for tests in package
+// whether a command may show a version notice, for tests in package
 // cli_test. Call restore to undo it.
 func SetNoticeIsTerminalForTest(isTerminal func(io.Writer) bool) (restore func()) {
 	old := noticeIsTerminal
 	noticeIsTerminal = isTerminal
 	return func() { noticeIsTerminal = old }
+}
+
+// SetNoticeGroupLeaderForTest replaces the check that sq leads its process
+// group, for tests in package cli_test. Call restore to undo it.
+func SetNoticeGroupLeaderForTest(leader bool) (restore func()) {
+	old := noticeIsGroupLeader
+	noticeIsGroupLeader = func() bool { return leader }
+	return func() { noticeIsGroupLeader = old }
 }

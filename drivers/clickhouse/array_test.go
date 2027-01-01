@@ -91,10 +91,11 @@ func TestArrayElementTypes(t *testing.T) {
 			sink, err := th.QuerySQL(src, nil, query)
 			if tc.wantErr {
 				// The error must come from the driver, not from libsq
-				// recovering a panic in the driver, which would start
-				// "query against".
+				// recovering a panic in the driver, which would have
+				// "panic" before the column.
 				require.Error(t, err)
-				require.True(t, strings.HasPrefix(err.Error(), `column "a": unsupported type `+tc.colType+" ("),
+				require.True(t, strings.HasPrefix(err.Error(),
+					"query against "+src.Handle+`: column "a": unsupported type `+tc.colType+" ("),
 					"unexpected error: %v", err)
 				if tc.wantScan != "" {
 					require.True(t, strings.HasSuffix(err.Error(), "(scanned as "+tc.wantScan+")"),
@@ -116,7 +117,8 @@ func TestArrayElementTypes(t *testing.T) {
 			"CAST(['1'] AS Array(Int128)) AS c"
 		_, err := th.QuerySQL(src, nil, query)
 		require.Error(t, err)
-		require.Equal(t, `column "b": unsupported type Array(Nullable(Int128)) (scanned as []*big.Int)`, err.Error())
+		require.Equal(t, "query against "+src.Handle+
+			`: column "b": unsupported type Array(Nullable(Int128)) (scanned as []*big.Int)`, err.Error())
 	})
 }
 

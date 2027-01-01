@@ -374,3 +374,66 @@ func FuzzParseTime(f *testing.F) {
 		require.True(t, want.Equal(got), "want %s, got %s", want, got)
 	})
 }
+
+func TestParseTimeOfDay(t *testing.T) {
+	plus2 := time.FixedZone("", 2*60*60)
+
+	testCases := []struct {
+		in     string
+		want   time.Time
+		wantOK bool
+	}{
+		{in: "13:14:15", want: time.Date(1, 1, 1, 13, 14, 15, 0, time.UTC), wantOK: true},
+		{in: "00:00:00", want: time.Time{}, wantOK: true},
+		{in: "13:14:15.123456", want: time.Date(1, 1, 1, 13, 14, 15, 123456000, time.UTC), wantOK: true},
+		{in: "13:14", want: time.Date(1, 1, 1, 13, 14, 0, 0, time.UTC), wantOK: true},
+		{in: "13:14:15Z", want: time.Date(1, 1, 1, 13, 14, 15, 0, time.UTC), wantOK: true},
+		{in: "13:14Z", want: time.Date(1, 1, 1, 13, 14, 0, 0, time.UTC), wantOK: true},
+		{in: "13:14+02", want: time.Date(1, 1, 1, 13, 14, 0, 0, plus2), wantOK: true},
+		{in: "13:14+02:00", want: time.Date(1, 1, 1, 13, 14, 0, 0, plus2), wantOK: true},
+		{in: "13:14:15+00", want: time.Date(1, 1, 1, 13, 14, 15, 0, time.UTC), wantOK: true},
+		{in: "13:14:15+02", want: time.Date(1, 1, 1, 13, 14, 15, 0, plus2), wantOK: true},
+		{in: "13:14:15.5+02:00", want: time.Date(1, 1, 1, 13, 14, 15, 500000000, plus2), wantOK: true},
+		{in: "13:14:15+02:00:00", want: time.Date(1, 1, 1, 13, 14, 15, 0, plus2), wantOK: true},
+		// These are valid in MySQL or Postgres, but aren't a time of day.
+		{in: "24:00:00"},
+		{in: "100:00:00"},
+		{in: "-01:00:00"},
+		// The offset is out of range. time.Parse accepts these.
+		{in: "13:14:15+24:00"},
+		{in: "13:14:15+24:60"},
+		{in: "13:14:15+02:60"},
+		{in: "13:14:15+02:00:60"},
+		{in: ""},
+		{in: "2020-11-12T13:14:15Z"},
+		{in: "2020-11-12 13:14:15"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.in), func(t *testing.T) {
+			got, ok := timez.ParseTimeOfDay(tc.in)
+			require.Equal(t, tc.wantOK, ok)
+			require.Truef(t, tc.want.Equal(got), "want %v, got %v", tc.want, got)
+			_, wantOffset := tc.want.Zone()
+			_, gotOffset := got.Zone()
+			require.Equal(t, wantOffset, gotOffset)
+			require.Equal(t, tc.want.Format(time.TimeOnly), got.Format(time.TimeOnly))
+		})
+	}
+}
+
+// TestParseTimeOfDay_Local verifies that the result doesn't depend on the local
+// time zone. If the offset is one that the local time zone uses, [time.Parse]
+// returns a time in that time zone.
+func TestParseTimeOfDay_Local(t *testing.T) {
+	// time.Local is global, so this test can't run in parallel with others.
+	orig := time.Local
+	t.Cleanup(func() { time.Local = orig })
+	time.Local = time.FixedZone("LOCAL", 2*60*60)
+
+	got, ok := timez.ParseTimeOfDay("13:14:15+02")
+	require.True(t, ok)
+	name, offset := got.Zone()
+	require.Empty(t, name)
+	require.Equal(t, 2*60*60, offset)
+}

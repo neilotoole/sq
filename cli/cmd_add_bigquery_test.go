@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
@@ -174,12 +175,12 @@ func TestCompleteAddLocation_BigQuery(t *testing.T) {
 }
 
 // TestCompleteAddLocation_BigQuery_EmptyHistory verifies that with no existing
-// BigQuery sources, completing "bigquery://" suggests no host (such as localhost)
-// (gh2451).
+// BigQuery sources, completing "bigquery://" suggests no host (such as localhost),
+// and that the shell doesn't complete filenames instead (gh2451).
 func TestCompleteAddLocation_BigQuery_EmptyHistory(t *testing.T) {
 	tu.Chdir(t, tu.TempDir(t))
 	got := testComplete(t, nil, "add", "bigquery://")
-	require.Equal(t, stdDirective, got.result, got.directives)
+	require.Equal(t, stdDirective|cobra.ShellCompDirectiveNoFileComp, got.result, got.directives)
 	require.Empty(t, got.values)
 }
 

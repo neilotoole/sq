@@ -164,6 +164,7 @@ func TestDriverShape_Databricks(t *testing.T) {
 	require.True(t, shape.Segments[0].Optional) // no credentials, for -p
 	require.Equal(t, driver.SegAuthority, shape.Segments[1].Kind)
 	require.False(t, shape.Segments[1].Optional)
+	require.True(t, shape.Segments[1].NoLocalhost)
 	require.Equal(t, driver.SegPathName, shape.Segments[2].Kind)
 	require.False(t, shape.Segments[2].Optional) // the HTTP path is required
 	require.Equal(t, "sql/1.0/warehouses/id", shape.Segments[2].Placeholder)

@@ -46,18 +46,11 @@ func (s *script) classify(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 	}
 	for i := 2; i < len(toks); i++ {
 		if strings.EqualFold(toks[i-2], "INTO") && strings.EqualFold(toks[i-1], "OUTFILE") &&
-			isString(toks[i]) {
+			sqlsplit.IsClickHouseString(toks[i]) {
 			return class, sqlsplit.NewClientDataError("INTO OUTFILE is not supported")
 		}
 	}
 	return class, nil
-}
-
-// isString returns true if tok, from sqlsplit.Tokens, is a string, and not a quoted name.
-// It can be in dollar quotes, but "$" can also be in a name.
-func isString(tok string) bool {
-	return strings.HasPrefix(tok, "'") || strings.HasPrefix(tok, "‘") ||
-		(len(tok) > 1 && strings.HasPrefix(tok, "$") && strings.HasSuffix(tok, "$"))
 }
 
 // txOpen implements driver.ScriptSupport.TxOpen. A server has transactions only if

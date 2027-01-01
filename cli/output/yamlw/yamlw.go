@@ -148,8 +148,9 @@ func quoteScalar(n *ast.StringNode, forceQuote bool) {
 	// goccy can leave controls in plain or block scalars. CR must also
 	// be escaped to keep YAML's line-break normalization from changing it.
 	// A single LF needs quotes because an empty clipped block decodes as empty.
+	// goccy doesn't quote a "?" that YAML reads as the start of an explicit key.
 	if prequoted || forceQuote || n.Value == "\n" || strings.ContainsFunc(n.Value, needsYAMLEscape) ||
-		isLiteralUnsafe(n.Value) {
+		isLiteralUnsafe(n.Value) || n.Value == "?" || strings.HasPrefix(n.Value, "? ") {
 		n.Token.Type = token.DoubleQuoteType
 	}
 }

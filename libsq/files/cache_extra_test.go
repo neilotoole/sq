@@ -611,7 +611,7 @@ func TestFiles_CacheClearDir_OutsideCache(t *testing.T) {
 	keep := filepath.Join(outside, "keep.txt")
 	require.NoError(t, os.WriteFile(keep, []byte("keep"), 0o600))
 	require.NoError(t, ioz.RequireDir(fs.CacheDir()))
-	topFile := filepath.Join(fs.CacheDir(), "update-check.json")
+	topFile := filepath.Join(fs.CacheDir(), "version-check.json")
 	require.NoError(t, os.WriteFile(topFile, []byte("{}"), 0o600))
 
 	for _, dir := range []string{
