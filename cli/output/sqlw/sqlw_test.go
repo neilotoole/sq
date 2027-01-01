@@ -273,21 +273,27 @@ func TestWriters_ArgTypes(t *testing.T) {
 	payload.Args = map[string]any{
 		"b": true,
 		"d": json.Number("12345678901234567890.10"),
+		"e": json.Number("1e3"),
+		"f": json.Number("-2.5E-7"),
 		"i": json.Number("38"),
+		"j": json.Number("123456789012345678901"),
 		"s": "38",
+		"t": "1e3",
 		"z": nil,
 	}
 
 	var buf bytes.Buffer
 	require.NoError(t, sqlw.NewJSONLWriter(&buf, newMonochromePrinting()).Render(payload))
 	require.Contains(t, strings.ReplaceAll(buf.String(), " ", ""),
-		`"args":{"b":true,"d":12345678901234567890.10,"i":38,"s":"38","z":null}`)
+		`"args":{"b":true,"d":12345678901234567890.10,"e":1e3,"f":-2.5E-7,`+
+			`"i":38,"j":123456789012345678901,"s":"38","t":"1e3","z":null}`)
 
 	for _, pr := range []*output.Printing{newMonochromePrinting(), newColorPrinting()} {
 		buf.Reset()
 		require.NoError(t, sqlw.NewYAMLWriter(&buf, pr).Render(payload))
 		require.Contains(t, stripANSI(buf.String()),
-			"args:\n  b: true\n  d: 12345678901234567890.10\n  i: 38\n  s: \"38\"\n  z: null\n")
+			"args:\n  b: true\n  d: 12345678901234567890.10\n  e: 1e3\n  f: -2.5E-7\n"+
+				"  i: 38\n  j: 123456789012345678901\n  s: \"38\"\n  t: \"1e3\"\n  z: null\n")
 	}
 	require.Equal(t, json.Number("38"), payload.Args["i"], "Render must not change its input")
 }

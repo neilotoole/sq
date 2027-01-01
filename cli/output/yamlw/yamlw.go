@@ -4,6 +4,7 @@ package yamlw
 import (
 	"bytes"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -37,6 +38,35 @@ func newDecimalMarshaler(asNumber bool) goccy.EncodeOption {
 	})
 }
 
+// numberTag marks a [Number] in the YAML that it marshals to. [unwrapNumber]
+// removes it from the output.
+const numberTag = "!sq-number"
+
+// unwrapNumber returns a number node for a [Number], which isn't quoted. It
+// returns any other node unchanged.
+func unwrapNumber(node ast.Node) ast.Node {
+	if tag, ok := node.(*ast.TagNode); ok && tag.Start.Value == numberTag {
+		return ast.Float(tag.Value.GetToken())
+	}
+	return node
+}
+
+// Number is the text of a JSON number, as a value passed to [MarshalToString],
+// which writes it as is. Without this type, goccy treats a number such as 1e3,
+// or an integer of more than 64 bits, as a string, and it would be quoted as
+// text that looks like a number.
+type Number string
+
+// MarshalYAML implements goccy's BytesMarshaler.
+func (n Number) MarshalYAML() ([]byte, error) {
+	if !jsonNumberRegex.MatchString(string(n)) {
+		return nil, errz.Errorf("invalid number: %q", string(n))
+	}
+	return []byte(numberTag + " " + string(n)), nil
+}
+
+var jsonNumberRegex = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$`)
+
 // MarshalToString renders v to a string.
 func MarshalToString(pr *output.Printing, v any) (string, error) {
 	p := newPrinter(pr)
@@ -55,6 +85,7 @@ func writeYAML(out io.Writer, p *printer.Printer, v any) error {
 	if err != nil {
 		return errz.Err(err)
 	}
+	node = unwrapNumber(node)
 
 	var quoter scalarQuoter
 	ast.Walk(&quoter, node)
@@ -79,6 +110,9 @@ type scalarQuoter struct {
 	err error
 }
 
+// maxImplicitKeyRunes is the length limit of an ordinary key, with its quotes. A
+// longer key must be explicit: it starts with "? ", and the ":" is on its own
+// line.
 const maxImplicitKeyRunes = 1024
 
 func (q *scalarQuoter) Visit(node ast.Node) ast.Visitor {
@@ -88,7 +122,12 @@ func (q *scalarQuoter) Visit(node ast.Node) ast.Visitor {
 	switch n := node.(type) {
 	case *ast.MappingNode:
 		q.err = checkNormalizedKeys(n)
+	case *ast.SequenceNode:
+		for i := range n.Values {
+			n.Values[i] = unwrapNumber(n.Values[i])
+		}
 	case *ast.MappingValueNode:
+		n.Value = unwrapNumber(n.Value)
 		if key, ok := n.Key.(*ast.StringNode); ok {
 			// A multiline key cannot use the literal style in a simple mapping.
 			quoteScalar(key, strings.ContainsRune(key.Value, '\n'))
@@ -143,6 +182,9 @@ func normalizeUTF8(s string) string {
 }
 
 func quoteScalar(n *ast.StringNode, forceQuote bool) {
+	if ioz.IsYAMLTimeNode(n) {
+		return
+	}
 	value, prequoted := scalarText(n)
 	n.Value = normalizeUTF8(value)
 	if prequoted || forceQuote || ioz.YAMLNeedsQuotes(n.Value) {

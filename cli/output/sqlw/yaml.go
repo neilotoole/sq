@@ -39,7 +39,7 @@ func (w *YAMLWriter) Render(p output.SQLPayload) error {
 			case string:
 				value = validUTF8(v)
 			case json.Number:
-				value = yamlNumber(v)
+				value = yamlw.Number(v)
 			}
 			args[name] = value
 		}
@@ -55,13 +55,6 @@ func (w *YAMLWriter) Render(p output.SQLPayload) error {
 	_, err = io.WriteString(w.out, s)
 	return errz.Err(err)
 }
-
-// yamlNumber is a number that marshals to YAML as is, keeping all of its
-// digits. A json.Number would marshal as a string.
-type yamlNumber string
-
-// MarshalYAML implements goccy's BytesMarshaler.
-func (n yamlNumber) MarshalYAML() ([]byte, error) { return []byte(n), nil }
 
 func validUTF8(s string) string {
 	if !utf8.ValidString(s) {

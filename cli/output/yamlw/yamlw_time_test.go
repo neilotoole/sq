@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	goccy "github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/require"
 	yamlv3 "gopkg.in/yaml.v3"
 
@@ -54,6 +55,8 @@ func TestRecordWriter_TimeFormat(t *testing.T) {
 		layout   string
 		asNumber bool
 		want     string
+		// isTimestamp is true if YAML reads the value as a timestamp, not as text.
+		isTimestamp bool
 	}{
 		{name: "explicit_key", layout: "? %Y", want: `"? 2020"`},
 		{name: "explicit_key_number", layout: "? %Y", asNumber: true, want: `"? 2020"`},
@@ -75,7 +78,12 @@ func TestRecordWriter_TimeFormat(t *testing.T) {
 		{name: "hour_minute_fraction", layout: "%H:%M.%S", want: `"13:14.15"`},
 		{name: "hour_minute_point", layout: "%H:%M.", want: `"13:14."`},
 		{name: "hour_minute_text", layout: "%H:%Mh", want: `13:14h`},
-		{name: "default", layout: timez.DefaultDatetime, want: `2020-11-09T13:14:15Z`},
+		{name: "date_unpadded", layout: "%Y-1-%S", isTimestamp: true, want: `2020-1-15`},
+		{name: "offset_without_colon", layout: "%Y-%m-%dT%H:%M:%S+0000", want: `2020-11-09T13:14:15+0000`},
+		{name: "exponent", layout: "1e%S", want: `"1e15"`},
+		{name: "comma_fraction", layout: "%Y-%m-%d %H:%M:%S,%L", isTimestamp: true, want: `2020-11-09 13:14:15,000`},
+		{name: "tab", layout: "%Y-%m-%d%t%H:%M:%S", want: `"2020-11-09\t13:14:15"`},
+		{name: "default", layout: timez.DefaultDatetime, isTimestamp: true, want: `2020-11-09T13:14:15Z`},
 	}
 
 	ctx := context.Background()
@@ -105,8 +113,12 @@ func TestRecordWriter_TimeFormat(t *testing.T) {
 
 			var got []map[string]any
 			require.NoError(t, yamlv3.Unmarshal(buf.Bytes(), &got))
-			if text := pr.FormatTime(tm); !tc.asNumber && tc.name != "default" {
-				require.Equal(t, map[string]any{"ts": text, "d": text, "t": text}, got[0])
+			if text := pr.FormatTime(tm); !tc.asNumber && !tc.isTimestamp {
+				want := []map[string]any{{"ts": text, "d": text, "t": text}}
+				require.Equal(t, want, got)
+				got = nil
+				require.NoError(t, goccy.Unmarshal(buf.Bytes(), &got))
+				require.Equal(t, want, got)
 			}
 		})
 	}

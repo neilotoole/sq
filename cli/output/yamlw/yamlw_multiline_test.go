@@ -3,7 +3,10 @@ package yamlw_test
 import (
 	"bytes"
 	"context"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	goccy "github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/require"
@@ -14,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/timez"
 	"github.com/neilotoole/sq/testh"
 )
 
@@ -62,6 +66,71 @@ func TestRecordWriter_ExplicitKey(t *testing.T) {
 	var recs []map[string]string
 	require.NoError(t, yamlv3.Unmarshal([]byte(got), &recs))
 	require.Equal(t, []map[string]string{{"? a": "x", "?": "y", "?b": "z"}}, recs)
+}
+
+// TestRecordWriter_LongKey verifies that a column name whose YAML is longer than
+// 1024 characters, the limit for an ordinary key, is written as an explicit key.
+func TestRecordWriter_LongKey(t *testing.T) {
+	for name, isLong := range map[string]bool{
+		"1e" + strings.Repeat("9", 1020): false, // 1024 characters with quotes.
+		"1e" + strings.Repeat("9", 1021): true,
+		strings.Repeat("a", 1024):        false,
+		strings.Repeat("a", 1025):        true,
+		strings.Repeat("é", 1024):        false,
+		strings.Repeat("é", 1025):        true,
+	} {
+		for _, val := range []string{"x", "a\nb\n", "1e3"} {
+			t.Run(name[:2]+strconv.Itoa(len(name))+val[:1], func(t *testing.T) {
+				want := []map[string]any{{"first": val, name: val, "z": "end"}}
+				got := renderTextRecordYAML(t, false, []string{"first", name, "z"}, val, val, "end")
+				require.Equal(t, isLong, strings.Contains(got, "\n  ? "), "explicit key")
+				for _, decode := range yamlDecoders {
+					var recs []map[string]any
+					require.NoError(t, decode([]byte(got), &recs))
+					require.Equal(t, want, recs)
+				}
+
+				// The long name can also be the first key of the record.
+				want = []map[string]any{{name: val, "z": "end"}}
+				got = renderTextRecordYAML(t, false, []string{name, "z"}, val, "end")
+				colored := renderTextRecordYAML(t, true, []string{name, "z"}, val, "end")
+				require.Equal(t, got, string(colorz.Strip([]byte(colored))))
+				for _, decode := range yamlDecoders {
+					var recs []map[string]any
+					require.NoError(t, decode([]byte(got), &recs))
+					require.Equal(t, want, recs)
+				}
+			})
+		}
+	}
+}
+
+// TestRecordWriter_LongKey_Time verifies that a formatted date or time that has
+// a line break can be read back if its column name is an explicit key.
+func TestRecordWriter_LongKey_Time(t *testing.T) {
+	ctx := context.Background()
+	tm := time.Date(2020, time.November, 9, 13, 14, 15, 0, time.UTC)
+	for _, name := range []string{"ts", "1e" + strings.Repeat("9", 1021), strings.Repeat("a", 1025)} {
+		for _, layout := range []string{"%Y%n%m", "%H%n%M%n", "%d/%m"} {
+			t.Run(strconv.Itoa(len(name))+layout, func(t *testing.T) {
+				pr := output.NewPrinting()
+				pr.EnableColor(false)
+				pr.FormatDatetime = timez.FormatFunc(layout)
+				buf := &bytes.Buffer{}
+				w := yamlw.NewRecordWriter(buf, pr)
+				recMeta := testh.NewRecordMeta([]string{name, "z"}, []kind.Kind{kind.Datetime, kind.Text})
+				require.NoError(t, w.Open(ctx, recMeta))
+				require.NoError(t, w.WriteRecords(ctx, []record.Record{{tm, "end"}}))
+				require.NoError(t, w.Close(ctx))
+
+				for _, decode := range yamlDecoders {
+					var recs []map[string]any
+					require.NoError(t, decode(buf.Bytes(), &recs))
+					require.Equal(t, []map[string]any{{name: pr.FormatDatetime(tm), "z": "end"}}, recs)
+				}
+			})
+		}
+	}
 }
 
 // TestRecordWriter_StringRoundTrip verifies that strings containing line breaks
@@ -123,4 +192,55 @@ func TestRecordWriter_StringRoundTrip(t *testing.T) {
 			require.Equal(t, got, string(colorz.Strip([]byte(colored))))
 		})
 	}
+}
+
+// TestRecordWriter_NumberLikeText verifies that text is still text, in a field
+// and in its name, when a parser with looser rules than goccy's reads it.
+func TestRecordWriter_NumberLikeText(t *testing.T) {
+	quoted := []string{
+		"1e3", "1E5", "1e+3", "-1e3", "08540", "-08", "+08", "0_8", "8_", "0X1", "0X1F", "0b-1", "0o+1",
+		"2020-1-1", "2020-01-1", "2020-1-01", "2020-1-1 1:2:3", "2020-1-1T1:2:3Z", "2020-1-1t1:2:3.5+01:00",
+		"2020-01-01 01:02:03.5 +1", "2020-1-1 1:2:3,5", "2020-01-01T01:02:03,5Z",
+	}
+	// This text isn't ambiguous, so it isn't quoted.
+	plain := []string{
+		"1e", "e3", "1e3x", "0854a", "_8", "0xg", "1-2", "1.2.3", "2020-1", "2020-11-09 13:14:15,", "2020-1-1a", "2020-1-1 a",
+		"20200-1-1", "v2020-1-1", "192.168.0.1",
+	}
+
+	test := func(text string, isQuoted bool) {
+		t.Run(text, func(t *testing.T) {
+			got := renderTextRecordYAML(t, false, []string{text, "z"}, text, "end")
+			want := text
+			if isQuoted {
+				want = strconv.Quote(text)
+			}
+			require.Equal(t, "- "+want+": "+want+"\n  z: end\n", got)
+
+			var recs []map[any]any
+			require.NoError(t, yamlv3.Unmarshal([]byte(got), &recs))
+			require.Equal(t, []map[any]any{{text: text, "z": "end"}}, recs)
+		})
+	}
+	for _, text := range quoted {
+		test(text, true)
+	}
+	for _, text := range plain {
+		test(text, false)
+	}
+}
+
+// TestRecordWriter_NumbersNotQuoted verifies that a number isn't quoted, even
+// if it's written in a form that is quoted in text.
+func TestRecordWriter_NumbersNotQuoted(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	buf := &bytes.Buffer{}
+	ctx := context.Background()
+	w := yamlw.NewRecordWriter(buf, pr)
+	recMeta := testh.NewRecordMeta([]string{"f", "g", "i"}, []kind.Kind{kind.Float, kind.Float, kind.Int})
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{1e300, 1e-9, int64(1000)}}))
+	require.NoError(t, w.Close(ctx))
+	require.Equal(t, "- f: 1e+300\n  g: 1e-09\n  i: 1000\n", buf.String())
 }

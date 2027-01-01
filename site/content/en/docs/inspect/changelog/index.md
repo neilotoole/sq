@@ -32,6 +32,23 @@ Field names are those of the JSON output. Changes are grouped by the output they
 
 <div class="inspect-changelog">
 
+<details>
+<summary>
+
+## Unreleased {#unreleased}
+
+YAML output now has quotes around more text that looks like a number or a date.
+
+</summary>
+
+### All commands
+
+- ☢️ **`--yaml`, and nested values in `--dbprops` text output: a name or other text that looks like a
+  number or a date now has quotes**, such as `"1e3"`, `"08540"` or `"2020-1-1"`. Before, some parsers
+  read it as a number or a date. If your script matches the text, allow for the quotes. ([#2624])
+
+</details>
+
 <details open>
 <summary>
 
@@ -478,3 +495,4 @@ These are all the structural changes, for tools that validate the output or gene
 [#2599]: https://github.com/neilotoole/sq/pull/2599
 [#2603]: https://github.com/neilotoole/sq/pull/2603
 [#2604]: https://github.com/neilotoole/sq/pull/2604
+[#2624]: https://github.com/neilotoole/sq/pull/2624
