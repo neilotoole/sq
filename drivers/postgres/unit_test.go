@@ -447,6 +447,16 @@ func TestGetPoolConfig_RewriteMatchesPgx(t *testing.T) {
 		"postgres://alice:?Winter@h/d?application_name=a&connect_timeout=7",
 		"postgres://alice:2024?@h/d?application_name=a&sslmode=disable",
 		"postgres://alice?x@h/d?application_name=a&sslmode=disable",
+		"postgres://alice:12?a=b&Winter@h/d?sslmode=disable&application_name=a",
+
+		// "pw" isn't a port, even if there's a param that replaces it.
+		"postgres://alice:pw?port=5432&user=y@h/d",
+		"postgres://alice:pw?port=5&x=y@h/d",
+		"postgres://alice:pw?port=5432&application_name=Winter@127.0.0.1:1/d",
+		"postgres://[::1?port=5432&user=y@h/d",
+
+		// An "@" in a param of a URL that has a login is ordinary.
+		"postgres://alice:pw@h?dbname=d&application_name=a@b",
 	} {
 		t.Run(loc, func(t *testing.T) {
 			want, err := pgconn.ParseConfig(loc)
@@ -532,7 +542,8 @@ func TestGetPoolConfig_RewriteText(t *testing.T) {
 // TestGetPoolConfig_RewriteKeepsHost checks that an "@" in a param isn't read as the
 // end of the userinfo after another param is removed.
 func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
-	// Otherwise pgx can use the developer's password for a location with none.
+	// Otherwise pgx can use the developer's login for a location with none.
+	t.Setenv("PGUSER", "envuser")
 	t.Setenv("PGPASSWORD", "")
 	t.Setenv("PGPASSFILE", filepath.Join(tu.TempDir(t), "pgpass"))
 	t.Setenv("PGPORT", "")
@@ -540,7 +551,7 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 	for _, tc := range []struct {
 		loc, catalog, user, password, host string
 		tools                              bool
-		onlyTimeout                        bool // only test it with a timeout to set
+		only                               []string // the timeouts to test, or all if it's empty
 	}{
 		{
 			loc:     "postgres://localhost?dbname=sakila&search_path=a/b&user=alice@corp",
@@ -569,7 +580,18 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 		{
 			// Without an override, pgx reads "d" as the database, and "ss" as the host.
 			loc:     "postgres://localhost:5432?user=alice&password=p@ss/d",
-			catalog: "d", user: "alice", password: "p@ss/d", host: "localhost", onlyTimeout: true,
+			catalog: "d", user: "alice", password: "p@ss/d", host: "localhost", only: []string{"10s"},
+		},
+		{
+			// Without an override, pgx doesn't read the timeout, so a timeout of zero has to
+			// replace it.
+			loc:     "postgres://localhost?user=alice&password=p@ss&connect_timeout=5",
+			catalog: "x", user: "alice", password: "p@ss", host: "localhost", only: []string{"0s", "10s"},
+		},
+		{
+			// To pgx, "options" is a param, though ClassifyParam doesn't list it.
+			loc:     "postgres://localhost?options=-cb%3D1@x",
+			catalog: "x", user: "envuser", host: "localhost",
 		},
 		{
 			loc:     "postgres://localhost?custom.x=a@b&user=alice&password=pw",
@@ -589,10 +611,10 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 		},
 	} {
 		for name, timeout := range map[string]time.Duration{"none": 0, "0s": 0, "10s": 10 * time.Second} {
+			if len(tc.only) > 0 && !slices.Contains(tc.only, name) {
+				continue
+			}
 			t.Run(tc.loc+"/"+name, func(t *testing.T) {
-				if tc.onlyTimeout && timeout == 0 {
-					return
-				}
 				includeConnTimeout := name != "none"
 				src := &source.Source{
 					Location: location.ParseLiteral(drivertype.Pg, tc.loc),

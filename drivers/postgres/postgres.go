@@ -988,8 +988,8 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 	if err != nil {
 		return nil, err
 	}
-	// Check only the config that will be used. When rewriteLocation changes
-	// the location, it escapes each '@' in the password.
+	// Check only the config that will be used. If parsePoolConfig changes the
+	// location, clarifyURL encodes each '@' in the password first.
 	if err = checkHosts(poolCfg.ConnConfig); err != nil {
 		return nil, err
 	}
@@ -1093,13 +1093,15 @@ func rewriteLocation(text, catalog string,
 //     "postgres://localhost?user=alice&password=p@ss". This adds the "/".
 //   - In the password, as in "postgres://alice:p@ss@h/d". This encodes it.
 //
-// It's used only if sq has to change the URL anyway. Otherwise pgx gets the URL as it is,
-// and either can't connect, or uses another login and host: for "alice:pw@h1,x@h2", the
-// password is "pw@h1,x" here, but pgx reads "pw", and "x@h2" as the second host.
+// It's used only if sq has to change the URL's database or timeout. Otherwise pgx reads the
+// login and hosts from the URL as it is, and either can't connect, or uses another login
+// and host: for "alice:pw@h1,x@h2", the password is "pw@h1,x" here, but pgx reads "pw", and
+// "x@h2" as the second host.
 //
 // Any other location is returned as it is. That includes a URL whose password has a "?" in
 // it, as in "postgres://alice:12?x=y@h/d". It's taken for a host with params only if the
-// "@" is in the value of a param, and there's a param that pgx knows.
+// text before the "?" is a valid list of hosts, the "@" is in the value of a param, and
+// there's a param that pgx knows.
 func clarifyURL(text string) string {
 	if !location.IsPostgresURL(text) {
 		return text
@@ -1118,7 +1120,10 @@ func clarifyURL(text string) string {
 		// pgx rejects an empty param, as in "a=b&&c=d", so drop it.
 		params := slices.DeleteFunc(strings.Split(rest[len(host)+1:], "&"), func(s string) bool { return s == "" })
 		withSlash := text[:start] + host + "/?" + strings.Join(params, "&")
-		if inValue && hasKnownParam(withSlash) {
+		// Check the hosts on their own, because a "port" param replaces a port that isn't
+		// valid, such as the "pw" in "alice:pw?port=5&x=y@h/d".
+		validHosts := location.ParseLiteral(drivertype.Pg, text[:start]+host).Err() == nil
+		if inValue && validHosts && hasKnownParam(withSlash) {
 			return withSlash
 		}
 	}

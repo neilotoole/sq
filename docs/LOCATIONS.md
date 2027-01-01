@@ -661,7 +661,14 @@ its comment gives the reason.
 `FuzzParseURL_NetURL` checks what `sq` reads from the URLs of rqlite, Cassandra, Databricks and
 files against `net/url`. In the drivers' own packages, `FuzzLocation_BigQuery`,
 `FuzzLocation_SQLite` and `FuzzLocation_DuckDB` check that `sq` accepts what the driver does, and
-hides its secrets. CI doesn't run those three.
+hides its secrets. For Postgres, `FuzzOverride_Reading` checks that changing the database or timeout
+of a URL keeps the login and hosts that pgx reads from it, and `FuzzOverride_Secrets` checks that no
+part of a password is left in text that quotes the changed URL. CI runs only the seeds of those five.
+After you change `clarifyURL` or the code that calls it, run the two for Postgres:
+
+```bash
+scripts/fuzz.sh -m '^FuzzOverride' -t 5m ./drivers/postgres
+```
 
 CI [runs the others each week](./CI.md#fuzzing). Also run them after you change a parser or upgrade a
 library:
