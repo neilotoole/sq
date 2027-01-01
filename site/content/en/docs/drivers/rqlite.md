@@ -365,11 +365,12 @@ rqlite v10.11.2 and later refuse some, such as `cache_size`.
 
 ### Per-table fields
 
-| Field       | Source                                                                                 |
-| ----------- | -------------------------------------------------------------------------------------- |
-| `row_count` | live `SELECT COUNT(*) FROM "tbl"` per table                                            |
-| `size`      | not reported. rqlite does not expose per-table storage.                                |
-| `error`     | SQLite's error, for a [table or view](#unreadable-tables-and-views) that can't be read |
+| Field        | Source                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `row_count`  | live `SELECT COUNT(*) FROM "tbl"` per table; `-1` if the table has an `error`          |
+| `size`       | not reported. rqlite does not expose per-table storage.                                |
+| `error`      | SQLite's error, for a [table or view](#unreadable-tables-and-views) that can't be read |
+| `definition` | `sql` from `sqlite_master`, only if the table has an `error`                           |
 
 ### Unreadable tables and views
 

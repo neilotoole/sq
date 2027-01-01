@@ -801,7 +801,7 @@ func queryForeignKeys(ctx context.Context, db sqlz.DB, cond string, args ...any)
   fkl.on_update, fkl.on_delete
 FROM sqlite_master AS m
 JOIN pragma_foreign_key_list(m.name) AS fkl
-LEFT JOIN sqlite_master AS ref ON ref.name = fkl."table" COLLATE NOCASE AND ref.type = 'table'
+LEFT JOIN sqlite_master AS ref ON ref.name = fkl."table" COLLATE NOCASE AND ref.type IN ('table', 'view')
 WHERE ` + keyTablesCond
 	if cond != "" {
 		q += "\n  AND " + cond

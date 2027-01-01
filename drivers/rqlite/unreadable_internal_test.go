@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -381,6 +382,22 @@ func TestMetadata_Unreadable_ForeignKey(t *testing.T) {
 	require.NotNil(t, tblMeta.FK)
 	require.Len(t, tblMeta.FK.Incoming, 1)
 	require.Equal(t, "child", tblMeta.FK.Incoming[0].Table)
+}
+
+// TestMetadata_Unreadable_ForeignKeyCase verifies that a source's metadata links a
+// foreign key to a view that can't be read, if the foreign key gives its name in
+// another case.
+func TestMetadata_Unreadable_ForeignKeyCase(t *testing.T) {
+	s := newSQLiteServer(t, `CREATE TABLE child (a REFERENCES vw)`, `CREATE VIEW Vw AS SELECT * FROM gone`)
+	md, err := getSourceMetadata(t.Context(), &source.Source{Handle: "@rq"}, s.db, false, driver.WithRowCounts)
+	require.NoError(t, err)
+	view := md.Table("Vw")
+	require.NotNil(t, view)
+	requireUnreadable(t, view, "no such table: main.gone")
+	require.NotNil(t, view.FK)
+	require.Len(t, view.FK.Incoming, 1)
+	require.Equal(t, "child", view.FK.Incoming[0].Table)
+	require.Equal(t, "Vw", view.FK.Incoming[0].RefTable)
 }
 
 // TestMetadata_Unreadable_OtherErrors verifies that an error that isn't about one

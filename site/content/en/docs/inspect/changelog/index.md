@@ -24,10 +24,11 @@ a change that can break a script.
 
 ## Unreleased {#unreleased}
 
-On Postgres and SQLite, check any script that adds up row counts. On SQLite and rqlite, a source that has
-a view `sq` can't read no longer fails, so check any script that relies on that. Also check scripts
-that read `module_list` or `table_list` there. On CSV, Excel and other document sources, check
-scripts that read `synchronous`. On any database, check scripts that read the SVG diagrams.
+On Postgres, SQLite and rqlite, check any script that adds up row counts. On SQLite and rqlite, a
+source that has a view `sq` can't read no longer fails, so check any script that relies on that.
+Also check scripts that read `module_list` or `table_list` there. On CSV, Excel and other document
+sources, check scripts that read `synchronous`. On any database, check scripts that read the SVG
+diagrams.
 
 ### All commands
 
@@ -58,7 +59,7 @@ These changes affect `sq inspect @sales.orders` and the `tables` array of `sq in
   Before, `sq inspect @sales` described it as a trigger. ([#2490])
 - ☢️ rqlite: a view or virtual table that can't be read is now listed with an `error`, in the same way
   as for SQLite. Before, `sq inspect @sales` failed, or left out the virtual table. If you need every
-  table to be readable, check for `error`. ([#2604])
+  table to be readable, check for `error`. If you add up row counts, skip negative values. ([#2604])
 - rqlite: a view that has the same name as a trigger now has the right `table_type` and columns.
   Before, `sq inspect @sales` described it as a trigger. ([#2604])
 
