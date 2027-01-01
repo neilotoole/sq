@@ -144,10 +144,13 @@ func TestCancel_Returning(t *testing.T) {
 	_, err = libsq.ExecScript(ctx, st.grip, strings.NewReader(query), libsq.ScriptOpts{
 		Name: "s.sql",
 		NewRecordWriter: func(int) (libsq.RecordWriter, error) {
-			return output.NewRecordWriterAdapter(ctx, &cancelingWriter{
+			recw := output.NewRecordWriterAdapter(ctx, &cancelingWriter{
 				RecordWriter: tablew.NewRecordWriter(io.Discard, output.NewPrinting()),
 				cancel:       cancel,
-			}), nil
+			})
+			// The row is then still in the buffer when the query is canceled.
+			recw.FlushAfterN, recw.FlushAfterDuration = -1, -1
+			return recw, nil
 		},
 	})
 	require.ErrorIs(t, err, context.Canceled)
