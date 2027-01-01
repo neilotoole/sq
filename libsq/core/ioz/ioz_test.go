@@ -312,7 +312,8 @@ func TestMarshalYAML_StringRoundTrip(t *testing.T) {
 		"?", "? ", "? %H", "? a: b", "?a", "a ? b",
 		"\t", "a\tb", "\t- a", "?\ta", "a:\tb", "-\ta",
 		"\r", "a\rb", "a\r\nb", "\x00", "\x1b[1m", "\u0085", "\u2028", "\ufeffa",
-		"\n", "\n\n", "a\nb", "a\nb\n", "a\n\n", " a\nb", "\n a", "a\n  ", "a\n\tb", "? a\nb",
+		"\n", "\n\n", "a\nb", "a\nb\n", "a\n\n", " a\nb", "\n a", "a\n  ",
+		"a \n", "a  \n", "a    \n", "a\nb    \n", "a        \n\n", "a\n\tb", "? a\nb",
 	} {
 		t.Run(strconv.Quote(want), func(t *testing.T) {
 			b, err := ioz.MarshalYAML(record{Val: want, Next: "end"})
@@ -326,6 +327,13 @@ func TestMarshalYAML_StringRoundTrip(t *testing.T) {
 			var m map[string]any
 			require.NoError(t, ioz.UnmarshallYAML(b, &m), string(b))
 			require.Equal(t, map[string]any{"options": map[string]any{"val": want, "z": "end"}}, m, string(b))
+
+			// Use the string as a map key too.
+			b, err = ioz.MarshalYAML(map[string]any{"options": map[string]any{"k" + want: "v", "z": "end"}})
+			require.NoError(t, err)
+			m = nil
+			require.NoError(t, ioz.UnmarshallYAML(b, &m), string(b))
+			require.Equal(t, map[string]any{"options": map[string]any{"k" + want: "v", "z": "end"}}, m, string(b))
 
 			b, err = ioz.MarshalYAML([]string{want, "end"})
 			require.NoError(t, err)

@@ -83,6 +83,8 @@ func TestRecordWriter_StringRoundTrip(t *testing.T) {
 		{"indented_second_line", "l1\n  l2"},
 		{"space_only_lines", " \n  "},
 		{"space_only_last_line", "l1\n  \n"},
+		{"trailing_space_lf", "l1    \n"},
+		{"trailing_space_lf_lf", "l1\nl2    \n\n"},
 		{"crlf", "l1\r\nl2\r\n"},
 		{"mixed_line_breaks", "l1\r\nl2\nl3\rl4"},
 		{"yaml_like", "k: v\n- item\n# comment"},

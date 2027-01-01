@@ -43,9 +43,8 @@ func isLiteralUnsafe(s string) bool {
 	if strings.HasPrefix(strings.TrimLeft(s, "\n"), " ") {
 		return true
 	}
-	// goccy can trim the spaces from a final line that has only spaces.
-	s = strings.TrimRight(s, "\n")
-	return strings.HasSuffix(strings.TrimRight(s, " "), "\n")
+	// If the last line that isn't empty ends in spaces, goccy can trim them.
+	return strings.HasSuffix(strings.TrimRight(s, "\n"), " ")
 }
 
 func needsYAMLEscape(r rune) bool {
@@ -60,18 +59,30 @@ func needsYAMLEscape(r rune) bool {
 }
 
 // yamlQuoter is an [ast.Visitor] that double-quotes each string for which
-// [YAMLNeedsQuotes] returns true.
+// [YAMLNeedsQuotes] returns true, and each mapping key that has a line break.
 type yamlQuoter struct{}
 
 // Visit implements [ast.Visitor].
 func (q yamlQuoter) Visit(node ast.Node) ast.Visitor {
-	// A string that the encoder has quoted starts with a quote, and has no
-	// characters that need to be escaped.
-	if n, ok := node.(*ast.StringNode); ok && YAMLNeedsQuotes(n.Value) {
-		// Replace malformed UTF-8, which a quoted string would have as a hex
-		// escape, and YAML reads that as a different character.
-		n.Value = string([]rune(n.Value))
-		n.Token.Type = token.DoubleQuoteType
+	switch n := node.(type) {
+	case *ast.MappingValueNode:
+		// A key can't be a literal block.
+		if key, ok := n.Key.(*ast.StringNode); ok && strings.ContainsRune(key.Value, '\n') {
+			quoteYAMLNode(key)
+		}
+	case *ast.StringNode:
+		// A string that the encoder has quoted starts with a quote, and has no
+		// characters that need to be escaped.
+		if YAMLNeedsQuotes(n.Value) {
+			quoteYAMLNode(n)
+		}
 	}
 	return q
+}
+
+func quoteYAMLNode(n *ast.StringNode) {
+	// Replace malformed UTF-8, which a quoted string would have as a hex
+	// escape, and YAML reads that as a different character.
+	n.Value = string([]rune(n.Value))
+	n.Token.Type = token.DoubleQuoteType
 }
