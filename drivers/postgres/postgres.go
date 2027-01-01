@@ -998,7 +998,9 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 
 // parsePoolConfig implements getPoolConfig, without checking the hosts.
 func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
-	poolCfg, err := pgxpool.ParseConfig(src.Location.Reveal())
+	// pgx reads the text as it is, even if src's location isn't resolved.
+	text := src.Location.Reveal()
+	poolCfg, err := pgxpool.ParseConfig(text)
 	if err != nil {
 		return nil, configParseError(err)
 	}
@@ -1012,6 +1014,12 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 	setTimeout := includeConnTimeout && (timeout > 0 || poolCfg.ConnConfig.ConnectTimeout != timeout)
 	if !setCatalog && !setTimeout && !catalogOnly {
 		return poolCfg, nil
+	}
+	if setCatalog || setTimeout {
+		if clarified := clarifyURL(text); clarified != text {
+			// pgx can read another database or timeout from it, so set both.
+			text, setCatalog, setTimeout = clarified, src.Catalog != "", includeConnTimeout
+		}
 	}
 
 	edit := func(key, value string) (string, bool) {
@@ -1036,7 +1044,7 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		add = append(add, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
 	}
 
-	text, err := rewriteLocation(src.Location.Reveal(), catalog, edit, add)
+	text, err = rewriteLocation(text, catalog, edit, add)
 	if err != nil {
 		return nil, err
 	}
@@ -1050,26 +1058,20 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 
 // rewriteLocation returns text, a location, with its database changed to catalog, unless
 // that's empty. Its params are changed by edit, and then add is appended: see
-// location.Loc.EditParams. The user, password and hosts stay as pgx reads them, except as
-// described for clarifyURL.
+// location.Loc.EditParams. The user, password and hosts stay as pgx reads them.
 //
 // If catalog and add are both empty, a keyword string is returned as it is. Otherwise, it's
 // an error.
 func rewriteLocation(text, catalog string,
 	edit func(key, value string) (string, bool), add []string,
 ) (string, error) {
-	overridden := catalog != "" || len(add) > 0
 	if !location.IsPostgresURL(text) {
-		if overridden {
+		if catalog != "" || len(add) > 0 {
 			return "", errz.New("invalid PostgreSQL connection string")
 		}
 		return text, nil
 	}
-	if overridden {
-		text = clarifyURL(text)
-	}
 
-	// pgx reads the text as it is, even if the source's location isn't resolved.
 	loc := location.ParseLiteral(drivertype.Pg, text)
 	var err error
 	if catalog != "" {
@@ -1083,19 +1085,25 @@ func rewriteLocation(text, catalog string,
 	return loc.Reveal(), nil
 }
 
-// clarifyURL returns text, a Postgres URL, changed so that pgx reads it as the user
-// probably meant it, if there's an "@" that isn't encoded in one of these places. pgx takes
+// clarifyURL returns text, a location, changed so that pgx reads it as the user probably
+// meant it, if it's a URL with an "@" that isn't encoded in one of these places. pgx takes
 // the first "@" for the end of the login, unless there's a "/" before it.
 //
 //   - In a param of a URL that has no login or "/", as in
 //     "postgres://localhost?user=alice&password=p@ss". This adds the "/".
 //   - In the password, as in "postgres://alice:p@ss@h/d". This encodes it.
 //
-// So these URLs connect with an override, though they don't without one. Any other URL is
-// returned as it is. That includes one whose password has a "?" in it, as in
-// "postgres://alice:12?x=y@h/d": it's only taken for a host with params if there's a param
-// that pgx knows.
+// It's used only if sq has to change the URL anyway. Otherwise pgx gets the URL as it is,
+// and either can't connect, or uses another login and host: for "alice:pw@h1,x@h2", the
+// password is "pw@h1,x" here, but pgx reads "pw", and "x@h2" as the second host.
+//
+// Any other location is returned as it is. That includes a URL whose password has a "?" in
+// it, as in "postgres://alice:12?x=y@h/d". It's taken for a host with params only if the
+// "@" is in the value of a param, and there's a param that pgx knows.
 func clarifyURL(text string) string {
+	if !location.IsPostgresURL(text) {
+		return text
+	}
 	start := strings.Index(text, "://") + len("://")
 	rest := text[start:]
 	at := strings.IndexAny(rest, "@/")
@@ -1103,11 +1111,14 @@ func clarifyURL(text string) string {
 		return text
 	}
 
-	if i := strings.IndexByte(rest[:at], '?'); i >= 0 {
+	if host, query, ok := strings.Cut(rest[:at], "?"); ok {
+		// In "alice:12?x@h/d?a=b&user=u", the "@" isn't in a value: the param would
+		// be "x@h/d?a".
+		inValue := strings.Contains(query[strings.LastIndexByte(query, '&')+1:], "=")
 		// pgx rejects an empty param, as in "a=b&&c=d", so drop it.
-		params := slices.DeleteFunc(strings.Split(rest[i+1:], "&"), func(s string) bool { return s == "" })
-		withSlash := text[:start+i] + "/?" + strings.Join(params, "&")
-		if hasKnownParam(withSlash) {
+		params := slices.DeleteFunc(strings.Split(rest[len(host)+1:], "&"), func(s string) bool { return s == "" })
+		withSlash := text[:start] + host + "/?" + strings.Join(params, "&")
+		if inValue && hasKnownParam(withSlash) {
 			return withSlash
 		}
 	}
@@ -1121,11 +1132,12 @@ func clarifyURL(text string) string {
 }
 
 // hasKnownParam returns true if text is a valid Postgres URL that has a param
-// that pgx knows.
+// that pgx knows. To pgx, "USER" isn't "user".
 func hasKnownParam(text string) bool {
 	var known bool
 	_, err := location.ParseLiteral(drivertype.Pg, text).EditParams(func(key, value string) (string, bool) {
-		known = known || key == "options" || location.ClassifyParam(drivertype.Pg, key) != location.ParamUnlisted
+		known = known || key == "options" ||
+			key == strings.ToLower(key) && location.ClassifyParam(drivertype.Pg, key) != location.ParamUnlisted
 		return value, true
 	})
 	return err == nil && known

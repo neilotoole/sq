@@ -439,6 +439,14 @@ func TestGetPoolConfig_RewriteMatchesPgx(t *testing.T) {
 		"postgres://alice:12#x=s3cret@h/d",
 		"postgres://alice:?x=s3cret@h/d",
 		"postgres://alice?x=y@h/d",
+		"postgres://alice:12?USER=s3cret@h/d", // pgx knows "user", but not "USER".
+
+		// The "@" isn't in the value of a param, so the params after it don't count.
+		"postgres://alice:2024?Winter@h/d?sslmode=disable&application_name=a",
+		"postgres://alice:2024?Winter@h:1,h2:2/d?sslmode=disable&application_name=a",
+		"postgres://alice:?Winter@h/d?application_name=a&connect_timeout=7",
+		"postgres://alice:2024?@h/d?application_name=a&sslmode=disable",
+		"postgres://alice?x@h/d?application_name=a&sslmode=disable",
 	} {
 		t.Run(loc, func(t *testing.T) {
 			want, err := pgconn.ParseConfig(loc)
@@ -450,6 +458,10 @@ func TestGetPoolConfig_RewriteMatchesPgx(t *testing.T) {
 				require.Equal(t, want.Host, got.Host)
 				require.Equal(t, want.Port, got.Port)
 				require.Len(t, got.Fallbacks, len(want.Fallbacks))
+				for i := range want.Fallbacks {
+					require.Equal(t, want.Fallbacks[i].Host, got.Fallbacks[i].Host)
+					require.Equal(t, want.Fallbacks[i].Port, got.Fallbacks[i].Port)
+				}
 				require.Equal(t, want.RuntimeParams, got.RuntimeParams)
 				require.Equal(t, cmp.Or(catalog, "d"), got.Database)
 			}
@@ -528,6 +540,7 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 	for _, tc := range []struct {
 		loc, catalog, user, password, host string
 		tools                              bool
+		onlyTimeout                        bool // only test it with a timeout to set
 	}{
 		{
 			loc:     "postgres://localhost?dbname=sakila&search_path=a/b&user=alice@corp",
@@ -554,6 +567,15 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 			catalog: "x", user: "alice", password: "p@ss", host: "localhost",
 		},
 		{
+			// Without an override, pgx reads "d" as the database, and "ss" as the host.
+			loc:     "postgres://localhost:5432?user=alice&password=p@ss/d",
+			catalog: "d", user: "alice", password: "p@ss/d", host: "localhost", onlyTimeout: true,
+		},
+		{
+			loc:     "postgres://localhost?custom.x=a@b&user=alice&password=pw",
+			catalog: "x", user: "alice", password: "pw", host: "localhost",
+		},
+		{
 			loc:     "postgres://localhost?user=alice&&password=p@ss&",
 			catalog: "x", user: "alice", password: "p@ss", host: "localhost",
 		},
@@ -568,6 +590,9 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 	} {
 		for name, timeout := range map[string]time.Duration{"none": 0, "0s": 0, "10s": 10 * time.Second} {
 			t.Run(tc.loc+"/"+name, func(t *testing.T) {
+				if tc.onlyTimeout && timeout == 0 {
+					return
+				}
 				includeConnTimeout := name != "none"
 				src := &source.Source{
 					Location: location.ParseLiteral(drivertype.Pg, tc.loc),

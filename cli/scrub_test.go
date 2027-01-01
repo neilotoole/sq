@@ -177,6 +177,13 @@ exit 3
 			want:   "postgres://alice:xxxxx@127.0.0.1:1/d",
 		},
 		{
+			// The text before the "?" could be a host and port.
+			name:   "password with question mark",
+			loc:    "postgres://alice:2024?Winter@127.0.0.1:1/d?sslmode=disable&application_name=sq",
+			secret: "Winter",
+			want:   "postgres://alice:xxxxx@127.0.0.1:1/d?sslmode=disable&application_name=sq&connect_timeout=10",
+		},
+		{
 			// Any part of this could be the password.
 			name:   "ambiguous",
 			loc:    "postgres://127.0.0.1:1/d?$$hunter2#user=",

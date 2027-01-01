@@ -118,9 +118,11 @@ location had a placeholder, the error has no offset, because it would be one in 
   when `sq` hasn't changed it.
 - A `?` in the password is a similar case. pgx reads the password of `postgres://alice:12?x=y@h/d` as
   `12?x=y`, and `sq` keeps that reading when it changes the location. But in
-  `postgres://localhost:5432?user=alice&password=p@ss`, the text before the `@` is a valid host with a
-  param that pgx knows. So `sq` takes it for that, and adds a `/` before the `?` so that pgx does too.
-  See `clarifyURL` in [`postgres.go`](../drivers/postgres/postgres.go).
+  `postgres://localhost:5432?user=alice&password=p@ss`, the text before the `?` is a valid host, the
+  `@` is in the value of a param, and pgx knows one of the params. So `sq` takes it for a host with
+  params, and adds a `/` before the `?` so that pgx does too. If pgx knows none of the params, type
+  the `/`, as in `postgres://localhost:5432/?app.tag=p@ss`. See `clarifyURL` in
+  [`postgres.go`](../drivers/postgres/postgres.go).
 
 ## What's shown
 
