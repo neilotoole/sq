@@ -114,7 +114,7 @@ finishes the block that it's working on.
   database. For example, ClickHouse 25.8 leaves a table with some of the rows, but 26.12 usually
   leaves no table.
 - **If the source's location starts with `http://` or `https://`,** the server isn't asked to stop, and
-  goes on with the statement in the background.
+  can go on with the statement in the background.
 - **`ALTER TABLE ... UPDATE` and `ALTER TABLE ... DELETE`** go on in the background, even if you stop
   them.
 - **For `--insert`,** `sq` prints how many rows were written. If ClickHouse hadn't confirmed the last

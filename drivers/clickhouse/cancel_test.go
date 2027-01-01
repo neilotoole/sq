@@ -121,6 +121,7 @@ func TestCancel(t *testing.T) {
 
 // TestCancel_Returning verifies the error of an INSERT that's canceled after it has returned a row,
 // if the output reports the cancellation too, as the text format does.
+// The output doesn't do that in every run: output.TestRecordWriterAdapter_Canceled always tests it.
 func TestCancel_Returning(t *testing.T) {
 	st := newScriptTest(t)
 	_, err := st.exec(st.th.Context, "CREATE TABLE t (a UInt64) ENGINE = MergeTree ORDER BY a")

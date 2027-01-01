@@ -89,7 +89,7 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 // connection. It doesn't wait for the server's answer, which wouldn't help: the server reports
 // success, whether it stopped the statement or completed it. A statement that was stopped, or that
 // failed, can have saved some of its rows, because the server saves them in blocks. Over HTTP,
-// clickhouse-go only closes the connection, and the server goes on with the statement.
+// clickhouse-go only closes the connection, and the server can go on with the statement.
 func canceledErr(ctx context.Context, query string, err error) error {
 	if err == nil || !errors.Is(ctx.Err(), context.Canceled) ||
 		errors.Is(err, sqldriver.ErrBadConn) || !mayWrite(query) {

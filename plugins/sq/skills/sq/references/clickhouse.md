@@ -38,7 +38,7 @@ fails, unless the source's location has a longer `read_timeout`, such as `?read_
 
 If `sq` is interrupted during a write, it asks the server to stop the statement, and prints
 `canceled: the write may have been saved`. Some of the rows can be saved, so check the table before you
-run the write again. If the source's location starts with `http://` or `https://`, the server goes on
+run the write again. If the source's location starts with `http://` or `https://`, the server can go on
 with the statement in the background. For a script, `sq` prints only which statement was interrupted,
 such as `statement 2 interrupted (1 completed)`, but that statement may also have saved rows. `--insert`
 prints how many rows were written.
