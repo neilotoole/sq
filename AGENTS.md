@@ -332,7 +332,8 @@ If a change to `sq inspect` output could affect a user's script, also add a shor
 changes to values that leave the schema unchanged. Follow the
 [entry format](docs/RELEASING.md#inspect-changelog-entry-format): say what changed and what to do
 about it, and leave the cause and background to the PR. Don't add a JSON Schema comparison, which is
-decided at release. Edit published entries only to correct or clarify them.
+decided at release. If there's no `Unreleased` entry, add one above the latest release. Edit published
+entries only to correct or clarify them.
 
 Both generators run again before each release. See
 [`docs/RELEASING.md`](./docs/RELEASING.md#release-procedure).
