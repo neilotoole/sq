@@ -391,6 +391,13 @@ func TestCompleteAddLocation_Databricks(t *testing.T) {
 		wantResult cobra.ShellCompDirective
 	}{
 		{arg: "databricks:", want: []string{"databricks://"}, wantResult: stdDirective},
+		// Databricks is a hosted service, so localhost isn't offered (gh2451).
+		{arg: "databricks://token@", want: nil, wantResult: stdDirective},
+		{
+			arg:        "databricks://token@l",
+			want:       []string{"databricks://token@l/", "databricks://token@l:443/"},
+			wantResult: stdDirective,
+		},
 		{
 			// The HTTP path is required, so "?" isn't offered after the host.
 			arg: "databricks://token@h.cloud.databricks.com",
@@ -458,6 +465,7 @@ func TestCompleteAddLocation_DatabricksHistory(t *testing.T) {
 	require.Equal(t, stdDirective, got.result, got.directives)
 	for _, v := range got.values {
 		require.NotContains(t, v, dbxTestPAT)
+		require.NotContains(t, v, "localhost") // Databricks is a hosted service (gh2451).
 	}
 	require.True(t, slicesContainsPrefix(got.values, "databricks://token@"+dbxTestHost), got.values)
 }

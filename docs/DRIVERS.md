@@ -146,6 +146,8 @@ past drivers shipped without some of them. Work through the list.
    declares; add a `TestDriverShape_{Driver}` to
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
    ([#741](https://github.com/neilotoole/sq/issues/741) was ClickHouse and Oracle missing it);
+   set `NoLocalhost` on the shape's `SegAuthority` segment if the database never runs on
+   `localhost`, as with `bigquery` and `databricks`, or completion suggests it;
    and add the scheme to `locSchemes` in
    [`cli/complete_location_test.go`](../cli/complete_location_test.go).
 6. **Tests** (see [Test handles](#test-handles)):
