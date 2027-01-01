@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/shopspring/decimal"
 	excelize "github.com/xuri/excelize/v2"
@@ -245,6 +246,9 @@ func (w *recordWriter) initSheet() error {
 		w.nextRow++
 		for i, colName := range w.recMeta.MungedNames() {
 			cell := cellName(i, 0)
+			if err := checkTextLen(colName); err != nil {
+				return errz.Wrapf(err, "excel: cell %s: column name", cell)
+			}
 			if err := w.book.xfile.SetCellStr(w.sheet, cell, colName); err != nil {
 				return errw(err)
 			}
@@ -331,8 +335,8 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 			case []byte:
 				if len(val) != 0 {
 					b64 := base64.StdEncoding.EncodeToString(val)
-					if err := w.book.xfile.SetCellValue(w.sheet, cellIndex, b64); err != nil {
-						return errw(err)
+					if err := w.setText(j, cellIndex, b64); err != nil {
+						return err
 					}
 				}
 
@@ -356,8 +360,8 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 					// If there's an error, just continue below, using a plain ol' string.
 				}
 
-				if err := w.book.xfile.SetCellStr(w.sheet, cellIndex, val); err != nil {
-					return errw(err)
+				if err := w.setText(j, cellIndex, val); err != nil {
+					return err
 				}
 			case bool:
 				if err := w.book.xfile.SetCellBool(w.sheet, cellIndex, val); err != nil {
@@ -388,8 +392,8 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 				} else {
 					// The decimal can't be stored as a float without losing precision.
 					// We need to use a string instead.
-					if err = w.book.xfile.SetCellStr(w.sheet, cellIndex, val.String()); err != nil {
-						return errw(err)
+					if err = w.setText(j, cellIndex, val.String()); err != nil {
+						return err
 					}
 				}
 
@@ -443,8 +447,8 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 			default:
 				// should never happen
 				s := fmt.Sprintf("%v", val)
-				if err := w.book.xfile.SetCellStr(w.sheet, cellIndex, s); err != nil {
-					return errw(err)
+				if err := w.setText(j, cellIndex, s); err != nil {
+					return err
 				}
 			}
 		}
@@ -452,6 +456,34 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 		w.nextRow++
 	}
 
+	return nil
+}
+
+// setText sets the text of cell, which is in the zero-indexed col. It returns an
+// error if the text is too long.
+func (w *recordWriter) setText(col int, cell, text string) error {
+	if err := checkTextLen(text); err != nil {
+		return errz.Wrapf(err, "excel: column {%s}: cell %s", w.recMeta[col].MungedName(), cell)
+	}
+	return errw(w.book.xfile.SetCellStr(w.sheet, cell, text))
+}
+
+// checkTextLen returns an error if text is too long for a cell. Without this check,
+// excelize would cut the text, and not return an error.
+func checkTextLen(text string) error {
+	if len(text) <= excelize.TotalCellChars {
+		// Text never has more UTF-16 code units than UTF-8 bytes.
+		return nil
+	}
+
+	// Excel counts UTF-16 code units: for example, two for an emoji.
+	var n int
+	for _, r := range text {
+		n += utf16.RuneLen(r)
+	}
+	if n > excelize.TotalCellChars {
+		return errz.Errorf("text has %d characters, but Excel allows %d", n, excelize.TotalCellChars)
+	}
 	return nil
 }
 

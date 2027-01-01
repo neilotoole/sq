@@ -164,6 +164,50 @@ SELECT CASE WHEN x < 5000 THEN x ELSE abs(-9223372036854775807-1) END AS y FROM 
 	})
 }
 
+// TestCmdSQL_XLSX_LongText verifies that sq returns an error if text is too long for
+// a cell, and that --output writes no file. See gh2084.
+func TestCmdSQL_XLSX_LongText(t *testing.T) {
+	t.Parallel()
+	const long = "SELECT 1 AS a, printf('%.*c', 40000, 'x') AS b"
+	const wantErr = "excel: column {b}: cell B2: text has 40000 characters, but Excel allows 32767"
+
+	t.Run("slq", func(t *testing.T) {
+		t.Parallel()
+		tr := newScriptRun(t).Hush()
+		require.NoError(t, tr.Exec("sql", "CREATE TABLE t AS "+long))
+		require.EqualError(t, tr.Reset().Exec("slq", "--xlsx", ".t"), wantErr)
+		require.Empty(t, tr.Out.String())
+	})
+
+	// As with a statement that fails, stdout gets the results until then.
+	t.Run("one", func(t *testing.T) {
+		t.Parallel()
+		tr := newScriptRun(t).Hush()
+		require.EqualError(t, tr.Exec("sql", "--xlsx", long), wantErr)
+		got := readXLSX(t, tr.Out.Bytes())
+		require.Len(t, got, 1)
+		require.Equal(t, []string{"a", "b"}, got[0].rows[0])
+	})
+
+	t.Run("output_file", func(t *testing.T) {
+		t.Parallel()
+		fpath := writeOldOutput(t)
+		require.EqualError(t, newScriptRun(t).Hush().Exec("sql", "--xlsx", "-o", fpath, long), wantErr)
+		requireOnlyFile(t, fpath, oldOutput)
+	})
+
+	t.Run("several", func(t *testing.T) {
+		t.Parallel()
+		tr := newScriptRun(t).Hush()
+		err := tr.Exec("sql", "--xlsx", "SELECT 1 AS a; "+long+"; SELECT 3 AS c")
+		require.ErrorContains(t, err, wantErr)
+		require.ErrorContains(t, err, "statement 2")
+		got := readXLSX(t, tr.Out.Bytes())
+		require.Len(t, got, 2)
+		require.Equal(t, xlsxSheet{"data", [][]string{{"a"}, {"1"}}}, got[0])
+	})
+}
+
 // TestCmdSQL_XLSX_OutputFails verifies that sq returns an error if the workbook
 // can't be written. That's only known once all the statements have run, because
 // the workbook is written at the end.
