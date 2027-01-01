@@ -96,3 +96,54 @@ func TestRecordWriter_EscapeTimeFormat(t *testing.T) {
 		}
 	}
 }
+
+// TestRecordWriter_TimeAsNumber verifies that a date or time whose formatted
+// text is an integer is written as a JSON number if the option for its kind is
+// set, and as a string if it isn't.
+func TestRecordWriter_TimeAsNumber(t *testing.T) {
+	testCases := []struct {
+		name     string
+		asNumber bool
+		want     string
+	}{
+		{name: "number", asNumber: true, want: "[2020, 12, 14, 2020]\n"},
+		{name: "string", asNumber: false, want: `["2020", "12", "14", "2020"]` + "\n"},
+	}
+
+	ctx := context.Background()
+	tm := time.Date(2020, time.November, 12, 13, 14, 15, 0, time.UTC)
+	// A time in a column of unknown kind is written as a datetime.
+	recMeta := testh.NewRecordMeta(
+		[]string{"datetime", "date", "time", "unknown"},
+		[]kind.Kind{kind.Datetime, kind.Date, kind.Time, kind.Unknown},
+	)
+
+	for _, tc := range testCases {
+		for _, enableColor := range []bool{false, true} {
+			name := tc.name + "/mono"
+			if enableColor {
+				name = tc.name + "/color"
+			}
+
+			t.Run(name, func(t *testing.T) {
+				pr := output.NewPrinting()
+				pr.EnableColor(enableColor)
+				pr.FormatDatetime = timez.FormatFunc("%Y")
+				pr.FormatDate = timez.FormatFunc("%d")
+				pr.FormatTime = timez.FormatFunc("%M")
+				pr.FormatDatetimeAsNumber = tc.asNumber
+				pr.FormatDateAsNumber = tc.asNumber
+				pr.FormatTimeAsNumber = tc.asNumber
+
+				buf := &bytes.Buffer{}
+				w := jsonw.NewArrayRecordWriter(buf, pr)
+				require.NoError(t, w.Open(ctx, recMeta))
+				require.NoError(t, w.WriteRecords(ctx, []record.Record{{tm, tm, tm, tm}}))
+				require.NoError(t, w.Close(ctx))
+
+				require.Equal(t, enableColor, reANSI.Match(buf.Bytes()))
+				require.Equal(t, tc.want, reANSI.ReplaceAllString(buf.String(), ""))
+			})
+		}
+	}
+}
