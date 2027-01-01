@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq"
@@ -423,24 +425,36 @@ func TestCancel_Commit(t *testing.T) {
 }
 
 // TestCancel_CommitConnLost verifies the error if the connection is lost just when the user
-// interrupts sq. The driver may not have begun to cancel the commit by then.
+// interrupts sq, before the driver has begun to cancel the commit.
 func TestCancel_CommitConnLost(t *testing.T) {
 	t.Parallel()
-	for range 50 {
-		srvr, grace, g := openCancel(t, hangsUp, longLimit, "")
-		srvr.hangUp = make(chan struct{})
-		srvr.slowCommit = true
-		tx, err := g.db.BeginTx(t.Context(), nil)
-		require.NoError(t, err)
-		go func() {
-			<-srvr.running
-			go func() { _ = grace.Wait(nil) }()
-			<-grace.Interrupted()
-			close(srvr.hangUp)
-		}()
-		err = tx.Commit()
-		require.True(t, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+	_, _, g := openCancel(t, stops, longLimit, "")
+	for range 200 {
+		grace := shutdown.New()
+		withConn(t, g, func(c *cancelConn) {
+			connector := *c.connector
+			connector.grace = grace
+			lost := *c
+			lost.connector, lost.implConn = &connector, lostConn{implConn: c.implConn, grace: grace}
+			err := (&cancelTx{conn: &lost, ctx: t.Context()}).Commit()
+			require.True(t, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+		})
 	}
+}
+
+// lostConn is a connection that's lost during a statement, just after the user has interrupted sq.
+type lostConn struct {
+	implConn
+	grace *shutdown.Grace
+}
+
+// ExecContext implements sqldriver.ExecerContext.
+func (c lostConn) ExecContext(context.Context, string, []sqldriver.NamedValue) (sqldriver.Result, error) {
+	force := make(chan os.Signal)
+	go func() { _ = c.grace.Wait(force) }()
+	<-c.grace.Interrupted()
+	close(force)
+	return nil, mysql.ErrInvalidConn
 }
 
 // TestCancel_CommitNotInterrupted verifies that a commit isn't cut short if the user doesn't
@@ -685,10 +699,6 @@ type cancelServer struct {
 	// slowCommit is true if a COMMIT runs until it's stopped too.
 	slowCommit bool
 
-	// hangUp, if it isn't nil, has the server close the connection when it's closed, although the
-	// statement wasn't stopped.
-	hangUp chan struct{}
-
 	// runTime is how long a statement runs if it isn't stopped. If it's zero, the statement
 	// doesn't end by itself.
 	runTime time.Duration
@@ -883,8 +893,6 @@ func (s *cancelServer) run(ctx context.Context, conn *packetConn) bool {
 	}
 	select {
 	case <-s.killed:
-	case <-s.hangUp:
-		return false
 	case <-ended:
 		conn.send(okPacket(0))
 		return true

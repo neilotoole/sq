@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -264,23 +265,42 @@ func TestCancel_Commit(t *testing.T) {
 }
 
 // TestCancel_CommitConnLost verifies the error if the connection is lost just when the user
-// interrupts sq. The driver may not have begun to cancel the commit by then.
+// interrupts sq, before the driver has begun to cancel the commit.
 func TestCancel_CommitConnLost(t *testing.T) {
 	t.Parallel()
-	for range 50 {
-		srvr, grace, g := openCancel(t, hangsUp, longLimit)
-		srvr.hangUp = make(chan struct{})
-		tx, err := g.db.BeginTx(t.Context(), nil)
-		require.NoError(t, err)
-		go func() {
-			<-srvr.running
-			go func() { _ = grace.Wait(nil) }()
-			<-grace.Interrupted()
-			close(srvr.hangUp)
-		}()
-		err = tx.Commit()
-		require.True(t, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+	_, _, g := openCancel(t, stops, longLimit)
+	sqlConn, err := g.db.Conn(t.Context())
+	require.NoError(t, err)
+	defer func() { _ = sqlConn.Close() }()
+
+	for range 200 {
+		grace := shutdown.New()
+		require.NoError(t, withConn(sqlConn, func(c *conn) error {
+			ctx, cancel := context.WithCancel(t.Context())
+			lost := &tx{
+				Tx: lostTx{grace: grace}, conn: &conn{stdlibConn: c.stdlibConn, grace: grace}, ctx: ctx, cancel: cancel,
+			}
+			err := lost.Commit()
+			require.True(t, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+			return nil
+		}))
 	}
+}
+
+// lostTx is a transaction whose commit fails because the connection is lost, just after the user
+// has interrupted sq.
+type lostTx struct {
+	sqldriver.Tx
+	grace *shutdown.Grace
+}
+
+// Commit implements [sqldriver.Tx].
+func (t lostTx) Commit() error {
+	force := make(chan os.Signal)
+	go func() { _ = t.grace.Wait(force) }()
+	<-t.grace.Interrupted()
+	close(force)
+	return io.ErrUnexpectedEOF
 }
 
 // TestCancel_CommitNotInterrupted verifies that a commit isn't cut short if the user doesn't
@@ -587,10 +607,6 @@ type cancelServer struct {
 	// sendRow is true if the server sends a row before the statement is canceled.
 	sendRow bool
 
-	// hangUp, if it isn't nil, has the server close the connection when it's closed, although the
-	// statement wasn't canceled.
-	hangUp chan struct{}
-
 	// runTime is how long a statement runs if it isn't canceled. If it's zero, the statement
 	// doesn't end by itself.
 	runTime time.Duration
@@ -722,8 +738,6 @@ func (s *cancelServer) run(t *testing.T, be *pgproto3.Backend, query string) boo
 	}
 	select {
 	case <-s.canceled:
-	case <-s.hangUp:
-		return false
 	case <-ended:
 		be.Send(&pgproto3.CommandComplete{CommandTag: []byte("COMMIT")})
 		return true
