@@ -76,13 +76,10 @@ notarize:
       sign:
         certificate: "{{ .Env.MACOS_SIGN_P12 }}"
         password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
-        # Notarization requires the hardened runtime, which sq can't run under
-        # without these exceptions. Don't add comments to the file itself:
-        # it's embedded in the signature as is, and macOS may fail to parse it.
+        # Notarization requires the hardened runtime, and sq needs an exception
+        # to one of its restrictions. Don't add comments to the file itself: it's
+        # embedded in the signature as is, and macOS may fail to parse it.
         #
-        # - allow-unsigned-executable-memory: go-graphviz, which renders ERD
-        #   images, uses wazero, which generates machine code when sq starts.
-        #   Without it, macOS kills sq on arm64. allow-jit isn't enough.
         # - disable-library-validation: DuckDB extensions aren't signed by us,
         #   and without it they fail to load.
         entitlements: packages/macos/sq.entitlements

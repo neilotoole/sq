@@ -457,11 +457,18 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	case format.MermaidERD:
 		w.Metadata = mermaidw.NewMetadataWriter(outCfg.out, outCfg.outPr)
 
-	case format.PNGERD:
-		w.Metadata = erdimgw.NewPNGMetadataWriter(outCfg.out, outCfg.outPr)
-
-	case format.SVGERD:
-		w.Metadata = erdimgw.NewSVGMetadataWriter(outCfg.out, outCfg.outPr)
+	case format.PNGERD, format.SVGERD:
+		// These write warnings to errOut while there's a progress bar. The bar has to
+		// make way, or its next frame could erase the warning.
+		errOut := outCfg.errOut
+		if cmd != nil {
+			errOut = progress.FromContext(cmd.Context()).HideOnWriter(errOut)
+		}
+		newWriter := erdimgw.NewPNGMetadataWriter
+		if fm == format.SVGERD {
+			newWriter = erdimgw.NewSVGMetadataWriter
+		}
+		w.Metadata = newWriter(outCfg.out, errOut, outCfg.outPr)
 	default:
 	}
 
