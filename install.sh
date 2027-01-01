@@ -24,12 +24,30 @@ command_exists() {
 	command -v "$@" > /dev/null 2>&1
 }
 
+# Stop if another package owns /usr/bin/sq, such as Sequoia (an OpenPGP tool),
+# which most distros call sequoia-sq. Call this before changing anything: the
+# package manager would refuse to replace the file, but only after we've added
+# our repo, and apk would be left with a half-installed sq. $1 is the name of
+# the package that owns the file, or empty if there isn't one. Ours is sq, or
+# sq-bin in the AUR. On Debian and Ubuntu, Sequoia's package is called sq too,
+# so apt has its own check.
+fail_if_other_sq_owner() {
+  case "$1" in
+    "" | sq | sq-bin) return 0 ;;
+  esac
+  printf "A different sq package is installed: %s\n" "$1" >&2
+  exit 1
+}
+
 get_distribution
 
 # Void Linux / xbps
 if command_exists xbps-install; then
   set -e
   printf "Using xbps-install to install sq...\n\n"
+
+  # Prints e.g. "sequoia-sq-1.5.1_1: /usr/bin/sq (regular file)".
+  fail_if_other_sq_owner "$(xbps-query -o /usr/bin/sq 2>/dev/null | sed -n '1s/-[0-9].*//p')"
 
   (xbps-install -Syu || true) && xbps-install -yu xbps
   xbps-install -yu sq
@@ -124,6 +142,10 @@ if command_exists yum; then
   set +x
   printf "Using yum to install sq...\n\n"
 
+  # If no package owns the file, rpm says so on stdout, and fails.
+  sq_owner=$(rpm -qf --qf '%{NAME}\n' /usr/bin/sq 2>/dev/null) || sq_owner=""
+  fail_if_other_sq_owner "$sq_owner"
+
   # fury.io signs the repo metadata, which repo_gpgcheck verifies. The
   # packages themselves aren't signed, so gpgcheck stays off.
   cat <<EOF > /etc/yum.repos.d/sq.repo
@@ -152,13 +174,26 @@ fi
 if command_exists apk; then
   set -e
   printf "Using apk to install sq...\n\n"
+
+  # Prints e.g. "/usr/bin/sq is owned by sequoia-sq-1.4.1-r0".
+  fail_if_other_sq_owner "$(apk info --who-owns /usr/bin/sq 2>/dev/null | sed -n 's/.* is owned by //; 1s/-[0-9].*//p')"
   apk update
 
   # Our fury.io Alpine repo isn't signed yet (#1611), so we download the
   # release apk from GitHub, and execute "apk add" with the local apk file.
 
-  # e.g. "v1.0.0"
-  semver=$(wget -qO- "https://api.github.com/repos/neilotoole/sq/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+  # The latest release's tag, e.g. "v1.0.0", from the page that releases/latest
+  # redirects to. GitHub's API has it too, but limits how often each IP address
+  # can ask.
+  latest_url="https://github.com/neilotoole/sq/releases/latest"
+  latest_out=$(wget -S --spider "$latest_url" 2>&1) || true
+  semver=$(printf "%s\n" "$latest_out" |
+    sed -n 's|.*[Ll]ocation: .*/releases/tag/\(v[0-9][^[:space:]]*\).*|\1|p' | tail -n 1)
+  if [ -z "$semver" ]; then
+    printf "%s\n" "$latest_out" >&2
+    printf "Can't find the latest sq release: %s\n" "$latest_url" >&2
+    exit 1
+  fi
 
   # e.g. "1.0.0"
   ver=$(echo "$semver" | sed -e "s/^v//")
@@ -201,6 +236,8 @@ if command_exists pacman; then
         echo "AUR packages shouldn't be installed as root"
         exit 1
     fi
+
+    fail_if_other_sq_owner "$(pacman -Qoq /usr/bin/sq 2>/dev/null || true)"
 
     # First check if there's an AUR helper available instead
     # of downloading and using pacman

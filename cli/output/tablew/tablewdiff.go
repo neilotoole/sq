@@ -10,34 +10,35 @@ import (
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
-	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
-	"github.com/neilotoole/sq/libsq/core/lg"
-	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/record"
 )
 
 // NewDiffWriter returns a diff.RecordHunkWriter for format "text".
 func NewDiffWriter(pr *output.Printing) diff.RecordHunkWriter {
 	pr = pr.Scoped(theme.ScopeTable)
+
+	// Get the sequences before color is disabled on the clone below. Style.Seqs
+	// returns none if color is off, so monochrome output has no sequences for a
+	// strip writer to remove. That writer handles each Write call on its own, so
+	// a sequence split across writes would leak its tail as text (issue #1780).
+	contextSeqs, insertSeqs, deleteSeqs := pr.Diff.Context.Seqs(), pr.Diff.Insertion.Seqs(), pr.Diff.Deletion.Seqs()
+	sectionSeqs := pr.Diff.Section.Seqs()
+
 	pr = pr.Clone()
 	pr.EnableColor(false)
 	pr.ShowHeader = false
 
-	dw := &diffWriter{
-		pr: pr,
+	return &diffWriter{
+		pr:            pr,
+		sectionSeqs:   sectionSeqs,
+		contextPrefix: slices.Clip(append(contextSeqs.Prefix, ' ')),
+		contextSuffix: slices.Clip(append(contextSeqs.Suffix, '\n')),
+		insertPrefix:  slices.Clip(append(insertSeqs.Prefix, '+')),
+		insertSuffix:  slices.Clip(append(insertSeqs.Suffix, '\n')),
+		deletePrefix:  slices.Clip(append(deleteSeqs.Prefix, '-')),
+		deleteSuffix:  slices.Clip(append(deleteSeqs.Suffix, '\n')),
 	}
-
-	seq := colorz.ExtractSeqs(pr.Diff.Context)
-	dw.contextPrefix = slices.Clip(append(seq.Prefix, ' '))
-	dw.contextSuffix = slices.Clip(append(seq.Suffix, '\n'))
-	seq = colorz.ExtractSeqs(pr.Diff.Insertion)
-	dw.insertPrefix = slices.Clip(append(seq.Prefix, '+'))
-	dw.insertSuffix = slices.Clip(append(seq.Suffix, '\n'))
-	seq = colorz.ExtractSeqs(pr.Diff.Deletion)
-	dw.deletePrefix = slices.Clip(append(seq.Prefix, '-'))
-	dw.deleteSuffix = slices.Clip(append(seq.Suffix, '\n'))
-
-	return dw
 }
 
 // diffWriter is an implementation of diff.RecordHunkWriter for the "text"
@@ -47,6 +48,7 @@ func NewDiffWriter(pr *output.Printing) diff.RecordHunkWriter {
 // needs to be rewritten.
 type diffWriter struct {
 	pr            *output.Printing
+	sectionSeqs   colorz.Seqs
 	contextPrefix []byte
 	contextSuffix []byte
 	insertPrefix  []byte
@@ -57,99 +59,70 @@ type diffWriter struct {
 
 // WriteHunk implements diff.RecordHunkWriter.
 func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm2 record.Meta, pairs []record.Pair) {
+	var err error
+	var hunkHeader []byte
+
+	defer func() {
+		// We always seal the hunk. Note that hunkHeader is populated at the bottom
+		// of the function. But if an error occurs and the function is returning
+		// early, it's ok if hunkHeader is empty.
+		dest.Seal(hunkHeader, err)
+	}()
+
+	if len(pairs) == 0 {
+		return
+	}
+
+	if ctx.Err() != nil {
+		err = context.Cause(ctx)
+		return
+	}
+
+	recs1 := make([]record.Record, 0, len(pairs))
+	recs2 := make([]record.Record, 0, len(pairs))
+	for i := range pairs {
+		if rec := pairs[i].Rec1(); rec != nil {
+			recs1 = append(recs1, rec)
+		}
+		if rec := pairs[i].Rec2(); rec != nil {
+			recs2 = append(recs2, rec)
+		}
+	}
+
+	// rows1 and rows2 have the text of each record in recs1 and recs2.
+	var rows1, rows2 [][]byte
 	if rm1.Equalish(rm2) {
-		dw.writeEqualish(ctx, dest, rm1, rm2, pairs)
-		return
-	}
-
-	dw.writeDifferent(ctx, dest, rm1, rm2, pairs)
-}
-
-//nolint:dupl
-func (dw *diffWriter) writeDifferent(ctx context.Context, dest *diffdoc.Hunk,
-	rm1, rm2 record.Meta, pairs []record.Pair,
-) {
-	log := lg.FromContext(ctx)
-	var err error
-	var hunkHeader []byte
-
-	defer func() {
-		// We always seal the hunk. Note that hunkHeader is populated at the bottom
-		// of the function. But if an error occurs and the function is returning
-		// early, it's ok if hunkHeader is empty.
-		dest.Seal(hunkHeader, err)
-	}()
-
-	if len(pairs) == 0 {
-		return
-	}
-
-	if ctx.Err() != nil {
-		err = context.Cause(ctx)
-		return
-	}
-
-	recs1 := make([]record.Record, 0)
-	recs2 := make([]record.Record, 0)
-
-	for i := 0; i < len(pairs) && ctx.Err() == nil; i++ {
-		if rec := pairs[i].Rec1(); rec != nil {
-			recs1 = append(recs1, rec)
+		// The metas are effectively the same for our purposes. Render all the
+		// records as one table, so that both sides have the same column widths.
+		var rows [][]byte
+		if rows, err = dw.renderRows(ctx, rm1, slices.Concat(recs1, recs2)); err != nil {
+			return
 		}
-		if rec := pairs[i].Rec2(); rec != nil {
-			recs2 = append(recs2, rec)
+		rows1, rows2 = rows[:len(recs1)], rows[len(recs1):]
+	} else {
+		if rows1, err = dw.renderRows(ctx, rm1, recs1); err != nil {
+			return
+		}
+		if rows2, err = dw.renderRows(ctx, rm2, recs2); err != nil {
+			return
 		}
 	}
-	if ctx.Err() != nil {
-		err = context.Cause(ctx)
-		return
-	}
 
-	buf1 := dw.pr.NewBufferFn()
-	defer lg.WarnIfCloseError(log, lgm.CloseBuffer, buf1)
+	// i1 and i2 are the indexes in rows1 and rows2 of the next record to print.
+	var i1, i2 int
+	for i := 0; i < len(pairs); {
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+			return
+		}
 
-	tw := NewRecordWriter(buf1, dw.pr)
-	if err = tw.Open(ctx, rm1); err != nil {
-		return
-	}
-	if err = tw.WriteRecords(ctx, recs1); err != nil {
-		return
-	}
-	if err = tw.Flush(ctx); err != nil {
-		return
-	}
-	if err = tw.Close(ctx); err != nil {
-		return
-	}
-	buf2 := dw.pr.NewBufferFn()
-	defer lg.WarnIfCloseError(log, lgm.CloseBuffer, buf2)
-	tw = NewRecordWriter(buf2, dw.pr)
-	if err = tw.Open(ctx, rm2); err != nil {
-		return
-	}
-	if err = tw.WriteRecords(ctx, recs2); err != nil {
-		return
-	}
-	if err = tw.Flush(ctx); err != nil {
-		return
-	}
-	if err = tw.Close(ctx); err != nil {
-		return
-	}
-
-	sc1 := scannerz.NewScanner(ctx, buf1)
-	sc2 := scannerz.NewScanner(ctx, buf2)
-	var line []byte
-	var i int
-	for i = 0; i < len(pairs) && ctx.Err() == nil; i++ {
 		if pairs[i].Equal() {
-			_ = sc1.Scan()
-			line = sc1.Bytes()
-			_ = sc2.Scan()
-
-			_, _ = dest.Write(dw.contextPrefix)
-			_, _ = dest.Write(line)
-			_, _ = dest.Write(dw.contextSuffix) // contains newline
+			if err = diffdoc.WriteLines(dest, dw.contextPrefix, rows1[i1], dw.contextSuffix); err != nil {
+				return
+			}
+			i++
+			i1++
+			i2++
 			continue
 		}
 
@@ -166,223 +139,65 @@ func (dw *diffWriter) writeDifferent(ctx context.Context, dest *diffdoc.Hunk,
 			end++
 		}
 
-		// Deletion pass: every pair with a left side (removed + changed). When
-		// Rec1()==nil the pair contributed no line to sc1, so the short-circuit
-		// skips it WITHOUT consuming a scan, keeping sc1 aligned to recs1.
-		for p := i; ctx.Err() == nil && p < end; p++ {
-			if pairs[p].Rec1() == nil || !sc1.Scan() {
-				continue
+		// Deletion pass: every pair with a left side (removed + changed).
+		for p := i; p < end; p++ {
+			if pairs[p].Rec1() != nil {
+				if err = diffdoc.WriteLines(dest, dw.deletePrefix, rows1[i1], dw.deleteSuffix); err != nil {
+					return
+				}
+				i1++
 			}
-			line = sc1.Bytes()
-			_, _ = dest.Write(dw.deletePrefix)
-			_, _ = dest.Write(line)
-			_, _ = dest.Write(dw.deleteSuffix)
-		}
-		if ctx.Err() != nil {
-			err = context.Cause(ctx)
-			return
 		}
 
 		// Insertion pass: every pair with a right side (added + changed).
-		for p := i; ctx.Err() == nil && p < end; p++ {
-			if pairs[p].Rec2() == nil || !sc2.Scan() {
-				continue
+		for p := i; p < end; p++ {
+			if pairs[p].Rec2() != nil {
+				if err = diffdoc.WriteLines(dest, dw.insertPrefix, rows2[i2], dw.insertSuffix); err != nil {
+					return
+				}
+				i2++
 			}
-			line = sc2.Bytes()
-			_, _ = dest.Write(dw.insertPrefix)
-			_, _ = dest.Write(line)
-			_, _ = dest.Write(dw.insertSuffix)
-		}
-		if ctx.Err() != nil {
-			err = context.Cause(ctx)
-			return
 		}
 
-		// Adjust the main loop index to skip over the differing
-		// records that we've just processed.
-		i = end - 1
+		// Skip over the differing records that we've just processed.
+		i = end
 	}
 
-	leftCount, rightCount := 0, 0
-	for i := range pairs {
-		if pairs[i].Rec1() != nil {
-			leftCount++
-		}
-		if pairs[i].Rec2() != nil {
-			rightCount++
-		}
-	}
 	offset := dest.Offset() + 1
-	headerText := "@@ -" + diffdoc.HunkRange(offset, leftCount) + " +" + diffdoc.HunkRange(offset, rightCount) + " @@"
+	headerText := "@@ -" + diffdoc.HunkRange(offset, len(recs1)) + " +" + diffdoc.HunkRange(offset, len(recs2)) + " @@"
 
-	seq := colorz.ExtractSeqs(dw.pr.Diff.Section)
-	hunkHeader = seq.Appendln(hunkHeader, []byte(headerText))
+	hunkHeader = dw.sectionSeqs.Appendln(hunkHeader, []byte(headerText))
 }
 
-// writeEqualish writes a hunk for records that are equal(ish). That is to say,
-// the supplied record.Meta instances are effectively the same for our purposes.
-//
-//nolint:dupl
-func (dw *diffWriter) writeEqualish(ctx context.Context, dest *diffdoc.Hunk,
-	rm1, _ record.Meta, pairs []record.Pair,
-) {
-	var err error
-	var hunkHeader []byte
-
-	defer func() {
-		// We always seal the hunk. Note that hunkHeader is populated at the bottom
-		// of the function. But if an error occurs and the function is returning
-		// early, it's ok if hunkHeader is empty.
-		dest.Seal(hunkHeader, err)
-	}()
-
-	if len(pairs) == 0 {
-		return
+// renderRows renders recs as a table, and returns the text of each record,
+// including its final newline. A record has more than one line if any of its
+// values do.
+func (dw *diffWriter) renderRows(ctx context.Context, recMeta record.Meta, recs []record.Record) ([][]byte, error) {
+	buf := &bytes.Buffer{}
+	tw := newRecordWriter(buf, dw.pr)
+	if err := tw.Open(ctx, recMeta); err != nil {
+		return nil, err
+	}
+	if err := tw.WriteRecords(ctx, recs); err != nil {
+		return nil, err
+	}
+	if err := tw.Close(ctx); err != nil {
+		return nil, err
 	}
 
-	if ctx.Err() != nil {
-		err = context.Cause(ctx)
-		return
-	}
-
-	recs1 := make([]record.Record, 0)
-	recs2 := make([]record.Record, 0)
-
-	for i := 0; i < len(pairs) && ctx.Err() == nil; i++ {
-		if rec := pairs[i].Rec1(); rec != nil {
-			recs1 = append(recs1, rec)
-		}
-		if rec := pairs[i].Rec2(); rec != nil {
-			recs2 = append(recs2, rec)
-		}
-	}
-	if ctx.Err() != nil {
-		err = context.Cause(ctx)
-		return
-	}
-
-	count1 := len(recs1)
-	count2 := len(recs2)
-	allRecs := make([]record.Record, count1+count2)
-	copy(allRecs, recs1)
-	copy(allRecs[count1:], recs2)
-
-	bufAllRecs := &bytes.Buffer{}
-	tw := NewRecordWriter(bufAllRecs, dw.pr)
-	if err = tw.Open(ctx, rm1); err != nil {
-		return
-	}
-	if err = tw.WriteRecords(ctx, allRecs); err != nil {
-		return
-	}
-	if err = tw.Flush(ctx); err != nil {
-		return
-	}
-	if err = tw.Close(ctx); err != nil {
-		return
-	}
-
-	buf1 := &bytes.Buffer{}
-	buf2 := &bytes.Buffer{}
-
-	sc := scannerz.NewScanner(ctx, bufAllRecs)
-	var i int
-	for i = 0; ctx.Err() == nil && i < len(recs1) && sc.Scan(); i++ {
-		_, _ = buf1.Write(sc.Bytes())
-		buf1.WriteByte('\n')
-	}
-	if ctx.Err() != nil {
-		err = context.Cause(ctx)
-		return
-	}
-
-	for ; ctx.Err() == nil && i < len(allRecs) && sc.Scan(); i++ {
-		_, _ = buf2.Write(sc.Bytes())
-		buf2.WriteByte('\n')
-	}
-	if ctx.Err() != nil {
-		err = context.Cause(ctx)
-		return
-	}
-
-	sc1 := scannerz.NewScanner(ctx, buf1)
-	sc2 := scannerz.NewScanner(ctx, buf2)
-	var line []byte
-
-	for i = 0; i < len(pairs) && ctx.Err() == nil; i++ {
-		if pairs[i].Equal() {
-			_ = sc1.Scan()
-			line = sc1.Bytes()
-			_ = sc2.Scan()
-
-			_, _ = dest.Write(dw.contextPrefix)
-			_, _ = dest.Write(line)             // trim trailing newline
-			_, _ = dest.Write(dw.contextSuffix) // contains newline
-			continue
-		}
-
-		// We've found a difference: a contiguous run of differing pairs. We print
-		// all the run's "deletion" lines first, then all its "insertion" lines. A
-		// pair may be single-sided (added: Rec1()==nil; removed: Rec2()==nil) or
-		// two-sided (changed). We make TWO FULL passes over the run, SKIPPING (not
-		// breaking on) the nil side, so a changed pair adjacent to an added/removed
-		// pair still gets both its lines rendered (issue #947).
-
-		// Find the end of this contiguous run of differing pairs.
-		end := i
-		for end < len(pairs) && !pairs[end].Equal() {
-			end++
-		}
-
-		// Deletion pass: every pair with a left side (removed + changed). When
-		// Rec1()==nil the pair contributed no line to sc1, so the short-circuit
-		// skips it WITHOUT consuming a scan, keeping sc1 aligned to recs1.
-		for p := i; ctx.Err() == nil && p < end; p++ {
-			if pairs[p].Rec1() == nil || !sc1.Scan() {
-				continue
+	rows := make([][]byte, len(recs))
+	rest := buf.Bytes()
+	for i := range rows {
+		var size int
+		for range tw.tbl.tblImpl.RowHeight(i) {
+			n := bytes.IndexByte(rest[size:], '\n')
+			if n < 0 {
+				// Shouldn't happen.
+				return nil, errz.Errorf("text diff: row %d of %d is missing from the rendered table", i+1, len(rows))
 			}
-			line = sc1.Bytes()
-			_, _ = dest.Write(dw.deletePrefix)
-			_, _ = dest.Write(line)
-			_, _ = dest.Write(dw.deleteSuffix)
+			size += n + 1
 		}
-		if ctx.Err() != nil {
-			err = context.Cause(ctx)
-			return
-		}
-
-		// Insertion pass: every pair with a right side (added + changed).
-		for p := i; ctx.Err() == nil && p < end; p++ {
-			if pairs[p].Rec2() == nil || !sc2.Scan() {
-				continue
-			}
-			line = sc2.Bytes()
-			_, _ = dest.Write(dw.insertPrefix)
-			_, _ = dest.Write(line)
-			_, _ = dest.Write(dw.insertSuffix)
-		}
-		if ctx.Err() != nil {
-			err = context.Cause(ctx)
-			return
-		}
-
-		// Adjust the main loop index to skip over the differing
-		// records that we've just processed.
-		i = end - 1
+		rows[i], rest = rest[:size], rest[size:]
 	}
-
-	leftCount, rightCount := 0, 0
-	for i := range pairs {
-		if pairs[i].Rec1() != nil {
-			leftCount++
-		}
-		if pairs[i].Rec2() != nil {
-			rightCount++
-		}
-	}
-	offset := dest.Offset() + 1
-	headerText := "@@ -" + diffdoc.HunkRange(offset, leftCount) + " +" + diffdoc.HunkRange(offset, rightCount) + " @@"
-
-	seq := colorz.ExtractSeqs(dw.pr.Diff.Section)
-	hunkHeader = seq.Appendln(hunkHeader, []byte(headerText))
+	return rows, nil
 }

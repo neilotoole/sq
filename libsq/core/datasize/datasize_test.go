@@ -1,6 +1,7 @@
 package datasize_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -48,11 +49,19 @@ var optTests = []struct {
 	wantErr    bool
 }{
 	{"int", 8, int(7), 7, false},
+	{"int_zero", 8, int(0), 0, false},
+	{"int_negative", 8, int(-1), 0, true},
+	{"int_min", 8, math.MinInt, 0, true},
 	{"uint", 8, uint(7), 7, false},
 	{"int64", 8, int64(7), 7, false},
+	{"int64_zero", 8, int64(0), 0, false},
+	{"int64_negative", 8, int64(-1), 0, true},
+	{"int64_min", 8, int64(math.MinInt64), 0, true},
 	{"uint64", 8, uint64(7), 7, false},
 	{"bytesize", 8, datasize.ByteSize(7), 7, false},
 	{"string", 8, "7", 7, false},
+	{"string_zero", 8, "0", 0, false},
+	{"string_negative", 8, "-1", 0, true},
 	{"string_mb", 8, "7MB", datasize.MustParseString("7MB"), false},
 	{"string_mb_bad", 8, "7M B ", 0, true},
 	{"string_gb", 8, "7GB", datasize.MustParseString("7GB"), false},
@@ -155,6 +164,24 @@ func TestOptGetRawValue(t *testing.T) {
 
 	require.Equal(t, datasize.ByteSize(8), opt.Get(options.Options{"sz": "not-a-size"}),
 		"an unconvertible value still yields the default")
+}
+
+// TestOpt_negative verifies that a negative integer is rejected with an error
+// that names the option and the value, instead of wrapping to a huge unsigned
+// size, and that Get falls back to the default. See #2249.
+func TestOpt_negative(t *testing.T) {
+	opt := datasize.NewOpt("sz", nil, datasize.ByteSize(8), "Use me", "Help me")
+
+	for _, raw := range []any{int(-4096), int64(-4096)} {
+		o := options.Options{"sz": raw}
+
+		_, err := opt.Process(o)
+		require.Error(t, err, "raw value %#v", raw)
+		require.Contains(t, err.Error(), "{sz}")
+		require.Contains(t, err.Error(), "-4096")
+
+		require.Equal(t, datasize.ByteSize(8), opt.Get(o), "raw value %#v", raw)
+	}
 }
 
 // FuzzParseString checks that ParseString never panics, that Opt.Process

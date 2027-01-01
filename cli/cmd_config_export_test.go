@@ -1,7 +1,10 @@
 package cli_test
 
 import (
+	"bufio"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -13,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -28,8 +32,7 @@ func TestCmdConfigExport_Portable(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://${keyring:abc123}",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://${keyring:abc123}"),
 	}))
 
 	err := tr.Exec("config", "export")
@@ -57,8 +60,7 @@ func TestCmdConfigExport_Expand_Keyring(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
-		Location: "${keyring:abc123}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc123}"),
 	}))
 
 	err := tr.Exec("config", "export", "--expand")
@@ -87,8 +89,7 @@ func TestCmdConfigExport_Expand_Env(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
-		Location: "postgres://u:${env:SQ_TEST_DB_PASS}@h/db",
+		Location: location.Parse(drivertype.Pg, "postgres://u:${env:SQ_TEST_DB_PASS}@h/db"),
 	}))
 
 	require.NoError(t, tr.Exec("config", "export", "--expand"))
@@ -113,8 +114,7 @@ func TestCmdConfigExport_Expand_EscapesDollar(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
-		Location: "postgres://u:${env:SQ_TEST_DB_PASS}@h/db",
+		Location: location.Parse(drivertype.Pg, "postgres://u:${env:SQ_TEST_DB_PASS}@h/db"),
 	}))
 
 	require.NoError(t, tr.Exec("config", "export", "--expand"))
@@ -144,8 +144,7 @@ func TestCmdConfigExport_Expand_ZeroRefs_DollarRoundTrip(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
-		Location: "postgres://u:pa$$wd@h/db",
+		Location: location.Parse(drivertype.Pg, "postgres://u:pa$$wd@h/db"),
 	}))
 
 	require.NoError(t, tr.Exec("config", "export", "--expand"))
@@ -167,8 +166,7 @@ func TestCmdConfigExport_Expand_MissingKeyring(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@orphan",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://${keyring:missing}",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://${keyring:missing}"),
 	}))
 
 	err := tr.Exec("config", "export", "--expand")
@@ -189,8 +187,7 @@ func TestCmdConfigExport_Output_Portable(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://${keyring:abc123}",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://${keyring:abc123}"),
 	}))
 
 	out := filepath.Join(tu.TempDir(t), "out.yml")
@@ -221,8 +218,7 @@ func TestCmdConfigExport_Output_Expand(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
-		Location: "${keyring:abc123}",
+		Location: location.Parse(drivertype.Pg, "${keyring:abc123}"),
 	}))
 
 	out := filepath.Join(tu.TempDir(t), "out.yml")
@@ -253,8 +249,7 @@ func TestCmdConfigExport_Expand_File(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.Pg,
-		Location: "${file:" + secretPath + "}",
+		Location: location.Parse(drivertype.Pg, "${file:"+secretPath+"}"),
 	}))
 
 	require.NoError(t, tr.Exec("config", "export", "--expand"))
@@ -282,20 +277,17 @@ func TestCmdConfigExport_Expand_MultiSource(t *testing.T) {
 	// 1) Keyring-backed.
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@pg",
-		Type:     drivertype.Pg,
-		Location: "${keyring:pg_dsn}",
+		Location: location.Parse(drivertype.Pg, "${keyring:pg_dsn}"),
 	}))
 	// 2) Env-backed (placeholder inside DSN, not whole DSN).
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@mysql",
-		Type:     drivertype.MySQL,
-		Location: "mysql://m_user:${env:SQ_TEST_MYSQL_PASS}@m.host/db",
+		Location: location.Parse(drivertype.MySQL, "mysql://m_user:${env:SQ_TEST_MYSQL_PASS}@m.host/db"),
 	}))
 	// 3) Inline plaintext credentials — no placeholders.
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sqlite",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3:///tmp/inline.db",
+		Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/inline.db"),
 	}))
 
 	require.NoError(t, tr.Exec("config", "export", "--expand"))
@@ -324,8 +316,7 @@ func TestCmdConfigExport_Output_CreatesParentDir(t *testing.T) {
 
 	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
 		Handle:   "@sakila",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3:///tmp/inline.db",
+		Location: location.Parse(drivertype.SQLite, "sqlite3:///tmp/inline.db"),
 	}))
 
 	// Path with a parent dir that does NOT yet exist.
@@ -351,4 +342,58 @@ func TestCmdConfigExport_Output_CreatesParentDir(t *testing.T) {
 				"new parent dir %s must be 0700", dir)
 		}
 	}
+}
+
+// TestCmdConfigExport_Output_ExistingFile verifies that -o makes an existing file
+// private, because the export can have passwords in it.
+func TestCmdConfigExport_Output_ExistingFile(t *testing.T) {
+	tr := testrun.New(testh.New(t).Context, t, nil)
+	out := filepath.Join(tu.TempDir(t), "out.yml")
+	require.NoError(t, os.WriteFile(out, []byte("old"), 0o600))
+	require.NoError(t, os.Chmod(out, 0o644))
+
+	require.NoError(t, tr.Exec("config", "export", "-o", out))
+
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "config.version")
+	if runtime.GOOS != "windows" {
+		require.Equal(t, os.FileMode(0o600), tu.MustStat(t, out).Mode().Perm())
+	}
+}
+
+// TestCmdConfigExport_Output_NotRegularFile verifies that -o writes to a pipe or device, and
+// doesn't replace it with a file.
+func TestCmdConfigExport_Output_NotRegularFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mkfifo isn't available on Windows")
+	}
+	require.NoError(t, testrun.New(testh.New(t).Context, t, nil).Exec("config", "export", "-o", os.DevNull))
+
+	pipe := filepath.Join(tu.TempDir(t), "pipe")
+	require.NoError(t, exec.Command("mkfifo", pipe).Run())
+	// Opened for reading and writing, a pipe doesn't wait for the other end.
+	f, err := os.OpenFile(pipe, os.O_RDWR, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, f.Close()) })
+
+	require.NoError(t, testrun.New(testh.New(t).Context, t, nil).Exec("config", "export", "-o", pipe))
+	require.Equal(t, os.ModeNamedPipe, tu.MustStat(t, pipe).Mode().Type())
+	line, err := bufio.NewReader(f).ReadString('\n')
+	require.NoError(t, err)
+	require.NotEmpty(t, line)
+
+	// Like "-o /dev/stdout >> file", which must not lose what's in the file.
+	fp := filepath.Join(tu.TempDir(t), "out.yml")
+	out, err := os.OpenFile(fp, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, out.Close()) })
+	_, err = out.WriteString("# before\n")
+	require.NoError(t, err)
+	require.NoError(t, testrun.New(testh.New(t).Context, t, nil).
+		Exec("config", "export", "-o", fmt.Sprintf("/dev/fd/%d", out.Fd())))
+	got, err := os.ReadFile(fp)
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(string(got), "# before\n"), string(got))
+	require.Contains(t, string(got), "config.version")
 }

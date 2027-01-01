@@ -39,6 +39,7 @@ func TestJSONSchemaFlag(t *testing.T) {
 		{"add/add", "add --store keyring -p postgres://demo@localhost/db --jsonschema"},
 		{"add/add", "add --driver databricks --store keyring " +
 			"token:EXAMPLE@h.cloud.databricks.com:443/sql/1.0/warehouses/abc --jsonschema"},
+		{"add/add", "add --driver mydriver foo://h/d --jsonschema"},
 		{"mv/mv--source", "mv @old @new --jsonschema"},
 		{"mv/mv--source", "mv @old prod --jsonschema"},
 		{"mv/mv--source", "mv @old/db / --jsonschema"},
@@ -55,6 +56,7 @@ func TestJSONSchemaFlag(t *testing.T) {
 		{"config/config-theme-ls", "config theme ls --jsonschema"},
 		{"config/config-theme-show", "config theme show --jsonschema missing --mode light"},
 		{"version/version", "version --jsonschema"},
+		{"config", "jsonschema config -M"},
 		{"error", "jsonschema error -M"},
 		{"theme", "jsonschema theme -M"},
 		{"help/help", "help --jsonschema"},
@@ -79,7 +81,7 @@ func TestJSONSchemaFlag(t *testing.T) {
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			var out, stderr bytes.Buffer
-			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(tc.args))
+			err := cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(tc.args))
 			require.NoError(t, err, stderr.String())
 			require.Empty(t, stderr.String())
 			requireSchemaFile(t, tc.path, out.Bytes())
@@ -102,6 +104,7 @@ func TestJSONSchemaFlagCompact(t *testing.T) {
 		color bool
 	}{
 		{"jsonschema error -Mc", "error", "1", false},
+		{"jsonschema config -Mc", "config", "1", false},
 		{"jsonschema theme -Mc", "theme", "1", false},
 		{"config theme ls --jsonschema -Mc", "config/config-theme-ls", "1", false},
 		{"config theme show --jsonschema -Mc", "config/config-theme-show", "1", false},
@@ -112,7 +115,7 @@ func TestJSONSchemaFlagCompact(t *testing.T) {
 		t.Run(tc.args, func(t *testing.T) {
 			t.Setenv("FORCE_COLOR", tc.force)
 			var out, stderr bytes.Buffer
-			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(tc.args))
+			err := cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(tc.args))
 			require.NoError(t, err, stderr.String())
 			require.Empty(t, stderr.String())
 			require.Equal(t, tc.color, bytes.Contains(out.Bytes(), []byte("\x1b[")))
@@ -124,7 +127,7 @@ func TestJSONSchemaFlagCompact(t *testing.T) {
 	}
 
 	var out, stderr bytes.Buffer
-	err := cli.Execute(t.Context(), nil, &out, &stderr, []string{"inspect", "invalid", "--jsonschema", "-Mc"})
+	err := cli.Execute(t.Context(), nil, nil, &out, &stderr, []string{"inspect", "invalid", "--jsonschema", "-Mc"})
 	require.ErrorContains(t, err, "invalid input")
 	require.Empty(t, out.String())
 	require.True(t, json.Valid(stderr.Bytes()))
@@ -144,7 +147,7 @@ func TestJSONSchemaVerboseErrors(t *testing.T) {
 				argv = append(argv, "--verbose")
 			}
 			var out, stderr bytes.Buffer
-			require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, argv))
+			require.Error(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, argv))
 			require.Empty(t, out.String())
 			var detail struct {
 				Error string
@@ -172,7 +175,7 @@ func TestJSONSchemaFlagColor(t *testing.T) {
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			var out, stderr bytes.Buffer
-			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(tc.args))
+			err := cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(tc.args))
 			require.NoError(t, err, stderr.String())
 			require.Empty(t, stderr.String())
 			require.Equal(t, tc.color, bytes.Contains(out.Bytes(), []byte("\x1b[")))
@@ -182,7 +185,7 @@ func TestJSONSchemaFlagColor(t *testing.T) {
 
 	t.Setenv("NO_COLOR", "1")
 	var out, stderr bytes.Buffer
-	require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, []string{"driver", "ls", "--jsonschema"}))
+	require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, []string{"driver", "ls", "--jsonschema"}))
 	requireSchemaFile(t, "driver/driver-ls", out.Bytes())
 }
 
@@ -199,16 +202,17 @@ func TestJSONSchemaGlobal(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "")
 	for _, args := range []string{"jsonschema", "jsonschema --help", "jsonschema error --help"} {
 		var out, stderr bytes.Buffer
-		require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args)))
+		require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(args)))
 		require.Contains(t, out.String(), "sq jsonschema error")
 		require.Empty(t, stderr.String())
 	}
 	for _, args := range []string{
+		"jsonschema config extra", "jsonschema config --jsonschema",
 		"jsonschema theme extra", "jsonschema theme --jsonschema", "jsonschema unknown",
 		"jsonschema error extra", "jsonschema error --jsonschema",
 	} {
 		var out, stderr bytes.Buffer
-		require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args)), args)
+		require.Error(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(args)), args)
 		require.Empty(t, out.String())
 		require.True(t, json.Valid(stderr.Bytes()), stderr.String())
 	}
@@ -238,7 +242,7 @@ func TestJSONSchemaFlagValidation(t *testing.T) {
 		{"add ./demo.db --handle bad", "invalid handle"},
 		{"add ./demo.db --handle @in", "handle reserved"},
 		{"add ./demo.db --store unsupported", "invalid --store"},
-		{"add ./demo.db --store keyring", "requires a URL"},
+		{"add ./demo.db --store keyring", "requires a password"},
 		{"add postgres://localhost/db --store keyring", "requires a password"},
 		{"add op://vault/item --store inline", "placeholder"},
 		{"add ${env:BAD", "parse placeholders"},
@@ -286,7 +290,7 @@ func TestJSONSchemaFlagValidation(t *testing.T) {
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			var out, stderr bytes.Buffer
-			err := cli.Execute(t.Context(), nil, &out, &stderr, append(strings.Fields(tc.args), "--jsonschema"))
+			err := cli.Execute(t.Context(), nil, nil, &out, &stderr, append(strings.Fields(tc.args), "--jsonschema"))
 			require.ErrorContains(t, err, tc.message)
 			require.Empty(t, out.String())
 			require.True(t, json.Valid(stderr.Bytes()), stderr.String())
@@ -312,27 +316,30 @@ func TestJSONSchemaFlagNoIO(t *testing.T) {
 		"--log", "--log.file", filepath.Join(dir, "log"),
 	}
 	var out, stderr bytes.Buffer
-	require.NoError(t, cli.Execute(t.Context(), stdin, &out, &stderr, args))
+	require.NoError(t, cli.Execute(t.Context(), nil, stdin, &out, &stderr, args))
 	requireSchemaFile(t, "inspect/inspect--source", out.Bytes())
 	// Even add -p must not consume a password, create a file or open a keyring.
 	for _, addArgs := range [][]string{
 		{"add", "--password", "--store", "keyring", "postgres://user@localhost/demo"},
 		{"add", "--driver", "sqlite3", filepath.Join(dir, "new.db")},
+		{"add", "--store", "keyring", "--driver", "duckdb", "./x.duckdb?s3_secret_access_key=hunter2"},
+		{"add", "--store", "keyring", "sqlite3:./x.db?_auth_pass=hunter2"},
+		{"add", "--store", "keyring", "postgres://alice:hunter2@h1:5432,h2/sakila"},
 	} {
 		out.Reset()
 		addArgs = append(addArgs, "--config", filepath.Join(dir, "config"), "--jsonschema")
-		require.NoError(t, cli.Execute(t.Context(), stdin, &out, &stderr, addArgs))
+		require.NoError(t, cli.Execute(t.Context(), nil, stdin, &out, &stderr, addArgs))
 		requireSchemaFile(t, "add/add", out.Bytes())
 	}
 	pos, err := stdin.Seek(0, io.SeekCurrent)
 	require.NoError(t, err)
 	require.Zero(t, pos)
-	require.NoError(t, cli.Execute(t.Context(), nil, io.Discard, &stderr,
+	require.NoError(t, cli.Execute(t.Context(), nil, nil, io.Discard, &stderr,
 		append(args, "--input", filepath.Join(dir, "nonexistent"))))
 	require.Empty(t, stderr.String())
 
 	out.Reset()
-	err = cli.Execute(t.Context(), nil, &out, &stderr, append(args, "-o", dest))
+	err = cli.Execute(t.Context(), nil, nil, &out, &stderr, append(args, "-o", dest))
 	require.ErrorContains(t, err, "stdout only")
 	require.Empty(t, out.String())
 	data, err := os.ReadFile(dest)
@@ -373,7 +380,7 @@ func TestJSONSchemaFlagWriteError(t *testing.T) {
 		for _, args := range [][]string{{"driver", "ls", "--jsonschema"}, {"help", "--json"}} {
 			t.Run(strings.Join(args, " ")+"/color="+force, func(t *testing.T) {
 				var stderr bytes.Buffer
-				err := cli.Execute(t.Context(), nil, shortSchemaWriter{}, &stderr, args)
+				err := cli.Execute(t.Context(), nil, nil, shortSchemaWriter{}, &stderr, args)
 				require.ErrorIs(t, err, io.ErrShortWrite)
 				require.Equal(t, force == "1", bytes.Contains(stderr.Bytes(), []byte("\x1b[")))
 				require.True(t, json.Valid(colorz.Strip(stderr.Bytes())))
@@ -398,7 +405,7 @@ func TestJSONSchemaFlagPosition(t *testing.T) {
 	} {
 		t.Run(args, func(t *testing.T) {
 			var out, stderr bytes.Buffer
-			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args))
+			err := cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(args))
 			require.ErrorContains(t, err, "after the full command path")
 			require.Empty(t, out.String())
 			require.True(t, json.Valid(stderr.Bytes()), stderr.String())
@@ -412,7 +419,7 @@ func TestJSONSchemaFlagPosition(t *testing.T) {
 		"--config driver driver -M ls --jsonschema",
 	} {
 		var out, stderr bytes.Buffer
-		require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args)))
+		require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(args)))
 		requireSchemaFile(t, "driver/driver-ls", out.Bytes())
 		require.Empty(t, stderr.String())
 	}
@@ -457,7 +464,7 @@ func TestDiscoveryErrorRouting(t *testing.T) {
 	} {
 		t.Run(line, func(t *testing.T) {
 			var out, stderr bytes.Buffer
-			require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(line)))
+			require.Error(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(line)))
 			require.Empty(t, out.String())
 			require.True(t, json.Valid(stderr.Bytes()), stderr.String())
 			require.NotContains(t, stderr.String(), "sq.yml")
@@ -509,11 +516,11 @@ func TestJSONSchemaDiscoveryTheme(t *testing.T) {
 	for _, args := range []string{"driver ls --jsonschema", "help --json", "jsonschema error"} {
 		t.Run(args, func(t *testing.T) {
 			var out, stderr bytes.Buffer
-			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args)), stderr.String())
+			require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(args)), stderr.String())
 			require.NotContains(t, out.String(), red)
 
 			out.Reset()
-			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr,
+			require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr,
 				strings.Fields(args+" --theme red")), stderr.String())
 			require.Contains(t, out.String(), red)
 		})
@@ -521,7 +528,7 @@ func TestJSONSchemaDiscoveryTheme(t *testing.T) {
 
 	t.Run("error output", func(t *testing.T) {
 		var out, stderr bytes.Buffer
-		err := cli.Execute(t.Context(), nil, &out, &stderr,
+		err := cli.Execute(t.Context(), nil, nil, &out, &stderr,
 			strings.Fields("driver ls --jsonschema --theme red extra"))
 		require.Error(t, err)
 		require.Contains(t, stderr.String(), red)
@@ -538,7 +545,7 @@ func TestJSONSchemaDiscoveryTheme(t *testing.T) {
 			{"driver", "ls", "--jsonschema", "--config", "", "--theme", "red"},
 		} {
 			var out, stderr bytes.Buffer
-			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, args), stderr.String())
+			require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr, args), stderr.String())
 			require.Contains(t, out.String(), red)
 		}
 	})
@@ -553,7 +560,7 @@ func TestJSONSchemaDiscoveryTheme(t *testing.T) {
 		for _, tc := range []struct{ colorfgbg, want string }{{"", red}, {"0;15", blue}, {"15;0", red}} {
 			t.Setenv("COLORFGBG", tc.colorfgbg)
 			var out, stderr bytes.Buffer
-			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr,
+			require.NoError(t, cli.Execute(t.Context(), nil, nil, &out, &stderr,
 				strings.Fields("driver ls --jsonschema --theme bg")), stderr.String())
 			require.Contains(t, out.String(), tc.want, "COLORFGBG=%q", tc.colorfgbg)
 		}
@@ -566,7 +573,7 @@ func TestJSONSchemaDiscoveryTheme(t *testing.T) {
 	} {
 		t.Run(args, func(t *testing.T) {
 			var out, stderr bytes.Buffer
-			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args))
+			err := cli.Execute(t.Context(), nil, nil, &out, &stderr, strings.Fields(args))
 			require.Error(t, err)
 			require.Empty(t, out.String())
 			require.Contains(t, stderr.String(), "theme nosuch: not found")

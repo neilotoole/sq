@@ -74,11 +74,20 @@ func JSONSchemaFor(revision string) JSONSchema {
 	if revision != "rev1" {
 		globals["theme"] = base + "theme.schema.json"
 	}
+	// The first three revisions predate the configuration file schema.
+	if revision != "rev1" && revision != "rev2" && revision != "rev3" {
+		globals["config"] = base + "config.schema.json"
+	}
 	return JSONSchema{
 		Revision: revision,
 		Catalog:  base + "schemacatalog.json",
 		Global:   globals,
 	}
+}
+
+// ConfigSchemaURL pins editor directives to the schema shipped with this build.
+func ConfigSchemaURL() string {
+	return JSONSchemaFor(jsonschema.Revision()).Global["config"]
 }
 
 // Info captures the build and its command output schema revision.

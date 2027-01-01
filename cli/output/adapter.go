@@ -2,6 +2,7 @@ package output
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -94,7 +95,7 @@ func (w *RecordWriterAdapter) Open(ctx context.Context, cancelFn context.CancelF
 		for {
 			select {
 			case <-ctx.Done():
-				w.addErrs(ctx.Err(), w.rw.Close(ctx))
+				w.closeCanceled(ctx)
 				return
 
 			case <-flushCh:
@@ -169,6 +170,17 @@ func (w *RecordWriterAdapter) Wait() (written int64, err error) {
 	}
 
 	return w.written.Load(), errz.Combine(w.errs...)
+}
+
+// closeCanceled closes w.rw after ctx is done. If its error only repeats ctx's, as
+// the text writer's does, then ctx's is dropped. With both, Wait's error would look
+// like more than a cancellation: see libsq.PreferWriterErr.
+func (w *RecordWriterAdapter) closeCanceled(ctx context.Context) {
+	ctxErr, closeErr := ctx.Err(), w.rw.Close(ctx)
+	if errors.Is(closeErr, ctxErr) && closeErr.Error() == ctxErr.Error() {
+		ctxErr = nil // The type of closeErr can say more.
+	}
+	w.addErrs(ctxErr, closeErr)
 }
 
 // addErrs handles any non-nil err in errs by appending it to w.errs

@@ -1,6 +1,8 @@
 package erddot_test
 
 import (
+	"cmp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -39,27 +41,41 @@ func testTables() []*metadata.Table {
 	return src.Tables
 }
 
+const (
+	// edgeLabel is the label of the foreign key in testTables.
+	edgeLabel = `<table border="0" cellborder="0" cellspacing="0" cellpadding="2" bgcolor="white">` +
+		`<tr><td><font color="#5f6f84">fk_film_actor_actor</font></td></tr></table>`
+
+	// typePK and typePKFK are the types of the key columns in testTables.
+	typePK   = `<font color="#5f6f84">INTEGER</font> <b><font color="#b45309">PK</font></b>`
+	typePKFK = typePK + `<font color="#5f6f84">,</font><b><font color="#1d5fbf">FK</font></b>`
+
+	// nameLabel is the label of the actor table when it's just a name.
+	nameLabel = `<table border="0" cellborder="0" cellspacing="0" cellpadding="0">` +
+		`<tr><td port="t">actor</td></tr></table>`
+)
+
 func TestSourceDiagram(t *testing.T) {
 	got := erddot.SourceDiagram(testTables())
 	require.Equal(t, `digraph erd {
     rankdir=LR;
-    node [shape=plaintext, fontname="Helvetica"];
-    edge [fontname="Helvetica", fontsize=10];
-    "actor" [label=<
-        <table border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#e8e8e8" colspan="2"><b>actor</b></td></tr>
-            <tr><td align="left">actor_id</td><td align="left">INTEGER PK</td></tr>
-            <tr><td align="left">first_name</td><td align="left">TEXT</td></tr>
+    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", margin="0.11,0.055"];
+    edge [fontname="Helvetica", fontsize=10, color="#5f6f84", fontcolor="#5f6f84"];
+    t1 [label=<
+        <table color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
+            <tr><td port="t" bgcolor="#dbe8f8" colspan="2"><b><font color="black">actor</font></b></td></tr>
+            <tr><td port="c1" align="left">actor_id</td><td align="left">`+typePK+`</td></tr>
+            <tr><td port="c2" align="left">first_name</td><td align="left"><font color="#5f6f84">TEXT</font></td></tr>
         </table>
     >];
-    "film_actor" [label=<
-        <table border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#e8e8e8" colspan="2"><b>film_actor</b></td></tr>
-            <tr><td align="left">actor_id</td><td align="left">INTEGER PK,FK</td></tr>
-            <tr><td align="left">film_id</td><td align="left">INTEGER PK</td></tr>
+    t2 [label=<
+        <table color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
+            <tr><td port="t" bgcolor="#dbe8f8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
+            <tr><td port="c1" align="left">actor_id</td><td align="left">`+typePKFK+`</td></tr>
+            <tr><td port="c2" align="left">film_id</td><td align="left">`+typePK+`</td></tr>
         </table>
     >];
-    "actor" -> "film_actor" [dir=both, arrowtail=tee, arrowhead=crowodot, label="fk_film_actor_actor"];
+    t1:c1 -> t2:c1 [dir=both, arrowtail=tee, arrowhead=crowodot, label=<`+edgeLabel+`>];
 }
 `, got)
 }
@@ -69,16 +85,17 @@ func TestTableDiagram_focused(t *testing.T) {
 	got := erddot.TableDiagram(tables[1], erddot.Index(tables)) // film_actor
 	require.Equal(t, `digraph erd {
     rankdir=LR;
-    node [shape=plaintext, fontname="Helvetica"];
-    edge [fontname="Helvetica", fontsize=10];
-    "film_actor" [label=<
-        <table border="0" cellborder="1" cellspacing="0" cellpadding="4">
-            <tr><td bgcolor="#e8e8e8" colspan="2"><b>film_actor</b></td></tr>
-            <tr><td align="left">actor_id</td><td align="left">INTEGER PK,FK</td></tr>
-            <tr><td align="left">film_id</td><td align="left">INTEGER PK</td></tr>
+    node [shape=plaintext, fontname="Helvetica", fontsize=14, fontcolor="black", margin="0.11,0.055"];
+    edge [fontname="Helvetica", fontsize=10, color="#5f6f84", fontcolor="#5f6f84"];
+    t1 [label=<
+        <table color="#9aa7b8" border="0" cellborder="1" cellspacing="0" cellpadding="4">
+            <tr><td port="t" bgcolor="#dbe8f8" colspan="2"><b><font color="black">film_actor</font></b></td></tr>
+            <tr><td port="c1" align="left">actor_id</td><td align="left">`+typePKFK+`</td></tr>
+            <tr><td port="c2" align="left">film_id</td><td align="left">`+typePK+`</td></tr>
         </table>
     >];
-    "actor" -> "film_actor" [dir=both, arrowtail=tee, arrowhead=crowodot, label="fk_film_actor_actor"];
+    t2 [label=<`+nameLabel+`>];
+    t2:t -> t1:c1 [dir=both, arrowtail=tee, arrowhead=crowodot, label=<`+edgeLabel+`>];
 }
 `, got)
 }
@@ -92,11 +109,11 @@ func TestSourceDiagram_empty(t *testing.T) {
 }
 
 // TestSourceDiagram_escaping verifies that table/column names with spaces or
-// XML metacharacters are emitted safely: node IDs and edge endpoints are
-// double-quoted (DOT-escaped), and HTML-like label text is XML-escaped.
+// XML metacharacters are XML-escaped, and that a backslash, which isn't
+// special in an HTML-like label, is left as it is.
 func TestSourceDiagram_escaping(t *testing.T) {
 	tables := []*metadata.Table{{
-		Name: `weird"table`, TableType: "table",
+		Name: `weird"table\`, TableType: "table",
 		Columns: []*metadata.Column{
 			{Name: "zip code", Position: 1, PrimaryKey: true, ColumnType: "TEXT", Kind: kind.Text},
 			{Name: `a<b>&c`, Position: 2, ColumnType: "TEXT", Kind: kind.Text},
@@ -104,23 +121,22 @@ func TestSourceDiagram_escaping(t *testing.T) {
 	}}
 	got := erddot.SourceDiagram(tables)
 
-	// Node ID is double-quoted, with the embedded quote DOT-escaped.
-	require.Contains(t, got, `"weird\"table" [label=<`)
+	require.Contains(t, got, `<b><font color="black">weird&#34;table\</font></b>`)
 	// Spaces in label text need no escaping.
-	require.Contains(t, got, `<td align="left">zip code</td>`)
+	require.Contains(t, got, `<td port="c1" align="left">zip code</td>`)
 	// XML metacharacters in label text are escaped.
-	require.Contains(t, got, `<td align="left">a&lt;b&gt;&amp;c</td>`)
+	require.Contains(t, got, `<td port="c2" align="left">a&lt;b&gt;&amp;c</td>`)
 	require.NotContains(t, got, "a<b>&c")
 }
 
-// TestSourceDiagram_neutralizesControlChars verifies that a newline or tab in
-// a name is replaced with a space, so the emitted DOT stays one statement per
-// line.
+// TestSourceDiagram_neutralizesControlChars verifies that a control character
+// in a name is replaced with a space, so the emitted DOT stays one statement per
+// line, and its labels are valid XML.
 func TestSourceDiagram_neutralizesControlChars(t *testing.T) {
 	parent := &metadata.Table{
 		Name: "parent", TableType: "table",
 		Columns: []*metadata.Column{
-			{Name: "id", Position: 1, PrimaryKey: true, ColumnType: "INTEGER", Kind: kind.Int},
+			{Name: "i\x01d", Position: 1, PrimaryKey: true, ColumnType: "INTEGER", Kind: kind.Int},
 		},
 	}
 	child := &metadata.Table{
@@ -131,17 +147,37 @@ func TestSourceDiagram_neutralizesControlChars(t *testing.T) {
 		},
 		FK: &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{{
 			Name: "fk\tparent", Table: "ch\nild", Columns: []string{"parent_id"},
-			RefTable: "parent", RefColumns: []string{"id"},
+			RefTable: "parent", RefColumns: []string{"i\x01d"},
 		}}},
 	}
 	src := &metadata.Source{Handle: "@q", Tables: []*metadata.Table{parent, child}}
 	metadata.LinkForeignKeys(nil, src)
 	got := erddot.SourceDiagram(src.Tables)
 
-	require.Contains(t, got, `"ch ild" [label=<`)
-	require.Contains(t, got, `label="fk parent"`)
+	require.Contains(t, got, `<b><font color="black">ch ild</font></b>`)
+	require.Contains(t, got, `>fk parent</font>`)
 	require.NotContains(t, got, "ch\nild", "raw newline must not leak into the diagram")
 	require.NotContains(t, got, "fk\tparent", "raw tab must not leak into the diagram")
+	require.Contains(t, got, `<td port="c1" align="left">i d</td>`)
+}
+
+// TestSourceDiagram_longText verifies that a very long name or type is cut
+// short, and that the limit is in characters, not bytes.
+func TestSourceDiagram_longText(t *testing.T) {
+	const limit = 1000
+	fits, tooLong := strings.Repeat("é", limit), strings.Repeat("é", limit+1)
+	cut := strings.Repeat("é", limit-1) + "…"
+
+	got := erddot.SourceDiagram([]*metadata.Table{{
+		Name: tooLong, TableType: "table",
+		Columns: []*metadata.Column{
+			{Name: fits, Position: 1, PrimaryKey: true, ColumnType: tooLong, Kind: kind.Text},
+		},
+	}})
+	require.Contains(t, got, ">"+cut+"</font>")
+	require.Contains(t, got, ">"+fits+"</td>")
+	require.Contains(t, got, ">"+cut+"</font> <b>")
+	require.NotContains(t, got, tooLong)
 }
 
 // TestSourceDiagram_multipleFKsSamePair pins the real-schema case where one
@@ -180,9 +216,11 @@ func TestSourceDiagram_multipleFKsSamePair(t *testing.T) {
 	got := erddot.SourceDiagram(src.Tables)
 
 	require.Contains(t, got,
-		`"language" -> "film" [dir=both, arrowtail=tee, arrowhead=crowodot, label="fk_film_language"]`)
+		`t1:c1_tee -> t2:c2 [dir=both, arrowtail=tee, arrowhead=crowodot, label=`)
+	require.Contains(t, got, `>fk_film_language</font>`)
 	require.Contains(t, got,
-		`"language" -> "film" [dir=both, arrowtail=teeodot, arrowhead=crowodot, label="fk_film_language_original"]`)
+		`t1:c1_teeodot -> t2:c3 [dir=both, arrowtail=teeodot, arrowhead=crowodot, label=`)
+	require.Contains(t, got, `>fk_film_language_original</font>`)
 }
 
 // TestCardinalityParity verifies that the DOT renderer and the Mermaid
@@ -243,8 +281,185 @@ func TestCardinalityParity(t *testing.T) {
 
 			gotDOT := erddot.SourceDiagram(src.Tables)
 			require.Contains(t, gotDOT,
-				`"parent" -> "child" [dir=both, arrowtail=`+tc.wantTail+`, arrowhead=`+tc.wantHead+`,`,
+				`t1:c1 -> t2:c1 [dir=both, arrowtail=`+tc.wantTail+`, arrowhead=`+tc.wantHead+`,`,
 				"DOT arrowheads must match the Mermaid cardinality")
 		})
+	}
+}
+
+// TestSourceDiagram_edgeEnds verifies that each edge joins key columns of its
+// tables, and that every end has a port. Without a port, the edge can cut
+// through another table.
+func TestSourceDiagram_edgeEnds(t *testing.T) {
+	column := func(name string) *metadata.Column {
+		return &metadata.Column{Name: name, ColumnType: "INTEGER", Kind: kind.Int}
+	}
+
+	testCases := []struct {
+		name string
+		fks  []*metadata.ForeignKey
+		want []string
+	}{
+		{
+			name: "single_column",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"b"}, RefColumns: []string{"y"}}},
+			want: []string{"t1:c2 -> t2:c2"},
+		},
+		{
+			name: "composite",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"c", "b"}, RefColumns: []string{"y", "x"}}},
+			want: []string{"t1:c2 -> t2:c3"},
+		},
+		{
+			// These two differ only in their second columns.
+			name: "composite_shared_column",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"a", "b"}, RefColumns: []string{"y", "x"}},
+				{Columns: []string{"a", "c"}, RefColumns: []string{"y", "x"}},
+			},
+			want: []string{"t1:c1 -> t2:c2", "t1:c1 -> t2:c3"},
+		},
+		{
+			name: "composite_all_columns_shared",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"a", "b"}, RefColumns: []string{"x", "y"}},
+				{Columns: []string{"b", "a"}, RefColumns: []string{"x", "y"}},
+			},
+			want: []string{"t1:c1 -> t2:c1", "t1:c1 -> t2:c2"},
+		},
+		{
+			// The parent end of an optional key is drawn differently. At the same
+			// place, it would hide the other.
+			name: "mixed_arrowheads",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"b"}, RefColumns: []string{"x"}},
+				{Columns: []string{"nullable"}, RefColumns: []string{"x"}},
+			},
+			want: []string{"t1:c1_tee -> t2:c2", "t1:c1_teeodot -> t2:c4"},
+		},
+		{
+			name: "self_reference",
+			fks:  []*metadata.ForeignKey{{RefTable: "child", Columns: []string{"b"}, RefColumns: []string{"a"}}},
+			want: []string{"t2:p1:n -> t2:q1:n"},
+		},
+		{
+			name: "self_references",
+			fks: []*metadata.ForeignKey{
+				{Name: "z", RefTable: "child", Columns: []string{"b"}, RefColumns: []string{"a"}},
+				{Name: "z", RefTable: "child", Columns: []string{"c"}, RefColumns: []string{"a"}},
+				{Name: "z", RefTable: "child", Columns: []string{"nullable"}, RefColumns: []string{"a"}},
+			},
+			want: []string{"t2:p1:n -> t2:q1:n", "t2:p2:n -> t2:q2:n", "t2:p3:n -> t2:q3:n"},
+		},
+		{
+			name: "other_case",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"B"}, RefColumns: []string{"Y"}}},
+			want: []string{"t1:c2 -> t2:c2"},
+		},
+		{
+			name: "other_case_ambiguous",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"b"}, RefColumns: []string{"dUP"}}},
+			want: []string{"t1:t -> t2:c2"},
+		},
+		{
+			// Without the columns, these two would be the same edge.
+			name: "unnamed_keys_to_same_table",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"c"}, RefColumns: []string{"x"}},
+				{Columns: []string{"b"}, RefColumns: []string{"x"}},
+			},
+			want: []string{"t1:c1 -> t2:c2", "t1:c1 -> t2:c3"},
+		},
+		{
+			name: "duplicate_key",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"b"}, RefColumns: []string{"x"}},
+				{Columns: []string{"b"}, RefColumns: []string{"x"}},
+			},
+			want: []string{"t1:c1 -> t2:c2"},
+		},
+		{
+			name: "no_columns",
+			fks:  []*metadata.ForeignKey{{}},
+			want: []string{"t1:t -> t2:t"},
+		},
+		{
+			// SQLite reports this if the parent has no primary key.
+			name: "empty_ref_column",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"b"}, RefColumns: []string{""}}},
+			want: []string{"t1:t -> t2:c2"},
+		},
+		{
+			name: "unknown_columns",
+			fks:  []*metadata.ForeignKey{{Columns: []string{"nope"}, RefColumns: []string{"nope"}}},
+			want: []string{"t1:t -> t2:t"},
+		},
+		{
+			name: "unknown_columns_mixed_arrowheads",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"b"}, RefColumns: []string{"nope"}},
+				{Columns: []string{"nullable"}, RefColumns: []string{"nope"}},
+			},
+			want: []string{"t1:t_tee -> t2:c2", "t1:t_teeodot -> t2:c4"},
+		},
+		{
+			// The last column isn't shared, but it's not paired with a parent column.
+			name: "composite_missing_ref_column",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"a", "b"}, RefColumns: []string{"y"}},
+				{Columns: []string{"a", "c"}, RefColumns: []string{"y"}},
+			},
+			want: []string{"t1:c2 -> t2:c1", "t1:c2 -> t2:c1"},
+		},
+		{
+			name: "composite_shared_column_other_case",
+			fks: []*metadata.ForeignKey{
+				{Columns: []string{"a", "b"}, RefColumns: []string{"y", "x"}},
+				{Columns: []string{"A", "c"}, RefColumns: []string{"y", "x"}},
+			},
+			want: []string{"t1:c1 -> t2:c3", "t1:c1 -> t2:c2"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, fk := range tc.fks {
+				fk.Table, fk.RefTable = "child", cmp.Or(fk.RefTable, "parent")
+			}
+			nullable := column("nullable")
+			nullable.Nullable = true
+			got := erddot.SourceDiagram([]*metadata.Table{
+				{Name: "parent", Columns: []*metadata.Column{column("x"), column("y"), column("dup"), column("DUP"), column("")}},
+				{
+					Name:    "child",
+					Columns: []*metadata.Column{column("a"), column("b"), column("c"), nullable},
+					FK:      &metadata.FKGroup{Outgoing: tc.fks},
+				},
+			})
+
+			var ends []string
+			for line := range strings.Lines(got) {
+				if strings.Contains(line, " -> ") {
+					before, _, _ := strings.Cut(strings.TrimSpace(line), " [")
+					ends = append(ends, before)
+				}
+			}
+			require.Equal(t, tc.want, ends)
+		})
+	}
+}
+
+// TestSourceDiagram_sameName verifies that each table has its own node, even if
+// two have the same name.
+func TestSourceDiagram_sameName(t *testing.T) {
+	var tables []*metadata.Table
+	for _, name := range []string{"a", "a", "b"} {
+		tables = append(tables, &metadata.Table{
+			Name: name, Columns: []*metadata.Column{{Name: "id", ColumnType: "INTEGER", Kind: kind.Int}},
+		})
+	}
+	got := erddot.SourceDiagram(tables)
+	for _, id := range []string{"t1", "t2", "t3"} {
+		require.Equal(t, 1, strings.Count(got, "    "+id+" [label="), id)
 	}
 }

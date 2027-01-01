@@ -17,6 +17,14 @@ pass() {
 	echo "smoke-production: PASS: $1"
 }
 
+# For a problem that shouldn't fail a release.
+warn() {
+	echo "smoke-production: WARN: $1" >&2
+	if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+		echo "::warning title=sq.io smoke check::$1"
+	fi
+}
+
 HTML=$(curl -fsS "${BASE_URL}/") || fail "homepage fetch failed"
 
 if echo "${HTML}" | grep -q 'gh-stars\.min'; then
@@ -99,4 +107,15 @@ if [[ "${INSTALL_SH}" != '#!'* ]]; then
 fi
 pass "/install.sh resolves to a shell script"
 
-echo "smoke-production: all checks passed (${BASE_URL})"
+# The data for the cards on GitHub links: the hourly file, which Netlify gets from
+# the site-link-hovercard branch, and the copy that the build saves. The links work
+# without them, so only warn.
+for path in /link-hovercard/cards.json /link-hovercard-saved/cards.json; do
+	if curl -fsS --max-time 20 "${BASE_URL}${path}" | jq -e '.version == 1 and any(.cards[]; . != null)' >/dev/null; then
+		pass "${path} has GitHub link cards"
+	else
+		warn "${path} has no GitHub link cards"
+	fi
+done
+
+echo "smoke-production: all required checks passed (${BASE_URL})"

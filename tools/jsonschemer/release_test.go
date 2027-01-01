@@ -100,8 +100,6 @@ func TestPrepare(t *testing.T) {
 	require.NotEqual(t, tag.files, initial.files)
 	h[first] = tag
 	require.ErrorContains(t, h.verify(), "archive mismatch")
-	_, err = h.plan(root, "v0.57.1", "", initial.inventory)
-	require.ErrorContains(t, err, "must reuse")
 	next, err := h.plan(root, "v0.58.0", "", initial.inventory)
 	require.NoError(t, err)
 	require.Equal(t, "rev2\n", string(next.files[revisionFile]))
@@ -125,13 +123,77 @@ func TestPrepare(t *testing.T) {
 	retry, err = h.plan(root, "v0.58.1", "", recovery.inventory)
 	require.NoError(t, err)
 	require.Equal(t, recovery, retry)
+}
 
-	// A published patch cannot introduce a different revision, even with a valid archive.
-	delete(h, "v0.58.0")
-	failed.published = true
-	failed.inventory.Revisions["rev2"] = record{Introduced: "v0.57.1", Archive: describe("v0.57.1", next.archive)}
-	h["v0.57.1"] = failed
-	require.ErrorContains(t, h.verify(), "must reuse")
+func TestPreparePatchRevision(t *testing.T) {
+	root, err := findRoot()
+	require.NoError(t, err)
+	generated, err := generate("rev1", io.Discard)
+	require.NoError(t, err)
+	const changed = "v0.57.1"
+	const reused = "v0.57.2"
+	for _, tc := range []struct {
+		name, file, current, previous string
+	}{
+		{"schema annotation", "error.schema.json", "sq jsonschema error", "sq JSON error"},
+		{"catalog annotation", catalogFile, "Drivers available", "Drivers installed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Model the previous published collection with a different annotation.
+			files := maps.Clone(generated)
+			files[tc.file] = bytes.Replace(files[tc.file], []byte(tc.current), []byte(tc.previous), 1)
+			require.NotEqual(t, generated[tc.file], files[tc.file])
+			baseline, err := fromDisk(root, files)
+			require.NoError(t, err)
+			archive, err := baseline.archive()
+			require.NoError(t, err)
+			original := record{Introduced: first, Archive: describe(first, archive)}
+			m := manifest{Revisions: map[string]record{"rev1": original}}
+			h := history{first: {snapshot: baseline, revision: "rev1", inventory: m, published: true}}
+			require.NoError(t, h.verify())
+
+			patch, err := h.plan(root, changed, "", m)
+			require.NoError(t, err)
+			require.Equal(t, "rev2\n", string(patch.files[revisionFile]))
+			require.Contains(t, string(patch.files[tc.file]), tc.current)
+			require.Equal(t, original, patch.inventory.Revisions["rev1"])
+			require.Equal(t, record{Introduced: changed, Archive: describe(changed, patch.archive)},
+				patch.inventory.Revisions["rev2"])
+			reports, err := h.reports(changed, patch.files)
+			require.NoError(t, err)
+			require.Contains(t, reports.text, "No structural changes")
+
+			snap, err := fromDisk(root, patch.files)
+			require.NoError(t, err)
+			tag := tagged{snapshot: snap, revision: "rev2", inventory: patch.inventory}
+			h[changed] = tag
+			require.NoError(t, h.verify())
+			retry, err := h.plan(root, changed, "", patch.inventory)
+			require.NoError(t, err)
+			require.Equal(t, patch, retry)
+			_, err = h.plan(root, reused, "", patch.inventory)
+			require.ErrorContains(t, err, "explicit supersession required")
+			recovery, err := h.plan(root, reused, changed, patch.inventory)
+			require.NoError(t, err)
+			require.Equal(t, "rev3\n", string(recovery.files[revisionFile]))
+			require.NotContains(t, recovery.inventory.Revisions, "rev2")
+
+			tag.published = true
+			h[changed] = tag
+			require.NoError(t, h.verify())
+			repeat, err := h.plan(root, reused, "", patch.inventory)
+			require.NoError(t, err)
+			require.Equal(t, patch, repeat)
+			h[reused] = tag
+			require.NoError(t, h.verify())
+
+			// A published revision's bytes must still agree with its originating tag.
+			tag.files = maps.Clone(tag.files)
+			tag.files[tc.file] = bytes.Replace(tag.files[tc.file], []byte(tc.current), []byte(tc.previous), 1)
+			h[reused] = tag
+			require.ErrorContains(t, h.verify(), "disagrees with the origin of rev2")
+		})
+	}
 }
 
 func TestSupersedeStaleArchive(t *testing.T) {

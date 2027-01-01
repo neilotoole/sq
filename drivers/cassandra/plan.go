@@ -27,7 +27,7 @@ var _ driver.TableReadPlanner = (*driveri)(nil)
 
 // TableReadCols implements driver.TableReadPlanner.
 func (d *driveri) TableReadCols(ctx context.Context, grip driver.Grip, tbl tablefq.T) ([]driver.TableReadCol, error) {
-	cols, err := tableColsOf(ctx, grip, tbl)
+	cols, err := tableColsOf(ctx, grip, tbl, true)
 	return lo.Map(cols, func(col *columnRow, _ int) driver.TableReadCol {
 		return driver.TableReadCol{
 			Name:      col.name,
@@ -88,9 +88,9 @@ func scratchOperand(typ string, val any) any {
 // statement without ALLOW FILTERING finds the rows by the primary key or an
 // index. A statement that needs ALLOW FILTERING is fine too if it reads only
 // the rows of some partitions, or of an index lookup. Otherwise the statement
-// reads the whole table, which is an error unless the query returns every row,
-// or OptAllowFullScan is set, or it's a virtual table, which is in the memory of
-// one node.
+// reads the whole table, which is an error unless the query returns every row or
+// only counts them all, or OptAllowFullScan is set, or it's a virtual table, which
+// is in the memory of one node.
 func (d *driveri) PlanTableRead(ctx context.Context, grip driver.Grip, read *driver.TableRead) (
 	*driver.TableReadPlan, error,
 ) {
@@ -98,23 +98,31 @@ func (d *driveri) PlanTableRead(ctx context.Context, grip driver.Grip, read *dri
 	if err != nil {
 		return nil, err
 	}
-	cols, err := tableColsOf(ctx, grip, read.Table)
+	cols, err := tableColsOf(ctx, grip, read.Table, false)
 	if err != nil {
 		return nil, err
 	}
 
 	p := &readPlanner{db: db, read: read, cols: cols}
+	if err = p.checkCols(); err != nil {
+		return nil, err
+	}
+	if p.schemaTag, err = schemaTag(ctx, db); err != nil {
+		return nil, err
+	}
 	p.allowScan = cols[0].isVirtual ||
 		OptAllowFullScan.Get(options.Merge(options.FromContext(ctx), grip.Source().Options))
-	filters, err := p.filters(ctx)
-	if err != nil {
-		return nil, err
+	var filters []readFilter
+	if !p.returnsNoRows() {
+		if filters, err = p.filters(ctx); err != nil {
+			return nil, err
+		}
 	}
 	stmt, err := p.choose(ctx, filters)
 	if err != nil {
 		return nil, err
 	}
-	if len(stmt.filters) == 0 && !p.allowScan && !read.EveryRow && !p.usesLimit(stmt) {
+	if len(stmt.filters) == 0 && !p.allowScan && !read.EveryRow && !p.countsTable() && !p.usesLimit(stmt) {
 		semver, _ := grip.DBSemver(ctx) // Only for the error.
 		return nil, p.refuse(grip.Source().Handle, semver)
 	}
@@ -146,14 +154,38 @@ type readPlanner struct {
 	read *driver.TableRead
 	cols []*columnRow
 
+	// schemaTag is what the function of that name returns. Without it, a
+	// statement that used an index would still seem to after the index is
+	// dropped.
+	schemaTag string
+
 	// notes explain why the server can't apply some of the read's filters. They
 	// don't include the filters' values, which can come from --arg.
 	notes     []string
 	allowScan bool
 }
 
-// col returns the column of that name. The caller of PlanTableRead uses only
-// names from TableReadCols.
+// checkCols returns an error if the table doesn't have a column that the read
+// names. The caller of PlanTableRead uses only names from TableReadCols, but the
+// table can change between the two calls.
+func (p *readPlanner) checkCols() error {
+	names := lo.Map(p.read.Cols, func(col driver.TableReadOutput, _ int) string { return col.Col })
+	for _, f := range p.read.Filters {
+		names = append(names, f.Col)
+	}
+	for _, term := range p.read.OrderBy {
+		names = append(names, term.Col)
+	}
+	for _, name := range names {
+		if p.col(name) == nil {
+			return errz.Errorf("table {%s} no longer has column {%s}", p.read.Table.Table, name)
+		}
+	}
+	return nil
+}
+
+// col returns the column of that name, or nil. It isn't nil for a column that
+// the read names: see checkCols.
 func (p *readPlanner) col(name string) *columnRow {
 	col, _ := lo.Find(p.cols, func(col *columnRow) bool { return col.name == name })
 	return col
@@ -264,7 +296,7 @@ func (p *readPlanner) usesIndex(ctx context.Context, filters []readFilter) (bool
 // prepare asks the server to prepare stmt, which doesn't execute it.
 func (p *readPlanner) prepare(ctx context.Context, stmt *readStmt) error {
 	query, _ := p.render(stmt, false)
-	prepared, err := p.db.PrepareContext(ctx, query)
+	prepared, err := p.db.PrepareContext(ctx, query+p.schemaTag)
 	if err != nil {
 		return err
 	}
@@ -430,14 +462,33 @@ func (p *readPlanner) canOrder() bool {
 	})
 }
 
-// usesLimit returns true if stmt can apply the read's limit: it applies
-// everything that comes before the limit.
-func (p *readPlanner) usesLimit(stmt *readStmt) bool {
-	return p.read.Limit >= 0 && p.read.CountAs == "" && p.appliesAll(stmt) && p.maxRows() <= math.MaxInt32
+// returnsNoRows returns true if the query needs the read's columns, but none of
+// its rows. What the read does to the rows then makes no difference.
+func (p *readPlanner) returnsNoRows() bool {
+	return p.read.Limit == 0 && p.read.CountAs == ""
 }
 
-// maxRows returns the number of rows to read for the read's limit.
+// countsTable returns true if the query is only a count of the table's rows.
+// That reads the whole table, as Cassandra does for the same CQL without ALLOW
+// FILTERING. The user can't make it cheaper, and it costs less than returning the
+// rows, which is always allowed.
+func (p *readPlanner) countsTable() bool {
+	return p.read.CountAs != "" && len(p.read.Filters) == 0
+}
+
+// usesLimit returns true if stmt can apply the read's limit: it applies
+// everything that comes before the limit, or the limit is zero.
+func (p *readPlanner) usesLimit(stmt *readStmt) bool {
+	return p.returnsNoRows() ||
+		(p.read.Limit >= 0 && p.read.CountAs == "" && p.appliesAll(stmt) && p.maxRows() <= math.MaxInt32)
+}
+
+// maxRows returns the number of rows to read for the read's limit, which must
+// not be negative.
 func (p *readPlanner) maxRows() int64 {
+	if p.read.Offset > math.MaxInt-p.read.Limit {
+		return math.MaxInt64
+	}
 	return int64(p.read.Offset) + int64(p.read.Limit)
 }
 
@@ -474,7 +525,7 @@ func (p *readPlanner) distinctPartitions(stmt *readStmt) bool {
 // plan returns the plan that executes stmt.
 func (p *readPlanner) plan(stmt *readStmt) *driver.TableReadPlan {
 	plan := &driver.TableReadPlan{
-		Complete: p.read.Whole && p.appliesAll(stmt) && (p.read.Limit < 0 || p.usesLimit(stmt)),
+		Complete: p.read.Whole && (p.usesLimit(stmt) || (p.read.Limit < 0 && p.appliesAll(stmt))),
 	}
 	for _, f := range stmt.filters {
 		if !f.isLoose {
@@ -486,7 +537,7 @@ func (p *readPlanner) plan(stmt *readStmt) *driver.TableReadPlan {
 
 	// CQL has no OFFSET, and no LIMIT 0.
 	switch {
-	case p.usesLimit(stmt) && p.read.Limit == 0:
+	case p.returnsNoRows():
 		plan.Args = append(plan.Args, describeOnly{})
 		plan.SQL += " /* sq returns the columns, and no rows */"
 	case plan.Complete && p.read.Offset > 0:
@@ -578,6 +629,19 @@ func (p *readPlanner) renderCols(stmt *readStmt) string {
 	return strings.Join(cols, driver.Comma)
 }
 
+// onlyOrderNeedsScan returns true if a read that needs a scan of the whole table
+// wouldn't need one without its ordering, since Cassandra could apply its limit.
+// It's false for a read that isn't the whole query, whose ordering p can't see.
+func (p *readPlanner) onlyOrderNeedsScan() bool {
+	if len(p.read.OrderBy) == 0 {
+		return false
+	}
+	read := *p.read
+	read.OrderBy = nil
+	unordered := &readPlanner{read: &read, cols: p.cols}
+	return unordered.usesLimit(&readStmt{})
+}
+
 // refuse returns the error for a read that needs a scan of the whole table.
 func (p *readPlanner) refuse(handle, semver string) error {
 	var key []string
@@ -587,8 +651,13 @@ func (p *readPlanner) refuse(handle, semver string) error {
 		}
 	}
 	tbl := p.read.Table.Table
-	lines := []string{"The query has to read every row of " + tbl + ", but doesn't return every row. " +
-		"It has no usable filter on the partition key (" + strings.Join(key, driver.Comma) + ") or an indexed column."}
+	columns := "usable filter on the partition key (" + strings.Join(key, driver.Comma) + ") or an indexed column."
+	reason := "The query has to read every row of " + tbl + ", but doesn't return every row. It has no " + columns
+	if p.onlyOrderNeedsScan() {
+		reason = "The query has to read every row of " + tbl + " to sort them, but doesn't return every row. " +
+			"Cassandra sorts only the rows of a partition, and the query has no " + columns
+	}
+	lines := []string{reason}
 	lines = append(lines, p.notes...)
 
 	return errz.Err(&driver.FeatureUnavailableError{

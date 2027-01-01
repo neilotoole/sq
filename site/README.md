@@ -156,6 +156,7 @@ The project uses GitHub Actions and Netlify for continuous integration:
 | Manual `workflow_dispatch`          | `.github/workflows/site-publish-dispatch.yml` publishes docs or dependency changes before the next release                    |
 | Daily schedule / manual             | `.github/workflows/site-links-nightly.yml` runs an external link crawl and verifies published schemas                         |
 | Daily schedule / manual             | `.github/workflows/site-data-nightly.yml` refreshes `data/github.toml`; push triggers Site CI only (no production deploy)     |
+| Hourly schedule / manual            | `.github/workflows/site-link-cards.yml` updates the [GitHub link card](#github-link-cards) data, without a deploy             |
 
 Merging to `master` with changes under `site/**` or `jsonschema/**` runs Site CI (lint, build, artifact
 validation) but does **not** update production. Netlify's git integration remains
@@ -210,11 +211,42 @@ The nightly [`site-data-nightly.yml`](../.github/workflows/site-data-nightly.yml
 UTC) keeps `data/github.toml` current in `master`. When it commits a change, Site CI runs on
 `master` (build only — no production deploy until manual dispatch or the next stable release).
 
-Since `master` uses classic branch protection (`enforce_admins=false`, no per-app bypass), that push
-authenticates with the **`SITE_DATA_PUSH_TOKEN`** repo secret — a fine-grained PAT owned by a repo
-admin (Contents: read/write on `neilotoole/sq`); an admin's push bypasses the PR requirement. Keep
+The `master` [ruleset](../docs/CI.md#what-gates-what) requires a PR, and only repo admins can bypass
+it to push directly. That push therefore authenticates with the **`SITE_DATA_PUSH_TOKEN`** repo
+secret, a fine-grained PAT owned by a repo admin (Contents: read/write on `neilotoole/sq`). Keep
 the token scoped to this repo only, and prefer an expiration or periodic rotation (it is currently
 set without one). Revoke it if leaked, or if this workflow is removed.
+
+### GitHub link cards
+
+Hovering over a link to a GitHub issue or PR shows a card with its title, state, author and date.
+[`link-hovercard`](https://github.com/neilotoole/link-hovercard) shows the cards. It's an npm
+package, and its GitHub Action collects the data. The browser gets the data from sq.io and never
+contacts GitHub:
+
+1. Each hour, [`site-link-cards.yml`](../.github/workflows/site-link-cards.yml) looks up every issue
+   and PR that `content/` and `layouts/` link to on `master`. It replaces the only commit on the
+   `site-link-hovercard` branch with the result, `cards.json`. If a run fails, the last file stays.
+   GitHub skips many scheduled runs, so the real gap is often several hours. To update the cards now,
+   start the workflow by hand.
+2. A rewrite in `static/_redirects` serves that file at `/link-hovercard/cards.json`.
+3. Each site build saves a copy as `/link-hovercard-saved/cards.json`. The page uses it if:
+   - it can't load `/link-hovercard/cards.json`
+   - a link is on the released site but no longer on `master`
+   - the entry in `/link-hovercard/cards.json` is one that the released script can't show
+
+If neither file has a card for a link, the link works without one. An issue or PR that's no longer
+available on GitHub has a `null` entry in `/link-hovercard/cards.json`, and gets no card.
+
+A local build has no `/link-hovercard/cards.json`, so it uses the saved copy. `make site-local`
+doesn't fetch one unless you set `SQ_SITE_OFFLINE=0`. To see cards for links you've just added,
+write the copy yourself from `site/`, and it will be used until the next build that isn't offline.
+Don't use `bunx`, which can download and run a different version:
+
+```bash
+GITHUB_TOKEN=$(gh auth token) node_modules/.bin/link-hovercard \
+  --out static/link-hovercard-saved content layouts
+```
 
 ### Commands
 
@@ -296,21 +328,27 @@ collection's source files and generation commands.
 
 Use `{{< jsonschema "driver/driver-ls" >}}` in Markdown to render a site-relative link to
 the schema's canonical path. Give the shortcode a path under `jsonschema/cmd/` and omit the
-`.schema.json` suffix. A missing schema or invalid canonical `$id` fails the Hugo build.
+`.schema.json` suffix. The link text is "JSON Schema", unless you give other text as a second
+argument. A missing schema or invalid canonical `$id` fails the Hugo build.
 
 The [JSON Schema guide](content/en/docs/jsonschema/index.md) uses
-`{{< jsonschema-catalog >}}` to build its table from `jsonschema/schemacatalog.json`.
-For command outputs the shortcode replaces the trailing `--json` in the catalog name
-with `--jsonschema` so readers can try the preview without running the command.
-Shared schemas such as `sq jsonschema error` already have a command that prints the schema.
+`{{< jsonschema-catalog "sq ls" "sq src" >}}` to list the commands in
+`jsonschema/schemacatalog.json`. The parameters choose the rows of the table. The shortcode links to
+the pages of the other commands below it, so a newly supported command appears without an edit.
+The shortcode also writes the text above the table, which depends on whether
+`jsonschema/REVISION` is a published revision or `dev`.
+For each row, the shortcode replaces the trailing `--json` in the catalog name with
+`--jsonschema`, so readers can print the JSON Schema without running the command.
 
 ### Publishing JSON Schemas
 
 After Hugo finishes, the production workflow builds `jsonschemer` and runs
 `site build` with the pinned development commit. It reconstructs each published collection
 from its original release tag and checks links, release history and the live inventory.
-Netlify receives that verified tree without rebuilding. Application versions and `latest`
-use HTTP 200 rewrites. The development snapshot uses the matching revision when possible.
+Netlify receives that verified tree without rebuilding. Both `/jsonschema` and `/jsonschema/`
+redirect to [the guide](https://sq.io/docs/jsonschema/) with HTTP 302. Application versions
+and `latest` use HTTP 200 rewrites. The development snapshot uses the matching revision when
+possible.
 
 The workflow rejects a stale release event or an unpublished numbered development revision.
 After a failure, leave the published release and tags intact. Resolve the discrepancy or wait

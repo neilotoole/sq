@@ -25,6 +25,10 @@ func fieldPath(parent, key string) string {
 	return parent + "." + key
 }
 
+func branchPath(parent, keyword string) string {
+	return parent + "[" + keyword + "]"
+}
+
 func unionKeys[T any](left, right map[string]T) []string {
 	keys := slices.AppendSeq(slices.Collect(maps.Keys(left)), maps.Keys(right))
 	slices.Sort(keys)
@@ -39,6 +43,11 @@ func compareShapes(path string, a, b shape) []fieldChange {
 	for _, key := range unionKeys(a, b) {
 		switch key {
 		case "properties", "required":
+			continue
+		case conditionalKey:
+			left, _ := a[key].(shape)
+			right, _ := b[key].(shape)
+			changes = append(changes, compareConditionals(path, left, right)...)
 			continue
 		case "enum":
 			before, _ := a[key].([]any)
@@ -73,6 +82,32 @@ func compareShapes(path string, a, b shape) []fieldChange {
 		}
 	}
 	return append(changes, compareFields(path, a, b)...)
+}
+
+func compareConditionals(path string, a, b shape) []fieldChange {
+	if a == nil || b == nil {
+		return []fieldChange{{path, "Conditional", conditionalValue(a), conditionalValue(b)}}
+	}
+	var changes []fieldChange
+	for _, key := range []string{"if", "then", "else"} {
+		left, _ := a[key].(shape)
+		right, _ := b[key].(shape)
+		changes = append(changes, compareShapes(branchPath(path, key), left, right)...)
+	}
+	return changes
+}
+
+func conditionalValue(s shape) string {
+	switch {
+	case s == nil:
+		return "absent"
+	case s["then"] == nil:
+		return "if/else"
+	case s["else"] == nil:
+		return "if/then"
+	default:
+		return "if/then/else"
+	}
 }
 
 func compareFields(path string, a, b shape) []fieldChange {
@@ -184,6 +219,9 @@ func describeShape(s shape) string {
 	}
 	if len(s) == 0 {
 		return "any value"
+	}
+	if conditional, ok := s[conditionalKey].(shape); ok {
+		return conditionalValue(conditional) + " schema"
 	}
 	return string(canonical(s))
 }

@@ -397,3 +397,38 @@ func TestDefaultNewBatchInsert_ByteFlushExecFails(t *testing.T) {
 		"close 10", "close 2",
 	}, log.events())
 }
+
+// TestBatchInsert_Counts verifies that Counts never sees a batch in one of the
+// counters but not in the other.
+func TestBatchInsert_Counts(t *testing.T) {
+	db := sql.OpenDB(&recConnector{log: &evLog{}})
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	conn, err := db.Conn(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	drvr := newRecSQLDriver(t, 2) // Batches of 1 row of 2 values.
+	bi, err := driver.DefaultNewBatchInsert(t.Context(), "test", drvr, conn, "tbl", []string{"id", "v"})
+	require.NoError(t, err)
+
+	const numRecs = 20_000
+	go func() {
+		defer close(bi.RecordCh)
+		for i := range numRecs {
+			bi.RecordCh <- []any{int64(i), ""}
+		}
+	}()
+
+	for done := false; !done; {
+		select {
+		case err = <-bi.ErrCh:
+			require.NoError(t, err)
+			done = true
+		default:
+		}
+		written, acked, unconfirmed := bi.Counts()
+		require.Equal(t, written, acked)
+		require.Zero(t, unconfirmed)
+	}
+	written, _, _ := bi.Counts()
+	require.EqualValues(t, numRecs, written)
+}

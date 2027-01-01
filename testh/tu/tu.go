@@ -618,6 +618,25 @@ func tempDirNameSegment(name string) string {
 	return seg
 }
 
+// IsolatePostgres hides the developer's Postgres settings from pgx until the test ends, because
+// they can change how a location is read. It unsets each envar that pgx reads, such as PGSSLMODE.
+// It also makes the home directory an empty temp dir, because pgx reads files there, such as
+// ".pgpass" and ".postgresql/root.crt".
+func IsolatePostgres(tb testing.TB) {
+	tb.Helper()
+	for _, kv := range os.Environ() {
+		// On Windows, case doesn't matter in the name of an envar.
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(strings.ToUpper(name), "PG") {
+			tb.Setenv(name, "") // Restores the envar when the test ends.
+			require.NoError(tb, os.Unsetenv(name))
+		}
+	}
+	home := TempDir(tb)
+	for _, name := range []string{"HOME", "USERPROFILE", "APPDATA"} { // The last two are for Windows.
+		tb.Setenv(name, home)
+	}
+}
+
 // TempFile returns the path to a temp file with the given name, in a unique
 // temp dir obtained from TempDir, which also governs the dir's removal. The
 // file is not created.
@@ -741,4 +760,21 @@ func GenerateBinaryFile(tb testing.TB, dir string, size int64, clean bool) (fp s
 
 	tb.Logf("Generated %d bytes random binary file: %s", size, abs)
 	return fp
+}
+
+// MakeDirReadOnly makes dir read-only until test tb ends, so that files can't be
+// created in it. It skips the test on Windows, and for root, because dir
+// permissions don't prevent that there.
+func MakeDirReadOnly(tb testing.TB, dir string) {
+	tb.Helper()
+
+	SkipWindows(tb, "dir permissions are not enforced this way on Windows")
+	if os.Geteuid() == 0 {
+		tb.Skip("dir permissions are not enforced for root")
+	}
+
+	require.NoError(tb, os.Chmod(dir, 0o500)) //nolint:gosec // G302: a dir needs the execute bit.
+	tb.Cleanup(func() {
+		require.NoError(tb, os.Chmod(dir, 0o700)) //nolint:gosec // G302: as above.
+	})
 }

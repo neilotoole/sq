@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/ls/ls--group.schema.json",
+  "$id": "https://sq.io/jsonschema/rev5/cmd/ls/ls--group.schema.json",
   "title": "sq ls --group --json",
   "description": "The selected group, its sources and its subgroups. With no group argument, sq starts at the root.",
   "examples": [
@@ -134,6 +134,10 @@
           "description": "Continue with stale download if refresh fails",
           "type": "boolean"
         },
+        "driver.bigquery.max-bytes-billed": {
+          "description": "Max bytes that BigQuery can bill for a query",
+          "type": "integer"
+        },
         "driver.cassandra.allow-full-scan": {
           "description": "Allow queries that read a whole Cassandra table",
           "type": "boolean"
@@ -187,7 +191,7 @@
           "type": "integer"
         },
         "retry.max-interval": {
-          "description": "Max interval between retries",
+          "description": "Max total time to spend retrying",
           "type": "string"
         }
       }

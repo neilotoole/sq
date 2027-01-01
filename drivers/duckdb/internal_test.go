@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,8 +13,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -191,8 +195,7 @@ func TestPathFromLocation(t *testing.T) {
 		t.Run(tu.Name(tc.srcType, tc.loc), func(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@h",
-				Type:     tc.srcType,
-				Location: tc.loc,
+				Location: location.Parse(tc.srcType, tc.loc),
 			}
 			got, err := PathFromLocation(src)
 			if tc.wantErr {
@@ -386,5 +389,17 @@ func TestIdentEqualFold(t *testing.T) {
 		t.Run(tc.a+"_"+tc.b, func(t *testing.T) {
 			require.Equal(t, tc.want, identEqualFold(tc.a, tc.b))
 		})
+	}
+}
+
+func TestDuckDBNonFiniteSum(t *testing.T) {
+	meta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{
+		Name: "total", DatabaseTypeName: "DOUBLE", Kind: kind.Decimal,
+	}, "total")}
+	convert := newRecordFuncForDuckDB(slog.Default(), meta)
+	for _, v := range []any{math.Inf(1), math.Inf(-1), math.NaN(), float32(math.Inf(1))} {
+		_, err := convert([]any{v})
+		require.ErrorContains(t, err, "cannot convert")
+		require.ErrorContains(t, err, "total")
 	}
 }

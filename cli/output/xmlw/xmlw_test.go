@@ -4,8 +4,12 @@ package xmlw_test
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
+	"errors"
+	"io"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -13,6 +17,9 @@ import (
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/output/xmlw"
 	"github.com/neilotoole/sq/libsq/core/colorz"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/timez"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -162,4 +169,93 @@ func TestRecordWriter_DoesNotMutatePrintingKey(t *testing.T) {
 	require.Contains(t, gotMono, "<records>")
 	require.Contains(t, gotMono, "<record>")
 	require.Contains(t, gotMono, "<actor_id>")
+}
+
+func TestRecordWriter_CustomTimeFormat(t *testing.T) {
+	ctx := context.Background()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	pr.FormatDatetime = timez.FormatFunc("%Y & %m")
+	pr.FormatDate = timez.FormatFunc("%Y & %d")
+	pr.FormatTime = timez.FormatFunc("%H & %M")
+
+	meta := testh.NewRecordMeta(
+		[]string{"datetime", "date", "time", "text"},
+		[]kind.Kind{kind.Datetime, kind.Date, kind.Time, kind.Text},
+	)
+	tm := time.Date(2020, time.November, 12, 13, 14, 15, 0, time.UTC)
+	var buf bytes.Buffer
+	w := xmlw.NewRecordWriter(&buf, pr)
+	require.NoError(t, w.Open(ctx, meta))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{tm, tm, tm, "plain & text"}}))
+	require.NoError(t, w.Close(ctx))
+
+	type resultRecord struct {
+		Datetime string `xml:"datetime"`
+		Date     string `xml:"date"`
+		Time     string `xml:"time"`
+		Text     string `xml:"text"`
+	}
+	var got struct {
+		Record resultRecord `xml:"record"`
+	}
+	require.NoError(t, xml.Unmarshal(buf.Bytes(), &got), buf.String())
+	require.Equal(t, "2020 & 11", got.Record.Datetime)
+	require.Equal(t, "2020 & 12", got.Record.Date)
+	require.Equal(t, "13 & 14", got.Record.Time)
+	require.Equal(t, "plain & text", got.Record.Text)
+}
+
+// TestRecordWriter_ElementNames verifies that a column name that isn't a
+// valid XML name, such as one that is empty or starts with a digit, is
+// written as a valid element name.
+func TestRecordWriter_ElementNames(t *testing.T) {
+	ctx := context.Background()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+
+	recMeta := testh.NewRecordMeta(
+		[]string{"1", "", "2024", "1st", "a b", "_x", "名前", "area_m²", "µg", "½", "٣", "〇"},
+		[]kind.Kind{
+			kind.Int, kind.Text, kind.Int, kind.Int, kind.Text, kind.Text, kind.Text,
+			kind.Text, kind.Text, kind.Text, kind.Text, kind.Text,
+		},
+	)
+	recs := []record.Record{{int64(1), "a", int64(2), int64(3), "b", "c", "d", "e", "f", "g", "h", "i"}}
+
+	buf := &bytes.Buffer{}
+	w := xmlw.NewRecordWriter(buf, pr)
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, recs))
+	require.NoError(t, w.Close(ctx))
+
+	const want = `<?xml version="1.0"?>
+<records>
+  <record>
+    <_1>1</_1>
+    <_>a</_>
+    <_2024>2</_2024>
+    <_1st>3</_1st>
+    <a_b>b</a_b>
+    <_x>c</_x>
+    <名前>d</名前>
+    <area_m_>e</area_m_>
+    <_g>f</_g>
+    <_>g</_>
+    <_٣>h</_٣>
+    <〇>i</〇>
+  </record>
+</records>
+`
+	require.Equal(t, want, buf.String())
+
+	// The output must be well-formed XML.
+	dec := xml.NewDecoder(bytes.NewReader(buf.Bytes()))
+	for {
+		_, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+	}
 }

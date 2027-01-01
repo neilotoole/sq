@@ -5,14 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/neilotoole/shelleditor"
-
+	"github.com/neilotoole/sq/cli/buildinfo"
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
@@ -21,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 func newConfigEditCmd() *cobra.Command {
@@ -44,11 +44,11 @@ in envar $SQ_EDITOR or $EDITOR.`,
   # Edit default options, but show additional help/context.
   $ sq config edit -v
 
-  # Edit config for source @sakila
-  $ sq config edit @sakila
+  # Edit config for source @sakila/pg
+  $ sq config edit @sakila/pg
 
   # Same as above, with additional help/context.
-  $ sq config edit @sakila -v
+  $ sq config edit @sakila/pg -v
 
   # Use a different editor
   $ SQ_EDITOR=nano sq config edit`,
@@ -60,8 +60,7 @@ in envar $SQ_EDITOR or $EDITOR.`,
 // execConfigEditOptions edits the default options.
 func execConfigEditOptions(cmd *cobra.Command, _ []string) error {
 	ctx := cmd.Context()
-	ru, log := run.FromContext(ctx), lg.From(cmd)
-	cfg := ru.Config
+	ru := run.FromContext(ctx)
 	cmdOpts, err := getOptionsFromCmd(cmd)
 	if err != nil {
 		return err
@@ -72,26 +71,27 @@ func execConfigEditOptions(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	before := []byte(optsText)
+	before := []byte(config.SchemaDirectivePrefix + buildinfo.ConfigSchemaURL() + "#/$defs/Options\n" + optsText)
 
-	ed := shelleditor.NewDefaultEditor(editorEnvs...)
-	after, tmpFile, err := ed.LaunchTempFile("sq", ".yml", bytes.NewReader(before))
-	if tmpFile != "" {
-		defer func() {
-			lg.WarnIfError(log, "Delete editor temp file", errz.Err(os.Remove(tmpFile)))
-		}()
-	}
-	if err != nil {
-		return errz.Wrap(err, "edit config")
-	}
+	return configEdit{
+		desc:   "edit config",
+		fname:  "sq",
+		before: before,
+		apply:  func(after []byte) error { return applyOptionsEdit(ru, after) },
+	}.run(ctx, ru)
+}
 
-	if bytes.Equal(before, after) {
-		log.Debug("Edit config: no changes made")
-		return nil
-	}
-
+// applyOptionsEdit sets the base options in ru.Config to those in after, the
+// text edited with sq config edit. If the text isn't valid, it returns an
+// error, and doesn't change ru.Config. It doesn't save the config.
+func applyOptionsEdit(ru *run.Run, after []byte) error {
 	o := options.Options{}
-	if err = ioz.UnmarshallYAML(after, &o); err != nil {
+	err := ioz.UnmarshallYAML(after, &o)
+	if err != nil {
+		return err
+	}
+
+	if err = checkEditedOptionKeys(ru.OptionsRegistry, o); err != nil {
 		return err
 	}
 
@@ -107,21 +107,27 @@ func execConfigEditOptions(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	// TODO: if --verbose, show diff
-	cfg.Options = o
-	if err = ru.ConfigStore.Save(ctx, cfg); err != nil {
-		return err
-	}
+	ru.Config.Options = o
+	return nil
+}
 
-	log.Debug("Edit config: changes saved", lga.Path, ru.ConfigStore.Location())
+// checkEditedOptionKeys returns an error if o, the options in the text edited
+// with sq config edit, has a key that isn't in reg. Saving the config would
+// drop it. The text that the editor opens with never has such a key, so it's
+// one that the user typed.
+func checkEditedOptionKeys(reg *options.Registry, o options.Options) error {
+	for _, k := range o.Keys() {
+		if reg.Get(k) == nil {
+			return errz.Errorf("invalid config key: %s", k)
+		}
+	}
 	return nil
 }
 
 // execConfigEditSource edits an individual source's config.
 func execConfigEditSource(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	ru, log := run.FromContext(ctx), lg.From(cmd)
-	cfg := ru.Config
+	ru := run.FromContext(ctx)
 
 	cmdOpts, err := getOptionsFromCmd(cmd)
 	if err != nil {
@@ -129,13 +135,13 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 	}
 	verbose := OptVerbose.Get(cmdOpts)
 
-	src, err := cfg.Collection.Get(args[0])
+	src, err := ru.Config.Collection.Get(args[0])
 	if err != nil {
 		return err
 	}
 
 	opts := ru.OptionsRegistry.Opts()
-	opts = filterOptionsForSrc(src.Type, opts...)
+	opts = filterOptionsForSrc(src.Type(), opts...)
 	srcReg := &options.Registry{}
 	srcReg.Add(opts...)
 
@@ -144,19 +150,12 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	ed := shelleditor.NewDefaultEditor(editorEnvs...)
-	fname := strings.ReplaceAll(src.Handle[1:], "/", "__")
-	after, tmpFile, err := ed.LaunchTempFile(fname, ".yml", bytes.NewReader(before))
-	if tmpFile != "" {
-		defer func() {
-			lg.WarnIfError(log, "Delete editor temp file", errz.Err(os.Remove(tmpFile)))
-		}()
-	}
-	if err != nil {
-		return errz.Wrapf(err, "edit config %s", src.Handle)
-	}
-
-	return applySourceEdit(ctx, ru, src, before, after)
+	return configEdit{
+		desc:   "edit config " + src.Handle,
+		fname:  strings.ReplaceAll(src.Handle[1:], "/", "__"),
+		before: before,
+		apply:  func(after []byte) error { return applySourceEdit(ctx, ru, src, before, after) },
+	}.run(ctx, ru)
 }
 
 // sourceEditableText returns the YAML text that sq config edit presents for
@@ -166,24 +165,26 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *options.Registry,
 	verbose bool,
 ) ([]byte, error) {
-	tmpSrc := src.Clone()
-	tmpSrc.Options = nil
+	// The edited text is saved, so it must hold the location as it is.
+	rec := src.Record(location.Loc.Reveal)
+	rec.Options = nil
 
 	// Catalog and Schema are tagged omitempty, so they're not rendered
 	// when empty. Catalog, Schema and Options are the last fields of
-	// source.Source that are written to YAML, so the commented-out lines
+	// source.Record that are written to YAML, so the commented-out lines
 	// for the empty fields go at the end of the header.
-	header, err := ioz.MarshalYAML(tmpSrc)
+	header, err := ioz.MarshalYAML(rec)
 	if err != nil {
 		return nil, err
 	}
 
 	sb := strings.Builder{}
+	sb.WriteString(config.SchemaDirectivePrefix + buildinfo.ConfigSchemaURL() + "#/$defs/Source\n")
 	sb.Write(header)
-	if tmpSrc.Catalog == "" {
+	if rec.Catalog == "" {
 		sb.WriteString("#catalog: \n")
 	}
-	if tmpSrc.Schema == "" {
+	if rec.Schema == "" {
 		sb.WriteString("#schema: \n")
 	}
 	sb.WriteString("options:\n")
@@ -226,11 +227,17 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *op
 // source repairs it. The cost is that a catalog or schema whose name really
 // is only whitespace, which DuckDB allows, can't be set this way: an edit
 // clears it. A name with other characters is kept as is, spaces included.
+// A field that a source doesn't have, such as a misspelled one or an option
+// that isn't indented under "options", is an error.
 func parseEditedSource(text []byte) (*source.Source, error) {
-	src := &source.Source{}
-	if err := ioz.UnmarshallYAML(text, src); err != nil {
+	// A decode error names the type, as in "Source.Handle", so decode into a
+	// type that's named Source.
+	type Source source.Record
+	rec := &Source{}
+	if err := ioz.UnmarshalYAMLStrict(text, rec); err != nil {
 		return nil, err
 	}
+	src := (*source.Record)(rec).Source()
 
 	if strings.TrimSpace(src.Catalog) == "" {
 		src.Catalog = ""
@@ -286,17 +293,11 @@ func optionLine(k string, v any) string {
 	return string(kb) + ": " + string(vb) + "\n"
 }
 
-// applySourceEdit applies an edit of src, the source with the given handle,
-// made with sq config edit: before is the text the editor opened with, and
-// after is the edited text. The config is saved only if the edit is valid;
-// see checkEditedSourceOptions.
+// applySourceEdit applies an edit of src, a source in ru.Config, made with
+// sq config edit: before is the text the editor opened with, and after is the
+// edited text. If the edit isn't valid, it returns an error, and doesn't
+// change ru.Config; see checkEditedSourceOptions. It doesn't save the config.
 func applySourceEdit(ctx context.Context, ru *run.Run, src *source.Source, before, after []byte) error {
-	log := lg.FromContext(ctx)
-	if bytes.Equal(before, after) {
-		log.Debug("Edit source config: no changes made", lga.Src, src.Handle)
-		return nil
-	}
-
 	shown, err := parseEditedSource(before)
 	if err != nil {
 		return err
@@ -307,12 +308,26 @@ func applySourceEdit(ctx context.Context, ru *run.Run, src *source.Source, befor
 		return err
 	}
 
+	// Saving the config checks this too, but the edit must be valid before
+	// it's applied. The same goes for Process below.
+	if err = source.ValidSource(src2); err != nil {
+		return err
+	}
+
+	if err = checkEditedOptionKeys(ru.OptionsRegistry, src2.Options); err != nil {
+		return err
+	}
+
 	if err = checkEditedSourceOptions(ru.OptionsRegistry, src.Handle, shown, src2); err != nil {
 		return err
 	}
 
+	if src2.Options, err = ru.OptionsRegistry.Process(src2.Options); err != nil {
+		return err
+	}
+
 	if src2.Handle != src.Handle {
-		log.Debug("Edit source config: attempting source rename",
+		lg.FromContext(ctx).Debug("Edit source config: attempting source rename",
 			lga.From, src.Handle, lga.To, src2.Handle)
 
 		if src, err = ru.Config.Collection.RenameSource(src.Handle, src2.Handle); err != nil {
@@ -324,14 +339,6 @@ func applySourceEdit(ctx context.Context, ru *run.Run, src *source.Source, befor
 	// doesn't support the Catalog field.
 
 	*src = *src2
-
-	// TODO: if --verbose, show diff between config before and after.
-	if err = ru.ConfigStore.Save(ctx, ru.Config); err != nil {
-		return err
-	}
-
-	log.Debug("Edit source config: changes saved",
-		lga.Src, src2.Handle, lga.Path, ru.ConfigStore.Location())
 	return nil
 }
 
@@ -341,12 +348,13 @@ func applySourceEdit(ctx context.Context, ru *run.Run, src *source.Source, befor
 // is the source as parsed from the text the editor opened with: an option
 // with the same value there is unchanged, and allowed, so that an unrelated
 // edit can be saved. Values are compared as parsed, so both sides come from
-// the same YAML decoder. Keys not in reg aren't checked. The error names the
-// source by handle, the handle the user edited. See #2150.
+// the same YAML decoder. Keys not in reg aren't checked here; see
+// checkEditedOptionKeys. The error names the source by handle, the handle the
+// user edited. See #2150.
 func checkEditedSourceOptions(reg *options.Registry, handle string, shown, after *source.Source) error {
 	for _, k := range after.Options.Keys() {
 		opt := reg.Get(k)
-		if opt == nil || (opt.HasTag(options.TagSource) && !isOtherDriverOpt(after.Type, opt)) {
+		if opt == nil || (opt.HasTag(options.TagSource) && !isOtherDriverOpt(after.Type(), opt)) {
 			continue
 		}
 
@@ -357,7 +365,7 @@ func checkEditedSourceOptions(reg *options.Registry, handle string, shown, after
 		if !opt.HasTag(options.TagSource) {
 			return errBaseOnlyOpt(opt)
 		}
-		return errOtherDriverOpt(opt, after.Type, handle)
+		return errOtherDriverOpt(opt, after.Type(), handle)
 	}
 	return nil
 }
@@ -365,7 +373,7 @@ func checkEditedSourceOptions(reg *options.Registry, handle string, shown, after
 func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bool) (string, error) {
 	sb := strings.Builder{}
 	if verbose {
-		for i, opt := range reg.Opts() {
+		for i, opt := range reg.VisibleOpts(o) {
 			if i > 0 {
 				sb.WriteString("\n")
 			}
@@ -388,7 +396,7 @@ func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bo
 	}
 
 	// Not verbose
-	for _, opt := range reg.Opts() {
+	for _, opt := range reg.VisibleOpts(o) {
 		// First we print the opts that have been set
 		if !o.IsSet(opt) {
 			continue
@@ -402,12 +410,12 @@ func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bo
 		sb.Write(b)
 	}
 
-	if len(o) > 0 && len(o) != len(reg.Opts()) {
+	if len(o) > 0 && len(o) != len(reg.VisibleOpts(o)) {
 		sb.WriteRune('\n')
 	}
 
 	// Now we print the unset opts
-	for _, opt := range reg.Opts() {
+	for _, opt := range reg.VisibleOpts(o) {
 		if o.IsSet(opt) {
 			continue
 		}

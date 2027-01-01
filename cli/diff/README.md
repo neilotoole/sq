@@ -16,7 +16,18 @@ what is compared:
 | `--overview` | source metadata, without schema       | `overview.go`  |
 | `--dbprops`  | database/server properties            | `dbprops.go`   |
 | `--schema`   | table structure, optionally row count | `schema.go`    |
+| `--counts`   | row count of each table               | `schema.go`    |
 | `--data`     | row values                            | `tabledata.go` |
+
+With `--schema`, `--counts` adds the row count to the structure, and an unknown count is left out.
+Without `--schema`, the counts have their own diff, and an unknown count is an error. That error is
+returned after the other differs finish, so that it doesn't cancel them (see `unknownCounts`). The
+data differs, for example, can run at the same time, with `--counts --data`.
+
+Rows are counted only if the diff compares the counts, because counting can be slow, or fail. Every
+differ that reads a table's metadata asks for it with `Config.rowCounts`, even if it doesn't use the
+count, so that they share the cached metadata, and each table is counted once at most. The overview
+never needs the counts.
 
 The metadata modes render each side to YAML (`render.go`) and diff the text. `--data` is
 different: it streams rows from both tables and compares them record by record. Most of the
@@ -49,6 +60,48 @@ query td2 ──> rs2.recCh ─┘     (pairs)                      (hunks)     
    that walk the pairs directly. Other formats (json, yaml, markdown, ...) go through
    `recordHunkWriterAdapter`, which renders each side with the format's ordinary record writer and
    diffs the resulting text.
+
+### Rows in hunk headers
+
+In the text, csv, tsv, jsonl and jsona formats, the numbers in a hunk header count rows. In jsonl and
+jsona, each row is one line. In text, csv and tsv, a value with a newline takes several lines, but
+the diff writers still count it as one row. In the others (json, yaml, markdown, html and xml), the
+numbers aren't row numbers, so the header also gives the table rows
+([#1855](https://github.com/neilotoole/sq/issues/1855)):
+
+| Header                                            | Meaning                                                |
+| ------------------------------------------------- | ------------------------------------------------------ |
+| `@@ -27,7 +27,7 @@ row 12`                        | Row 12 of both tables                                  |
+| `@@ -27,7 +27,7 @@ rows 12-14`                    | Rows 12 to 14 of both tables                           |
+| `@@ -27,7 +27,12 @@ rows 12-14 left, 11-14 right` | The rows have different numbers in the two tables      |
+| `@@ -3,7 +2,0 @@ row 3 left`                      | The hunk shows only the left table, e.g. a removed row |
+| `@@ -6,0 +7,7 @@ row 31 right`                    | The hunk shows only the right table, e.g. an added row |
+
+- **The rows are those of the text hunk**, not of the whole group of rows that was rendered. A row
+  counts if the hunk has at least one line of it, changed or context. So the range can start with a
+  row of which the hunk shows only the closing `},`. `addHunkRows` works this out from where each
+  record starts and ends in the rendered text, which the adapter gets by flushing the record writer
+  after each record.
+- **A line that's added or removed inside a row doesn't make the row one-sided.** With
+  `--unified 0`, such a hunk only has lines from one table: for example, XML leaves out an element
+  whose value is now NULL. The row is still in both tables, so the header gives both, as in
+  `row 12`. This only covers a hunk that shows a part of one row. Lines such as `},` and `{` are the
+  same in every row, so if an added row is next to a changed one, the text diff can match a line with
+  another row's. Then a hunk can still give one side for a row that's in both tables: if row 2 is
+  added and row 3 is changed, a JSON hunk can say `rows 2-3 right`.
+- **Rows are numbered from 1 in each table**, in the order that the diff reads them, which is key
+  order for key-aware matching. The two sides are counted separately, so the numbers stay right
+  after an added or removed row, unlike the start lines before them.
+- **If a hunk has no line of any row, the header gives the rows of the whole group.** That happens
+  if the hunk is all in the document's header, for example because a column has a different name in
+  each table's Markdown header, or if the whole document is on one line, as in compact JSON.
+
+The numbers before the second `@@` count lines. The start lines usually aren't lines of the full
+output: each group is rendered as a document of its own, and the group's row offset is added to the
+line number in that document, for the group's first text hunk only. `patch` finds the lines anyway,
+by their context.
+
+### Memory
 
 Nothing in the pipeline holds a whole table in memory. Memory is bounded by the channel buffers
 (`tuning.record-buffer`) and the size of the largest hunk (`diff.max-hunk-size`).
@@ -286,15 +339,20 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   `max_rows_to_sort` or `max_memory_usage`, or a column's type can't be ordered, such as a type
   added in a later release that `Unsortable` doesn't know. Reading the table unordered instead
   would pair unrelated rows, and the diff would report differences between identical tables.
+- **BigQuery**, which also returns a table's rows in no fixed order, orders the query by the table's
+  columns, in column order: it has no `StableRead.StoredOrder`. `JSON`, `GEOGRAPHY`, `ARRAY` and
+  `STRUCT` columns are left out of the sort. Otherwise it works as for ClickHouse. The sort is free,
+  and so is the read for no rows. BigQuery sorts the final result in a single worker, so the sort of
+  a very large table can fail.
 - Every other driver reads the table as is. SQLite, DuckDB, MySQL and SQL Server returned the
   same order on every repeated read tested, and MySQL and SQL Server also during concurrent scans
   of the same table.
 
-On every driver but ClickHouse, the order is stable, but it is still the order in which each
-table is stored, so two tables that hold the same rows in a different order still don't line up.
-For example, PostgreSQL writes an updated row's new version elsewhere in the table, and SQL Server
-writes a parallel `SELECT ... INTO` copy in a different order. The fallback note says so. Matching
-keyless tables on the whole row, instead of by position, would fix that (see
+On every driver but ClickHouse and BigQuery, the order is stable, but it is still the order in which
+each table is stored, so two tables that hold the same rows in a different order still don't line
+up. For example, PostgreSQL writes an updated row's new version elsewhere in the table, and SQL
+Server writes a parallel `SELECT ... INTO` copy in a different order. The fallback note says so.
+Matching keyless tables on the whole row, instead of by position, would fix that (see
 [Prior art](#prior-art)).
 
 ClickHouse sorts the rows, so two ClickHouse tables whose columns sort alike, position by position,
@@ -435,6 +493,13 @@ Changes to this package must preserve these:
   including the start line of an empty range. `TestDiff_Data_HunkHeaderCounts` checks single-hunk
   headers against GNU diff output. Later hunks don't yet have a correct left start line (see
   [Known limitations](#known-limitations)).
+- **A diff with context applies as a patch**, apart from the cases in
+  [Known limitations](#known-limitations). The counts in a hunk header are always lines, never rows,
+  because tools such as `patch` use them to find the end of the hunk. Every text hunk needs its own
+  header, including when one group of rows renders to several: without it, the lines that the diff
+  skips look like they aren't there. `TestDiff_Data_ApplyPatch` applies diffs in each format that
+  goes through the adapter. The rows go after the second `@@` instead (see
+  [Rows in hunk headers](#rows-in-hunk-headers)).
 - **Errors seal the document.** On error, the collation sets the cause before closing
   `recPairsCh`, so the consumer can't seal the diff document with a nil error while the real
   error is still in flight.
@@ -495,11 +560,20 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
   when compared with another database.
 - ClickHouse doesn't report a primary key, so its tables always fall back.
 - Positional matching pairs rows in each table's stored order, so two tables that hold the same rows
-  in a different order show as different, except two ClickHouse tables whose columns sort alike,
-  which are sorted first (see [Stable reads](#stable-reads)).
+  in a different order show as different, except two ClickHouse tables, or two BigQuery tables,
+  whose columns sort alike, which are sorted first (see [Stable reads](#stable-reads)).
 - The left start line in `@@` headers drifts after the first hunk once the two sides have
   different row counts. The diff body is correct, but `patch` applies such a diff without
   complaint and puts the later hunks' rows in the wrong place.
+- A diff in a format that goes through the adapter may not apply as a patch to the table's output in
+  that format:
+  - With `--unified 0`, if a text hunk only adds or only removes lines, go-udiff leaves out the
+    other side's count of `0` (`@@ -16 +16 @@`, not `@@ -16 +15,0 @@`), which `patch` rejects.
+  - If a group of rows reaches `diff.max-hunk-size`, the next group starts right after it. Each is
+    rendered as a document of its own, so a hunk can show the start or end of a document, such as a
+    Markdown header, in the middle of the table.
+  - A changed row that renders the same in both tables is printed as a whole document per side.
+  - `sq diff` shows fractions of a second, but `sq` leaves them out of a table's output by default.
 - Formats that go through the adapter (json, yaml, markdown) re-diff rendered text, so
   pretty-printed multi-line rows can still cascade.
 - MySQL `BIGINT UNSIGNED` values of 2⁶³ or more are compared incorrectly.
@@ -521,6 +595,7 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
   `dataConcurrency` computes.
 - `internal_test.go` and `render_internal_test.go`: metadata rendered as YAML, hunk offsets, and
   the matching of table names between two listings.
+- `hunkrows_internal_test.go`: the table rows in hunk headers.
 - `benchmark_test.go`: a benchmark of a single table's diff.
 - `diff_test.go`: end-to-end runs of `sq diff` against local files, mostly SQLite, plus the tests
   that need a database server. `TestDiff_Data_PKAlignAllDrivers`,

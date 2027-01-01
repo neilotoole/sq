@@ -30,6 +30,7 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -73,7 +74,7 @@ func TestFiles_downloadLock_heldUntilDownloadCompletes(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	lockPath := downloadLockPath(t, fs, src)
 
 	r, err := fs.NewReader(ctx, src, false)
@@ -103,7 +104,7 @@ func TestFiles_downloadLock_releasedOnClose(t *testing.T) {
 	srvr, _ := newBlockingCSVServer(t, "a,b,c\n", "1,2,3\n")
 
 	ctx, fs := newSweepingTestFiles(t)
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	lockPath := downloadLockPath(t, fs, src)
 
 	r, err := fs.NewReader(ctx, src, false)
@@ -129,7 +130,7 @@ func TestFiles_downloadLock_otherProcess(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 	ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	release := lockfiletest.Hold(t, downloadLockPath(t, fs, src))
 
 	_, err := fs.NewReader(ctx, src, false)
@@ -159,7 +160,7 @@ func TestFiles_downloadLock_Filesize(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 	ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	release := lockfiletest.Hold(t, downloadLockPath(t, fs, src))
 
 	_, err := fs.Filesize(ctx, src)
@@ -203,7 +204,9 @@ func TestFiles_CacheClearSourceAll_DownloadLocked(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "https://example.com/a.csv"}
+	src := &source.Source{
+		Handle: "@remote", Location: location.Parse(drivertype.CSV, "https://example.com/a.csv"),
+	}
 	leafDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
 	cacheDB := populateLeaf(t, leafDir)
@@ -224,7 +227,7 @@ func TestFiles_CacheClearSourceAll_BlockedBySharedHolder(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
 
-	src := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: "/tmp/a.csv"}
+	src := &source.Source{Handle: "@prod", Location: location.Parse(drivertype.CSV, "/tmp/a.csv")}
 	leafDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
 	cacheDB := populateLeaf(t, leafDir)
@@ -247,7 +250,9 @@ func TestFiles_CacheClearDir_DownloadLocked(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "https://example.com/a.csv"}
+	src := &source.Source{
+		Handle: "@remote", Location: location.Parse(drivertype.CSV, "https://example.com/a.csv"),
+	}
 	leafDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
 	body := populateDownload(t, leafDir)
@@ -325,7 +330,7 @@ func TestFiles_downloadLock_releasedOnEarlyClose(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	lockPath := downloadLockPath(t, fs, src)
 
 	r, err := fs.NewReader(ctx, src, true)
@@ -354,7 +359,7 @@ func TestFiles_CachedBackingSourceOnDisk(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 
 	_, ok, err := fs.CachedBackingSourceOnDisk(ctx, src)
 	require.NoError(t, err)
@@ -370,7 +375,9 @@ func TestFiles_CachedBackingSourceOnDisk(t *testing.T) {
 	leafDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
-	backingSrc := &source.Source{Handle: src.Handle + "_cached", Type: drivertype.SQLite}
+	backingSrc := &source.Source{
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
+	}
 	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
 	require.Equal(t, int32(1), requests.Load())
 
@@ -398,10 +405,9 @@ func TestFiles_CachedBackingSourceOnDisk(t *testing.T) {
 
 // TestFiles_CachedBackingSourceFor_streamOfOtherSource verifies that a
 // completed download counts for a remote source's cache check only if it's
-// that source's download. Streams are registered by handle, but the download
-// of a source with the same handle and location, and no type, as format
-// detection uses, is written to another file: the typed source's download on
-// disk, which its cache matches, is then an earlier one.
+// that source's download. A source with the same handle and location, and no
+// type, as format detection uses, has its own download: the typed source's
+// download on disk, which its cache matches, is then an earlier one.
 func TestFiles_CachedBackingSourceFor_streamOfOtherSource(t *testing.T) {
 	const body1, body2 = "a,b,c\n1,2,3\n", "a,b,c\n4,5,6\n7,8,9\n"
 	var second atomic.Bool
@@ -419,7 +425,7 @@ func TestFiles_CachedBackingSourceFor_streamOfOtherSource(t *testing.T) {
 	// concerned.
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	r, err := fs.NewReader(ctx, src, false)
 	require.NoError(t, err)
 	_, err = readAllAndClose(t, r)
@@ -427,7 +433,9 @@ func TestFiles_CachedBackingSourceFor_streamOfOtherSource(t *testing.T) {
 	leafDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
-	backingSrc := &source.Source{Handle: src.Handle + "_cached", Type: drivertype.SQLite}
+	backingSrc := &source.Source{
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
+	}
 	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
 
 	// Another process reads the second version to the end, through a source
@@ -435,7 +443,7 @@ func TestFiles_CachedBackingSourceFor_streamOfOtherSource(t *testing.T) {
 	second.Store(true)
 	ctx2, fs2 := newTestFilesAt(t, fs.CacheDir())
 	t.Cleanup(func() { assert.NoError(t, fs2.Close()) })
-	untyped := &source.Source{Handle: src.Handle, Location: src.Location}
+	untyped := &source.Source{Handle: src.Handle, Location: src.Location.WithType(drivertype.None)}
 	r, err = fs2.NewReader(ctx2, untyped, false)
 	require.NoError(t, err)
 	got, err := readAllAndClose(t, r)
@@ -471,7 +479,7 @@ func TestFiles_CachedBackingSourceOnDisk_failedDownload(t *testing.T) {
 
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	r, err := fs.NewReader(ctx, src, false)
 	require.NoError(t, err)
 	_, err = readAllAndClose(t, r)
@@ -479,7 +487,9 @@ func TestFiles_CachedBackingSourceOnDisk_failedDownload(t *testing.T) {
 	leafDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
-	backingSrc := &source.Source{Handle: src.Handle + "_cached", Type: drivertype.SQLite}
+	backingSrc := &source.Source{
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
+	}
 	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
 
 	// Another process downloads the source again, and the download fails.
@@ -518,7 +528,7 @@ func TestFiles_CachedBackingSourceOnDisk_uncachedDownload(t *testing.T) {
 	// Ingest the first version, as far as the cache is concerned.
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
 	r, err := fs.NewReader(ctx, src, false)
 	require.NoError(t, err)
 	_, err = readAllAndClose(t, r)
@@ -526,7 +536,9 @@ func TestFiles_CachedBackingSourceOnDisk_uncachedDownload(t *testing.T) {
 	leafDir, err := fs.CacheDirFor(src)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
-	backingSrc := &source.Source{Handle: src.Handle + "_cached", Type: drivertype.SQLite}
+	backingSrc := &source.Source{
+		Handle: src.Handle + "_cached", Location: location.Parse(drivertype.SQLite, ""),
+	}
 	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
 
 	// Another process checks the cache against a fresh download. The server

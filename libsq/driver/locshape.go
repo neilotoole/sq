@@ -42,9 +42,9 @@ func (s LocationShape) SegmentFor(kind SegmentKind) Segment {
 // Validate checks the LocationShape for structural problems that a
 // driver hand-rolled literal could realistically introduce: missing
 // type, no schemes, no segments, an unset segment kind, duplicate
-// segment kinds, or a LeadingKey/Placeholder set on a segment whose
-// kind ignores it. Callers (typically a driver-package test) should
-// invoke this once at startup, not on every completion.
+// segment kinds, or a LeadingKey, Placeholder or NoLocalhost set on a
+// segment whose kind ignores it. Callers (typically a driver-package
+// test) should invoke this once at startup, not on every completion.
 func (s LocationShape) Validate() error {
 	if s.Type == "" {
 		return errz.New("LocationShape: Type is empty")
@@ -77,6 +77,10 @@ func (s LocationShape) Validate() error {
 		if seg.Placeholder != "" && seg.Kind != SegPathName {
 			return errz.Errorf("LocationShape: Segments[%d] has Placeholder on kind %v "+
 				"(only SegPathName uses Placeholder)", i, seg.Kind)
+		}
+		if seg.NoLocalhost && seg.Kind != SegAuthority {
+			return errz.Errorf("LocationShape: Segments[%d] has NoLocalhost on kind %v "+
+				"(only SegAuthority uses NoLocalhost)", i, seg.Kind)
 		}
 	}
 	return nil
@@ -143,6 +147,12 @@ type Segment struct {
 	// advances past optional segments when the introducer delimiter
 	// is not present.
 	Optional bool
+
+	// NoLocalhost, on SegAuthority, suppresses default "localhost"
+	// suggestions. Set it when the authority segment does not name a
+	// host (e.g. a BigQuery project), or names one that is never local
+	// (e.g. a Databricks workspace). Ignored for other kinds.
+	NoLocalhost bool
 }
 
 // MatchedLoc describes the result of Walk: which segments were

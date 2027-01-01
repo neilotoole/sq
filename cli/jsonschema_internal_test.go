@@ -64,6 +64,7 @@ func TestJSONSchemaDiscovery(t *testing.T) {
 		"cmd/rm/rm.schema.json",
 		"cmd/src/src.schema.json",
 		"cmd/version/version.schema.json",
+		"config.schema.json",
 		"error.schema.json",
 		"theme.schema.json",
 	}, paths)

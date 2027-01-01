@@ -8,7 +8,9 @@ import (
 	"maps"
 	"net"
 	"os"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,16 +20,17 @@ import (
 )
 
 // useOnlyHosts makes a session of cfg connect only to the hosts that cfg names,
-// as cqlsh does, within timeout.
+// as cqlsh does, within timeout. It looks them up with resolver.
 //
 // By default, gocql connects to every node of the cluster. That suits a server
 // that keeps its connections, but sq sends a few statements and exits. And the
 // other nodes may not be reachable, as through a tunnel, or may be in another
 // data center, where a LOCAL_ consistency wouldn't mean what the user expects.
-func useOnlyHosts(ctx context.Context, cfg *gocql.ClusterConfig, timeout time.Duration) error {
+func useOnlyHosts(ctx context.Context, resolver *net.Resolver, cfg *gocql.ClusterConfig, timeout time.Duration,
+) error {
 	resolveCtx, cancelFn := context.WithTimeout(ctx, timeout)
 	defer cancelFn()
-	names, err := resolveHosts(resolveCtx, cfg.Hosts)
+	names, err := resolveHosts(resolveCtx, resolver, cfg.Hosts)
 	if err != nil {
 		return err
 	}
@@ -40,12 +43,55 @@ func useOnlyHosts(ctx context.Context, cfg *gocql.ClusterConfig, timeout time.Du
 
 	cfg.ConvictionPolicy = keepHosts{}
 	cfg.DisableInitialHostLookup = true
+	cfg.AddressTranslator = noRefresh{}
 	cfg.HostFilter = gocql.HostFilterFunc(func(host *gocql.HostInfo) bool {
-		// gocql looks up the other nodes if it has to reconnect.
+		// gocql looks up the other nodes in a refresh, which noRefresh prevents.
 		_, ok := names[host.ConnectAddressAndPort()]
 		return ok
 	})
 	return nil
+}
+
+// refreshFunc is the end of the name of the gocql method that looks up the address
+// of the server for a refresh. gocql calls it for nothing else, because
+// DisableInitialHostLookup is set.
+const refreshFunc = ".(*ringDescriber).getLocalHostInfo"
+
+// noRefresh is a gocql.AddressTranslator that keeps gocql from refreshing its
+// list of hosts.
+//
+// When gocql loses its control connection, it opens another, and then replaces
+// its hosts with the nodes that the server lists, even if DisableInitialHostLookup
+// is set. It assumes that the server it's connected to is on the default port, and
+// uses the addresses that the server has for the others. If none of those is in
+// the source's location, as with a tunnel or another port, gocql has no hosts
+// left, and every later statement fails. There's no option to turn that off, but
+// gocql keeps its hosts if it can't translate the server's address.
+//
+// gocql also translates that address, with the same args, when it waits for the
+// nodes of a cluster to agree on a schema change. That can be at the same time as
+// a refresh, and it has to succeed. So only the caller tells them apart.
+//
+// This can go when gocql has a fix for
+// https://github.com/apache/cassandra-gocql-driver/issues/1721.
+type noRefresh struct{}
+
+var _ gocql.AddressTranslator = noRefresh{}
+
+// Translate implements gocql.AddressTranslator. It returns the address as is,
+// except in a refresh. If gocql renames refreshFunc, TestLostConnections fails.
+func (noRefresh) Translate(addr net.IP, port int) (net.IP, int) {
+	var pcs [32]uintptr
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
+	for {
+		frame, more := frames.Next()
+		if strings.HasSuffix(frame.Function, refreshFunc) {
+			return nil, 0
+		}
+		if !more {
+			return addr, port
+		}
+	}
 }
 
 const (
@@ -75,7 +121,7 @@ func hostTimeouts(timeout time.Duration, n int) (dial, startup time.Duration) {
 // resolveHosts returns the "ip:port" of each address of hosts, each of the form
 // "host:port", with the name of its host. It leaves out a name that can't be
 // resolved, unless that's all of them.
-func resolveHosts(ctx context.Context, hosts []string) (map[string]string, error) {
+func resolveHosts(ctx context.Context, resolver *net.Resolver, hosts []string) (map[string]string, error) {
 	names := map[string]string{}
 	var firstErr error
 	for _, hostport := range hosts {
@@ -83,7 +129,7 @@ func resolveHosts(ctx context.Context, hosts []string) (map[string]string, error
 		if err != nil {
 			return nil, errz.Err(err)
 		}
-		ips, err := net.DefaultResolver.LookupHost(ctx, host)
+		ips, err := resolver.LookupHost(ctx, host)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -194,7 +240,9 @@ func (p *hostPolicy) Pick(gocql.ExecutableStatement) gocql.NextHost {
 	}
 }
 
-// AddHost implements gocql.HostStateNotifier.
+// AddHost implements gocql.HostStateNotifier. After gocql reconnects to a host,
+// it adds the host again, with another ID and its own connection. Both stay,
+// because either may be the only one with a connection.
 func (p *hostPolicy) AddHost(host *gocql.HostInfo) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

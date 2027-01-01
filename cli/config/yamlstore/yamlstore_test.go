@@ -4,12 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -45,15 +46,16 @@ func TestFileStore_LoadSaveLoad(t *testing.T) {
 	require.Equal(t, wantVers, cfg.Version)
 	require.Equal(t, expectGood01SrcCount, len(cfg.Collection.Sources()))
 
-	f, err := os.CreateTemp("", "*.sq.yml")
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, f.Close()) })
-
-	fs.Path = f.Name()
+	fs.Path = filepath.Join(tu.TempDir(t), "sq.yml")
 	t.Logf("writing to tmp file: %s", fs.Path)
 
 	err = fs.Save(ctx, cfg)
 	require.NoError(t, err)
+
+	data, err := os.ReadFile(fs.Path)
+	require.NoError(t, err)
+	first, _, _ := strings.Cut(string(data), "\n")
+	require.Equal(t, "# $schema: "+buildinfo.ConfigSchemaURL(), first)
 
 	cfg2, err := fs.Load(ctx)
 	require.NoError(t, err)

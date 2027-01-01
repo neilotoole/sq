@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../jsonschema/theme.schema.json
+# $schema: ../jsonschema/theme.schema.json
 # Rosé Pine colors, from rose-pine/palette. MIT License. Dark uses the Moon accents on the main
 # base. Elements mapped as in drluckyspin/rose-pine-glamour's Moon Dark and Dawn styles.
 title: Rosé Pine

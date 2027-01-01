@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -248,7 +249,7 @@ func TestRecordMetadata(t *testing.T) {
 			}
 
 			// Now check our table metadata
-			gotTblMeta, err := grip.TableMetadata(th.Context, tc.tbl)
+			gotTblMeta, err := grip.TableMetadata(th.Context, tc.tbl, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, tc.tbl, gotTblMeta.Name)
 			require.Equal(t, tc.rowCount, gotTblMeta.RowCount)
@@ -270,7 +271,7 @@ func TestForeignKeys_Sakila(t *testing.T) {
 	t.Parallel()
 
 	th, _, _, grip, _ := testh.NewWith(t, sakila.SL3)
-	md, err := grip.SourceMetadata(th.Context, false)
+	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md)
 
@@ -316,7 +317,7 @@ func TestForeignKeys_Sakila(t *testing.T) {
 	require.True(t, refs["actor"], "film_actor should have FK to actor")
 
 	// Per-table TableMetadata path also populates outgoing FKs.
-	filmTbl, err := grip.TableMetadata(th.Context, sakila.TblFilm)
+	filmTbl, err := grip.TableMetadata(th.Context, sakila.TblFilm, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, filmTbl.FK.Outgoing,
 		"TableMetadata should populate Table.FK.Outgoing for single-table inspect")
@@ -324,7 +325,7 @@ func TestForeignKeys_Sakila(t *testing.T) {
 	// Per-table TableMetadata also populates Table.FK.Incoming. The
 	// language table is referenced by film (twice — language_id and
 	// original_language_id) and by nothing else.
-	languageTbl, err := grip.TableMetadata(th.Context, "language")
+	languageTbl, err := grip.TableMetadata(th.Context, "language", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, languageTbl.FK.Incoming,
 		"TableMetadata should populate Table.FK.Incoming for single-table inspect")
@@ -342,7 +343,7 @@ func TestIndexes_Sakila(t *testing.T) {
 	t.Parallel()
 
 	th, _, _, grip, _ := testh.NewWith(t, sakila.SL3)
-	md, err := grip.SourceMetadata(th.Context, false)
+	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md)
 
@@ -363,7 +364,7 @@ func TestIndexes_Sakila(t *testing.T) {
 	require.False(t, langIdx.Primary, "language_id index is not the PK")
 
 	// Verify single-table TableMetadata path also populates indexes.
-	filmTbl, err := grip.TableMetadata(th.Context, sakila.TblFilm)
+	filmTbl, err := grip.TableMetadata(th.Context, sakila.TblFilm, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, filmTbl.Indexes, "TableMetadata should populate Table.Indexes")
 }
@@ -410,14 +411,14 @@ func BenchmarkDatabase_SourceMetadata(b *testing.B) {
 
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {
-		srcMeta, err := grip.SourceMetadata(th.Context, false)
+		srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 		require.NoError(b, err)
 		require.True(b, len(srcMeta.Tables) > len(tblNames))
 	}
 	b.StopTimer()
 
 	for _, tblName := range tblNames {
-		require.NoError(b, drvr.DropTable(th.Context, db, tablefq.From(tblName), true))
+		require.NoError(b, drvr.DropTable(th.Context, db, tablefq.New(tblName), true))
 	}
 }
 
@@ -436,7 +437,7 @@ func TestGetTblRowCounts(t *testing.T) {
 // TestGetTblRowCounts_MissingTableFallback deterministically exercises the
 // concurrent-DROP fallback in getTblRowCounts: when the batched UNION ALL
 // COUNT(*) fails with "no such table", it falls back to per-table COUNTs
-// (countTblsIndividually), recording -1 for any table that has vanished. Here
+// (countTblsIndividually), so that only the table that has vanished fails. Here
 // a name that never existed stands in for one dropped mid-flight. Previously,
 // the failed batch aborted the whole source scan (issue #1027).
 func TestGetTblRowCounts_MissingTableFallback(t *testing.T) {
@@ -447,7 +448,7 @@ func TestGetTblRowCounts_MissingTableFallback(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, counts, 3)
 	require.Equal(t, int64(sakila.TblActorCount), counts[0])
-	require.Equal(t, int64(-1), counts[1], "vanished table records -1")
+	require.Equal(t, int64(-1), counts[1], "vanished table has no count")
 	require.Equal(t, int64(sakila.TblFilmCount), counts[2])
 }
 
@@ -477,7 +478,7 @@ func BenchmarkGetTblRowCounts(b *testing.B) {
 	}
 
 	for _, tblName := range tblNames {
-		require.NoError(b, drvr.DropTable(th.Context, db, tablefq.From(tblName), true))
+		require.NoError(b, drvr.DropTable(th.Context, db, tablefq.New(tblName), true))
 	}
 }
 
@@ -507,8 +508,7 @@ func TestIndexes_ExpressionArity(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@idx_arity_sl3",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "idx_arity.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "idx_arity.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -523,7 +523,7 @@ func TestIndexes_ExpressionArity(t *testing.T) {
 	_, err = db.ExecContext(ctx, `CREATE INDEX ix_allexpr ON t (lower(b))`)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(ctx, "t")
+	md, err := grip.TableMetadata(ctx, "t", driver.WithRowCounts)
 	require.NoError(t, err)
 
 	idxByName := make(map[string]*metadata.Index, len(md.Indexes))
@@ -549,8 +549,7 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@inspect_ddl_sl3",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "inspect_ddl.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "inspect_ddl.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -580,14 +579,14 @@ func TestInspect_DDLMetadata(t *testing.T) {
 
 	t.Run("table_via_TableMetadata", func(t *testing.T) {
 		t.Parallel()
-		md, err := grip.TableMetadata(ctx, "widget")
+		md, err := grip.TableMetadata(ctx, "widget", driver.WithRowCounts)
 		require.NoError(t, err)
 		assertWidgetTable(t, md)
 	})
 
 	t.Run("view_via_TableMetadata", func(t *testing.T) {
 		t.Parallel()
-		md, err := grip.TableMetadata(ctx, "widget_view")
+		md, err := grip.TableMetadata(ctx, "widget_view", driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Equal(t, sqlz.TableTypeView, md.TableType)
 		require.NotEmpty(t, md.ViewDefinition)
@@ -596,7 +595,7 @@ func TestInspect_DDLMetadata(t *testing.T) {
 
 	t.Run("source_metadata", func(t *testing.T) {
 		t.Parallel()
-		md, err := grip.SourceMetadata(ctx, false)
+		md, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 		require.NoError(t, err)
 		var widget, view *metadata.Table
 		for _, tbl := range md.Tables {
@@ -675,8 +674,7 @@ func TestInspect_DefaultReplay(t *testing.T) {
 			th := testh.New(t)
 			src := th.Add(&source.Source{
 				Handle:   "@default_replay",
-				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + tu.TempFile(t, "default_replay.db"),
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "default_replay.db")),
 			})
 			grip := th.Open(src)
 			ctx := th.Context
@@ -685,7 +683,7 @@ func TestInspect_DefaultReplay(t *testing.T) {
 
 			_, err = db.ExecContext(ctx, "CREATE TABLE original ("+tc.columns+")")
 			require.NoError(t, err)
-			tbl, err := grip.TableMetadata(ctx, "original")
+			tbl, err := grip.TableMetadata(ctx, "original", driver.WithRowCounts)
 			require.NoError(t, err)
 			got := tbl.Columns[0].DefaultValue
 			require.Equal(t, tc.want, got)
@@ -698,11 +696,11 @@ func TestInspect_DefaultReplay(t *testing.T) {
 			var value int
 			require.NoError(t, db.QueryRowContext(ctx, "SELECT n FROM replay").Scan(&value))
 			require.Equal(t, 7, value)
-			tbl, err = grip.TableMetadata(ctx, "replay")
+			tbl, err = grip.TableMetadata(ctx, "replay", driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, got, tbl.Columns[0].DefaultValue)
 
-			srcMeta, err := grip.SourceMetadata(ctx, false)
+			srcMeta, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, got, srcMeta.Table("original").Columns[0].DefaultValue)
 			require.Equal(t, got, srcMeta.Table("replay").Columns[0].DefaultValue)
@@ -720,8 +718,7 @@ func TestInspect_CommentedTypeReplay(t *testing.T) {
 			if handle == sakila.SL3 {
 				src = th.Add(&source.Source{
 					Handle:   "@commented_types",
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + tu.TempFile(t, "commented_types.db"),
+					Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "commented_types.db")),
 				})
 			} else {
 				src = th.Source(handle)
@@ -749,10 +746,10 @@ func TestInspect_CommentedTypeReplay(t *testing.T) {
 			_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE VIEW %q AS SELECT a, b FROM %q", view, digits))
 			require.NoError(t, err)
 
-			srcMeta, err := grip.SourceMetadata(ctx, false)
+			srcMeta, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			for _, name := range []string{digits, unicode} {
-				md, err := grip.TableMetadata(ctx, name)
+				md, err := grip.TableMetadata(ctx, name, driver.WithRowCounts)
 				require.NoError(t, err)
 				require.Equal(t, md.Columns, srcMeta.Table(name).Columns)
 				require.Equal(t, "VARCHAR", md.Column("a").BaseType)
@@ -761,7 +758,7 @@ func TestInspect_CommentedTypeReplay(t *testing.T) {
 				require.Equal(t, md.Column("a").ColumnType, md.Column("b").BaseType)
 				require.Nil(t, md.Column("b").TypeParams)
 			}
-			viewMeta, err := grip.TableMetadata(ctx, view)
+			viewMeta, err := grip.TableMetadata(ctx, view, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, viewMeta.Columns, srcMeta.Table(view).Columns)
 			for _, col := range viewMeta.Columns {
@@ -791,8 +788,7 @@ func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@tblcase_sl3",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "tblcase.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "tblcase.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -808,7 +804,7 @@ CREATE VIEW v AS SELECT id FROM t;
 CREATE VIRTUAL TABLE vt USING fts4(content);`)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(ctx, "T")
+	md, err := grip.TableMetadata(ctx, "T", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "t", md.Name)
 	require.True(t, strings.HasSuffix(md.FQName, ".t"), md.FQName)
@@ -819,23 +815,23 @@ CREATE VIRTUAL TABLE vt USING fts4(content);`)
 	require.Len(t, md.Triggers, 1)
 	require.Equal(t, "t_ai", md.Triggers[0].Name)
 
-	md, err = grip.TableMetadata(ctx, "vT")
+	md, err = grip.TableMetadata(ctx, "vT", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "vt", md.Name)
 	require.Equal(t, sqlz.TableTypeVirtual, md.TableType)
 
-	md, err = grip.TableMetadata(ctx, "V")
+	md, err = grip.TableMetadata(ctx, "V", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "v", md.Name)
 	require.Equal(t, sqlz.TableTypeView, md.TableType)
 	require.NotEmpty(t, md.ViewDefinition)
 
-	md, err = grip.TableMetadata(ctx, "t")
+	md, err = grip.TableMetadata(ctx, "t", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "t", md.Name)
 	require.Equal(t, int64(1), md.RowCount)
 
-	_, err = grip.TableMetadata(ctx, "missing")
+	_, err = grip.TableMetadata(ctx, "missing", driver.WithRowCounts)
 	require.Error(t, err)
 	require.True(t, errz.Has[*driver.NotExistError](err))
 	require.NotContains(t, err.Error(), "Scan error")
@@ -853,8 +849,7 @@ func TestTableTriggers_CaseInsensitiveTableName(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@trgcase_sl3",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "trgcase.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "trgcase.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -889,7 +884,7 @@ func TestTableTriggers_CaseInsensitiveTableName(t *testing.T) {
 	t.Run("table_via_TableMetadata", func(t *testing.T) {
 		t.Parallel()
 		for _, name := range []string{"widget", "WIDGET"} {
-			md, err := grip.TableMetadata(ctx, name)
+			md, err := grip.TableMetadata(ctx, name, driver.WithRowCounts)
 			require.NoError(t, err)
 			assertTriggers(t, md, "widget", "widget_ai", "widget_bd")
 		}
@@ -897,14 +892,14 @@ func TestTableTriggers_CaseInsensitiveTableName(t *testing.T) {
 
 	t.Run("view_via_TableMetadata", func(t *testing.T) {
 		t.Parallel()
-		md, err := grip.TableMetadata(ctx, "widget_view")
+		md, err := grip.TableMetadata(ctx, "widget_view", driver.WithRowCounts)
 		require.NoError(t, err)
 		assertTriggers(t, md, "widget_view", "widget_view_ii")
 	})
 
 	t.Run("source_metadata", func(t *testing.T) {
 		t.Parallel()
-		md, err := grip.SourceMetadata(ctx, false)
+		md, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 		require.NoError(t, err)
 		assertTriggers(t, md.Table("widget"), "widget", "widget_ai", "widget_bd")
 		assertTriggers(t, md.Table("widget_view"), "widget_view", "widget_view_ii")
@@ -924,8 +919,7 @@ func TestTableMetadata_ProblematicTableNames(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@tblnames_sl3",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "tblnames.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "tblnames.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -967,7 +961,7 @@ func TestTableMetadata_ProblematicTableNames(t *testing.T) {
 		t.Run(tu.Name(tblName), func(t *testing.T) {
 			t.Parallel()
 
-			md, err := grip.TableMetadata(th.Context, tblName)
+			md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, tblName, md.Name)
 			require.Equal(t, int64(2), md.RowCount)
@@ -977,6 +971,70 @@ func TestTableMetadata_ProblematicTableNames(t *testing.T) {
 			require.Equal(t, "val", md.Columns[1].Name)
 		})
 	}
+}
+
+// TestTableMetadata_ForeignKeys_CaseInsensitiveRefTable verifies that a
+// foreign key whose REFERENCES clause names its parent table in a different
+// case is linked to that table. pragma_foreign_key_list reports the parent
+// as spelled in the REFERENCES clause, so "REFERENCES PARENT" on table
+// "parent" was reported with ref_table PARENT, and inspect of parent
+// listed no incoming foreign key (gh1311).
+func TestTableMetadata_ForeignKeys_CaseInsensitiveRefTable(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@fkcase_sl3",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "fkcase.db")),
+	}
+	th.Add(src)
+	grip := th.Open(src)
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(ctx, `
+CREATE TABLE parent (id INTEGER PRIMARY KEY);
+CREATE TABLE child (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES PARENT (id));`)
+	require.NoError(t, err)
+
+	assertChildOutgoing := func(t *testing.T, md *metadata.Table) {
+		t.Helper()
+		require.NotNil(t, md)
+		require.NotNil(t, md.FK)
+		require.Len(t, md.FK.Outgoing, 1)
+		require.Equal(t, "child", md.FK.Outgoing[0].Table)
+		require.Equal(t, "parent", md.FK.Outgoing[0].RefTable)
+	}
+	assertParentIncoming := func(t *testing.T, md *metadata.Table) {
+		t.Helper()
+		require.NotNil(t, md)
+		require.NotNil(t, md.FK, "parent should have an incoming foreign key")
+		require.Len(t, md.FK.Incoming, 1)
+		require.Equal(t, "child", md.FK.Incoming[0].Table)
+		require.Equal(t, "parent", md.FK.Incoming[0].RefTable)
+	}
+
+	t.Run("table_via_TableMetadata", func(t *testing.T) {
+		t.Parallel()
+		md, err := grip.TableMetadata(ctx, "child", driver.WithRowCounts)
+		require.NoError(t, err)
+		assertChildOutgoing(t, md)
+
+		for _, name := range []string{"parent", "PARENT"} {
+			md, err = grip.TableMetadata(ctx, name, driver.WithRowCounts)
+			require.NoError(t, err)
+			assertParentIncoming(t, md)
+		}
+	})
+
+	t.Run("source_metadata", func(t *testing.T) {
+		t.Parallel()
+		md, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
+		require.NoError(t, err)
+		assertChildOutgoing(t, md.Table("child"))
+		assertParentIncoming(t, md.Table("parent"))
+	})
 }
 
 // TestColumnNullable_RowidAlias verifies that a primary key column that is
@@ -990,8 +1048,7 @@ func TestColumnNullable_RowidAlias(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@rowid_alias_sl3",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "rowid_alias.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "rowid_alias.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -1034,14 +1091,14 @@ func TestColumnNullable_RowidAlias(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	for _, tc := range testCases {
 		t.Run(tc.tbl, func(t *testing.T) {
 			t.Parallel()
 
-			tblMeta, err := grip.TableMetadata(th.Context, tc.tbl)
+			tblMeta, err := grip.TableMetadata(th.Context, tc.tbl, driver.WithRowCounts)
 			require.NoError(t, err)
 
 			srcTblMeta := srcMeta.Table(tc.tbl)
@@ -1077,8 +1134,7 @@ func TestListTableNames_SqlitePrefix(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@sqlite_prefix_sl3",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "sqlite_prefix.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "sqlite_prefix.db")),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -1123,7 +1179,7 @@ func TestListTableNames_SqlitePrefix(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"sqliteXview"}, got)
 
-	md, err := grip.TableMetadata(th.Context, "parent")
+	md, err := grip.TableMetadata(th.Context, "parent", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK, "parent must have an incoming foreign key")
 	require.Len(t, md.FK.Incoming, 1)
@@ -1143,8 +1199,7 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@untyped_max_open_one_sl3",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "untyped_max_open_one.db"),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "untyped_max_open_one.db")),
 		Options: options.Options{
 			driver.OptConnMaxOpen.Key(): 1,
 		},
@@ -1254,12 +1309,12 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 	}
 
 	for tblName := range wantTables {
-		tblMeta, err := grip.TableMetadata(callCtx(), tblName)
+		tblMeta, err := grip.TableMetadata(callCtx(), tblName, driver.WithRowCounts)
 		require.NoError(t, err, "TableMetadata(%s)", tblName)
 		assertTable(t, "TableMetadata", tblMeta)
 	}
 
-	srcMeta, err := grip.SourceMetadata(callCtx(), false)
+	srcMeta, err := grip.SourceMetadata(callCtx(), false, driver.WithRowCounts)
 	require.NoError(t, err, "SourceMetadata")
 	for tblName := range wantTables {
 		tblMeta := srcMeta.Table(tblName)

@@ -7,11 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -31,6 +31,11 @@ import (
 
 func nopLogger() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
+}
+
+// newSrc returns a parquet source whose location is literal text.
+func newSrc(handle, loc string) *source.Source {
+	return &source.Source{Handle: handle, Location: location.ParseLiteral(drivertype.Parquet, loc)}
 }
 
 func TestDriverMetadata(t *testing.T) {
@@ -51,14 +56,14 @@ func TestDriverFor_WrongType(t *testing.T) {
 func TestValidateSource_RejectsWrongType(t *testing.T) {
 	d, err := (&parquet.Provider{Log: nopLogger()}).DriverFor(drivertype.Parquet)
 	require.NoError(t, err)
-	_, err = d.ValidateSource(&source.Source{Type: drivertype.CSV})
+	_, err = d.ValidateSource(&source.Source{Location: location.Parse(drivertype.CSV, "/x.csv")})
 	require.Error(t, err)
 }
 
 func TestValidateSource_AcceptsParquet(t *testing.T) {
 	d, err := (&parquet.Provider{Log: nopLogger()}).DriverFor(drivertype.Parquet)
 	require.NoError(t, err)
-	src := &source.Source{Type: drivertype.Parquet, Handle: "@p", Location: "/tmp/x.parquet"}
+	src := newSrc("@p", "/tmp/x.parquet")
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
 	require.Same(t, src, got)
@@ -70,7 +75,7 @@ func TestValidateSource_AcceptsParquet(t *testing.T) {
 func TestValidateSource_RejectsWildcard(t *testing.T) {
 	d, err := (&parquet.Provider{Log: nopLogger()}).DriverFor(drivertype.Parquet)
 	require.NoError(t, err)
-	src := &source.Source{Type: drivertype.Parquet, Handle: "@p", Location: "/tmp/a*b.parquet"}
+	src := newSrc("@p", "/tmp/a*b.parquet")
 	_, err = d.ValidateSource(src)
 	require.ErrorContains(t, err, `'*' is a wildcard character`)
 }
@@ -90,7 +95,7 @@ func TestOpen_RejectsWildcard(t *testing.T) {
 
 	drvr, err := newParquetProviderForTest(t).DriverFor(drivertype.Parquet)
 	require.NoError(t, err)
-	src := &source.Source{Type: drivertype.Parquet, Handle: "@glob", Location: named}
+	src := newSrc("@glob", named)
 	g, err := drvr.Open(ctx, src, driver.ModeReadOnly)
 	if g != nil {
 		t.Cleanup(func() { _ = g.Close() })
@@ -109,26 +114,59 @@ func TestRejectsDirectory(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.parquet"), body, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "b.parquet"), body, 0o600))
 
-	locs := []string{dir}
-	if runtime.GOOS != "windows" {
-		// A Windows path needs a different URL form ("file:///C:/...").
-		locs = append(locs, "file://"+dir, "file://localhost"+dir)
-	}
-
 	drvr, err := newParquetProviderForTest(t).DriverFor(drivertype.Parquet)
 	require.NoError(t, err)
-	for _, loc := range locs {
-		t.Run(tu.Name(loc), func(t *testing.T) {
-			src := &source.Source{Type: drivertype.Parquet, Handle: "@dir", Location: loc}
-			require.ErrorContains(t, drvr.Ping(ctx, src, driver.ModeReadOnly), "is a directory")
+	src := newSrc("@dir", dir)
+	require.ErrorContains(t, drvr.Ping(ctx, src, driver.ModeReadOnly), "is a directory")
 
-			g, err := drvr.Open(ctx, src, driver.ModeReadOnly)
-			if g != nil {
-				t.Cleanup(func() { _ = g.Close() })
-			}
-			require.ErrorContains(t, err, "is a directory")
-		})
+	g, err := drvr.Open(ctx, src, driver.ModeReadOnly)
+	if g != nil {
+		t.Cleanup(func() { _ = g.Close() })
 	}
+	require.ErrorContains(t, err, "is a directory")
+}
+
+// TestRejectsFileURL verifies that a URL with the file scheme isn't a location,
+// in any form that DuckDB would accept. That's so for other document sources too.
+// Those with "//" are rejected when the source is opened by Grips, which checks
+// location.Loc.Err.
+func TestRejectsFileURL(t *testing.T) {
+	ctx := context.Background()
+	drvr, err := newParquetProviderForTest(t).DriverFor(drivertype.Parquet)
+	require.NoError(t, err)
+	abs, err := filepath.Abs("testdata/actor.parquet")
+	require.NoError(t, err)
+	for _, prefix := range []string{"file:", "FILE:", "file://", "FILE://", "file://localhost"} {
+		src := newSrc("@url", prefix+abs)
+		require.ErrorContains(t, drvr.Ping(ctx, src, driver.ModeReadOnly), "unsupported scheme", prefix)
+		_, err = drvr.Open(ctx, src, driver.ModeReadOnly)
+		require.ErrorContains(t, err, "unsupported scheme", prefix)
+	}
+}
+
+// TestPing_RejectsWildcard verifies that Ping, and not only Open, rejects a
+// wildcard character. If the location has a placeholder, ping is the first to see
+// its value.
+func TestPing_RejectsWildcard(t *testing.T) {
+	drvr, err := newParquetProviderForTest(t).DriverFor(drivertype.Parquet)
+	require.NoError(t, err)
+	for _, loc := range []string{"/data/a[1].parquet", "/data/a.parquet?threads=1"} {
+		err = drvr.Ping(context.Background(), newSrc("@glob", loc), driver.ModeReadOnly)
+		require.ErrorContains(t, err, "is a wildcard character")
+	}
+}
+
+// TestValidateSource_Placeholder verifies that a placeholder's own text isn't
+// checked for wildcard characters.
+func TestValidateSource_Placeholder(t *testing.T) {
+	d, err := (&parquet.Provider{Log: nopLogger()}).DriverFor(drivertype.Parquet)
+	require.NoError(t, err)
+	src := &source.Source{
+		Handle:   "@p",
+		Location: location.Parse(drivertype.Parquet, "${op://vault/item/url?attribute=x}"),
+	}
+	_, err = d.ValidateSource(src)
+	require.NoError(t, err)
 }
 
 // newParquetProviderForTest builds a parquet.Provider whose Registry knows
@@ -154,11 +192,7 @@ func TestOpen_LocalActorFixture(t *testing.T) {
 	drvr, err := provider.DriverFor(drivertype.Parquet)
 	require.NoError(t, err)
 
-	src := &source.Source{
-		Type:     drivertype.Parquet,
-		Handle:   "@actor",
-		Location: abs,
-	}
+	src := newSrc("@actor", abs)
 	g, err := drvr.Open(ctx, src, driver.ModeReadWrite)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = g.Close() })
@@ -185,11 +219,7 @@ func TestOpen_TruncatedFileFails(t *testing.T) {
 	drvr, err := provider.DriverFor(drivertype.Parquet)
 	require.NoError(t, err)
 
-	src := &source.Source{
-		Type:     drivertype.Parquet,
-		Handle:   "@truncated",
-		Location: abs,
-	}
+	src := newSrc("@truncated", abs)
 	_, err = drvr.Open(ctx, src, driver.ModeReadWrite)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "truncated.parquet")
@@ -274,11 +304,7 @@ func TestQueryFixtures(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			th := testh.New(t)
-			src := th.Add(&source.Source{
-				Handle:   "@pq_" + tc.name,
-				Type:     drivertype.Parquet,
-				Location: filepath.Join("testdata", tc.file),
-			})
+			src := th.Add(newSrc("@pq_"+tc.name, filepath.Join("testdata", tc.file)))
 
 			sink, err := th.QuerySLQ(src.Handle+".data", nil)
 			require.NoError(t, err)
@@ -297,11 +323,7 @@ func TestOpen_MissingFileFails(t *testing.T) {
 	drvr, err := provider.DriverFor(drivertype.Parquet)
 	require.NoError(t, err)
 
-	src := &source.Source{
-		Type:     drivertype.Parquet,
-		Handle:   "@missing",
-		Location: "/nonexistent/path/to.parquet",
-	}
+	src := newSrc("@missing", "/nonexistent/path/to.parquet")
 	_, err = drvr.Open(ctx, src, driver.ModeReadWrite)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "parquet")
@@ -328,52 +350,16 @@ func TestPing_NonHTTPRemoteVerifiesReachability(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	src := &source.Source{
-		Type:     drivertype.Parquet,
-		Handle:   "@remote_missing",
-		Location: "s3://sq-test-nonexistent-bucket-d41d8cd9/k.parquet",
-	}
+	src := newSrc("@remote_missing", "s3://sq-test-nonexistent-bucket-d41d8cd9/k.parquet")
 	err = drvr.Ping(ctx, src, driver.ModeReadWrite)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "404")
 }
 
-func TestOpen_WithConnOptions(t *testing.T) {
-	ctx := context.Background()
-
-	abs, err := filepath.Abs("testdata/actor.parquet")
-	require.NoError(t, err)
-
-	provider := newParquetProviderForTest(t)
-	drvr, err := provider.DriverFor(drivertype.Parquet)
-	require.NoError(t, err)
-
-	// Setting threads=1 via the location query is the documented way to
-	// forward DuckDB connection options through a parquet source. We verify
-	// it took effect by checking DuckDB's current_setting after the view is
-	// created.
-	src := &source.Source{
-		Type:     drivertype.Parquet,
-		Handle:   "@actor_opts",
-		Location: abs + "?threads=1",
-	}
-	g, err := drvr.Open(ctx, src, driver.ModeReadWrite)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = g.Close() })
-
-	db, err := g.DB(ctx)
-	require.NoError(t, err)
-
-	var threads string
-	err = db.QueryRowContext(ctx, `SELECT current_setting('threads')`).Scan(&threads)
-	require.NoError(t, err)
-	require.Equal(t, "1", threads)
-}
-
 func TestSakilaParquetActor(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.ParquetActor)
-	require.Equal(t, drivertype.Parquet, src.Type)
+	require.Equal(t, drivertype.Parquet, src.Type())
 
 	g := th.Open(src)
 
@@ -391,7 +377,7 @@ func TestInspectSakilaParquet(t *testing.T) {
 	src := th.Source(sakila.ParquetActor)
 	g := th.Open(src)
 
-	md, err := g.SourceMetadata(th.Context, false)
+	md, err := g.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, drivertype.Parquet, md.Driver)
 	require.Equal(t, src.Handle, md.Handle)
@@ -416,7 +402,7 @@ func TestInspectSakilaParquet(t *testing.T) {
 	}
 	require.Equal(t, sakila.TblActorCols(), gotCols)
 
-	tblMd, err := g.TableMetadata(th.Context, source.MonotableName)
+	tblMd, err := g.TableMetadata(th.Context, source.MonotableName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, source.MonotableName, tblMd.Name)
 	require.Equal(t, int64(sakila.TblActorCount), tblMd.RowCount)
@@ -495,11 +481,11 @@ func TestTableMetadata_RejectsNonMonotableName(t *testing.T) {
 	src := th.Source(sakila.ParquetActor)
 	g := th.Open(src)
 
-	_, err := g.TableMetadata(th.Context, "not_data")
+	_, err := g.TableMetadata(th.Context, "not_data", driver.WithRowCounts)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), `table name should be "data"`)
 
-	md, err := g.TableMetadata(th.Context, source.MonotableName)
+	md, err := g.TableMetadata(th.Context, source.MonotableName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, source.MonotableName, md.Name)
 }
@@ -542,11 +528,7 @@ func TestOpen_HTTPS(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	th := testh.New(t)
-	src := &source.Source{
-		Type:     drivertype.Parquet,
-		Handle:   "@remote_actor",
-		Location: server.URL + "/actor.parquet",
-	}
+	src := newSrc("@remote_actor", server.URL+"/actor.parquet")
 	drvr := th.DriverFor(src)
 	g, err := drvr.Open(th.Context, src, driver.ModeReadWrite)
 	require.NoError(t, err)
@@ -567,11 +549,7 @@ func TestOpen_HTTPS_404(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	th := testh.New(t)
-	src := &source.Source{
-		Type:     drivertype.Parquet,
-		Handle:   "@remote_missing",
-		Location: server.URL + "/missing.parquet",
-	}
+	src := newSrc("@remote_missing", server.URL+"/missing.parquet")
 	drvr := th.DriverFor(src)
 	_, err := drvr.Open(th.Context, src, driver.ModeReadWrite)
 	require.Error(t, err)
@@ -581,33 +559,19 @@ func TestOpen_HTTPS_404(t *testing.T) {
 		"error should surface the HTTP status")
 }
 
-// TestOpen_HTTPS_404_RedactsCredentials verifies that an error from reading
-// a remote location doesn't print the location's password or secret query
-// values. DuckDB quotes the URL in its error text, in full and in an excerpt
-// of the failed statement.
-func TestOpen_HTTPS_404_RedactsCredentials(t *testing.T) {
+// TestOpen_HTTPS_UpperCase verifies that the scheme can be in upper case, which
+// DuckDB doesn't recognize.
+func TestOpen_HTTPS_UpperCase(t *testing.T) {
+	body, err := os.ReadFile("testdata/actor.parquet")
+	require.NoError(t, err)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.NotFound(w, r)
+		http.ServeContent(w, r, "actor.parquet", time.Time{}, bytes.NewReader(body))
 	}))
 	t.Cleanup(server.Close)
 
-	u, err := url.Parse(server.URL)
-	require.NoError(t, err)
-	u.User = url.UserPassword("alice", "mockpass")
-	u.Path = "/missing.parquet"
-	u.RawQuery = "token=mocktoken"
-
 	th := testh.New(t)
-	src := &source.Source{
-		Type:     drivertype.Parquet,
-		Handle:   "@remote_creds",
-		Location: u.String(),
-	}
-	drvr := th.DriverFor(src)
-	_, err = drvr.Open(th.Context, src, driver.ModeReadWrite)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "404")
-	require.Contains(t, err.Error(), "missing.parquet")
-	require.NotContains(t, err.Error(), "mockpass")
-	require.NotContains(t, err.Error(), "mocktoken")
+	src := newSrc("@remote_actor", strings.Replace(server.URL, "http", "HTTP", 1)+"/actor.parquet")
+	g, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	require.NoError(t, g.Close())
 }

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,16 +60,21 @@ func TestRemote_CLI(t *testing.T) {
 	testCases := []struct {
 		name     string
 		path     string
+		wantPath string
 		wantName string
 	}{
-		{name: "plain", path: "/bucket/actor.parquet", wantName: "actor.parquet"},
+		{
+			name: "plain", path: "/bucket/actor.parquet",
+			wantPath: "/bucket/actor.parquet", wantName: "actor.parquet",
+		},
 		{
 			name: "presigned",
 			path: "/presigned/actor.parquet?X-Amz-Algorithm=AWS4-HMAC-SHA256" +
 				"&X-Amz-Expires=3600&X-Amz-Signature=abc123",
+			wantPath: "/presigned/actor.parquet?X-Amz-Algorithm=xxxxx&X-Amz-Expires=xxxxx&X-Amz-Signature=xxxxx",
 			wantName: "actor.parquet",
 		},
-		{name: "no_ext", path: "/download?id=42", wantName: "download"},
+		{name: "no_ext", path: "/download?id=42", wantPath: "/download?id=xxxxx", wantName: "download"},
 	}
 
 	for _, tc := range testCases {
@@ -87,8 +93,7 @@ func TestRemote_CLI(t *testing.T) {
 			require.NoError(t, tr.Exec("inspect", "-j", "--overview", handle))
 			md := tr.BindMap()
 			require.Equal(t, drivertype.Parquet.String(), md["driver"])
-			require.Equal(t, strings.Replace(loc, "Signature=abc123", "Signature=xxxxx", 1), md["location"],
-				"a presigned URL's signature is masked")
+			require.Equal(t, srv.URL+tc.wantPath, md["location"])
 			require.Equal(t, tc.wantName, md["name"])
 			require.NotContains(t, md, "size", "size of a remote parquet file is not known")
 
@@ -167,6 +172,67 @@ func TestRemote_CLI_PingUnreachable(t *testing.T) {
 	err := tr.Exec("ping", handle)
 	require.Error(t, err)
 	require.Contains(t, err.Error()+tr.OutString(), "404")
+}
+
+// TestRemote_CLI_ErrorsHideSecrets verifies that the credentials in the URL of a
+// remote parquet file aren't shown if DuckDB fails to read it. Its errors quote
+// the URL. The server stops serving the file either before DuckDB opens it, or
+// after DuckDB has read the footer, so that the query is what fails (gh2247).
+func TestRemote_CLI_ErrorsHideSecrets(t *testing.T) {
+	const (
+		handle = "@remote"
+		// DuckDB reads the magic bytes, the footer's length and the footer.
+		footerGets = 3
+	)
+	body, err := os.ReadFile(proj.Abs(sakila.PathParquetActor))
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name string
+		args []string
+	}{
+		{name: "sql", args: []string{"sql", "--src", handle, "SELECT * FROM data"}},
+		{name: "slq", args: []string{handle + ".data"}},
+		{name: "json_error", args: []string{"--error.format=json", handle + ".data"}},
+		{name: "error_stack", args: []string{"--error.stack", handle + ".data"}},
+		{name: "join", args: []string{handle + ".data:a | join(.data:b, .a.actor_id == .b.actor_id)"}},
+		{name: "diff", args: []string{"diff", "--data", handle + ".data", handle + ".data"}},
+	}
+	for _, tc := range testCases {
+		for _, when := range []string{"open", "query"} {
+			t.Run(tc.name+"/"+when, func(t *testing.T) {
+				var fail atomic.Bool
+				var gets atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if fail.Load() && (when == "open" || (r.Method == http.MethodGet && gets.Add(1) > footerGets)) {
+						http.NotFound(w, r)
+						return
+					}
+					http.ServeContent(w, r, "actor.parquet", time.Time{}, bytes.NewReader(body))
+				}))
+				t.Cleanup(srv.Close)
+				loc := strings.Replace(srv.URL, "://", "://alice:pAsSw%2Ford9@", 1) +
+					"/actor.parquet?X-Amz-Signature=sEcr%2Fet+SIG9&token=tOkEnVal77"
+
+				tr := testrun.New(t.Context(), t, nil).Hush()
+				require.NoError(t, tr.Exec("add", loc, "--handle", handle))
+
+				fail.Store(true)
+				tr = testrun.New(t.Context(), t, tr).Hush()
+				err := tr.Exec(tc.args...)
+				require.Error(t, err)
+				if when == "query" {
+					require.ErrorContains(t, err, "SQL query against "+handle+" failed")
+				}
+
+				got := tr.Out.String() + tr.ErrOut.String()
+				require.Contains(t, got, "404", "the output has DuckDB's error")
+				for _, secret := range []string{"pAsSw", "ord9", "sEcr", "SIG9", "tOkEnVal77"} {
+					require.NotContains(t, got, secret)
+				}
+			})
+		}
+	}
 }
 
 // TestCLI_StdinName verifies that a parquet file piped to sq is buffered to a

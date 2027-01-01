@@ -6,6 +6,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/rqlite"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -22,7 +24,8 @@ func TestSchemaAndCatalogMethods(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.RQ)
 	grip := th.Open(src)
-	require.Equal(t, src, grip.Source())
+	// Grips.Open applies the base config options to the source.
+	require.Equal(t, driver.SourceWithBaseOptions(src, options.FromContext(th.Context)), grip.Source())
 
 	db, err := grip.DB(th.Context)
 	require.NoError(t, err)
@@ -32,7 +35,14 @@ func TestSchemaAndCatalogMethods(t *testing.T) {
 	t.Run("DBProperties", func(t *testing.T) {
 		props, err := drvr.DBProperties(ctx, db)
 		require.NoError(t, err)
-		require.NotEmpty(t, props["sqlite_version"])
+		require.NotContains(t, props, "sqlite_version")
+		require.NotEmpty(t, props["journal_mode"])
+		require.Positive(t, props["page_size"])
+		// The server may refuse to let a query read compile_options.
+		if opts, ok := props["compile_options"]; ok {
+			require.IsType(t, []any{}, opts)
+			require.Greater(t, len(opts.([]any)), 1)
+		}
 	})
 
 	t.Run("CurrentSchema", func(t *testing.T) {
@@ -183,13 +193,10 @@ func TestIntegerColumn_LargeValues(t *testing.T) {
 	require.Equal(t, int64(4), sink.Recs[0][1])
 }
 
-// TestGetTblRowCounts_MissingTableFallback deterministically exercises
-// the concurrent-DROP fallback in getTblRowCounts: when the batched
-// UNION ALL COUNT(*) fails with "no such table", it falls back to
-// per-table COUNTs (countTblsIndividually), recording -1 for any table
-// that has vanished. Here a name that never existed stands in for one
-// dropped mid-flight.
-func TestGetTblRowCounts_MissingTableFallback(t *testing.T) {
+// TestGetTblRowCounts_MissingTable verifies that if a table is dropped
+// before getTblRowCounts counts its rows, only that table has an error. Here
+// a name that never existed stands in for one dropped mid-flight.
+func TestGetTblRowCounts_MissingTable(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
 
@@ -205,4 +212,37 @@ func TestGetTblRowCounts_MissingTableFallback(t *testing.T) {
 	require.Len(t, counts, 2)
 	require.Equal(t, int64(sakila.TblActorCount), counts[0])
 	require.Equal(t, int64(-1), counts[1], "vanished table records -1")
+}
+
+// TestGetTblRowCounts_ManyTables verifies that counting the rows of many tables
+// doesn't crash the server (gh2263), and that a missing table affects only its
+// own count. It repeats one table's name, so that it
+// doesn't have to create tables in the shared database. If it fails with an
+// EOF or connection error, the server has probably crashed, and other tests
+// will fail too.
+func TestGetTblRowCounts_ManyTables(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	grip := th.Open(th.Source(sakila.RQ))
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	names := make([]string, 1200)
+	for i := range names {
+		names[i] = sakila.TblActor
+	}
+	const missing = 1100
+	names[missing] = "no_such_table_zzz"
+	counts, err := rqlite.GetTblRowCounts(th.Context, db, names)
+	require.NoError(t, err)
+	require.Len(t, counts, len(names))
+	for i, count := range counts {
+		if i == missing {
+			require.Equal(t, int64(-1), count)
+			continue
+		}
+		require.Equal(t, int64(sakila.TblActorCount), count)
+	}
 }

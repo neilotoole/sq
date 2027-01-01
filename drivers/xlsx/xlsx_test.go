@@ -32,6 +32,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
@@ -172,8 +173,7 @@ func TestOpenFileFormats(t *testing.T) {
 			th := testh.New(t)
 			src := th.Add(&source.Source{
 				Handle:   "@excel",
-				Type:     drivertype.XLSX,
-				Location: filepath.Join("testdata", "file_formats", tc.filename),
+				Location: location.Parse(drivertype.XLSX, filepath.Join("testdata", "file_formats", tc.filename)),
 			})
 
 			grip, err := th.Grips().Open(th.Context, src, driver.ModeReadWrite)
@@ -334,8 +334,7 @@ func Test_XLSX_BadDateRecognition(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@xlsx_bad_date",
-		Type:     drivertype.XLSX,
-		Location: proj.Abs("drivers/xlsx/testdata/problem_with_recognizing_date_colA.xlsx"),
+		Location: location.Parse(drivertype.XLSX, proj.Abs("drivers/xlsx/testdata/problem_with_recognizing_date_colA.xlsx")),
 		Options:  options.Options{driver.OptIngestHeader.Key(): true},
 	}
 
@@ -357,8 +356,7 @@ func TestHandleSomeSheetsEmpty(t *testing.T) {
 	th := testh.New(t)
 	src := th.Add(&source.Source{
 		Handle:   "@xlsx_empty_sheets",
-		Type:     drivertype.XLSX,
-		Location: "testdata/some_sheets_empty.xlsx",
+		Location: location.Parse(drivertype.XLSX, "testdata/some_sheets_empty.xlsx"),
 	})
 
 	srcMeta, err := th.SourceMetadata(src)
@@ -572,8 +570,7 @@ func TestDatetime(t *testing.T) {
 
 	src := &source.Source{
 		Handle:   "@excel/datetime",
-		Type:     drivertype.XLSX,
-		Location: "testdata/datetime.xlsx",
+		Location: location.Parse(drivertype.XLSX, "testdata/datetime.xlsx"),
 	}
 
 	wantNanoUTC := time.Unix(0, fixt.TimestampUnixNano1989).UTC()
@@ -628,7 +625,7 @@ func TestDatetime(t *testing.T) {
 			wantVals: lo.ToAnySlice([]time.Time{
 				wantSecUTC,   // ANSIC
 				wantMinUTC,   // DateHourMinute
-				wantMinUTC,   // DateHourMinuteSecond
+				wantSecUTC,   // DateHourMinuteSecond
 				wantMilliUTC, // ISO8601
 				wantMilliUTC, // ISO8601Z
 				wantSecUTC,   // RFC1123
@@ -641,10 +638,10 @@ func TestDatetime(t *testing.T) {
 				wantMinUTC,   // RFC8222Z
 				wantSecUTC,   // RFC850
 				wantSecUTC,   // RubyDate
-				wantMinUTC,   // Stamp
-				wantMinUTC,   // StampMicro
-				wantMinUTC,   // StampMilli
-				wantMinUTC,   // StampNano
+				wantSecUTC,   // Stamp
+				wantSecUTC,   // StampMicro
+				wantSecUTC,   // StampMilli
+				wantSecUTC,   // StampNano
 				wantSecUTC,   // UnixDate
 			}),
 		},
@@ -993,6 +990,258 @@ func TestIngestLeadingBlankRows(t *testing.T) {
 	}
 }
 
+// TestIngestCellValues verifies that ingest reads the value of a number or date
+// cell, and not the text that Excel displays for the cell's number format.
+func TestIngestCellValues(t *testing.T) {
+	const sheet = "Sheet1"
+	birthday := time.Date(1950, time.April, 3, 0, 0, 0, 0, time.UTC)
+	moment := time.Date(2024, time.April, 3, 14, 30, 15, 0, time.UTC)
+	const clock = 0.6043402777777778 // 14:30:15
+
+	testCases := []struct {
+		value any
+		want  string
+		name  string
+		// numFmt is a built-in number format ID. It is used if custom is empty.
+		numFmt int
+		custom string
+		bold   bool
+		kind   kind.Kind
+	}{
+		{name: "general", value: 3.14159, want: "3.14159", kind: kind.Decimal},
+		{name: "two_places", numFmt: 2, value: 3.14159, want: "3.14159", kind: kind.Decimal},
+		{name: "thousands", numFmt: 3, value: 1234567.891, want: "1234567.891", kind: kind.Decimal},
+		{name: "percent", numFmt: 9, value: 0.125, want: "0.125", kind: kind.Decimal},
+		{name: "scientific", numFmt: 11, value: 123456789, want: "123456789", kind: kind.Int},
+		{name: "fraction", numFmt: 12, value: 0.3, want: "0.3", kind: kind.Decimal},
+		{name: "accounting", numFmt: 44, value: -1234.5, want: "-1234.5", kind: kind.Decimal},
+		{
+			name: "custom_currency", custom: `[$€-407]#,##0.00;[Red]-[$€-407]#,##0.00`,
+			value: 1234.567, want: "1234.567", kind: kind.Decimal,
+		},
+		{name: "custom_unit", custom: `0.0" days"`, value: 2.25, want: "2.25", kind: kind.Decimal},
+
+		// Excelize rounds a long number to 10 digits if its format is General.
+		{name: "long_int", numFmt: 1, value: 123456789012, want: "123456789012", kind: kind.Int},
+		{name: "long_places", numFmt: 2, value: 3.14159265358979, want: "3.14159265358979", kind: kind.Decimal},
+		{name: "long_thousands", numFmt: 4, value: 1234567890.12, want: "1234567890.12", kind: kind.Decimal},
+		{name: "long_custom", custom: "0000", value: 123456789012345, want: "123456789012345", kind: kind.Int},
+		{name: "long_general_bold", bold: true, value: 123456789012, want: "123456789012", kind: kind.Int},
+
+		{name: "short_date", numFmt: 14, value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "day_month", numFmt: 16, value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "month_year", numFmt: 17, value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "day_first", custom: "dd-mm-yyyy", value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "day_first_slash", custom: `dd\/mm\/yyyy;@`, value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "long_date", custom: `[$-F800]dddd\,\ mmmm\ dd\,\ yyyy`, value: birthday, want: "1950-04-03", kind: kind.Date},
+		{name: "minutes", numFmt: 20, value: clock, want: "14:30:15", kind: kind.Time},
+		{name: "am_pm", custom: "h:mm AM/PM", value: clock, want: "14:30:15", kind: kind.Time},
+		{name: "datetime", numFmt: 22, value: moment, want: "2024-04-03T14:30:15Z", kind: kind.Datetime},
+		{
+			name: "day_first_datetime", custom: "dd/mm/yyyy hh:mm",
+			value: moment, want: "2024-04-03T14:30:15Z", kind: kind.Datetime,
+		},
+
+		// An elapsed time isn't a time of day, so its text is unchanged.
+		{name: "elapsed", custom: "[h]:mm", value: 1.5, want: "36:00", kind: kind.Text},
+		{name: "text", numFmt: 2, value: "a 1.234", want: "a 1.234", kind: kind.Text},
+	}
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	for i, tc := range testCases {
+		header, err := excelize.CoordinatesToCellName(i+1, 1)
+		require.NoError(t, err)
+		require.NoError(t, xf.SetCellValue(sheet, header, tc.name))
+
+		style := &excelize.Style{NumFmt: tc.numFmt}
+		if tc.custom != "" {
+			style.CustomNumFmt = &tc.custom
+		}
+		if tc.bold {
+			style.Font = &excelize.Font{Bold: true}
+		}
+		styleID, err := xf.NewStyle(style)
+		require.NoError(t, err)
+		cell, err := excelize.CoordinatesToCellName(i+1, 2)
+		require.NoError(t, err)
+		require.NoError(t, xf.SetCellValue(sheet, cell, tc.value))
+		require.NoError(t, xf.SetCellStyle(sheet, cell, cell, styleID))
+	}
+	fp := filepath.Join(tu.TempDir(t), "cell_values.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", "@vals", "--ingest.header=true", fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", "@vals."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", "@vals."+sheet))
+	recs := tr.BindCSV()
+	require.Len(t, recs, 2)
+
+	for i, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.name, recs[0][i])
+			assert.Equal(t, tc.want, recs[1][i])
+			assert.Equal(t, tc.kind, tblMeta.Column(tc.name).Kind)
+		})
+	}
+}
+
+// TestIngestHeaderText verifies that a column whose header cell is a date or a
+// number is named by the text that Excel displays.
+func TestIngestHeaderText(t *testing.T) {
+	const sheet = "Sheet1"
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+
+	require.NoError(t, xf.SetSheetRow(sheet, "A2", &[]any{
+		"name", time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC), 0.5,
+	}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{"alice", 10, 20}))
+	month, err := xf.NewStyle(&excelize.Style{NumFmt: 17})
+	require.NoError(t, err)
+	require.NoError(t, xf.SetCellStyle(sheet, "B2", "B2", month))
+	percent, err := xf.NewStyle(&excelize.Style{NumFmt: 9})
+	require.NoError(t, err)
+	require.NoError(t, xf.SetCellStyle(sheet, "C2", "C2", percent))
+	fp := filepath.Join(tu.TempDir(t), "header_text.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", "@hdr", fp))
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", "@hdr."+sheet))
+	require.Equal(t, [][]string{{"name", "Jan-24", "50%"}, {"alice", "10", "20"}}, tr.BindCSV())
+}
+
+// TestIngestBoolFilter verifies that a filter on a boolean column matches,
+// whether the cells are Excel booleans or text (#2552).
+func TestIngestBoolFilter(t *testing.T) {
+	const sheet = "Sheet1"
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	for i, row := range [][]any{
+		{"name", "cell", "txt"},
+		{"a", true, "yes"},
+		{"b", false, "no"},
+		{"c", nil, nil},
+		{"d", true, "yes"},
+	} {
+		require.NoError(t, xf.SetSheetRow(sheet, "A"+strconv.Itoa(i+1), &row))
+	}
+	fp := filepath.Join(tu.TempDir(t), "bool.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", "@bool_filter", "--ingest.header=true", fp))
+
+	for _, col := range []string{".cell", ".txt"} {
+		for _, tc := range []struct{ where, want string }{
+			{col + " == true", "a d"},
+			{col, "a d"},
+			{col + " == false", "b"},
+			{"!" + col, "b"},
+		} {
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--csv", "--header=false",
+				"@bool_filter."+sheet+" | where("+tc.where+") | .name"))
+			require.Equal(t, tc.want, strings.Join(strings.Fields(tr.Out.String()), " "), tc.where)
+		}
+	}
+}
+
+// TestIngestHeaderDisplayedText verifies that the header row is detected from
+// the text that Excel displays, and that this text names the columns only if it
+// comes from the first row that has values.
+func TestIngestHeaderDisplayedText(t *testing.T) {
+	const sheet = "Sheet1"
+
+	testCases := []struct {
+		name string
+		// numFmt is the custom number format of the first row, or of every row if
+		// allRows is true.
+		numFmt  string
+		allRows bool
+		rows    [][]any
+		addArgs []string
+		want    [][]string
+	}{
+		{
+			name:   "prefix",
+			numFmt: `"FY"0`,
+			rows:   [][]any{{2023, 2024}, {10, 20}, {30, 40}},
+			want:   [][]string{{"FY2023", "FY2024"}, {"10", "20"}, {"30", "40"}},
+		},
+		{
+			name:   "percent",
+			numFmt: "0%",
+			rows:   [][]any{{0.25, 0.5}, {1.5, 2.5}, {3.5, 4.5}},
+			want:   [][]string{{"25%", "50%"}, {"1.5", "2.5"}, {"3.5", "4.5"}},
+		},
+		{
+			// The first row is data: the rows below are displayed in the same way.
+			name:    "percent_no_header",
+			numFmt:  "0%",
+			allRows: true,
+			rows:    [][]any{{0.25, 0.5}, {1.5, 2.5}, {3.5, 4.5}},
+			want:    [][]string{{"A", "B"}, {"0.25", "0.5"}, {"1.5", "2.5"}, {"3.5", "4.5"}},
+		},
+		{
+			name:    "currency_no_header",
+			numFmt:  `"$"#,##0.00`,
+			allRows: true,
+			rows:    [][]any{{1234.5, 2}, {10.25, 20}, {30.75, 40}},
+			want:    [][]string{{"A", "B"}, {"1234.5", "2"}, {"10.25", "20"}, {"30.75", "40"}},
+		},
+		{
+			// Excel displays nothing for the first row, so the first text that it
+			// displays is in the second row, which is data.
+			name:    "blank_first_row",
+			numFmt:  ";;;",
+			rows:    [][]any{{1, 2}, {"alice", "x"}, {"bob", "y"}},
+			addArgs: []string{"--ingest.header=true"},
+			want:    [][]string{{"1", "2"}, {"alice", "x"}, {"bob", "y"}},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			for i, row := range tc.rows {
+				cell, err := excelize.CoordinatesToCellName(1, i+1)
+				require.NoError(t, err)
+				require.NoError(t, xf.SetSheetRow(sheet, cell, &row))
+			}
+			styleID, err := xf.NewStyle(&excelize.Style{CustomNumFmt: &tc.numFmt})
+			require.NoError(t, err)
+			lastRow := 1
+			if tc.allRows {
+				lastRow = len(tc.rows)
+			}
+			require.NoError(t, xf.SetCellStyle(sheet, "A1", fmt.Sprintf("B%d", lastRow), styleID))
+			fp := filepath.Join(tu.TempDir(t), "header_displayed.xlsx")
+			require.NoError(t, xf.SaveAs(fp))
+
+			ctx := context.Background()
+			tr := testrun.New(ctx, t, nil).Hush()
+			require.NoError(t, tr.Exec(append([]string{"add", "--handle", "@hdr", fp}, tc.addArgs...)...))
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("--csv", "@hdr."+sheet))
+			require.Equal(t, tc.want, tr.BindCSV())
+		})
+	}
+}
+
 // TestIngestKindUUID verifies that an XLSX column of UUIDs is detected as
 // kind.UUID, that the header row is detected, that values are stored
 // lowercase, and that a filter in the sheet's (uppercase) case matches.
@@ -1042,14 +1291,14 @@ func TestIngestKindUUID(t *testing.T) {
 	require.Equal(t, [][]string{want[0], want[2]}, tr.BindCSV())
 }
 
-// TestIngestKindUUIDHeaderless verifies that a headerless sheet whose first
-// row has free text in a column where later rows have UUIDs is not taken to
-// have a header row. Header detection counts kind.UUID as kind.Text, so
-// the first data row is kept.
-func TestIngestKindUUIDHeaderless(t *testing.T) {
+// TestIngestKindUUIDTextFirstRow verifies that free text in the first row,
+// above a column of UUIDs, is taken for a header if the other columns are text
+// too. Header detection counts kind.UUID as kind.Text, and can't tell
+// "local-key" above UUIDs from a column name such as "id". See #2458.
+func TestIngestKindUUIDTextFirstRow(t *testing.T) {
 	const (
 		sheet  = "Sheet1"
-		handle = "@uuid_noheader_xlsx"
+		handle = "@uuid_text_first_xlsx"
 		uuid1  = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
 		uuid2  = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
 	)
@@ -1059,7 +1308,7 @@ func TestIngestKindUUIDHeaderless(t *testing.T) {
 	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{"local-key", "Alice"}))
 	require.NoError(t, xf.SetSheetRow(sheet, "A2", &[]any{uuid1, "Bob"}))
 	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{uuid2, "Cara"}))
-	fp := filepath.Join(tu.TempDir(t), "uuid_noheader.xlsx")
+	fp := filepath.Join(tu.TempDir(t), "uuid_text_first.xlsx")
 	require.NoError(t, xf.SaveAs(fp))
 
 	ctx := context.Background()
@@ -1069,12 +1318,48 @@ func TestIngestKindUUIDHeaderless(t *testing.T) {
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
 	want := [][]string{
-		{"A", "B"},
 		{"local-key", "Alice"},
 		{uuid1, "Bob"},
 		{uuid2, "Cara"},
 	}
 	require.Equal(t, want, tr.BindCSV())
+}
+
+// TestIngest_Header_AllText_Sheets verifies that header detection judges each
+// sheet of a workbook on its own when every column is text. See #2458.
+func TestIngest_Header_AllText_Sheets(t *testing.T) {
+	const handle = "@all_text_xlsx"
+
+	sheets := map[string][][]any{
+		"people": {{"name", "city"}, {"alice", "Paris"}, {"bob", "Oslo"}},
+		"emails": {{"a@x.com", "Paris"}, {"b@x.com", "Oslo"}},
+	}
+	want := map[string][][]string{
+		"people": {{"name", "city"}, {"alice", "Paris"}, {"bob", "Oslo"}},
+		"emails": {{"A", "B"}, {"a@x.com", "Paris"}, {"b@x.com", "Oslo"}},
+	}
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	for sheet, rows := range sheets {
+		_, err := xf.NewSheet(sheet)
+		require.NoError(t, err)
+		for i, row := range rows {
+			require.NoError(t, xf.SetSheetRow(sheet, "A"+strconv.Itoa(i+1), &row))
+		}
+	}
+	fp := filepath.Join(tu.TempDir(t), "all_text.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, fp))
+
+	for sheet := range sheets {
+		tr = testrun.New(ctx, t, tr).Hush()
+		require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
+		require.Equal(t, want[sheet], tr.BindCSV(), sheet)
+	}
 }
 
 // TestIngestKindUUIDFirstRowHeaderless verifies that a headerless sheet

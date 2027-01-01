@@ -378,7 +378,7 @@ func (h *handler) handleStackAttrs(buf *buffer, attrs []slog.Attr) {
 			buf.WriteByte('\n')
 
 			buf.WriteStringIf(!h.noColor, ansiStackErr)
-			buf.WriteString(stack.Error.Error())
+			buf.WriteString(stack.Message())
 			buf.WriteStringIf(!h.noColor, ansiReset)
 			buf.WriteByte('\n')
 		}

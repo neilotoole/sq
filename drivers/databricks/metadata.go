@@ -27,6 +27,7 @@ import (
 // tables aren't loaded. Source inspect doesn't load CHECK constraints: they
 // cost a statement per table (see getTableMetadata).
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool,
+	counts driver.RowCounts,
 ) (*metadata.Source, error) {
 	sess, err := getSession(ctx, db)
 	if err != nil {
@@ -36,8 +37,8 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 
 	md := &metadata.Source{
 		Handle:   src.Handle,
-		Location: src.RedactedLocation(),
-		Driver:   src.Type,
+		Location: src.Location,
+		Driver:   src.Type(),
 		DBDriver: Type,
 		Catalog:  sess.catalog,
 		Schema:   sess.schema,
@@ -47,14 +48,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	}
 	md.DBProduct, md.DBVersion, md.DBSemver = versionFields(sess.version)
 
-	// Check the schema while loading the properties, to save a round trip.
-	g, gCtx := errgroup.WithContext(ctx)
-	g.Go(func() error { return checkSchemaExists(gCtx, db, sess.catalog, sess.schema) })
-	g.Go(func() (err error) {
-		md.DBProperties, err = getDBProperties(gCtx, db)
-		return err
-	})
-	if err = g.Wait(); err != nil {
+	if err = checkSchemaExists(ctx, db, sess.catalog, sess.schema); err != nil {
 		return nil, err
 	}
 
@@ -62,7 +56,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		return md, nil
 	}
 
-	if md.Tables, err = loadTables(ctx, db, sess, ""); err != nil {
+	if md.Tables, err = loadTables(ctx, db, sess, "", counts); err != nil {
 		return nil, err
 	}
 
@@ -80,14 +74,15 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 // reads Unity Catalog's information_schema, which can miss a relation that a
 // query finds, such as a temporary view, so not found isn't authoritative for
 // the name.
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadata.Table, error) {
+func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	sess, err := getSession(ctx, db)
 	if err != nil {
 		return nil, err
 	}
 	progress.Incr(ctx, 1)
 
-	tbls, err := loadTables(ctx, db, sess, strings.ToLower(tblName))
+	tbls, err := loadTables(ctx, db, sess, strings.ToLower(tblName), counts)
 	if err != nil {
 		return nil, err
 	}
@@ -164,12 +159,13 @@ func (f tableFilter) where(col string) (clause string, args []any) {
 // loadTables returns the tables and views of the current schema, or just the
 // table tblName if it's non-empty, with their columns, keys and row counts.
 // The information_schema loaders run concurrently. Each table's row count is
-// set as by setRowCounts.
+// set as by setRowCounts, or is -1 if counts is driver.NoRowCounts.
 //
 // For source inspect (tblName empty), each table's outgoing foreign keys are
 // set, and the caller links them (see metadata.LinkForeignKeys). For a single
 // table, its incoming foreign keys and its CHECK constraints are set too.
-func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string) ([]*metadata.Table, error) {
+func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string, counts driver.RowCounts,
+) ([]*metadata.Table, error) {
 	filter := tableFilter{name: tblName}
 
 	var (
@@ -194,6 +190,9 @@ func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string) 
 			if checks, err = getCheckConstraints(gCtx, db, countable[0].Name); err != nil {
 				return err
 			}
+		}
+		if counts == driver.NoRowCounts {
+			return nil // getTableRows set the counts to -1.
 		}
 		return setRowCounts(gCtx, db, countable)
 	})

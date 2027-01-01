@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--source.schema.json",
+  "$id": "https://sq.io/jsonschema/rev5/cmd/inspect/inspect--source.schema.json",
   "title": "sq inspect @src --json",
   "description": "Source metadata including tables and views.",
   "examples": [
@@ -96,6 +96,10 @@
       "type": "string",
       "minLength": 1
     },
+    "db_dialect": {
+      "description": "db_dialect describes the SQL dialect when it belongs to a different product from the server, such as SQLite on rqlite.",
+      "$ref": "#/$defs/Dialect"
+    },
     "db_driver": {
       "description": "db_driver identifies the underlying database engine. A document such as a CSV file can use a different driver for its scratch database.",
       "examples": [
@@ -109,7 +113,7 @@
       "type": "string"
     },
     "db_properties": {
-      "description": "db_properties contains driver-specific settings in verbose output, when available. Values may be scalars, objects or arrays.",
+      "description": "db_properties contains driver-specific settings in verbose output, when available. Values may be scalars, objects, arrays or null.",
       "examples": [
         {
           "max_connections": 100,
@@ -120,7 +124,7 @@
       "minProperties": 1
     },
     "db_semver": {
-      "description": "db_semver is the database version in semantic version form, such as \"v8.0.36\". Omitted when the version cannot be parsed.",
+      "description": "db_semver is the database version in semantic version form, such as \"v8.0.36\". Omitted when the version cannot be parsed. When db_dialect is present, use db_dialect.semver for SQL features.",
       "type": "string",
       "minLength": 1
     },
@@ -202,7 +206,7 @@
       ],
       "properties": {
         "clause": {
-          "description": "clause is the raw, engine-specific CHECK expression text. It is not comparable across engines.",
+          "description": "clause is the raw, engine-specific CHECK expression text. It is not comparable across engines. Empty when the database doesn't let the user see it.",
           "type": "string"
         },
         "name": {
@@ -365,6 +369,30 @@
         "underlying_type": {
           "description": "underlying_type describes the built-in type behind a Postgres domain or SQL Server alias, including its parameters when available. A chain of domains resolves to the final built-in type. The field is omitted if there is no underlying built-in type.",
           "$ref": "#/$defs/TypeInfo"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Dialect": {
+      "description": "The SQL dialect executed by the source.",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "description": "name is the product name, such as SQLite.",
+          "type": "string"
+        },
+        "semver": {
+          "description": "semver is the dialect version in semantic version form, when available.",
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "description": "version is the reported dialect version.",
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": false
@@ -703,6 +731,22 @@
           "type": "string",
           "minLength": 1
         },
+        "definition": {
+          "description": "definition is the statement that declares the table. It's reported only for a table that couldn't be read, for which it may be the only description available. Omitted otherwise.",
+          "examples": [
+            "CREATE VIRTUAL TABLE docs USING fts5(body)"
+          ],
+          "type": "string",
+          "minLength": 1
+        },
+        "error": {
+          "description": "error is the reason that the table couldn't be read, such as \"no such module: fts5\" for a SQLite virtual table whose module is unavailable. The table is still listed, but its columns and row count are unknown. Omitted if the table was read.",
+          "examples": [
+            "no such module: fts5"
+          ],
+          "type": "string",
+          "minLength": 1
+        },
         "fk": {
           "description": "fk groups outgoing and incoming foreign keys. A self-referencing key appears in both directions. Omitted when no relationships are reported.",
           "$ref": "#/$defs/ForeignKeyGroup"
@@ -825,7 +869,7 @@
       ],
       "properties": {
         "definition": {
-          "description": "definition is the original or reconstructed trigger definition in the database dialect.",
+          "description": "definition is the original or reconstructed trigger definition in the database dialect. Omitted when the database doesn't let the user see it.",
           "type": "string",
           "minLength": 1
         },

@@ -17,6 +17,8 @@ type keyMap struct {
 	ShiftTab key.Binding
 	Filter   key.Binding
 	Back     key.Binding
+	FK       key.Binding
+	JumpBack key.Binding
 	Preview  key.Binding
 	Freeze   key.Binding
 	Types    key.Binding
@@ -27,7 +29,6 @@ type keyMap struct {
 	Previous key.Binding
 	CopyData key.Binding
 	Refresh  key.Binding
-	Copy     key.Binding
 	Help     key.Binding
 	Quit     key.Binding
 }
@@ -46,6 +47,8 @@ func defaultKeys() keyMap {
 		ShiftTab: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "prev pane")),
 		Filter:   key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
 		Back:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "back")),
+		FK:       key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "foreign keys")),
+		JumpBack: key.NewBinding(key.WithKeys("b"), key.WithHelp("b", "back")),
 		Preview:  key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "preview rows")),
 		Freeze: key.NewBinding(
 			key.WithKeys("0", "1", "2", "3", "4", "5", "6", "7", "8", "9"), key.WithHelp("0-9", "freeze"),
@@ -58,7 +61,6 @@ func defaultKeys() keyMap {
 		Previous: key.NewBinding(key.WithKeys("N"), key.WithHelp("N", "previous")),
 		CopyData: key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy data")),
 		Refresh:  key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "refresh metadata")),
-		Copy:     key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy handle")),
 		Help:     key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "keys")),
 		Quit:     key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "quit")),
 	}

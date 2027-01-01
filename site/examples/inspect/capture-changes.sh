@@ -164,6 +164,12 @@ for engine in postgres clickhouse mysql mariadb rqlite sqlserver oracle; do
         run_sq "$side" inspect @postgres.film -vM >"$run/$side/postgres-film.txt"
       done
       capture postgres-events @postgres.events
+      ddl postgres 'CREATE TABLE users (id int PRIMARY KEY)'
+      ddl postgres 'CREATE TABLE orgs (id int PRIMARY KEY)'
+      ddl postgres 'CREATE TABLE orders (owner_id int CONSTRAINT fk_owner REFERENCES users(id))'
+      ddl postgres 'CREATE TABLE invoices (owner_id int CONSTRAINT fk_owner REFERENCES orgs(id))'
+      capture postgres-orders @postgres.orders
+      capture postgres-users @postgres.users
       capture postgres-source @postgres ;;
     clickhouse)
       ddl clickhouse "CREATE TABLE events (received_at DateTime64(0, 'America/Denver'),

@@ -130,8 +130,12 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 	}
 
 	var n int64
-	n, err = io.Copy(w, contextio.NewReader(ctx, io.MultiReader(rdrs...)))
-	if err != nil {
+	ew := &errWriter{w: w}
+	n, err = io.Copy(ew, contextio.NewReader(ctx, io.MultiReader(rdrs...)))
+	// A failure to write the output is reported as is, even if a differ has
+	// also failed, unless it's a context error: w may itself observe a
+	// cancellation.
+	if err != nil && (ew.err == nil || errz.IsErrContext(ew.err)) {
 		// When a differ fails, it cancels ctx, and a peer differ that observes
 		// the cancellation seals an error into its doc: the context error, or
 		// whatever its driver returns for a query that the cancellation
@@ -168,6 +172,25 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 	// The tag is private: the copy can return a tagged cause, directly or via
 	// context.Cause above, so remove it.
 	return n > 0, untagDifferError(err)
+}
+
+// errWriter writes to w, and records the first error, so that a failure to
+// write can be told from a failure to read what's written.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+// Write implements [io.Writer].
+func (ew *errWriter) Write(p []byte) (n int, err error) {
+	n, err = ew.w.Write(p)
+	if err == nil && n < len(p) {
+		err = io.ErrShortWrite
+	}
+	if err != nil && ew.err == nil {
+		ew.err = err
+	}
+	return n, err
 }
 
 // differError wraps the cause of a differ's cancellation of the context that

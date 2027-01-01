@@ -5,6 +5,7 @@ package sqlw
 
 import (
 	"io"
+	"slices"
 	"strings"
 
 	chroma "github.com/alecthomas/chroma/v2"
@@ -33,11 +34,16 @@ type TextWriter struct {
 }
 
 // Render implements output.SQLWriter. Each of p.Reads is written before the
-// SQL, as a comment that starts with the handle of its source.
+// SQL, as a comment that starts with the handle of its source. If the scratch
+// database executes the SQL, instead of a source that the query names, another
+// comment names the SQL's dialect.
 func (w *TextWriter) Render(p output.SQLPayload) error {
 	var sb strings.Builder
 	for _, read := range p.Reads {
 		sb.WriteString("-- " + read.Source + ": " + strings.ReplaceAll(read.SQL, "\n", "\n-- ") + "\n")
+	}
+	if p.Dialect != "" && !slices.Contains(p.Sources.Inputs, p.Sources.Target) {
+		sb.WriteString("-- " + p.Dialect + ":\n")
 	}
 	sql := sb.String() + p.SQL
 	if !w.pr.IsMonochrome() {

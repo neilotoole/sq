@@ -10,7 +10,6 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
-	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -65,7 +64,7 @@ func (w *PingWriter) Result(src *source.Source, d time.Duration, err error) erro
 		// HumanMessage keeps the one-row-per-source layout intact:
 		// some enriched driver errors carry multi-line diagnostic
 		// chains in Error().
-		fmt.Fprintf(w.out, "  %s", errz.HumanMessage(err))
+		fmt.Fprintf(w.out, "  %s", w.pr.HumanErrText(err))
 	}
 
 	fmt.Fprintf(w.out, "\n")

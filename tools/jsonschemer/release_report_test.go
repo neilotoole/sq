@@ -30,7 +30,7 @@ func TestReleaseReports(t *testing.T) {
 	published := tagged{snapshot: old, published: true, revision: "rev1", inventory: m}
 	h := history{first: published, "v0.57.1": published}
 	require.NoError(t, h.verify())
-	const version = "v0.58.0"
+	const version = "v0.57.2"
 	plan, err := h.plan(root, version, "", m)
 	require.NoError(t, err)
 
@@ -57,7 +57,7 @@ func TestReleaseReports(t *testing.T) {
 
 	text, err := run("prepare", false)
 	require.NoError(t, err)
-	require.Contains(t, text, "v0.57.1 [rev1] to v0.58.0 [rev2]")
+	require.Contains(t, text, "v0.57.1 [rev1] to v0.57.2 [rev2]")
 	require.Contains(t, text, "Structural changes in 2 of")
 	require.NotContains(t, text, "](")
 	all, inspect := read("comparison.md"), read("comparison-inspect.md")
@@ -78,9 +78,9 @@ func TestReleaseReports(t *testing.T) {
 	h[version] = tagged{revision: "rev2"}
 	recoveryFiles, err := generate("rev3", io.Discard)
 	require.NoError(t, err)
-	recovery, err := h.reports("v0.58.1", recoveryFiles)
+	recovery, err := h.reports("v0.57.3", recoveryFiles)
 	require.NoError(t, err)
-	require.Contains(t, recovery.text, "v0.57.1 [rev1] to v0.58.1 [rev3]")
+	require.Contains(t, recovery.text, "v0.57.1 [rev1] to v0.57.3 [rev3]")
 
 	// Read-only modes must work without a local archive or report files.
 	require.NoError(t, os.Rename(dist, filepath.Join(dir, "saved")))
@@ -96,7 +96,7 @@ func TestReleaseReports(t *testing.T) {
 
 	// A valid schema outside the comparison subset must fail locally as well as
 	// on the tag. A stale checkout takes precedence over the comparison error.
-	files[table] = bytes.Replace(files[table], []byte("{"), []byte(`{"if":true,"then":{},`), 1)
+	files[table] = bytes.Replace(files[table], []byte("{"), []byte(`{"not":{"type":"null"},`), 1)
 	for _, markdown := range []bool{false, true} {
 		out, runErr := run("verify", markdown)
 		require.ErrorContains(t, runErr, "unsupported comparison")

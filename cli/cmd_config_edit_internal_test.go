@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -67,15 +68,14 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := &source.Source{
 				Handle:   "@data",
-				Type:     drivertype.TSV,
-				Location: "/tmp/data.tsv",
+				Location: location.Parse(drivertype.TSV, "/tmp/data.tsv"),
 				Catalog:  tc.catalog,
 				Schema:   tc.schema,
 				Options:  tc.opts.Clone(),
 			}
 
 			srcReg := &options.Registry{}
-			srcReg.Add(filterOptionsForSrc(src.Type, reg.Opts()...)...)
+			srcReg.Add(filterOptionsForSrc(src.Type(), reg.Opts()...)...)
 
 			text, err := sourceEditableText(context.Background(), src, srcReg, reg, tc.verbose)
 			require.NoError(t, err)
@@ -110,8 +110,8 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 			src2, err := parseEditedSource([]byte(strings.Join(lines, "\n")))
 			require.NoError(t, err)
 			require.Equal(t, src.Handle, src2.Handle)
-			require.Equal(t, src.Type, src2.Type)
-			require.Equal(t, src.Location, src2.Location)
+			require.Equal(t, src.Type(), src2.Type())
+			require.Equal(t, src.Location.Reveal(), src2.Location.Reveal())
 			require.Equal(t, tc.wantCatalog, src2.Catalog)
 			require.Equal(t, tc.wantSchema, src2.Schema)
 
@@ -137,8 +137,7 @@ func TestSourceEditableText_MisplacedOptions(t *testing.T) {
 	multiline := "a\nb\n\n"
 	src := &source.Source{
 		Handle:   "@data",
-		Type:     drivertype.CSV,
-		Location: "/tmp/data.csv",
+		Location: location.Parse(drivertype.CSV, "/tmp/data.csv"),
 		Options: options.Options{
 			mysql.OptTinyint1As.Key():    "int",
 			OptFormat.Key():              "json",
@@ -152,7 +151,7 @@ func TestSourceEditableText_MisplacedOptions(t *testing.T) {
 	for _, verbose := range []bool{false, true} {
 		t.Run(tu.Name("verbose", verbose), func(t *testing.T) {
 			srcReg := &options.Registry{}
-			srcReg.Add(filterOptionsForSrc(src.Type, reg.Opts()...)...)
+			srcReg.Add(filterOptionsForSrc(src.Type(), reg.Opts()...)...)
 
 			text, err := sourceEditableText(context.Background(), src, srcReg, reg, verbose)
 			require.NoError(t, err)
@@ -246,8 +245,10 @@ func TestCheckEditedSourceOptions(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			shown := &source.Source{Handle: "@data", Type: drivertype.CSV, Options: tc.shown}
-			after := &source.Source{Handle: "@renamed", Type: tc.typ, Options: tc.after}
+			shown := &source.Source{
+				Handle: "@data", Location: location.Parse(drivertype.CSV, ""), Options: tc.shown,
+			}
+			after := &source.Source{Handle: "@renamed", Location: location.Parse(tc.typ, ""), Options: tc.after}
 			err := checkEditedSourceOptions(reg, "@data", shown, after)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
@@ -260,9 +261,9 @@ func TestCheckEditedSourceOptions(t *testing.T) {
 }
 
 // TestApplySourceEdit verifies the steps sq config edit takes after the
-// editor exits, with a config store on disk: a valid edit is saved, and an
-// edit that adds an option that doesn't apply to the source is rejected,
-// leaving the config file unchanged. See #2150.
+// editor exits, with a config store on disk: a valid edit is applied, and an
+// invalid one, such as one that adds an option that doesn't apply to the
+// source, is rejected, leaving the config unchanged. See #2150.
 func TestApplySourceEdit(t *testing.T) {
 	ctx := context.Background()
 	reg := &options.Registry{}
@@ -300,6 +301,57 @@ func TestApplySourceEdit(t *testing.T) {
 			},
 			wantErr: "option {" + mysql.OptTinyint1As.Key() + "} does not apply to csv source @data",
 		},
+		{
+			name: "rename to uppercase",
+			edit: func(text string) string {
+				return strings.Replace(text, "@data", "@Data", 1)
+			},
+			wantErr: `new name "Data" must be lowercase`,
+		},
+		{
+			name: "unknown_option",
+			edit: func(text string) string {
+				return strings.Replace(text, "options:\n", "options:\n  ingest.sample-sise: 100\n", 1)
+			},
+			wantErr: "invalid config key: ingest.sample-sise",
+		},
+		{
+			name: "unknown_field",
+			edit: func(text string) string {
+				return strings.Replace(text, "#catalog: ", "catalgo: x", 1)
+			},
+			wantErr: `unknown field "catalgo"`,
+		},
+		{
+			name: "option_not_indented",
+			edit: func(text string) string {
+				return strings.Replace(text, "options:\n", "ingest.sample-size: 100\noptions:\n", 1)
+			},
+			wantErr: `unknown field "ingest.sample-size"`,
+		},
+		{
+			name: "rename_with_empty_location",
+			edit: func(text string) string {
+				text = strings.Replace(text, "@data", "@data2", 1)
+				return strings.Replace(text, "location: /tmp/data.csv", "location:", 1)
+			},
+			wantErr: "@data2: location is empty",
+		},
+		{
+			name: "empty_driver",
+			edit: func(text string) string {
+				return strings.Replace(text, "driver: csv", "driver:", 1)
+			},
+			wantErr: "@data: driver type is empty or unknown",
+		},
+		{
+			name: "rename_with_bad_value",
+			edit: func(text string) string {
+				text = strings.Replace(text, "@data", "@data2", 1)
+				return strings.Replace(text, "options:\n", "options:\n  ingest.sample-size: many\n", 1)
+			},
+			wantErr: "ingest.sample-size",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -309,8 +361,7 @@ func TestApplySourceEdit(t *testing.T) {
 			cfg := config.New()
 			src := &source.Source{
 				Handle:   "@data",
-				Type:     drivertype.CSV,
-				Location: "/tmp/data.csv",
+				Location: location.Parse(drivertype.CSV, "/tmp/data.csv"),
 				Options:  options.Options{mysql.OptTinyint1As.Key(): "int"},
 			}
 			require.NoError(t, cfg.Collection.Add(src))
@@ -320,7 +371,7 @@ func TestApplySourceEdit(t *testing.T) {
 
 			ru := &run.Run{Config: cfg, ConfigStore: store, OptionsRegistry: reg}
 			srcReg := &options.Registry{}
-			srcReg.Add(filterOptionsForSrc(src.Type, reg.Opts()...)...)
+			srcReg.Add(filterOptionsForSrc(src.Type(), reg.Opts()...)...)
 			before, err := sourceEditableText(ctx, src, srcReg, reg, false)
 			require.NoError(t, err)
 			after := tc.edit(string(before))
@@ -330,12 +381,14 @@ func TestApplySourceEdit(t *testing.T) {
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				require.Contains(t, err.Error(), tc.wantErr)
+				require.NoError(t, store.Save(ctx, cfg))
 				got, err := os.ReadFile(cfgPath)
 				require.NoError(t, err)
-				require.Equal(t, string(saved), string(got), "the config file is unchanged")
+				require.Equal(t, string(saved), string(got), "the config is unchanged")
 				return
 			}
 			require.NoError(t, err)
+			require.NoError(t, store.Save(ctx, cfg))
 
 			cfg2, err := store.Load(ctx)
 			require.NoError(t, err)
@@ -343,5 +396,60 @@ func TestApplySourceEdit(t *testing.T) {
 			require.NoError(t, err)
 			tc.check(t, src2)
 		})
+	}
+}
+
+// TestParseEditedSource_TypeError verifies that the error for a field of the
+// wrong type names the field as one of a Source, which is what the user edited.
+func TestParseEditedSource_TypeError(t *testing.T) {
+	_, err := parseEditedSource([]byte("handle: [x]\n"))
+	require.ErrorContains(t, err, "into Go struct field Source.Handle of type string")
+}
+
+// TestApplySourceEdit_UppercaseHandle verifies that a source with an uppercase
+// handle, which an older sq could save, can be edited without a rename.
+func TestApplySourceEdit_UppercaseHandle(t *testing.T) {
+	ctx := context.Background()
+	reg := &options.Registry{}
+	RegisterDefaultOpts(reg)
+	store := &yamlstore.Store{Path: filepath.Join(tu.TempDir(t), "sq.yml"), OptionsRegistry: reg}
+	cfg := config.New()
+	src := &source.Source{Handle: "@Data", Location: location.Parse(drivertype.CSV, "/tmp/data.csv")}
+	require.NoError(t, cfg.Collection.Add(src))
+	require.NoError(t, store.Save(ctx, cfg))
+
+	srcReg := &options.Registry{}
+	srcReg.Add(filterOptionsForSrc(src.Type(), reg.Opts()...)...)
+	before, err := sourceEditableText(ctx, src, srcReg, reg, false)
+	require.NoError(t, err)
+	after := strings.Replace(string(before), "/tmp/data.csv", "/tmp/data2.csv", 1)
+	require.NotEqual(t, string(before), after, "the edit changes the text")
+
+	ru := &run.Run{Config: cfg, ConfigStore: store, OptionsRegistry: reg}
+	require.NoError(t, applySourceEdit(ctx, ru, src, before, []byte(after)))
+	require.NoError(t, store.Save(ctx, cfg))
+
+	cfg2, err := store.Load(ctx)
+	require.NoError(t, err)
+	src2, err := cfg2.Collection.Get("@Data")
+	require.NoError(t, err)
+	require.Equal(t, "/tmp/data2.csv", src2.Location.Reveal())
+}
+
+// TestGetOptionsEditableText_Hidden checks that the text to edit has a hidden
+// option only if it's set.
+func TestGetOptionsEditableText_Hidden(t *testing.T) {
+	reg := &options.Registry{}
+	RegisterDefaultOpts(reg)
+	key := driver.OptJoinEngine.Key()
+	for _, verbose := range []bool{false, true} {
+		got, err := getOptionsEditableText(reg, options.Options{}, verbose)
+		require.NoError(t, err)
+		require.Contains(t, got, driver.OptIngestCache.Key())
+		require.NotContains(t, got, key)
+
+		got, err = getOptionsEditableText(reg, options.Options{key: driver.JoinEngineDuckDB}, verbose)
+		require.NoError(t, err)
+		require.Contains(t, got, key+": "+driver.JoinEngineDuckDB)
 	}
 }

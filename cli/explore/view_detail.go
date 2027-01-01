@@ -54,7 +54,7 @@ func (d *details) section(title string) {
 }
 
 func (d *details) problem(err error) {
-	text := ansi.Wrap(stringz.Printable(err.Error()), d.width, "")
+	text := ansi.Wrap(stringz.Printable(d.pr.ErrText(err)), d.width, "")
 	for _, line := range strings.Split(text, "\n") {
 		d.lines = append(d.lines, d.pr.Error.Sprint(line))
 	}
@@ -63,8 +63,8 @@ func (d *details) problem(err error) {
 
 func (d *details) source(m *Model) {
 	s := m.focusedSrc
-	d.field("Driver", string(s.Type), d.pr.Name)
-	d.field("Location", s.RedactedLocation(), d.pr.Location)
+	d.field("Driver", string(s.Type()), d.pr.Name)
+	d.field("Location", s.Location.Display(), d.pr.Location)
 	if m.namesErr != nil {
 		d.problem(m.namesErr)
 		return
@@ -126,6 +126,7 @@ func (d *details) tableFacts(t *metadata.Table) {
 		d.lines = append(d.lines, "")
 	}
 	d.field("Type", t.TableType, pr.Name)
+	d.field("Error", t.Error, pr.Error)
 	if t.RowCount >= 0 {
 		d.field("Rows", strconv.FormatInt(t.RowCount, 10), pr.Number)
 	}
@@ -208,7 +209,7 @@ func (d *details) table(t *metadata.Table, node *schemaNode) {
 			if node.kind == nodeFK && i != node.member {
 				continue
 			}
-			d.lines = append(d.lines, cols(fk.Columns)+" → "+name(fk.RefTable)+"."+cols(fk.RefColumns))
+			d.lines = append(d.lines, cols(fk.Columns)+" → "+name(fkRefName(fk))+"."+cols(fk.RefColumns))
 		}
 		for i, fk := range t.FK.Incoming {
 			if node.kind == nodeFK && len(t.FK.Outgoing)+i != node.member {

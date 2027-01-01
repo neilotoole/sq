@@ -10,6 +10,7 @@ resources/
 
 # Generated at prebuild by scripts/gen-site-data.js (copied to public/ by Hugo)
 static/version.json
+static/link-hovercard-saved/
 
 # Netlify
 .netlify/

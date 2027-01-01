@@ -64,7 +64,6 @@ type Model struct {
 	focusedSrc                      *source.Source
 	overviewErr, namesErr, tableErr error
 	focusedTbl                      string
-	finalHandle                     string
 	notice                          string
 	loads                           loadProgress
 	keys                            keyMap
@@ -239,10 +238,21 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		if v.handle != m.focusedSrc.Handle {
 			return nil
 		}
+		if tr := m.schema; tr.checkingFK() && tr.pending.table.tableName == v.tableName {
+			target := tr.pending
+			tr.pending = nil
+			m.cancelTable()
+			if v.err != nil {
+				m.notice = m.cfg.Pr.Error.Sprint("! " + stringz.Printable(m.cfg.Pr.ErrText(v.err)))
+				return nil
+			}
+			return m.visitForeignKey(target, v.meta)
+		}
 		m.schema.setTableMeta(v.tableName, v.meta)
 		if v.tableName == m.focusedTbl {
 			m.cancelTable()
 			m.tableErr = v.err
+			m.finishFollow()
 		}
 	case previewMetaLoadedMsg:
 		if m.preview != nil {
@@ -268,13 +278,12 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 	k := m.keys
 	if msg.String() == "ctrl+c" {
-		m.finalHandle = ""
 		return tea.Quit
 	}
 	if m.tooSmall() {
 		// The resize prompt takes precedence over filter and search input.
 		if key.Matches(msg, k.Quit) {
-			return m.acceptSelection()
+			return tea.Quit
 		}
 		return nil
 	}
@@ -290,15 +299,21 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		m.preview.editFind(m.cfg.Pr, msg)
 		return nil
 	case key.Matches(msg, k.Quit):
-		return m.acceptSelection()
+		return tea.Quit
 	case m.preview != nil && m.preview.mode == previewCopy:
 		m.copyPreview(msg)
 		return nil
 	case key.Matches(msg, k.Help) || m.help:
 		m.help = !m.help
 		return nil
-	case key.Matches(msg, k.Copy):
-		m.copyCurrentAddress()
+	case m.focused != paneSources && m.preview == nil && key.Matches(msg, k.FK):
+		m.showForeignKeys()
+		return nil
+	}
+	if m.schema.pending != nil && m.interruptFollow(msg) {
+		return nil
+	}
+	switch {
 	case key.Matches(msg, k.Refresh):
 		if m.sources.selectedSource() == nil {
 			return nil
@@ -332,6 +347,10 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return m.focus((m.focused + numPanes - 1) % numPanes)
 	case m.preview != nil:
 		m.pressPreview(msg)
+	case m.focused != paneSources && key.Matches(msg, k.JumpBack):
+		m.jumpBack()
+	case m.focused != paneSources && key.Matches(msg, k.Enter) && m.schema.onForeignKey():
+		return m.followForeignKey()
 	case m.focused == paneDetail:
 		return m.scrollDetail(msg)
 	case key.Matches(msg, k.Right):
@@ -352,11 +371,6 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return m.syncTable()
 	}
 	return nil
-}
-
-func (m *Model) acceptSelection() tea.Cmd {
-	m.finalHandle = m.currentAddress()
-	return tea.Quit
 }
 
 func (m *Model) focus(next paneID) tea.Cmd {
@@ -462,10 +476,19 @@ func (m *Model) syncTable() tea.Cmd {
 		m.tableErr = nil
 	}
 	m.focusedTbl = name
+	// Back can restore an expanded branch whose load was still pending
+	// at the time of the jump. Populate it when the user visits it again.
+	if n.expanded && n.children == nil && n.tableMeta != nil {
+		m.schema.setTableMeta(name, n.tableMeta)
+	}
 	if n.tableMeta != nil || m.stopTable != nil || m.fetcher == nil {
 		return nil
 	}
 	m.tableErr = nil
+	return m.loadTable(name)
+}
+
+func (m *Model) loadTable(name string) tea.Cmd {
 	ctx, stop := context.WithCancel(m.sourceCtx)
 	m.stopTable = stop
 	m.loads.table = time.Now()
@@ -494,14 +517,6 @@ func (m *Model) currentAddress() string {
 		return ""
 	}
 	return Address(m.focusedSrc.Handle, m.focusedTbl)
-}
-
-func (m *Model) copyCurrentAddress() {
-	addr := m.currentAddress()
-	if addr == "" {
-		return
-	}
-	m.copyText(addr, m.cfg.Pr.Handle.Sprint(stringz.Printable(addr)))
 }
 
 func (m *Model) copyText(text, description string) {
@@ -542,11 +557,11 @@ func (m *Model) startPreview() tea.Cmd {
 	})
 }
 
-// Run runs the browser until the user quits. A cancellation returns no address.
-func Run(ctx context.Context, ru *run.Run, cfg Config, in io.Reader, out io.Writer) (string, error) {
+// Run runs the browser until the user quits.
+func Run(ctx context.Context, ru *run.Run, cfg Config, in io.Reader, out io.Writer) error {
 	m, err := NewModel(cfg)
 	if err != nil {
-		return "", err
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() {
@@ -566,10 +581,10 @@ func Run(ctx context.Context, ru *run.Run, cfg Config, in io.Reader, out io.Writ
 	m.sendFn = p.Send
 	_, err = p.Run()
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
-		return "", errz.Err(ctx.Err())
+		return errz.Err(ctx.Err())
 	}
 	if err != nil {
-		return "", errz.Wrap(err, "explore")
+		return errz.Wrap(err, "explore")
 	}
-	return m.finalHandle, nil
+	return nil
 }

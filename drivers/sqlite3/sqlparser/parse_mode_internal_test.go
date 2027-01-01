@@ -177,6 +177,7 @@ func stressDDL() []ddlStmt {
 		`CREATE INDEX i ON t (a + b, json_extract(doc, '$.x'), CASE WHEN c THEN 1 END)`,
 		`CREATE INDEX i ON t (a) WHERE b IN ('x', 'y') OR c BETWEEN 1 AND 2`,
 	}
+	indexes = append(indexes, sllStopsEarlyIndexDDL()...)
 
 	triggers := []string{
 		`CREATE TRIGGER tr BEFORE INSERT ON t BEGIN SELECT 1; END`,
@@ -199,7 +200,18 @@ func stressDDL() []ddlStmt {
 		`CREATE TRIGGER tr DELETE ON t BEGIN
 			DELETE FROM u WHERE a = old.a AND b IN (SELECT b FROM w WHERE c = old.c);
 		END`,
+		`CREATE TRIGGER tr AFTER INSERT ON t BEGIN
+			INSERT INTO u (a) WITH c (x) AS (SELECT new.a) SELECT x FROM c;
+		END`,
+		`CREATE TRIGGER tr AFTER INSERT ON t BEGIN
+			INSERT INTO u (a, b) SELECT a, row_number() OVER (PARTITION BY b, c ORDER BY d) FROM w;
+		END`,
+		`CREATE TRIGGER tr AFTER INSERT ON t BEGIN
+			INSERT INTO u (a, b) SELECT w.a, z.b FROM w LEFT JOIN z ON z.id = w.id WHERE w.t_id = new.id;
+		END`,
 	}
+	triggers = append(triggers, sllTriggerDDL()...)
+	triggers = append(triggers, llRetryTriggerDDL()...)
 
 	var stmts []ddlStmt
 	for i, s := range tables {
@@ -212,6 +224,51 @@ func stressDDL() []ddlStmt {
 		stmts = append(stmts, ddlStmt{name: tu.Name("stress_trigger", i), kind: "trigger", stmt: s})
 	}
 	return stmts
+}
+
+// sllStopsEarlyIndexDDL returns valid CREATE INDEX statements that the SLL
+// stage parses without error, but only in part, and with the wrong tree. For
+// example, it parses "a IS NOT 'x'" as "a IS NOT", with NOT as a column name.
+func sllStopsEarlyIndexDDL() []string {
+	return []string{
+		`CREATE INDEX i ON t (a) WHERE a IS NOT 'x'`,
+		`CREATE INDEX i ON t (a) WHERE CASE WHEN a THEN b END`,
+		`CREATE INDEX i ON t (a) WHERE a LIKE 'x' ESCAPE 'y'`,
+	}
+}
+
+// sllTriggerDDL returns CREATE TRIGGER statements in common forms that the SLL
+// stage parses in full. All of them except the IS NOT statement failed the SLL
+// stage when the grammar let one expr directly follow another: see
+// partition_by in SQLiteParser.g4.
+func sllTriggerDDL() []string {
+	return []string{
+		`CREATE TRIGGER tr AFTER INSERT ON t BEGIN
+			UPDATE t SET a = DATETIME('NOW') WHERE id = new.id;
+		END`,
+		`CREATE TRIGGER tr AFTER UPDATE ON t WHEN old.a IS NOT new.a BEGIN SELECT 1; END`,
+		`CREATE TRIGGER tr BEFORE INSERT ON t BEGIN
+			SELECT RAISE(ABORT, 'no parent') WHERE NOT EXISTS (SELECT 1 FROM p WHERE p.id = new.p_id);
+		END`,
+	}
+}
+
+// llRetryTriggerDDL returns valid CREATE TRIGGER statements that fail the SLL
+// stage, and take the LL retry.
+func llRetryTriggerDDL() []string {
+	return []string{
+		`CREATE TRIGGER tr AFTER INSERT ON t BEGIN
+			UPDATE t SET s = CASE WHEN new.a > 0 THEN 1 ELSE 0 END WHERE id = new.id;
+		END`,
+		`CREATE TRIGGER tr BEFORE INSERT ON t BEGIN
+			SELECT CASE WHEN (SELECT id FROM p WHERE id = new.p_id) IS NULL
+				THEN RAISE(ABORT, 'no parent') END;
+		END`,
+		`CREATE TRIGGER tr BEFORE INSERT ON t WHEN new.a BETWEEN 1 AND 10 BEGIN SELECT 1; END`,
+		`CREATE TRIGGER tr AFTER INSERT ON t WHEN new.a LIKE '%x' ESCAPE '\' BEGIN SELECT 1; END`,
+		`CREATE TRIGGER tr AFTER UPDATE ON t WHEN new.a IS NOT 'x' BEGIN SELECT 1; END`,
+		`CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE u SET a = 1 WHERE NOT enabled; END`,
+	}
 }
 
 // parseSLL parses input with rule in SLL mode only, and reports whether
@@ -229,11 +286,10 @@ func parseSLL(input string, rule ruleFunc) bool {
 // parse.
 //
 // Some valid statements fail the SLL stage and take the LL retry: SLL can't
-// resolve some of the grammar's expr alternatives, e.g. a function call such
-// as DATETIME('NOW') in a trigger body, or BETWEEN ... AND. Those still
-// produce the right tree, via the retry. The corpus includes a statement
-// that SLL parses without error, but only in part, and with the wrong tree:
-// see stress_index_3, and the note on parseRule.
+// resolve some of the grammar's expr alternatives, e.g. BETWEEN ... AND, or
+// CASE WHEN. It either reports an error, or stops early without one: see
+// TestParseRule_SLLStopsEarly. Those statements still produce the right tree,
+// via the retry.
 func TestParseRule_TwoStageMatchesLL(t *testing.T) {
 	stmts := append(fixtureDDL(t), stressDDL()...)
 
@@ -280,6 +336,64 @@ func TestParseRule_SakilaTablesSLL(t *testing.T) {
 	require.NotZero(t, count)
 }
 
+// TestParseRule_TriggersSLL checks that the SLL stage alone parses the CREATE
+// TRIGGER statements in the Sakila fixture, and those from sllTriggerDDL. A
+// trigger that takes the LL retry is several times slower to parse.
+//
+// As in TestParseRule_SakilaTablesSLL, the check is limited to a fixed sample,
+// because some valid triggers take the LL retry, and that's not a bug.
+func TestParseRule_TriggersSLL(t *testing.T) {
+	var stmts []ddlStmt
+	for _, s := range fixtureDDL(t) {
+		if s.kind == "trigger" && strings.HasPrefix(s.name, "sakila.db/") {
+			stmts = append(stmts, s)
+		}
+	}
+	require.NotEmpty(t, stmts)
+	for i, stmt := range sllTriggerDDL() {
+		stmts = append(stmts, ddlStmt{name: tu.Name("trigger", i), kind: "trigger", stmt: stmt})
+	}
+
+	rule := ruleForKind(t, "trigger")
+	for _, s := range stmts {
+		t.Run(s.name, func(t *testing.T) {
+			require.True(t, parseSLL(s.stmt, rule), "SLL stage failed on:\n%s", s.stmt)
+		})
+	}
+}
+
+// TestParseRule_TriggersLLRetry checks that each statement from
+// llRetryTriggerDDL fails the SLL stage. TestParseRule_TwoStageMatchesLL relies
+// on those statements to test the LL retry for triggers. If a grammar change
+// makes the SLL stage parse one of them, that's an improvement: move it to
+// sllTriggerDDL.
+func TestParseRule_TriggersLLRetry(t *testing.T) {
+	rule := ruleForKind(t, "trigger")
+	for i, stmt := range llRetryTriggerDDL() {
+		t.Run(tu.Name(i), func(t *testing.T) {
+			require.False(t, parseSLL(stmt, rule), "SLL stage parsed:\n%s", stmt)
+		})
+	}
+}
+
+// TestParseRule_SLLStopsEarly checks that the SLL stage parses each statement
+// from sllStopsEarlyIndexDDL without error, but doesn't consume all of it.
+// TestParseRule_TwoStageMatchesLL relies on those statements to test that
+// parseRule rejects such a parse. If a grammar change makes one of them parse
+// in full, replace it with another that stops early.
+func TestParseRule_SLLStopsEarly(t *testing.T) {
+	rule := ruleForKind(t, "index")
+	for i, stmt := range sllStopsEarlyIndexDDL() {
+		t.Run(tu.Name(i), func(t *testing.T) {
+			parseMu.Lock()
+			defer parseMu.Unlock()
+			_, atEOF, err := parseOnce(stmt, rule, antlr.PredictionModeSLL)
+			require.NoError(t, err)
+			require.False(t, atEOF)
+		})
+	}
+}
+
 // TestParseRule_TwoStageErrors checks that, for invalid input, the two-stage
 // parse returns the same error as a plain LL parse.
 func TestParseRule_TwoStageErrors(t *testing.T) {
@@ -313,9 +427,7 @@ func TestParseRule_TwoStageErrors(t *testing.T) {
 }
 
 // BenchmarkParseRule compares a plain LL parse with the two-stage parse, over
-// the table and trigger CREATE statements of the Sakila fixture. The trigger
-// statements fail the SLL stage, so they show the cost of the LL retry, which
-// is why parseCreateTriggerStmt parses only in LL mode.
+// the table and trigger CREATE statements of the Sakila fixture.
 func BenchmarkParseRule(b *testing.B) {
 	stmts := map[string][]string{}
 	for _, s := range fixtureDDL(b) {

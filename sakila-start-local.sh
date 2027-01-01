@@ -78,8 +78,14 @@ for engine in "${engines[@]}"; do
   cport=$(jq -r --arg e "$engine" '.[$e].container_port // .[$e].port' "$config")
   env=$(jq -r --arg e "$engine" '.[$e].env' "$config")
   dsn=$(jq -r --arg e "$engine" '.[$e].dsn' "$config")
+  vars=$(jq -r --arg e "$engine" '.[$e].container_env // {} | to_entries[] | "\(.key)=\(.value)"' "$config")
+  env_args=()
+  while IFS= read -r var; do
+    if [ -n "$var" ]; then env_args+=(--env "$var"); fi
+  done <<<"$vars"
+  # bash 3.2 treats an empty array as unset, hence the ${env_args[@]+...}.
   # shellcheck disable=SC2046
-  docker run -d --pull always $(platform "$engine") \
+  docker run -d --pull always $(platform "$engine") ${env_args[@]+"${env_args[@]}"} \
     -p "$port:$cport" --name "$(cname "$engine")" "sakiladb/$engine:$tag" &>/dev/null
   exports+=("export $env=\"$dsn\"")
 done

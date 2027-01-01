@@ -17,12 +17,17 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -30,9 +35,29 @@ import (
 var (
 	KindFromDBTypeName = kindFromDBTypeName
 	RTypeNullTime      = rtypeNullTime
-	GetTblRowCounts    = getTblRowCounts
 	ContainsDML        = containsDML
 )
+
+// GetTblRowCounts returns the results of getTblRowCounts, with -1 for a table that
+// doesn't exist. Exported for external_test consumers.
+func GetTblRowCounts(ctx context.Context, db sqlz.DB, names []string) ([]int64, error) {
+	results, err := getTblRowCounts(ctx, db, names)
+	if err != nil {
+		return nil, err
+	}
+	counts := make([]int64, len(results))
+	for i, result := range results {
+		switch {
+		case result.err == nil:
+			counts[i] = result.val
+		case errz.Has[*driver.NotExistError](result.err):
+			counts[i] = -1
+		default:
+			return nil, result.err
+		}
+	}
+	return counts, nil
+}
 
 // SQLTokens returns the tokens sqlTokens yields for text. Exported for
 // external_test consumers.
@@ -180,7 +205,7 @@ func TestBuildCreateTableStmt(t *testing.T) {
 		},
 	}
 
-	got := buildCreateTableStmt(tblDef)
+	got := buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef)
 
 	require.Contains(t, got, `CREATE TABLE "actor"`)
 	require.Contains(t, got, `"actor_id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL`)
@@ -191,17 +216,17 @@ func TestBuildCreateTableStmt(t *testing.T) {
 
 func TestBuildUpdateStmt(t *testing.T) {
 	t.Run("with where", func(t *testing.T) {
-		got, err := buildUpdateStmt("actor", []string{"first_name", "last_name"}, "actor_id = ?")
+		got, err := buildUpdateStmt(tablefq.New("actor"), []string{"first_name", "last_name"}, "actor_id = ?")
 		require.NoError(t, err)
 		require.Equal(t, `UPDATE "actor" SET "first_name" = ?, "last_name" = ? WHERE actor_id = ?`, got)
 	})
 	t.Run("no where", func(t *testing.T) {
-		got, err := buildUpdateStmt("actor", []string{"first_name"}, "")
+		got, err := buildUpdateStmt(tablefq.New("actor"), []string{"first_name"}, "")
 		require.NoError(t, err)
 		require.Equal(t, `UPDATE "actor" SET "first_name" = ?`, got)
 	})
 	t.Run("no cols errors", func(t *testing.T) {
-		_, err := buildUpdateStmt("actor", nil, "")
+		_, err := buildUpdateStmt(tablefq.New("actor"), nil, "")
 		require.ErrorContains(t, err, "no columns")
 	})
 }
@@ -325,7 +350,7 @@ func TestBuildCreateTableStmt_ForeignKey(t *testing.T) {
 			}},
 		},
 	}
-	got := buildCreateTableStmt(tblDef)
+	got := buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef)
 	require.Contains(t, got, `CONSTRAINT "film_actor_actor_id_actor_actor_id_fk"`)
 	require.Contains(t, got, `ON DELETE CASCADE ON UPDATE CASCADE`)
 	require.Contains(t, got, `ON DELETE RESTRICT ON UPDATE SET NULL`)
@@ -339,8 +364,7 @@ func Test_DiscoveryError(t *testing.T) {
 	cause := errors.New("tried all peers unsuccessfully. here are the results: detail dump")
 	src := &source.Source{
 		Handle:   "@rq",
-		Location: "rqlite://localhost:4001",
-		Type:     drivertype.Rqlite,
+		Location: location.Parse(drivertype.Rqlite, "rqlite://localhost:4001"),
 	}
 	gorqliteErr := errors.New("tried all peers unsuccessfully. here are the results:\n" +
 		`   peer #0: http://rqlite1:4001/db/query failed due to ` +
@@ -388,7 +412,7 @@ func Test_rewriteAuthError(t *testing.T) {
 		"failed due to got: 401 Unauthorized, message:")
 
 	newSrc := func(loc string) *source.Source {
-		return &source.Source{Handle: "@rq", Location: loc, Type: drivertype.Rqlite}
+		return &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, loc)}
 	}
 
 	t.Run("nil", func(t *testing.T) {
@@ -494,19 +518,47 @@ func Test_grip_MetadataEnrichment(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	src := &source.Source{
 		Handle:   "@rq",
-		Location: "rqlite://localhost:4001",
-		Type:     drivertype.Rqlite,
+		Location: location.Parse(drivertype.Rqlite, "rqlite://localhost:4001"),
 	}
 	g := &grip{db: db, src: src}
 
-	_, err := g.SourceMetadata(context.Background(), false)
+	_, err := g.SourceMetadata(context.Background(), false, driver.WithRowCounts)
 	var discErr *DiscoveryError
 	require.True(t, errors.As(err, &discErr),
 		"SourceMetadata must route errors through enrichConnError, got: %v", err)
 
-	_, err = g.TableMetadata(context.Background(), "actor")
+	_, err = g.TableMetadata(context.Background(), "actor", driver.WithRowCounts)
 	require.True(t, errors.As(err, &discErr),
 		"TableMetadata must route errors through enrichConnError, got: %v", err)
+}
+
+// TestGetTblRowCounts_Batches verifies that each count is matched to its table
+// across several batches.
+func TestGetTblRowCounts_Batches(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	s := newSQLiteServer(t)
+	db := s.db
+
+	names := make([]string, 1100)
+	want := make([]int64, len(names))
+	for i := range names {
+		names[i] = fmt.Sprintf(`t "%d"`, i)
+		want[i] = int64(i % 7)
+		s.exec(t, fmt.Sprintf(
+			`CREATE TABLE %[1]s AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 10)
+SELECT x FROM c WHERE x <= %[2]d`, stringz.DoubleQuote(names[i]), want[i],
+		))
+	}
+
+	got, err := GetTblRowCounts(ctx, db, names)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	got, err = GetTblRowCounts(ctx, db, nil)
+	require.NoError(t, err)
+	require.Empty(t, got)
 }
 
 // Test_enrichingSQLDriver_ErrWrapFunc verifies the grip-level wiring:
@@ -516,8 +568,7 @@ func Test_grip_MetadataEnrichment(t *testing.T) {
 func Test_enrichingSQLDriver_ErrWrapFunc(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@rq",
-		Location: "rqlite://localhost:4001",
-		Type:     drivertype.Rqlite,
+		Location: location.Parse(drivertype.Rqlite, "rqlite://localhost:4001"),
 	}
 	g := &grip{src: src, drvrw: &enrichingSQLDriver{driveri: &driveri{}, src: src}}
 
@@ -789,7 +840,7 @@ func Test_rewritePeerDiscoveryError(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &source.Source{Handle: "@rq", Location: tc.loc, Type: drivertype.Rqlite}
+			src := &source.Source{Handle: "@rq", Location: location.Parse(drivertype.Rqlite, tc.loc)}
 			got := rewritePeerDiscoveryError(tc.err, src)
 
 			if tc.err == nil {
@@ -901,4 +952,299 @@ func TestListTableNames_SqlitePrefix(t *testing.T) {
 	got, err = d.ListTableNames(ctx, db, "main", true, true)
 	require.NoError(t, err)
 	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1data", "sqliteXview"}, got)
+}
+
+func TestMetadataForeignKeysAndIndexes(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	s := newSQLiteServer(t)
+	db := s.db
+
+	for _, stmt := range []string{
+		`CREATE TABLE parent (
+			id INTEGER PRIMARY KEY,
+			code TEXT NOT NULL UNIQUE,
+			name TEXT
+		)`,
+		`CREATE INDEX idx_parent_name ON parent(name)`,
+		`CREATE TABLE child (
+			id INTEGER PRIMARY KEY,
+			parent_id INTEGER NOT NULL REFERENCES parent(id) ON DELETE CASCADE ON UPDATE NO ACTION,
+			label TEXT
+		)`,
+		`CREATE INDEX idx_child_parent ON child(parent_id)`,
+		`CREATE VIEW child_view AS SELECT id, parent_id FROM child`,
+	} {
+		s.exec(t, stmt)
+	}
+
+	// Single-table path: parent should have incoming FK, unique constraint, and indexes.
+	parentMeta, err := getTableMetadata(ctx, db, "parent", driver.WithRowCounts)
+	require.NoError(t, err)
+	require.NotNil(t, parentMeta.FK)
+	require.Empty(t, parentMeta.FK.Outgoing)
+	require.Len(t, parentMeta.FK.Incoming, 1)
+	require.Equal(t, "child", parentMeta.FK.Incoming[0].Table)
+	require.Equal(t, "parent", parentMeta.FK.Incoming[0].RefTable)
+	require.Equal(t, []string{"parent_id"}, parentMeta.FK.Incoming[0].Columns)
+	require.Equal(t, []string{"id"}, parentMeta.FK.Incoming[0].RefColumns)
+	require.Equal(t, "CASCADE", parentMeta.FK.Incoming[0].OnDelete)
+
+	require.Len(t, parentMeta.UniqueConstraints, 1)
+	require.Equal(t, []string{"code"}, parentMeta.UniqueConstraints[0].Columns)
+	require.GreaterOrEqual(t, len(parentMeta.Indexes), 2)
+
+	var foundNameIdx bool
+	for _, idx := range parentMeta.Indexes {
+		if idx.Name == "idx_parent_name" {
+			foundNameIdx = true
+			require.Equal(t, []string{"name"}, idx.Columns)
+			require.False(t, idx.Unique)
+			require.False(t, idx.Primary)
+		}
+	}
+	require.True(t, foundNameIdx, "expected idx_parent_name in parent indexes")
+
+	// Single-table path: child should have outgoing FK and index.
+	childMeta, err := getTableMetadata(ctx, db, "child", driver.WithRowCounts)
+	require.NoError(t, err)
+	require.NotNil(t, childMeta.FK)
+	require.Len(t, childMeta.FK.Outgoing, 1)
+	require.Equal(t, "parent", childMeta.FK.Outgoing[0].RefTable)
+	require.Equal(t, []string{"parent_id"}, childMeta.FK.Outgoing[0].Columns)
+	require.Empty(t, childMeta.FK.Incoming)
+	require.Len(t, childMeta.Indexes, 1)
+	require.Equal(t, "idx_child_parent", childMeta.Indexes[0].Name)
+
+	// Bulk path + LinkForeignKeys: source metadata should populate both outgoing and incoming FKs,
+	// unique constraints, and indexes for tables while skipping views cleanly.
+	allTables, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
+	require.NoError(t, err)
+
+	srcMeta := &metadata.Source{Tables: allTables}
+	metadata.LinkForeignKeys(lg.FromContext(ctx), srcMeta)
+
+	byName := map[string]*metadata.Table{}
+	for _, tbl := range srcMeta.Tables {
+		byName[tbl.Name] = tbl
+	}
+
+	require.NotNil(t, byName["parent"])
+	require.NotNil(t, byName["parent"].FK)
+	require.Len(t, byName["parent"].FK.Incoming, 1)
+	require.Equal(t, "child", byName["parent"].FK.Incoming[0].Table)
+	require.Len(t, byName["parent"].UniqueConstraints, 1)
+	require.GreaterOrEqual(t, len(byName["parent"].Indexes), 2)
+
+	require.NotNil(t, byName["child"])
+	require.NotNil(t, byName["child"].FK)
+	require.Len(t, byName["child"].FK.Outgoing, 1)
+	require.Equal(t, "parent", byName["child"].FK.Outgoing[0].RefTable)
+	require.Len(t, byName["child"].Indexes, 1)
+
+	require.NotNil(t, byName["child_view"])
+	require.Nil(t, byName["child_view"].FK)
+	require.Empty(t, byName["child_view"].Indexes)
+}
+
+// TestMetadataForeignKeys_ImplicitTarget tests foreign keys declared without
+// target columns, such as "REFERENCES parent". They target the parent's primary
+// key, and SQLite reports each target column as NULL.
+func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	s := newSQLiteServer(t)
+	db := s.db
+
+	for _, stmt := range []string{
+		`CREATE TABLE parent (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE child (parent_id INTEGER REFERENCES parent)`,
+		// The primary key order differs from the column order.
+		`CREATE TABLE parent2 (a INTEGER, b INTEGER, PRIMARY KEY (b, a))`,
+		`CREATE TABLE child2 (x INTEGER, y INTEGER, FOREIGN KEY (x, y) REFERENCES parent2)`,
+		// SQLite allows a foreign key to a table that doesn't exist.
+		`CREATE TABLE orphan (missing_id INTEGER REFERENCES missing)`,
+	} {
+		s.exec(t, stmt)
+	}
+
+	allTables, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
+	require.NoError(t, err)
+	metadata.LinkForeignKeys(lg.FromContext(ctx), &metadata.Source{Tables: allTables})
+	bulk := map[string]*metadata.Table{}
+	for _, tbl := range allTables {
+		bulk[tbl.Name] = tbl
+	}
+
+	testCases := []struct {
+		child, parent    string
+		columns, refCols []string
+	}{
+		{"child", "parent", []string{"parent_id"}, []string{"id"}},
+		{"child2", "parent2", []string{"x", "y"}, []string{"b", "a"}},
+		{"orphan", "", []string{"missing_id"}, []string{""}},
+	}
+	for _, tc := range testCases {
+		single, err := getTableMetadata(ctx, db, tc.child, driver.WithRowCounts)
+		require.NoError(t, err)
+		for _, tbl := range []*metadata.Table{single, bulk[tc.child]} {
+			require.NotNil(t, tbl.FK)
+			require.Len(t, tbl.FK.Outgoing, 1)
+			require.Equal(t, tc.columns, tbl.FK.Outgoing[0].Columns)
+			require.Equal(t, tc.refCols, tbl.FK.Outgoing[0].RefColumns)
+		}
+
+		if tc.parent == "" {
+			continue
+		}
+		single, err = getTableMetadata(ctx, db, tc.parent, driver.WithRowCounts)
+		require.NoError(t, err)
+		for _, tbl := range []*metadata.Table{single, bulk[tc.parent]} {
+			require.NotNil(t, tbl.FK)
+			require.Len(t, tbl.FK.Incoming, 1)
+			require.Equal(t, tc.child, tbl.FK.Incoming[0].Table)
+			require.Equal(t, tc.columns, tbl.FK.Incoming[0].Columns)
+			require.Equal(t, tc.refCols, tbl.FK.Incoming[0].RefColumns)
+		}
+	}
+}
+
+// TestMetadata_RequestCount verifies that reading a source's metadata doesn't take
+// more requests when it has more tables, and that reading a table's doesn't take
+// more when it has more indexes (gh2262).
+func TestMetadata_RequestCount(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	count := func(tables, indexes int) (srcRequests, tblRequests int64) {
+		s := newSQLiteServer(t, `CREATE TABLE parent (id INTEGER PRIMARY KEY)`)
+		for i := range tables {
+			s.exec(t, fmt.Sprintf(`CREATE TABLE t%d (a INTEGER REFERENCES parent, b TEXT UNIQUE)`, i))
+			for j := range indexes {
+				s.exec(t, fmt.Sprintf(`CREATE INDEX t%d_%d ON t%d (a, b)`, i, j, i))
+			}
+		}
+
+		all, err := getAllTableMetadata(ctx, s.db, "main", driver.WithRowCounts)
+		require.NoError(t, err)
+		require.Len(t, all, tables+1)
+		for _, tbl := range all[1:] {
+			require.NotNil(t, tbl.FK, tbl.Name)
+			require.Len(t, tbl.FK.Outgoing, 1)
+			require.Len(t, tbl.UniqueConstraints, 1)
+			require.Len(t, tbl.Indexes, indexes+1)
+		}
+		srcRequests = s.requests.Swap(0)
+
+		tbl, err := getTableMetadata(ctx, s.db, "t0", driver.WithRowCounts)
+		require.NoError(t, err)
+		require.Len(t, tbl.Indexes, indexes+1)
+		return srcRequests, s.requests.Load()
+	}
+
+	fewSource, fewTable := count(2, 1)
+	manySource, manyTable := count(20, 5)
+	require.Equal(t, fewSource, manySource, "source")
+	require.Equal(t, fewTable, manyTable, "table")
+}
+
+// TestMetadata_BulkMatchesSingleTable verifies that inspecting a source reports
+// the same keys and indexes as inspecting each of its tables.
+func TestMetadata_BulkMatchesSingleTable(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	s := newSQLiteServer(t)
+	db := s.db
+
+	for _, stmt := range []string{
+		`CREATE TABLE a (x INTEGER, y TEXT, z TEXT, PRIMARY KEY (y, x), UNIQUE (z, x))`,
+		`CREATE TABLE b (
+			id INTEGER PRIMARY KEY,
+			x INTEGER, y TEXT,
+			a2 INTEGER REFERENCES b (id) ON DELETE SET NULL,
+			FOREIGN KEY (y, x) REFERENCES a (y, x) ON UPDATE CASCADE
+		)`,
+		`CREATE UNIQUE INDEX b_xy ON b (y, x)`,
+		`CREATE INDEX b_mixed ON b (lower(y), x)`,
+		// An index with only expression keys isn't reported.
+		`CREATE INDEX b_expr ON b (lower(y))`,
+		`CREATE TABLE "odd ""name""" (v TEXT UNIQUE)`,
+		`CREATE TABLE plain (v TEXT)`,
+		`CREATE VIEW b_view AS SELECT * FROM b`,
+	} {
+		s.exec(t, stmt)
+	}
+
+	all, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
+	require.NoError(t, err)
+	require.Len(t, all, 5)
+	metadata.LinkForeignKeys(lg.FromContext(ctx), &metadata.Source{Tables: all})
+	for _, bulk := range all {
+		single, err := getTableMetadata(ctx, db, bulk.Name, driver.WithRowCounts)
+		require.NoError(t, err)
+		require.Equal(t, single.FK, bulk.FK, bulk.Name)
+		require.Equal(t, single.UniqueConstraints, bulk.UniqueConstraints, bulk.Name)
+		require.Equal(t, single.Indexes, bulk.Indexes, bulk.Name)
+	}
+
+	b := (&metadata.Source{Tables: all}).Table("b")
+	require.Len(t, b.FK.Outgoing, 2)
+	require.Len(t, b.FK.Incoming, 1)
+	gotIndexes := map[string][]string{}
+	for _, idx := range b.Indexes {
+		gotIndexes[idx.Name] = idx.Columns
+	}
+	require.Equal(t, map[string][]string{"b_xy": {"y", "x"}, "b_mixed": {"", "x"}}, gotIndexes)
+}
+
+// TestMetadataForeignKeys_CaseInsensitive tests a REFERENCES clause that spells
+// the parent table's name in a different case, for a table that's also
+// inspected under a different case (gh1311).
+func TestMetadataForeignKeys_CaseInsensitive(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	s := newSQLiteServer(t)
+	db := s.db
+
+	for _, stmt := range []string{
+		`CREATE TABLE parent (id INTEGER PRIMARY KEY, code TEXT UNIQUE)`,
+		`CREATE TABLE child (parent_id INTEGER REFERENCES PARENT)`,
+	} {
+		s.exec(t, stmt)
+	}
+
+	allTables, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
+	require.NoError(t, err)
+	srcMeta := &metadata.Source{Tables: allTables}
+	metadata.LinkForeignKeys(lg.FromContext(ctx), srcMeta)
+	single, err := getTableMetadata(ctx, db, "Parent", driver.WithRowCounts)
+	require.NoError(t, err)
+
+	for _, parent := range []*metadata.Table{single, srcMeta.Table("parent")} {
+		require.NotNil(t, parent)
+		require.Equal(t, "parent", parent.Name)
+		require.NotNil(t, parent.FK)
+		require.Len(t, parent.FK.Incoming, 1)
+		require.Equal(t, "child", parent.FK.Incoming[0].Table)
+		require.Equal(t, "parent", parent.FK.Incoming[0].RefTable)
+		require.Equal(t, []string{"id"}, parent.FK.Incoming[0].RefColumns)
+		require.Len(t, parent.Indexes, 1)
+		require.Equal(t, "parent", parent.Indexes[0].Table)
+		require.Len(t, parent.UniqueConstraints, 1)
+		require.Equal(t, "parent", parent.UniqueConstraints[0].Table)
+	}
+}
+
+// TestBuildCreateTableStmt_EmptyColName verifies that a column named "" isn't
+// made the primary key of a table that has none (gh2296).
+func TestBuildCreateTableStmt_EmptyColName(t *testing.T) {
+	tblDef := schema.NewTable("data", []string{"", "a"}, []kind.Kind{kind.Int, kind.Int})
+	require.NotContains(t, buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef), "PRIMARY KEY")
+
+	tblDef.PKColName = "a"
+	require.Contains(t, buildCreateTableStmt(tablefq.New(tblDef.Name), tblDef), `"a" INTEGER PRIMARY KEY`)
 }

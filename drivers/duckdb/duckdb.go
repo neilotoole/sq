@@ -1,12 +1,15 @@
 package duckdb
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/big"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +17,7 @@ import (
 	duckdbdriver "github.com/duckdb/duckdb-go/v2" // also registers the "duckdb" sql driver
 	"github.com/shopspring/decimal"
 
+	"github.com/neilotoole/sq/drivers/internal/dbprops"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -60,6 +64,70 @@ var _ driver.SQLDriver = (*driveri)(nil)
 // driveri is the DuckDB implementation of driver.SQLDriver.
 type driveri struct {
 	log *slog.Logger
+
+	// database is the name of the source's database, which DuckDB derives from
+	// the name of the file. The fields catalog and schema are the names that
+	// statements give an unqualified table: see qualify. All three are set, or
+	// none, if the driver was opened for a source with a catalog or schema
+	// override. The session's current schema is the override too, but if the
+	// schema doesn't exist, or doesn't have the table, DuckDB also looks for an
+	// unqualified name in main. They're set only on the driver that a grip
+	// returns, not on the one that Provider returns.
+	database string
+	catalog  string
+	schema   string
+
+	// isScratch is true if the driver is for a scratch database that executes a
+	// query: see ScratchEngine.QueryDriver.
+	isScratch bool
+}
+
+// defaultSchema is the schema of a source without a schema override.
+const defaultSchema = "main"
+
+// forSource returns a driver like d, but with src's catalog and schema
+// overrides, if any. The arg db is a connection to src.
+func (d *driveri) forSource(ctx context.Context, db sqlz.DB, src *source.Source) (*driveri, error) {
+	if src.Catalog == "" && src.Schema == "" {
+		return &driveri{log: d.log, isScratch: d.isScratch}, nil
+	}
+
+	database, err := d.CurrentCatalog(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return &driveri{
+		log:       d.log,
+		database:  database,
+		catalog:   cmp.Or(src.Catalog, database),
+		schema:    cmp.Or(src.Schema, defaultSchema),
+		isScratch: d.isScratch,
+	}, nil
+}
+
+// qualify returns tbl with d's catalog and schema, if tbl has no schema and d
+// has an override. Otherwise it returns tbl unchanged, and DuckDB looks for an
+// unqualified name in the current schema, and then in main. It's for statements
+// that change a table: for a query, see grip.QualifyTable.
+//
+// It's an error if the catalog override isn't the source's database. A statement
+// that names that catalog usually fails, but not if it's a database that was
+// attached on the same connection. Then the statement would change that one.
+func (d *driveri) qualify(tbl tablefq.T) (tablefq.T, error) {
+	if tbl.Schema != "" || d.schema == "" {
+		return tbl, nil
+	}
+	if !identEqualFold(d.catalog, d.database) {
+		return tbl, errz.Errorf("duckdb: catalog {%s} isn't the source's database {%s}", d.catalog, d.database)
+	}
+	tbl.Catalog, tbl.Schema = d.catalog, d.schema
+	return tbl, nil
+}
+
+// isDatabase reports whether name is that of the source's database, or of one
+// that every DuckDB connection has.
+func (d *driveri) isDatabase(name string) bool {
+	return identEqualFold(name, d.database) || identEqualFold(name, "temp") || identEqualFold(name, "system")
 }
 
 // ConnParams implements driver.SQLDriver.
@@ -113,13 +181,26 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 	if err != nil {
 		return nil, err
 	}
-	g := &grip{log: d.log, db: db, src: src, drvr: d}
+	drvr, err := d.forSource(ctx, db, src)
+	if err != nil {
+		lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
+		return nil, err
+	}
+	g := &grip{log: d.log, db: db, src: src, drvr: drvr, readOnly: opensReadOnly(src, mode)}
 	g.semver.Prime(ver)
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
-	loc := src.Location
+// connInput checks that src can be opened with mode, and returns the DSN that
+// doOpen passes to duckdb-go.
+func (d *driveri) connInput(ctx context.Context, src *source.Source, mode driver.AccessMode) (string, error) {
+	loc := src.Location.Reveal()
+	if err := checkAccessMode(src); err != nil {
+		return "", err
+	}
+	if err := checkReadOnlyPath(src, mode); err != nil {
+		return "", err
+	}
 	if mode.IsReadOnly() {
 		// Defense-in-depth: an explicit read-only request against a
 		// location that explicitly demands write access (access_mode=
@@ -131,8 +212,8 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		// of entry point. Only explicit RO conflicts: implicit RO lets
 		// the location win (see ApplyReadOnlyToLocation).
 		if mode == driver.ModeReadOnlyExplicit {
-			if conflict, ok := d.DetectReadOnlyConflict(loc); ok {
-				return nil, errz.Errorf(
+			if conflict, ok := d.DetectReadOnlyConflict(src.Location); ok {
+				return "", errz.Errorf(
 					"duckdb: cannot open %s read-only: its location sets %s", src.Handle, conflict,
 				)
 			}
@@ -144,7 +225,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 				lga.Src, src)
 		}
 	}
-	dsn, err := dsnFromLocation(loc)
+	return dsnFromLocation(loc)
+}
+
+func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
+	dsn, err := d.connInput(ctx, src, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -170,12 +255,26 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 	// schema(), native SQL in sq sql and sq inspect follow it, not only the
 	// table names SLQ renders (#1744). SET schema is a cheap statement, not
 	// an extension load.
-	connector, err := duckdbdriver.NewConnector(dsn, schemaInitFn(ctx, src.Schema))
+	//
+	// A scratch database that executes a query has no override, but it needs a
+	// setting: see scratchInitStmt.
+	initFn := schemaInitFn(ctx, src.Schema)
+	if d.isScratch {
+		initFn = func(execer sqldriver.ExecerContext) error {
+			_, execErr := execer.ExecContext(context.Background(), scratchInitStmt, nil)
+			return errw(execErr)
+		}
+	}
+	connector, err := duckdbdriver.NewConnector(dsn, initFn)
 	if err != nil {
 		return nil, errz.Err(err)
 	}
 	db := sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
+	if err = checkOpenedReadOnly(ctx, src, db, mode); err != nil {
+		lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -186,14 +285,16 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 // named "x" found`) leaves the connection on its default schema, as before,
 // rather than failing it: sq doesn't check a config schema when it opens a
 // source, and SLQ can be rendered for such a source without reading it. A
-// query against it still fails, since its table names are qualified with the
+// query or write to it still fails, since sq qualifies the table names with the
 // override. The failure is logged at debug level.
 func schemaInitFn(ctx context.Context, schemaName string) func(sqldriver.ExecerContext) error {
 	if schemaName == "" {
 		return nil
 	}
 	log := lg.FromContext(ctx)
-	stmt := "SET schema = " + stringz.SingleQuote(schemaName)
+	// DuckDB parses the string as a possibly qualified name, so the name is
+	// quoted as an identifier too: 'a.b' means schema b of catalog a.
+	stmt := "SET schema = " + stringz.SingleQuote(stringz.DoubleQuote(schemaName))
 	return func(execer sqldriver.ExecerContext) error {
 		if _, err := execer.ExecContext(context.Background(), stmt, nil); err != nil {
 			log.Debug("DuckDB: schema override not applied to connection", lga.Schema, schemaName, lga.Err, err)
@@ -209,7 +310,7 @@ func schemaInitFn(ctx context.Context, schemaName string) func(sqldriver.ExecerC
 // a file path, with an optional query suffix.
 func dsnFromLocation(loc string) (string, error) {
 	if !strings.HasPrefix(loc, Prefix) {
-		return "", errz.Errorf("invalid duckdb location: %q", loc)
+		return "", errz.Errorf("invalid duckdb location: missing %q prefix", Prefix)
 	}
 	return loc[len(Prefix):], nil
 }
@@ -235,12 +336,12 @@ func filePathFromLocation(loc string) string {
 // source. Returns an error for non-DuckDB sources and for in-memory
 // (":memory:") locations.
 func PathFromLocation(src *source.Source) (string, error) {
-	if src.Type != drivertype.DuckDB {
-		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.DuckDB, src.Type)
+	if src.Type() != drivertype.DuckDB {
+		return "", errz.Errorf("driver {%s} does not support {%s}", drivertype.DuckDB, src.Type())
 	}
-	p := filePathFromLocation(src.Location)
+	p := filePathFromLocation(src.Location.Reveal())
 	if p == "" {
-		return "", errz.Errorf("duckdb source has no file path: %s", src.RedactedLocation())
+		return "", errz.Errorf("duckdb source has no file path: %s", src.Location.Display())
 	}
 	return p, nil
 }
@@ -299,8 +400,8 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, mode driver.Acce
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.DuckDB {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.DuckDB, src.Type)
+	if src.Type() != drivertype.DuckDB {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.DuckDB, src.Type())
 	}
 	return src, nil
 }
@@ -357,7 +458,11 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 	// DuckDB (unlike SQLite) returns accurate column type metadata even with
 	// no rows, so LIMIT 0 or WHERE 0=1 is sufficient.
 	enquote := d.Dialect().Enquote
-	tblNameQuoted := enquote(tblName)
+	tbl, err := d.qualify(tablefq.New(tblName))
+	if err != nil {
+		return nil, err
+	}
+	tblNameQuoted := tbl.Render(enquote)
 
 	colsClause := "*"
 	if len(colNames) > 0 {
@@ -510,9 +615,17 @@ func newRecordFuncForDuckDB(log *slog.Logger, recMeta record.Meta) driver.NewRec
 
 			// ---- floats ----
 			case float32:
-				rec[i] = coerceDuckDBFloat(recMeta, i, float64(v))
+				var err error
+				rec[i], err = coerceDuckDBFloat(recMeta, i, float64(v))
+				if err != nil {
+					return nil, err
+				}
 			case float64:
-				rec[i] = coerceDuckDBFloat(recMeta, i, v)
+				var err error
+				rec[i], err = coerceDuckDBFloat(recMeta, i, v)
+				if err != nil {
+					return nil, err
+				}
 
 			// ---- DECIMAL (duckdb.Decimal → shopspring decimal.Decimal) ----
 			case duckdbdriver.Decimal:
@@ -605,18 +718,25 @@ func newRecordFuncForDuckDB(log *slog.Logger, recMeta record.Meta) driver.NewRec
 // the other drivers. DuckDB still computed the value in float, so it can carry
 // float drift; this is the same tradeoff accepted for sqlite3/rqlite. Otherwise
 // the column defaults to float and the value is returned unchanged.
-func coerceDuckDBFloat(recMeta record.Meta, i int, v float64) any {
+func coerceDuckDBFloat(recMeta record.Meta, i int, v float64) (any, error) {
 	if recMeta[i].Kind() == kind.Decimal {
-		return decimal.NewFromFloat(v)
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return nil, errz.Errorf("duckdb: cannot convert %v to decimal for column {%s}", v, recMeta[i].Name())
+		}
+		return decimal.NewFromFloat(v), nil
 	}
 	record.SetKindIfUnknown(recMeta, i, kind.Float)
-	return v
+	return v, nil
 }
 
 // CreateTable implements driver.SQLDriver.
 func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-	stmt := buildCreateTableStmt(tblDef)
-	_, err := db.ExecContext(ctx, stmt)
+	tbl, err := d.qualify(tablefq.New(tblDef.Name))
+	if err != nil {
+		return err
+	}
+	stmt := buildCreateTableStmt(tbl, tblDef)
+	_, err = db.ExecContext(ctx, stmt)
 	return errw(err)
 }
 
@@ -664,7 +784,19 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	}
 	defer lg.WarnIfFuncError(d.log, lgm.CloseDB, db.Close)
 
-	affected, err := sqlz.ExecAffected(ctx, db, "DELETE FROM "+stringz.DoubleQuote(tbl))
+	// Use src's override rather than d's: d may be Provider's driver, or that of
+	// another source.
+	drvr, err := d.forSource(ctx, db, src)
+	if err != nil {
+		return 0, err
+	}
+
+	fq, err := drvr.qualify(tablefq.New(tbl))
+	if err != nil {
+		return 0, err
+	}
+
+	affected, err := sqlz.ExecAffected(ctx, db, "DELETE FROM "+tblfmt(fq))
 	if err != nil {
 		return 0, errw(err)
 	}
@@ -673,11 +805,26 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 
 // TableExists implements driver.SQLDriver.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	return tableExists(ctx, db, tbl)
+	if d.schema == "" {
+		return tableExists(ctx, db, "", tbl)
+	}
+	schma, err := d.lookupSchema(ctx, db, d.schema)
+	if err != nil {
+		return false, err
+	}
+	return tableExists(ctx, db, schma, tbl)
 }
 
 // ListTableNames implements driver.SQLDriver.
 func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, tables, views bool) ([]string, error) {
+	schma = cmp.Or(schma, d.schema)
+	if schma != "" && (tables || views) {
+		var err error
+		schma, err = d.lookupSchema(ctx, db, schma)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return listTableNames(ctx, db, schma, tables, views)
 }
 
@@ -689,11 +836,17 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 	fromTbl, toTbl tablefq.T, copyData bool,
 ) (int64, error) {
-	toQ := toTbl.Render(stringz.DoubleQuote)
-	fromQ := fromTbl.Render(stringz.DoubleQuote)
+	toTbl, err := d.qualify(toTbl)
+	if err != nil {
+		return 0, err
+	}
+	if fromTbl, err = d.qualify(fromTbl); err != nil {
+		return 0, err
+	}
+	toQ, fromQ := tblfmt(toTbl), tblfmt(fromTbl)
 
 	createStmt := fmt.Sprintf("CREATE TABLE %s AS SELECT * FROM %s WHERE 0=1", toQ, fromQ)
-	if _, err := db.ExecContext(ctx, createStmt); err != nil {
+	if _, err = db.ExecContext(ctx, createStmt); err != nil {
 		return 0, errw(err)
 	}
 	if !copyData {
@@ -710,36 +863,54 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 
 // DropTable implements driver.SQLDriver.
 func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifExists bool) error {
-	var stmt string
-	if ifExists {
-		stmt = "DROP TABLE IF EXISTS " + tbl.Render(stringz.DoubleQuote)
-	} else {
-		stmt = "DROP TABLE " + tbl.Render(stringz.DoubleQuote)
+	tbl, err := d.qualify(tbl)
+	if err != nil {
+		return err
 	}
-	_, err := db.ExecContext(ctx, stmt)
+	stmt := "DROP TABLE " + tblfmt(tbl)
+	if ifExists {
+		stmt = "DROP TABLE IF EXISTS " + tblfmt(tbl)
+	}
+	_, err = db.ExecContext(ctx, stmt)
 	return errw(err)
 }
 
 // AlterTableRename implements driver.SQLDriver.
 func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, oldName, newName string) error {
-	return alterTableRename(ctx, db, oldName, newName)
+	tbl, err := d.qualify(tablefq.New(oldName))
+	if err != nil {
+		return err
+	}
+	return alterTableRename(ctx, db, tbl, newName)
 }
 
 // AlterTableAddColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tblName, colName string, k kind.Kind) error {
-	return alterTableAddColumn(ctx, db, tblName, colName, k)
+	tbl, err := d.qualify(tablefq.New(tblName))
+	if err != nil {
+		return err
+	}
+	return alterTableAddColumn(ctx, db, tbl, colName, k)
 }
 
 // AlterTableRenameColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tblName, oldCol, newCol string) error {
-	return alterTableRenameColumn(ctx, db, tblName, oldCol, newCol)
+	tbl, err := d.qualify(tablefq.New(tblName))
+	if err != nil {
+		return err
+	}
+	return alterTableRenameColumn(ctx, db, tbl, oldCol, newCol)
 }
 
 // AlterTableColumnKinds implements driver.SQLDriver.
 func (d *driveri) AlterTableColumnKinds(
 	ctx context.Context, db sqlz.DB, tblName string, colNames []string, kinds []kind.Kind,
 ) error {
-	return alterTableColumnKinds(ctx, db, tblName, colNames, kinds)
+	tbl, err := d.qualify(tablefq.New(tblName))
+	if err != nil {
+		return err
+	}
+	return alterTableColumnKinds(ctx, db, tbl, colNames, kinds)
 }
 
 // DBProperties implements driver.SQLDriver. It returns DuckDB's current
@@ -749,7 +920,7 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 	// duckdb_settings() returns (name VARCHAR, value VARCHAR, description VARCHAR,
 	// input_type VARCHAR, scope VARCHAR). The value column can be NULL for some
 	// settings.
-	const q = `SELECT name, value FROM duckdb_settings() ORDER BY name`
+	const q = `SELECT name, value, input_type FROM duckdb_settings() ORDER BY name`
 
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
@@ -760,17 +931,13 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 	m := make(map[string]any)
 	for rows.Next() {
 		var (
-			name string
-			val  sql.NullString
+			name, inputType string
+			val             sql.NullString
 		)
-		if err = rows.Scan(&name, &val); err != nil {
+		if err = rows.Scan(&name, &val, &inputType); err != nil {
 			return nil, errw(err)
 		}
-		if val.Valid {
-			m[name] = val.String
-		} else {
-			m[name] = nil
-		}
+		m[name] = settingValue(name, inputType, val)
 	}
 
 	if err = rows.Err(); err != nil {
@@ -778,6 +945,31 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 	}
 
 	return m, nil
+}
+
+func settingValue(name, inputType string, val sql.NullString) any {
+	if !val.Valid {
+		return nil
+	}
+	if val.String != "" && location.IsSecretQueryParam(name) {
+		return stringz.Redacted
+	}
+	// A setting such as custom_extension_repository can contain a URL
+	// with credentials even when the setting name itself is innocuous.
+	if dbprops.IsSecretURL(val.String) {
+		return stringz.Redacted
+	}
+	switch inputType {
+	case "BOOLEAN":
+		if b, err := strconv.ParseBool(val.String); err == nil {
+			return b
+		}
+	case "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "UHUGEINT":
+		return dbprops.Integer(val.String)
+	case "FLOAT", "DOUBLE":
+		return dbprops.Float(val.String)
+	}
+	return val.String
 }
 
 // grip is the DuckDB implementation of driver.Grip.
@@ -794,6 +986,9 @@ type grip struct {
 	// file; calling Close multiple times can produce file-handle errors on
 	// Windows.
 	closeOnce sync.Once
+
+	// readOnly is true if DuckDB has the database open read-only.
+	readOnly bool
 }
 
 var _ driver.Grip = (*grip)(nil)
@@ -813,9 +1008,35 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, g.readOnly
+}
+
+// QualifyTable implements driver.Grip. In X.TABLE, DuckDB takes X to be a
+// database or a schema, whichever exists. If both do, as with schema "sales" in
+// sales.duckdb, that's an error. So QualifyTable says which one X is:
+//
+//   - If X is the catalog override, it adds the default schema.
+//   - If X is the schema override, it adds the name of the source's database, but
+//     only if a database can have the name X. It can't always do so: DuckDB
+//     finds information_schema.tables, but not sales.information_schema.tables.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	tbl := tablefq.T{Catalog: g.src.Catalog, Schema: g.src.Schema, Table: tblName}
+	switch {
+	case tbl.Catalog == "" && tbl.Schema == "":
+	case tbl.Schema == "":
+		tbl.Schema = defaultSchema
+	case tbl.Catalog == "" && g.drvr.isDatabase(tbl.Schema):
+		tbl.Catalog = g.drvr.database
+	}
+	return tbl
+}
+
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
-	return getSourceMetadata(ctx, g.src, g.db, noSchema)
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
+	return getSourceMetadata(ctx, g.src, g.db, noSchema, counts)
 }
 
 // DBSemver implements driver.Grip.
@@ -824,7 +1045,8 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	catalog, err := g.drvr.CurrentCatalog(ctx, g.db)
 	if err != nil {
 		return nil, err
@@ -832,39 +1054,36 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	if g.src.Catalog != "" && !identEqualFold(g.src.Catalog, catalog) {
 		// The lookup and its schema mapping assume the source's own
 		// database. A query against the source names the catalog override,
-		// which is something else: another database, or a schema, which
-		// DuckDB also accepts there. So report only what the query finds.
+		// which can be another database, such as DuckDB's own "system". So
+		// report only what the query finds.
 		notFound := driver.NewNotExistError(errz.Errorf(
 			"table {%s} not found: catalog {%s} isn't the database of %s",
 			tblName, g.src.Catalog, g.src.Handle,
 		), "")
-		return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, notFound)
+		return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.QualifyTable(tblName), notFound)
 	}
 
-	schemaName, err := g.lookupSchema(ctx)
+	schemaName, err := g.drvr.lookupSchema(ctx, g.db, g.src.Schema)
 	if err != nil {
 		return nil, err
 	}
-	countName := tablefq.T{Catalog: g.src.Catalog, Schema: g.src.Schema, Table: tblName}.
-		Render(g.drvr.Dialect().Enquote)
-	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, countName)
+	fqName := g.QualifyTable(tblName)
+	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, fqName.Render(g.drvr.Dialect().Enquote), counts)
 	// The lookup searches only non-internal tables and views, so it misses
 	// an internal view such as duckdb_tables, which a query finds.
-	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
+	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, fqName, err)
 }
 
-// lookupSchema returns the schema that TableMetadata searches: the source's
-// schema override, as a query against the source applies it, or else the
-// current schema. A catalog override doesn't change it: TableMetadata has
-// already checked that the override names the source's database.
-func (g *grip) lookupSchema(ctx context.Context) (string, error) {
-	if g.src.Schema == "" {
-		return g.drvr.CurrentSchema(ctx, g.db)
+// lookupSchema resolves a schema override for both table listings and
+// individual table lookups in the source's database.
+func (d *driveri) lookupSchema(ctx context.Context, db sqlz.DB, override string) (string, error) {
+	if override == "" {
+		return d.CurrentSchema(ctx, db)
 	}
 
 	// The metadata queries match the schema name exactly, but DuckDB ignores
 	// case in an identifier, so find the name as the catalog spells it.
-	rows, err := g.db.QueryContext(ctx,
+	rows, err := db.QueryContext(ctx,
 		`SELECT schema_name FROM duckdb_schemas() WHERE database_name = current_database()`)
 	if err != nil {
 		return "", errw(err)
@@ -877,10 +1096,10 @@ func (g *grip) lookupSchema(ctx context.Context) (string, error) {
 		if err = rows.Scan(&name); err != nil {
 			return "", errw(err)
 		}
-		if name == g.src.Schema {
+		if name == override {
 			return name, nil
 		}
-		if match == "" && identEqualFold(name, g.src.Schema) {
+		if match == "" && identEqualFold(name, override) {
 			match = name
 		}
 	}
@@ -890,7 +1109,7 @@ func (g *grip) lookupSchema(ctx context.Context) (string, error) {
 	if match == "" {
 		// No such schema: the lookup doesn't find the table, and neither
 		// does a query.
-		return g.src.Schema, nil
+		return override, nil
 	}
 	return match, nil
 }

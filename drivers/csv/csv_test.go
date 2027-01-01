@@ -32,6 +32,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
@@ -113,8 +114,7 @@ func TestSakila_query(t *testing.T) {
 					th := testh.New(t)
 					src := th.Add(&source.Source{
 						Handle:   "@" + tc.file,
-						Type:     drvr,
-						Location: filepath.Join("testdata", "sakila-"+drvr.String(), tc.file+"."+drvr.String()),
+						Location: location.Parse(drvr, filepath.Join("testdata", "sakila-"+drvr.String(), tc.file+"."+drvr.String())),
 					})
 
 					sink, err := th.QuerySLQ(src.Handle+".data", nil)
@@ -439,14 +439,9 @@ func TestIngest_DuckDBDecimal(t *testing.T) {
 	for _, size := range []string{"100", "1"} {
 		t.Run(size, func(t *testing.T) {
 			ctx := t.Context()
-			tr := testrun.New(ctx, t, nil).Hush()
-			db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
-			require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
-			tr = testrun.New(ctx, t, tr).Hush()
-			require.NoError(t, tr.Exec("scratch", "@duck"))
-			run := testrun.New(ctx, t, tr).Hush()
-			require.NoError(t, run.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
-			run = testrun.New(ctx, t, run).Hush().PipeStdin("a,b\n1,1.5\n12345678901234567890123,0.1234567890123456789\n0,1.5\n")
+			tr := testrun.New(ctx, t, nil).Hush().UseDuckDBScratch()
+			require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
+			run := testrun.New(ctx, t, tr).Hush().PipeStdin("a,b\n1,1.5\n12345678901234567890123,0.1234567890123456789\n0,1.5\n")
 			require.NoError(t, run.Exec("--ingest.driver", "csv", "--ingest.header", "--csv", "--header=false",
 				".data | sum(.a), min(.b), max(.b)"))
 			require.Equal(t, [][]string{{"12345678901234567890124", "0.1234567890123456789", "1.5"}}, run.BindCSV())
@@ -669,6 +664,86 @@ func TestIngest_LateValue(t *testing.T) {
 	}
 }
 
+// TestIngest_BoolFilter verifies that a filter on a boolean column matches,
+// however the file spells true and false (#2552).
+func TestIngest_BoolFilter(t *testing.T) {
+	testCases := []struct {
+		name        string
+		yes, no     string
+		firstActive string // The active value of the first row, if not blank.
+		args        []string
+	}{
+		{name: "lower", yes: "true", no: "false"},
+		{name: "upper", yes: "TRUE", no: "FALSE"},
+		{name: "title", yes: "True", no: "False"},
+		{name: "lower_letter", yes: "t", no: "f"},
+		{name: "upper_letter", yes: "T", no: "F"},
+		{name: "yes_no", yes: "yes", no: "no"},
+		{name: "y_n", yes: "Y", no: "N"},
+		{name: "on_off", yes: "on", no: "off"},
+		{name: "mixed", yes: "TRUE", no: "n"},
+		{name: "mixed_with_digits", yes: "1", no: "false"},
+		// With a sample of one row, the column's kind changes to bool later.
+		{name: "late_after_blank", yes: "yes", no: "F", args: []string{"--ingest.sample-size=1"}},
+		{name: "late_after_int", yes: "yes", no: "F", firstActive: "1", args: []string{"--ingest.sample-size=1"}},
+		{name: "blank_not_null", yes: "yes", no: "F", args: []string{"--driver.csv.empty-as-null=false"}},
+	}
+
+	for ext, sep := range map[string]string{"csv": ",", "tsv": "\t"} {
+		for _, tc := range testCases {
+			t.Run(tu.Name(ext, tc.name), func(t *testing.T) {
+				rows := [][]string{
+					{"name", "active"}, {"x", tc.firstActive}, {"a", tc.yes}, {"b", tc.no}, {"c", tc.yes}, {"d", ""},
+				}
+				var sb strings.Builder
+				for _, row := range rows {
+					sb.WriteString(strings.Join(row, sep) + "\n")
+				}
+				fp := filepath.Join(tu.TempDir(t), "data."+ext)
+				require.NoError(t, os.WriteFile(fp, []byte(sb.String()), 0o600))
+
+				ctx := context.Background()
+				tr := testrun.New(ctx, t, nil).Hush()
+				require.NoError(t, tr.Exec("add", fp, "--handle", "@bool_filter", "--ingest.header"))
+				for _, arg := range tc.args {
+					key, val, _ := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+					tr = testrun.New(ctx, t, tr)
+					require.NoError(t, tr.Exec("config", "set", "--src", "@bool_filter", key, val))
+				}
+
+				query := func(q string) string {
+					tr = testrun.New(ctx, t, tr).Hush()
+					require.NoError(t, tr.Exec("--csv", "--header=false", "@bool_filter.data | "+q))
+					return strings.Join(strings.Fields(tr.Out.String()), " ")
+				}
+
+				wantTrue := "a c"
+				wantSum := "2"
+				if tc.firstActive == "1" {
+					wantTrue, wantSum = "x a c", "3"
+				}
+				require.Equal(t, wantTrue, query("where(.active == true) | .name"))
+				require.Equal(t, wantTrue, query("where(.active) | .name"))
+				require.Equal(t, "b", query("where(.active == false) | .name"))
+				require.Equal(t, "b", query("where(!.active) | .name"))
+				require.Equal(t, wantSum, query("sum(.active)"))
+			})
+		}
+	}
+}
+
+// TestIngest_LateValueBoolSpelling verifies that if a value after the sample
+// changes a boolean column to text, the earlier values keep the spelling that
+// they have in the file, other than those such as "yes" that were converted.
+func TestIngest_LateValueBoolSpelling(t *testing.T) {
+	const content = "a\nTRUE\nF\nTrue\n0\nf\nmaybe\n"
+	for _, sampleSize := range []int{0, 1} {
+		kinds, data := ingestCSVKindsData(t, content, sampleSize)
+		require.Equal(t, []kind.Kind{kind.Text}, kinds)
+		require.Equal(t, [][]string{{"TRUE"}, {"F"}, {"True"}, {"0"}, {"f"}, {"maybe"}}, data)
+	}
+}
+
 // TestIngest_LateValueBlankNotNull verifies that with empty-as-null off, a
 // column of blanks that widens to int after the sample holds null for each
 // blank, as when every row is sampled. Otherwise the blanks, inserted while
@@ -709,6 +784,70 @@ func TestIngest_LateValueStdin(t *testing.T) {
 	require.Len(t, got, 11)
 	require.Equal(t, []string{"1"}, got[0])
 	require.Equal(t, []string{"foo"}, got[10])
+}
+
+// TestIngest_LateValueNewlineInHeader verifies that a value after the sample
+// can widen a column when a column name contains a newline, whether or not it's
+// the widened column.
+func TestIngest_LateValueNewlineInHeader(t *testing.T) {
+	testCases := []struct {
+		name     string
+		content  string
+		wantCols []string
+		wantData [][]string
+	}{
+		{
+			name:     "other_column",
+			content:  "id,\"na\nme\"\n1,x\n2,y\noops,z\n",
+			wantCols: []string{"id", "na\nme"},
+			wantData: [][]string{{"1", "x"}, {"2", "y"}, {"oops", "z"}},
+		},
+		{
+			name:     "widened_column",
+			content:  "\"i\nd\",name\n1,x\n2,y\noops,z\n",
+			wantCols: []string{"i\nd", "name"},
+			wantData: [][]string{{"1", "x"}, {"2", "y"}, {"oops", "z"}},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			handle := "@newline_" + stringz.Uniq8()
+			fp := filepath.Join(tu.TempDir(t), "data.csv")
+			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
+
+			tr := testrun.New(ctx, t, nil).Hush()
+			require.NoError(t, tr.Exec("add", fp, "--handle", handle, "--ingest.header"))
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("config", "set", "--src", handle,
+				driver.OptIngestSampleSize.Key(), "1"))
+
+			// A panic while widening the column hangs the ingest, and canceling
+			// ctx doesn't end it. So run it in a goroutine, and stop waiting.
+			tr = testrun.New(ctx, t, tr).Hush()
+			errCh := make(chan error, 1)
+			go func() { errCh <- tr.Exec("inspect", "--json", handle+".data") }()
+			select {
+			case err := <-errCh:
+				require.NoError(t, err)
+			case <-time.After(30 * time.Second):
+				require.FailNow(t, "ingest didn't finish")
+			}
+
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			require.Len(t, tblMeta.Columns, len(tc.wantCols))
+			for i, wantCol := range tc.wantCols {
+				require.Equal(t, wantCol, tblMeta.Columns[i].Name)
+				require.Equal(t, kind.Text, tblMeta.Columns[i].Kind)
+			}
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--csv", "--header=false", handle+".data"))
+			require.Equal(t, tc.wantData, tr.BindCSV())
+		})
+	}
 }
 
 // inventoryCSV is the example of #1886: IDs that look numeric, some of which
@@ -1116,8 +1255,7 @@ func TestIngest_Kind_Timestamp(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
-				Type:     drivertype.TSV,
-				Location: filepath.Join("testdata", tc.file+".tsv"),
+				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)
 
@@ -1179,8 +1317,7 @@ func TestIngest_Kind_Date(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
-				Type:     drivertype.TSV,
-				Location: filepath.Join("testdata", tc.file+".tsv"),
+				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)
 
@@ -1230,8 +1367,7 @@ func TestIngest_Kind_Time(t *testing.T) {
 			th := testh.New(t)
 			src := &source.Source{
 				Handle:   "@tsv/" + tc.file,
-				Type:     drivertype.TSV,
-				Location: filepath.Join("testdata", tc.file+".tsv"),
+				Location: location.Parse(drivertype.TSV, filepath.Join("testdata", tc.file+".tsv")),
 			}
 			src = th.Add(src)
 
@@ -1377,12 +1513,7 @@ func TestIngest_LateUUIDDuckDB(t *testing.T) {
 	const uuid = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
 	const input = "id,late,name\n" + uuid + ",,Alice\n," + uuid + ",Bob\n,,Carol\n"
 	ctx := t.Context()
-	tr := testrun.New(ctx, t, nil).Hush()
-	db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
-	require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
-	tr = testrun.New(ctx, t, tr).Hush()
-	require.NoError(t, tr.Exec("scratch", "@duck"))
-	tr = testrun.New(ctx, t, tr).Hush()
+	tr := testrun.New(ctx, t, nil).Hush().UseDuckDBScratch()
 	require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), "1"))
 
 	tr = testrun.New(ctx, t, tr).Hush().PipeStdin(input)
@@ -1393,6 +1524,81 @@ func TestIngest_LateUUIDDuckDB(t *testing.T) {
 	require.Nil(t, tr.JQ(".[0].late"))
 	require.Equal(t, uuid, tr.JQ(".[1].late"))
 	require.Nil(t, tr.JQ(".[2].late"))
+}
+
+// TestIngest_Header_AllText verifies that the header row of a CSV or TSV file
+// is detected when every column is text, unless the first row looks like data,
+// and that --ingest.header overrides detection. See #2458.
+func TestIngest_Header_AllText(t *testing.T) {
+	testCases := []struct {
+		name    string
+		content string
+		addArgs []string
+		want    [][]string
+	}{
+		{
+			name:    "header",
+			content: "name,city\nalice,Paris\nbob,Oslo\ncarol,Rome\n",
+			want:    [][]string{{"name", "city"}, {"alice", "Paris"}, {"bob", "Oslo"}, {"carol", "Rome"}},
+		},
+		{
+			name:    "dup_names",
+			content: "name,city,name\nalice,Paris,bob\n",
+			want:    [][]string{{"name", "city", "name_1"}, {"alice", "Paris", "bob"}},
+		},
+		{
+			name:    "dup_name_collision",
+			content: "name,name,name_1\nalice,bob,carol\n",
+			want:    [][]string{{"name", "name_2", "name_1"}, {"alice", "bob", "carol"}},
+		},
+		{
+			name:    "emails",
+			content: "a@x.com,https://x.com/1\nb@x.com,https://x.com/2\n",
+			want:    [][]string{{"A", "B"}, {"a@x.com", "https://x.com/1"}, {"b@x.com", "https://x.com/2"}},
+		},
+		{
+			name:    "override_false",
+			content: "name,city\nalice,Paris\n",
+			addArgs: []string{"--ingest.header=false"},
+			want:    [][]string{{"A", "B"}, {"name", "city"}, {"alice", "Paris"}},
+		},
+	}
+
+	for _, format := range []string{"csv", "tsv"} {
+		for _, tc := range testCases {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				content := tc.content
+				if format == "tsv" {
+					content = strings.ReplaceAll(content, ",", "\t")
+				}
+				fp := filepath.Join(tu.TempDir(t), "data."+format)
+				require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
+
+				tr := testrun.New(ctx, t, nil).Hush()
+				args := append([]string{"add", fp, "--handle", "@txt", "--driver", format}, tc.addArgs...)
+				require.NoError(t, tr.Exec(args...))
+
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", ".data"))
+				require.Equal(t, tc.want, tr.BindCSV())
+
+				if tc.name != "header" {
+					return
+				}
+
+				// These queries gave wrong results, without an error, when the
+				// header was read as data.
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", "--header=false", ".data | count"))
+				require.Equal(t, [][]string{{"3"}}, tr.BindCSV())
+
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("--csv", "--header=false", `.data | where(.city == "Oslo") | .name`))
+				require.Equal(t, [][]string{{"bob"}}, tr.BindCSV())
+			})
+		}
+	}
 }
 
 // TestIngest_Kind_UUID_NoHeader verifies that a UUID column doesn't make a
@@ -1490,9 +1696,9 @@ func TestIngest_Kind_UUID_StaleCache(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, oldDB.Close())
 
-	sum, err := checksum.ForFile(src.Location)
+	sum, err := checksum.ForFile(src.Location.Reveal())
 	require.NoError(t, err)
-	require.NoError(t, checksum.WriteFile(filepath.Join(leafDir, "checksums.txt"), sum, src.Location))
+	require.NoError(t, checksum.WriteFile(filepath.Join(leafDir, "checksums.txt"), sum, src.Location.Reveal()))
 
 	require.Equal(t, kind.UUID, inspectColKind(t, tr, handle, "id"))
 
@@ -1659,4 +1865,33 @@ func TestGenerateTimestampVals(t *testing.T) {
 	}
 
 	t.Logf("\n\n")
+}
+
+// TestTableMetadata_NoTable verifies that getting the metadata of a table is an
+// error, and not a panic, if the ingest cache has no table (gh2296).
+func TestTableMetadata_NoTable(t *testing.T) {
+	const handle = "@no_table"
+
+	ctx := context.Background()
+	fp := filepath.Join(tu.TempDir(t), "data.csv")
+	require.NoError(t, os.WriteFile(fp, []byte("a,b\n1,2\n"), 0o600))
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", fp, "--handle", handle))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("inspect", handle+".data"))
+
+	src, err := tr.Run.Config.Collection.Get(handle)
+	require.NoError(t, err)
+	_, cacheDB, _, err := tr.Run.Files.CachePaths(src)
+	require.NoError(t, err)
+	db, err := sql.Open("sqlite3", cacheDB)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `DROP TABLE "data"`)
+	require.NoError(t, errz.Append(err, db.Close()))
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	err = tr.Exec("inspect", handle+".data")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 }

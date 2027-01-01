@@ -159,7 +159,6 @@ func TestDiffUnsupported(t *testing.T) {
 	for _, input := range []string{
 		`{"dependencies":{"x":["y"]}}`,
 		`{"$recursiveRef":"#/$defs/X","$defs":{"X":{"type":"string"}}}`,
-		`{"if":{"type":"integer"},"then":{"minimum":1},"else":{"type":"string"}}`,
 		`{"not":{"type":"null"}}`,
 		`{"patternProperties":{"^x":{"type":"string"}}}`,
 		`{"prefixItems":[{"type":"integer"}]}`,
@@ -172,6 +171,110 @@ func TestDiffUnsupported(t *testing.T) {
 	} {
 		_, err := outputShape([]byte(input))
 		require.ErrorContains(t, err, "unsupported comparison at $", input)
+	}
+}
+
+func TestDiffConditionalSource(t *testing.T) {
+	const source = `{"type":"object","properties":{"sources":{"items":{"$ref":"#/$defs/Source"}}},
+		"$defs":{
+			"Source":{"type":"object","required":["driver"],"properties":{"driver":{"type":"string"}},
+				"if":{"$ref":"#/$defs/CSV"},"then":{"properties":{"options":{"$ref":"#/$defs/CSVOptions"}}},
+				"else":{"if":{"properties":{"driver":{"enum":["mysql"]}},"required":["driver"]},
+					"then":{"properties":{"options":{"$ref":"#/$defs/MySQLOptions"}}},
+					"else":{"properties":{"options":{"$ref":"#/$defs/Fallback"}}}}},
+			"CSV":{"required":["driver"],"properties":{"driver":{"enum":["csv","tsv"]}}},
+			"CSVOptions":{"type":"object","properties":{"driver.csv.delim":{"type":"string","minLength":1}}},
+			"MySQLOptions":{"type":"object","properties":{"driver.mysql.tinyint1-as":{"enum":["bool","int"]}}},
+			"Fallback":{"type":"object","additionalProperties":true}}}`
+	const predicate = `{"properties":{"driver":{"enum":["tsv","csv"],"description":"format"}},"required":["driver"]}`
+	inline := strings.NewReplacer(
+		`{"$ref":"#/$defs/CSV"}`, predicate,
+		`CSVOptions`, `DelimitedOptions`,
+		`{"$ref":"#/$defs/Fallback"}`, `{"type":"object"}`,
+	).Replace(source)
+	require.Empty(t, changesFor(t, source, inline))
+	modified := strings.NewReplacer(
+		`["csv","tsv"]`, `["csv","psv"]`,
+		`"minLength":1`, `"minLength":2`,
+		`["bool","int"]`, `["bool","int","text"]`,
+		`"additionalProperties":true`, `"additionalProperties":false`,
+	).Replace(source)
+	require.Equal(t, []fieldChange{
+		{`sources[][if].driver`, "Enum value added", "absent", `"psv"`},
+		{`sources[][if].driver`, "Enum value removed", `"tsv"`, "absent"},
+		{`sources[][then].options["driver.csv.delim"]`, "minLength", "1", "2"},
+		{`sources[][else][then].options["driver.mysql.tinyint1-as"]`, "Enum value added", "absent", `"text"`},
+		{`sources[][else][else].options`, "additionalProperties", "any value", "not allowed"},
+	}, changesFor(t, source, modified))
+}
+
+func TestDiffConditionalPermutations(t *testing.T) {
+	const condition = `"if":{"properties":{"driver":{"enum":["csv","tsv"]}},"required":["driver","options"]}`
+	const then = `"then":{"minProperties":1}`
+	const otherwise = `"else":{"maxProperties":2}`
+	const both = `{` + condition + `,` + then + `,` + otherwise + `}`
+	require.Empty(t, changesFor(t, both, `{`+otherwise+`,`+then+`,`+
+		`"if":{"required":["options","driver"],"properties":{"driver":{"enum":["tsv","csv"]}}}}`))
+	require.Equal(t, []fieldChange{{"$[if].driver", "Presence", "required", "optional"}},
+		changesFor(t, both, strings.Replace(both, `["driver","options"]`, `["options"]`, 1)))
+	require.Equal(t, []fieldChange{{"$[else]", "maxProperties", "unspecified", "2"}},
+		changesFor(t, `{`+condition+`,`+then+`}`, both))
+	require.Equal(t, []fieldChange{{"$[then]", "minProperties", "1", "unspecified"}},
+		changesFor(t, both, `{`+condition+`,`+otherwise+`}`))
+	require.Equal(t, []fieldChange{{"$", "Conditional", "absent", "if/then/else"}}, changesFor(t, `{}`, both))
+	require.Equal(t, []fieldChange{{"$", "Conditional", "if/then/else", "absent"}}, changesFor(t, both, `{}`))
+	for _, inactive := range []string{
+		`{` + condition + `}`,
+		`{` + then + `,` + otherwise + `}`,
+		`{` + condition + `,"then":true,"else":{"description":"any"}}`,
+		`{"if":false,` + then + `}`,
+		`{"if":true,` + otherwise + `}`,
+	} {
+		require.Empty(t, changesFor(t, `{}`, inactive))
+	}
+	require.Equal(t, []fieldChange{{"$[then]", "schema", "unspecified", "false"}},
+		changesFor(t, `{`+condition+`,`+otherwise+`}`, `{`+condition+`,"then":false,`+otherwise+`}`))
+	// An if without branches in a reference cannot activate an else sibling.
+	require.Empty(t, changesFor(t, `{}`,
+		`{"$ref":"#/$defs/Predicate","else":false,"$defs":{"Predicate":{`+condition+`}}}`))
+}
+
+func TestDiffConditionalBranchOrder(t *testing.T) {
+	// Both predicates match csv. Reordering the chain changes which bound applies.
+	const first = `"if":{"properties":{"driver":{"enum":["csv"]}}},"then":{"minProperties":2}`
+	const second = `"if":{"properties":{"driver":{"enum":["csv","tsv"]}}},"then":{"minProperties":1}`
+	before := `{` + first + `,"else":{` + second + `}}`
+	after := `{` + second + `,"else":{` + first + `}}`
+	const input = `{"driver":"csv"}`
+	require.ErrorContains(t, validate(strings.NewReader(before), strings.NewReader(input)), "minProperties")
+	require.NoError(t, validate(strings.NewReader(after), strings.NewReader(input)))
+	require.Equal(t, []fieldChange{
+		{"$[if].driver", "Enum value added", "absent", `"tsv"`},
+		{"$[then]", "minProperties", "2", "1"},
+		{"$[else][if].driver", "Enum value removed", `"tsv"`, "absent"},
+		{"$[else][then]", "minProperties", "1", "2"},
+	}, changesFor(t, before, after))
+}
+
+func TestDiffConditionalUnsupported(t *testing.T) {
+	for _, tc := range []struct{ input, message string }{
+		{`{"if":{"not":{"type":"null"}},"then":false}`, `unsupported comparison at $[if]`},
+		{`{"if":{"type":"object"},"else":{"properties":{"x":{"$ref":"#/$defs/U"}}},
+			"$defs":{"U":{"contains":true}}}`, `unsupported comparison at $[else].x`},
+		{`{"if":true,"then":{"properties":{"child":{"$ref":"#/then"}}}}`, `recursive target inside then`},
+		{`{"if":{"type":"object"},"then":false,"$ref":"#/$defs/Other",
+			"$defs":{"Other":{"if":{"type":"string"},"else":false}}}`, `conflicting conditional constraints`},
+	} {
+		_, err := outputShape([]byte(tc.input))
+		require.ErrorContains(t, err, tc.message)
+	}
+	for _, input := range []string{
+		`{"if":{"type":"object"},"then":{"$ref":"#/$defs/Missing"}}`,
+		`{"if":{"$ref":"https://example.invalid/remote"},"else":false}`,
+		`{"if":{"type":"object"},"then":123}`,
+	} {
+		_, err := outputShape([]byte(input))
+		require.Error(t, err, input)
 	}
 }
 

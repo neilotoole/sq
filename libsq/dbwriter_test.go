@@ -3,6 +3,8 @@ package libsq_test
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -46,7 +49,7 @@ func TestDBWriter_cancelReleasesConnBeforeWait(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, qsink.Recs)
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 	destDB, err := destGrip.DB(ctx)
 	require.NoError(t, err)
@@ -91,7 +94,7 @@ func TestDBWriter_cancelWhileWaitingForConn(t *testing.T) {
 	ctxErrHook := func(ctx context.Context, _ record.Meta, _ driver.Grip, _ sqlz.DB) (bool, error) {
 		return false, ctx.Err()
 	}
-	w := libsq.NewDBWriter("test", grip, "probe", 0, ctxErrHook)
+	w := libsq.NewDBWriter("test", grip, "probe", 0, libsq.DBWriterPreWriteHook{Write: ctxErrHook})
 	done := make(chan error, 1)
 	go func() {
 		_, _, openErr := w.Open(ctx, cancel, nil)
@@ -132,6 +135,67 @@ func TestDBWriter_cancelDuringFinalBatchRollsBack(t *testing.T) {
 	var n int
 	require.NoError(t, grip.db.QueryRowContext(t.Context(), "SELECT count(*) FROM probe").Scan(&n))
 	require.Zero(t, n, "a canceled DBWriter must not commit")
+}
+
+// TestDBWriter_canceledInsertMayBeSaved verifies that if a write is canceled, Wait returns the
+// inserter's driver.CanceledWriteError, even though the tx is rolled back. If the write failed for
+// another reason, that's the only error.
+func TestDBWriter_canceledInsertMayBeSaved(t *testing.T) {
+	errMunge := errz.New("munge failed")
+
+	for _, canceled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("canceled_%t", canceled), func(t *testing.T) {
+			grip := newStubGrip(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			drvr := unknownInsertDriver{started: make(chan struct{})}
+			if !canceled {
+				drvr.mungeErr = errMunge
+			}
+			grip.sqlDriver = drvr
+			w := libsq.NewDBWriter("test", grip, "probe", 0)
+			recCh, _, err := w.Open(ctx, cancel, nil)
+			require.NoError(t, err)
+			<-drvr.started
+			if canceled {
+				cancel()
+			} else {
+				recCh <- record.Record{int64(1)}
+			}
+
+			_, err = w.Wait()
+			require.Equal(t, canceled, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+			if canceled {
+				require.ErrorIs(t, err, context.Canceled)
+				return
+			}
+			require.ErrorIs(t, err, errMunge)
+			require.NotErrorIs(t, err, context.Canceled)
+		})
+	}
+}
+
+// unknownInsertDriver is a driver.SQLDriver whose BatchInsert runs until it's canceled, and then
+// says that the insert may have been saved.
+type unknownInsertDriver struct {
+	writableSQLDriver
+	started  chan struct{}
+	mungeErr error
+}
+
+func (d unknownInsertDriver) NewBatchInsert(ctx context.Context, _ string, _ *sql.Conn, _ sqlz.DB,
+	_ *source.Source, _ string, _ []string,
+) (*driver.BatchInsert, error) {
+	errCh := make(chan error, 1)
+	go func() {
+		defer close(errCh)
+		close(d.started)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond) // The DBWriter then sees the cancellation before this error.
+		errCh <- driver.NewCanceledWriteError(ctx.Err())
+	}()
+	munge := func(record.Record) error { return d.mungeErr }
+	return driver.NewBatchInsert(make(chan []any), errCh, atomic.NewInt64(0), munge), nil
 }
 
 // stubGrip is a minimal driver.Grip over a plain SQLite *sql.DB. Only the
@@ -264,8 +328,7 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 	// it scans the first row.
 	badSrc := &source.Source{
 		Handle:   "@bad_" + stringz.Uniq8(),
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db")),
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db"))),
 	}
 	_, err := th.OpenDB(badSrc).ExecContext(ctx,
 		`CREATE TABLE src (x INTEGER); INSERT INTO src VALUES ('bad_int')`)
@@ -287,7 +350,7 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			destGrip, err := th.Grips().OpenJoin(ctx, src)
+			destGrip, err := th.Grips().OpenEphemeral(ctx)
 			require.NoError(t, err)
 
 			var opens int
@@ -311,6 +374,91 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 			require.Equal(t, 1, opens)
 			require.Equal(t, tc.wantRows, written)
 		})
+	}
+}
+
+// TestDBWriter_waitsForSQLiteWriter verifies that a write waits, up to the busy
+// timeout, for another writer of the SQLite file. SQLite waits only if the tx
+// takes the write lock before it reads. Otherwise, the write fails at once with
+// "database is locked".
+//
+// By default, the tx takes the lock when it begins, so a write to an existing
+// table, which first reads the table's columns, waits (#2259). With
+// _txlock=deferred, only a write that creates its table waits, because the check
+// for an existing table runs before the tx begins (#2245).
+func TestDBWriter_waitsForSQLiteWriter(t *testing.T) {
+	for _, journalMode := range []string{"DELETE", "WAL"} {
+		for _, tc := range []struct {
+			name   string
+			exists bool
+			params string
+		}{
+			{name: "existing_table", exists: true},
+			{name: "new_table"},
+			{name: "new_table_deferred", params: "&_txlock=deferred"},
+		} {
+			t.Run(journalMode+"/"+tc.name, func(t *testing.T) {
+				th := testh.New(t)
+				ctx := th.Context
+				destGrip := th.Open(&source.Source{
+					Handle: "@dest",
+					Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(tu.TempDir(t), "dest.db")+
+						"?_busy_timeout=20000&_journal_mode="+journalMode+tc.params),
+				})
+				destDB, err := destGrip.DB(ctx)
+				require.NoError(t, err)
+				_, err = destDB.ExecContext(ctx, "CREATE TABLE other (id INTEGER)")
+				require.NoError(t, err)
+				if tc.exists {
+					_, err = destDB.ExecContext(ctx, "CREATE TABLE dest (actor_id INTEGER, first_name TEXT)")
+					require.NoError(t, err)
+				}
+
+				other, err := destDB.Conn(ctx)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = other.Close() })
+				_, err = other.ExecContext(ctx, "BEGIN IMMEDIATE; INSERT INTO other VALUES (1)")
+				require.NoError(t, err)
+
+				srcGrip := th.Open(th.Source(sakila.SL3))
+				hook := libsq.DBWriterCreateTableIfNotExistsHook("dest")
+				check := hook.Check
+				checked := make(chan struct{})
+				hook.Check = func(ctx context.Context, grip driver.Grip, conn sqlz.DB) (bool, error) {
+					defer close(checked)
+					return check(ctx, grip, conn)
+				}
+				w := libsq.NewDBWriter("test", destGrip, "dest", 16, hook)
+				done := make(chan error, 1)
+				go func() {
+					queryErr := libsq.QuerySQL(ctx, srcGrip, nil, w, nil,
+						"SELECT actor_id, first_name FROM actor LIMIT 5")
+					_, waitErr := w.Wait()
+					done <- errors.Join(queryErr, waitErr)
+				}()
+
+				select {
+				case <-checked:
+				case err = <-done:
+					t.Fatalf("write ended before it checked for the table: %v", err)
+				case <-time.After(10 * time.Second):
+					t.Fatal("write didn't get to checking for the table")
+				}
+				// The other writer is still active, so the write must wait.
+				select {
+				case err = <-done:
+					t.Fatalf("write didn't wait for the other writer: %v", err)
+				case <-time.After(300 * time.Millisecond):
+				}
+				_, err = other.ExecContext(ctx, "COMMIT")
+				require.NoError(t, err)
+				require.NoError(t, <-done)
+
+				var count int
+				require.NoError(t, destDB.QueryRowContext(ctx, "SELECT count(*) FROM dest").Scan(&count))
+				require.Equal(t, 5, count)
+			})
+		}
 	}
 }
 
@@ -340,7 +488,7 @@ func TestDBWriter_batchFailureStopsBlockedQuery(t *testing.T) {
 	src := th.Source(sakila.SL3)
 	srcGrip := th.Open(src)
 
-	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
 	require.NoError(t, err)
 	destDB, err := destGrip.DB(ctx)
 	require.NoError(t, err)
@@ -364,7 +512,7 @@ UNION ALL SELECT count(*) FROM
 		return false, err
 	}
 
-	w := libsq.NewDBWriter("test", destGrip, "dest", 16, validRow)
+	w := libsq.NewDBWriter("test", destGrip, "dest", 16, libsq.DBWriterPreWriteHook{Write: validRow})
 	errCh := make(chan error, 1)
 	go func() { errCh <- libsq.QuerySQL(ctx, srcGrip, nil, w, nil, query) }()
 
@@ -382,4 +530,65 @@ UNION ALL SELECT count(*) FROM
 	var count int
 	require.NoError(t, destDB.QueryRowContext(ctx, `SELECT count(*) FROM dest`).Scan(&count))
 	require.Zero(t, count)
+}
+
+// TestDBWriter_duplicateColumnNames verifies that DBWriter creates a destination
+// table and inserts rows using MungedNames when a query result contains
+// duplicate column names, such as a join on a shared column (gh1630).
+func TestDBWriter_duplicateColumnNames(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+
+	// Join actor and film_actor: both tables have actor_id and last_update.
+	qsink, err := th.QuerySQL(src, nil,
+		"SELECT * FROM actor JOIN film_actor ON actor.actor_id = film_actor.actor_id LIMIT 5")
+	require.NoError(t, err)
+	require.Len(t, qsink.Recs, 5)
+	wantCols := []string{
+		"actor_id", "first_name", "last_name", "last_update",
+		"actor_id_1", "film_id", "last_update_1",
+	}
+	require.Equal(t, wantCols, qsink.RecMeta.MungedNames())
+
+	destGrip, err := th.Grips().OpenEphemeral(ctx)
+	require.NoError(t, err)
+
+	writeOnce := func() {
+		w := libsq.NewDBWriter("test", destGrip, "joined_actors", 16,
+			libsq.DBWriterCreateTableIfNotExistsHook("joined_actors"))
+		wCtx, wCancel := context.WithCancel(ctx)
+		recCh, _, openErr := w.Open(wCtx, wCancel, qsink.RecMeta)
+		require.NoError(t, openErr)
+		for _, rec := range qsink.Recs {
+			recCh <- rec
+		}
+		close(recCh)
+		affected, waitErr := w.Wait()
+		require.NoError(t, waitErr)
+		require.Equal(t, int64(len(qsink.Recs)), affected)
+	}
+
+	// First insert creates the destination table with munged column names.
+	writeOnce()
+
+	// Second insert appends into the existing table with the same munged columns.
+	writeOnce()
+
+	destDB, err := destGrip.DB(ctx)
+	require.NoError(t, err)
+	rows, err := destDB.QueryContext(ctx, "SELECT * FROM joined_actors")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rows.Close() })
+
+	gotCols, err := rows.Columns()
+	require.NoError(t, err)
+	require.Equal(t, wantCols, gotCols)
+
+	var rowCount int
+	for rows.Next() {
+		rowCount++
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, 10, rowCount)
 }

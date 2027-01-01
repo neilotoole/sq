@@ -42,6 +42,12 @@ func (jt Type) HasPredicate() bool {
 	return jt != Cross
 }
 
+// IsOuter returns true if the join type can return rows that have no match in
+// one of the tables.
+func (jt Type) IsOuter() bool {
+	return jt != Inner && jt != Cross
+}
+
 const (
 	Inner           Type   = "inner_join"
 	JoinAlias       string = "join"

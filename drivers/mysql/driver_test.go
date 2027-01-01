@@ -1,17 +1,21 @@
 package mysql_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -119,6 +123,99 @@ func TestDriver_ListTableNames(t *testing.T) {
 	}
 }
 
+// TestDriver_MariaDB_SystemVersioned verifies that a system-versioned table,
+// which has its own TABLE_TYPE, is a table, and that a sequence isn't.
+func TestDriver_MariaDB_SystemVersioned(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.Maria)
+	ctx := th.Context
+
+	// TestSQLDriver_ListTableNames_ArgSchemaEmpty, which can run at the same
+	// time, requires that the database sorts names as Go does. MariaDB sorts an
+	// underscore after a letter, so these names must first differ in a letter.
+	parent := stringz.UniqTableName("sysver_a")
+	tbl := stringz.UniqTableName("sysver_b")
+	tblPeriod := stringz.UniqTableName("sysver_c")
+	seq := stringz.UniqTableName("sysver_d")
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			"DROP TABLE IF EXISTS " + tbl,
+			"DROP TABLE IF EXISTS " + parent,
+			"DROP TABLE IF EXISTS " + tblPeriod,
+			"DROP SEQUENCE IF EXISTS " + seq,
+		} {
+			_, err := db.ExecContext(ctx, stmt)
+			require.NoError(t, err)
+		}
+	})
+	for _, stmt := range []string{
+		"CREATE SEQUENCE " + seq,
+		"CREATE TABLE " + parent + " (id INT PRIMARY KEY)",
+		"CREATE TABLE " + tbl + " (id INT PRIMARY KEY, code VARCHAR(8) DEFAULT 'a', parent_id INT," +
+			" UNIQUE KEY uq_code (code), FOREIGN KEY (parent_id) REFERENCES " + parent + " (id)) WITH SYSTEM VERSIONING",
+		"INSERT INTO " + tbl + " (id, code) VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+		// This table declares the period columns, which are hidden otherwise.
+		"CREATE TABLE " + tblPeriod + " (id INT PRIMARY KEY, code INT, UNIQUE KEY uq_code (code)," +
+			" t1 TIMESTAMP(6) GENERATED ALWAYS AS ROW START, t2 TIMESTAMP(6) GENERATED ALWAYS AS ROW END," +
+			" PERIOD FOR SYSTEM_TIME (t1, t2)) WITH SYSTEM VERSIONING",
+		// The deleted row is history, so isn't counted.
+		"DELETE FROM " + tbl + " WHERE id = 3",
+	} {
+		_, err := db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	for _, tc := range []struct{ tables, views, want bool }{
+		{tables: true, want: true},
+		{tables: true, views: true, want: true},
+		{views: true},
+	} {
+		names, err := drvr.ListTableNames(ctx, db, "", tc.tables, tc.views)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, slices.Contains(names, tbl), "tables: %v, views: %v", tc.tables, tc.views)
+		require.NotContains(t, names, seq)
+	}
+
+	grip := th.Open(src)
+	srcMeta, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
+	require.NoError(t, err)
+	tblMeta, err := grip.TableMetadata(ctx, tbl, driver.WithRowCounts)
+	require.NoError(t, err)
+
+	for _, got := range []*metadata.Table{srcMeta.Table(tbl), tblMeta} {
+		require.NotNil(t, got)
+		require.Equal(t, sqlz.TableTypeTable, got.TableType)
+		require.Equal(t, "SYSTEM VERSIONED", got.DBTableType)
+		require.Equal(t, int64(2), got.RowCount)
+		require.Len(t, got.Columns, 3)
+		require.Len(t, got.UniqueConstraints, 1)
+		require.Equal(t, []string{"code"}, got.UniqueConstraints[0].Columns)
+		require.NotNil(t, got.FK)
+		require.Len(t, got.FK.Outgoing, 1)
+		require.Equal(t, parent, got.FK.Outgoing[0].RefTable)
+
+		idxCols := map[string][]string{}
+		for _, idx := range got.Indexes {
+			idxCols[idx.Name] = idx.Columns
+		}
+		require.Equal(t, []string{"id"}, idxCols["PRIMARY"])
+		require.Equal(t, []string{"code"}, idxCols["uq_code"])
+	}
+	require.Equal(t, tblMeta.Indexes, srcMeta.Table(tbl).Indexes)
+
+	// MariaDB adds the row-end column to each key. If the table declares the
+	// column, it's part of the constraint.
+	tblMeta, err = grip.TableMetadata(ctx, tblPeriod, driver.WithRowCounts)
+	require.NoError(t, err)
+	for _, got := range []*metadata.Table{srcMeta.Table(tblPeriod), tblMeta} {
+		require.NotNil(t, got)
+		require.Len(t, got.UniqueConstraints, 1)
+		require.Equal(t, []string{"code", "t2"}, got.UniqueConstraints[0].Columns)
+	}
+}
+
 func TestDriver_TableExistsAndColumnTypes(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
@@ -167,7 +264,7 @@ func TestDriver_CreateAlterDropTable(t *testing.T) {
 			tblDef.AutoIncrement = true
 
 			require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 			exists, err := drvr.TableExists(ctx, db, tblName)
 			require.NoError(t, err)
@@ -190,14 +287,14 @@ func TestDriver_CreateAlterDropTable(t *testing.T) {
 			// Rename the table.
 			newName := stringz.UniqTableName("review_alter_renamed")
 			require.NoError(t, drvr.AlterTableRename(ctx, db, tblName, newName))
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(newName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(newName)) })
 
 			exists, err = drvr.TableExists(ctx, db, newName)
 			require.NoError(t, err)
 			require.True(t, exists)
 
 			// DropTable with ifExists on a missing table is a no-op.
-			require.NoError(t, drvr.DropTable(ctx, db, tablefq.From("no_such_"+stringz.Uniq8()), true))
+			require.NoError(t, drvr.DropTable(ctx, db, tablefq.New("no_such_"+stringz.Uniq8()), true))
 		})
 	}
 }
@@ -214,8 +311,8 @@ func TestDriver_CopyTableAndTruncate(t *testing.T) {
 			ctx := th.Context
 
 			// Copy with data.
-			dst := tablefq.From(stringz.UniqTableName("review_copy"))
-			affected, err := drvr.CopyTable(ctx, db, tablefq.From(sakila.TblActor), dst, true)
+			dst := tablefq.New(stringz.UniqTableName("review_copy"))
+			affected, err := drvr.CopyTable(ctx, db, tablefq.New(sakila.TblActor), dst, true)
 			require.NoError(t, err)
 			require.Equal(t, int64(sakila.TblActorCount), affected)
 			t.Cleanup(func() { th.DropTable(src, dst) })
@@ -226,8 +323,8 @@ func TestDriver_CopyTableAndTruncate(t *testing.T) {
 			require.Equal(t, int64(sakila.TblActorCount), truncated)
 
 			// Copy without data (schema only).
-			dstEmpty := tablefq.From(stringz.UniqTableName("review_copy_empty"))
-			affected, err = drvr.CopyTable(ctx, db, tablefq.From(sakila.TblActor), dstEmpty, false)
+			dstEmpty := tablefq.New(stringz.UniqTableName("review_copy_empty"))
+			affected, err = drvr.CopyTable(ctx, db, tablefq.New(sakila.TblActor), dstEmpty, false)
 			require.NoError(t, err)
 			require.Zero(t, affected)
 			t.Cleanup(func() { th.DropTable(src, dstEmpty) })
@@ -249,7 +346,7 @@ func TestDriver_PrepareInsertAndUpdateStmt(t *testing.T) {
 			tblName := stringz.UniqTableName("review_prep")
 			tblDef := schema.NewTable(tblName, []string{"id", "name"}, []kind.Kind{kind.Int, kind.Text})
 			require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 			// Insert via prepared statement.
 			insErr := func() error {
@@ -306,7 +403,7 @@ func TestDriver_NewBatchInsert(t *testing.T) {
 			tblName := stringz.UniqTableName("review_batch")
 			tblDef := schema.NewTable(tblName, []string{"id", "name"}, []kind.Kind{kind.Int, kind.Text})
 			require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
 
 			// Batch insert requires a single dedicated connection, not the pool.
 			conn, err := db.Conn(ctx)
@@ -423,8 +520,8 @@ func TestDriver_ClosedDBErrors(t *testing.T) {
 			require.Error(t, drvr.AlterTableAddColumn(ctx, db, sakila.TblActor, "x", kind.Int))
 			require.Error(t, drvr.AlterTableRename(ctx, db, sakila.TblActor, "x"))
 			require.Error(t, drvr.AlterTableRenameColumn(ctx, db, sakila.TblActor, "first_name", "x"))
-			require.Error(t, drvr.DropTable(ctx, db, tablefq.From(sakila.TblActor), false))
-			_, err = drvr.CopyTable(ctx, db, tablefq.From(sakila.TblActor), tablefq.From("x"), true)
+			require.Error(t, drvr.DropTable(ctx, db, tablefq.New(sakila.TblActor), false))
+			_, err = drvr.CopyTable(ctx, db, tablefq.New(sakila.TblActor), tablefq.New("x"), true)
 			require.Error(t, err)
 		})
 	}
@@ -436,12 +533,13 @@ func TestDriver_BadSource(t *testing.T) {
 	t.Parallel()
 
 	th := testh.New(t)
-	drvr := th.SQLDriverFor(&source.Source{Type: drivertype.MySQL, Location: "mysql://x"})
+	drvr := th.SQLDriverFor(&source.Source{
+		Location: location.Parse(drivertype.MySQL, "mysql://x"),
+	})
 
 	badSrc := &source.Source{
 		Handle:   "@bad",
-		Type:     drivertype.MySQL,
-		Location: "mysql://", // too short to yield a DSN
+		Location: location.Parse(drivertype.MySQL, "mysql://"), // too short to yield a DSN
 	}
 
 	_, err := drvr.Open(th.Context, badSrc, driver.ModeReadWrite)

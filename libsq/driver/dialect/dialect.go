@@ -59,6 +59,11 @@ type Dialect struct {
 	// keywords that return rows).
 	ExecModeFor func(sql string) (ExecMode, error)
 
+	// RowKeywords are the upper-case keywords that mean that input which
+	// starts with a statement such as DELETE or CREATE may return rows. If
+	// empty, RETURNING is used. See [Dialect.NeverReturnsRows].
+	RowKeywords []string
+
 	// ClassifyFunc identifies proprietary calls before query planning.
 	// The name is lower-case without the leading underscore. The argument
 	// count distinguishes overloads such as SQLite's max(x) and max(x,y).
@@ -118,14 +123,6 @@ type Dialect struct {
 	// (sakila.actor).
 	Catalog bool
 
-	// CatalogConnect indicates that the driver connects to the source's
-	// catalog override, when one is set: the connection's current catalog
-	// is then the override, and an unqualified table name resolves in the
-	// override's default schema. For example, the Postgres and SQL Server
-	// drivers open the connection to that database, whereas DuckDB stays in
-	// the source's own database. It applies only when Catalog is true.
-	CatalogConnect bool
-
 	// IsRowsAffectedUnsupported indicates that this dialect does not reliably
 	// report rows affected for DML operations via sql.Result.RowsAffected().
 	// When true, callers should treat a 0 return from ExecSQL as "unknown"
@@ -147,9 +144,9 @@ type Dialect struct {
 	// The zero value, TxFull, is real database/sql transactions, as for
 	// Postgres, MySQL, SQL Server, Oracle, SQLite and DuckDB. TxNoOp means
 	// that the client fakes them, so writes aren't atomic (ClickHouse,
-	// rqlite). TxNone means that BeginTx fails (Databricks, Cassandra). For
-	// TxNoOp and TxNone, sq writes records without a transaction, so a failed
-	// write can leave rows already written.
+	// rqlite). TxNone means that BeginTx fails (Databricks, Cassandra,
+	// BigQuery). For TxNoOp and TxNone, sq writes records without a
+	// transaction, so a failed write can leave rows already written.
 	TxSupport TxSupport
 }
 
@@ -318,6 +315,9 @@ func DefaultExecModeFor(sqlStr string) (ExecMode, error) {
 		return "", errz.New("empty SQL string")
 	}
 
+	// FindPrefix returns "" for input that starts with a semicolon.
+	sqlStr = trimEmptyStmts(sqlStr)
+
 	// Use usql's FindPrefix to extract the statement prefix (first 6 words).
 	// Parameters: (sql, allowCComments, allowHashComments, allowMultilineComments)
 	// Standard SQL uses -- and /* */ comments, not C-style //; however, hash (#)
@@ -330,6 +330,12 @@ func DefaultExecModeFor(sqlStr string) (ExecMode, error) {
 	// Use usql's QueryExecType to determine if this is a query or statement.
 	// Returns (stmtType, isQuery) where isQuery=true means use Query().
 	_, isQuery := udrivers.QueryExecType(prefix, sqlStr)
+
+	// QueryExecType treats every statement that starts with WITH as a query,
+	// including "WITH ... INSERT". See withStmtIsExec.
+	if isQuery && withStmtIsExec(sqlStr) {
+		return ExecModeExec, nil
+	}
 
 	if isQuery {
 		return ExecModeQuery, nil

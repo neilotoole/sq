@@ -25,8 +25,10 @@ none), `tls`, `tls_ca`, `tls_cert`, `tls_key`, `tls_skip_verify`. An unknown par
 ## Full scans are refused by default
 
 A query that has to read a whole table, but doesn't return every row, fails with
-`scan of table "actor": disabled`. That includes `count`, `unique`, `group_by`, a join, and a
-`where` that has neither the whole partition key nor an indexed column.
+`scan of table "actor": disabled`. That includes `unique`, `group_by`, `max`, a join, and a `where`
+that has neither the whole partition key nor an indexed column, with or without a `count` after it.
+It also includes `order_by` with a row range, such as `order_by(.id) | .[0:10]`, even on the
+partition key: Cassandra sorts only the rows of a partition.
 
 1. Look at the key first: `sq inspect @cass.tbl -j`. In `layout`, `partitioning` is the partition
    key and `sort_order` the clustering columns.
@@ -42,16 +44,26 @@ A query that has to read a whole table, but doesn't return every row, fails with
    reads every row of the table from the cluster, so **ask before doing that on a production
    cluster**. `sq config set --src @cass driver.cassandra.allow-full-scan true` allows it for good.
 
-`.tbl` and `.tbl | .[0:10]` always run.
+`.tbl`, `.tbl | .[0:10]` and `.tbl | count` always run. A `count` makes Cassandra read the whole
+table, so it can be slow. If it times out, raise `timeout` in the source's location.
 
 ## Queries
 
 - `--render-sql` shows the CQL. A line such as `-- @cass: SELECT ...` is what Cassandra runs, and
-  the SQL after it runs in SQLite, on those rows.
+  the SQL under `-- sqlite3:` runs in SQLite, on those rows. With neither, the whole query is CQL.
 - Column names are case-sensitive.
 - Sorting on a `timeuuid`, or comparing one with `<` or `>`, works only where Cassandra can do it:
   on a clustering column, in the rows of one partition. Otherwise, use a `timestamp` column.
-- `sq sql` sends CQL unchanged, and doesn't refuse scans. `USE` isn't supported.
+- `sq sql` sends CQL unchanged, and doesn't refuse scans. `USE` applies to the statements after
+  it in the same argument or script: otherwise, use `--src.schema`.
+
+## CQL scripts
+
+Run a script with `sq sql --src @cass --script schema.cql`. A batch, from `BEGIN BATCH` to
+`APPLY BATCH`, is one statement. `USE` applies to the rest of the script. If the script creates its
+own keyspace, use a source whose location has no keyspace, or an existing one. Commands for `cqlsh`,
+such as `SOURCE`, `COPY` and `CONSISTENCY`, fail. If a statement fails, what ran before it stays. Many
+thousands of `INSERT` statements take minutes: for a lot of data, use `--insert`.
 
 ## Writes
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -63,15 +64,27 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, false
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
+}
+
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
-	md, err := getTableMetadata(ctx, g.db, tblName)
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
+	md, err := getTableMetadata(ctx, g.db, tblName, counts)
 	return md, enrichConnError(err, g.src)
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
-	md, err := getSourceMetadata(ctx, g.src, g.db, noSchema)
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
+	md, err := getSourceMetadata(ctx, g.src, g.db, noSchema, counts)
 	return md, enrichConnError(err, g.src)
 }
 

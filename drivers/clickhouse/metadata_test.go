@@ -26,6 +26,27 @@ import (
 
 var _ clickhouse.Provider // Ensure package is imported
 
+func TestClickHouse_DBProperties(t *testing.T) {
+	t.Parallel()
+	th, _, drvr, _, db := testh.NewWith(t, sakila.CH)
+	props, err := drvr.DBProperties(th.Context, db)
+	require.NoError(t, err)
+	require.Greater(t, len(props), 1000)
+	require.IsType(t, "", props["max_threads"])
+	require.IsType(t, false, props["join_use_nulls"])
+	require.NotContains(t, props, "version")
+
+	var database string
+	err = db.QueryRowContext(th.Context,
+		"SELECT value FROM system.settings WHERE name = 'database' AND NOT is_obsolete").Scan(&database)
+	if err == nil {
+		require.Equal(t, database, props["database"])
+	} else {
+		require.ErrorIs(t, err, sql.ErrNoRows)
+		require.NotContains(t, props, "database")
+	}
+}
+
 // TestKindFromClickHouseType tests type mapping from ClickHouse to sq kinds.
 func TestKindFromClickHouseType(t *testing.T) {
 	testCases := []struct {
@@ -213,6 +234,41 @@ func TestTableTypeFromEngine(t *testing.T) {
 	}
 }
 
+// TestMetadata_SourceMetadata_SchemaOverride verifies that the source's schema
+// override, which names a database, selects the database that is described, and
+// not the connection's current database.
+func TestMetadata_SourceMetadata_SchemaOverride(t *testing.T) {
+	const dbName = "information_schema"
+	th := testh.New(t)
+	src := th.Source(sakila.CH).Clone()
+	src.Handle += "_override"
+	src.Schema = dbName
+	th.Add(src)
+
+	grip := th.Open(src)
+	for _, noSchema := range []bool{true, false} {
+		md, err := grip.SourceMetadata(th.Context, noSchema, driver.WithRowCounts)
+		require.NoError(t, err)
+		require.Equal(t, dbName, md.Schema)
+		require.Equal(t, dbName, md.Catalog)
+		require.Equal(t, dbName, md.Name)
+		require.Equal(t, dbName, md.FQName)
+		if noSchema {
+			require.Empty(t, md.Tables)
+			continue
+		}
+
+		require.Contains(t, md.TableNames(), "schemata")
+		require.NotContains(t, md.TableNames(), sakila.TblActor)
+		for _, tbl := range md.Tables {
+			require.Equal(t, dbName+"."+tbl.Name, tbl.FQName)
+			if tbl.Name == "schemata" {
+				require.NotEmpty(t, tbl.ViewDefinition)
+			}
+		}
+	}
+}
+
 // TestMetadata_SourceMetadata tests source metadata retrieval.
 func TestMetadata_SourceMetadata(t *testing.T) {
 	tu.SkipShort(t, true)
@@ -225,7 +281,7 @@ func TestMetadata_SourceMetadata(t *testing.T) {
 	require.NotNil(t, md)
 
 	require.Equal(t, sakila.CH, md.Handle)
-	require.NotEmpty(t, md.Location)
+	require.NotEmpty(t, md.Location.Reveal())
 	require.Equal(t, "sakila", md.Name)
 	require.Equal(t, md.Name, md.FQName)
 	require.Equal(t, md.Name, md.Schema)
@@ -557,13 +613,13 @@ func TestClickHouse_ViewDefinition(t *testing.T) {
 	})
 
 	// Per-table path.
-	md, err := th.Open(src).TableMetadata(th.Context, view)
+	md, err := th.Open(src).TableMetadata(th.Context, view, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, md.ViewDefinition, "ViewDefinition must be set for a view")
 	require.Contains(t, md.ViewDefinition, "SELECT")
 
 	// Source-wide path.
-	srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+	srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	var srcView *metadata.Table
 	for _, t2 := range srcMd.Tables {
@@ -596,7 +652,7 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tbl) })
 
 	// Per-table path.
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
+	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, md.CheckConstraints, "expected at least one CHECK constraint")
 
@@ -613,7 +669,7 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 	require.Contains(t, found.Clause, "price")
 
 	// Source-wide path.
-	srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+	srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	var srcTbl *metadata.Table
 	for _, t2 := range srcMd.Tables {
@@ -631,6 +687,75 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 		}
 	}
 	require.NotNil(t, found2, "chk_price_pos should appear in source-wide metadata")
+}
+
+// TestClickHouse_RowCount verifies that a table's row count is -1, unknown, if
+// system.tables has no count for it, and that a table that's really empty has a
+// count of zero. Both the per-table and source-wide metadata paths are checked.
+func TestClickHouse_RowCount(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+
+	// The unique part must come last in each name: see
+	// stringz.HasUniqTableNameSuffix.
+	base := stringz.UniqTableName("row_count_base")
+	target := stringz.UniqTableName("row_count_target")
+	empty := stringz.UniqTableName("row_count_empty")
+	tinyLog := stringz.UniqTableName("row_count_tinylog")
+	view := stringz.UniqTableName("row_count_view")
+	mvTo := stringz.UniqTableName("row_count_mv_to")
+
+	const mergeTree = " (v Int32) ENGINE = MergeTree ORDER BY v"
+	// Each table is created after the tables that it reads.
+	tables := []struct {
+		name string // subtest name
+		tbl  string
+		kind string // TABLE or VIEW, for DROP
+		ddl  string
+		want int64
+	}{
+		{name: "base", tbl: base, kind: "TABLE", ddl: "CREATE TABLE " + base + mergeTree, want: 2},
+		{name: "target", tbl: target, kind: "TABLE", ddl: "CREATE TABLE " + target + mergeTree, want: 2},
+		{name: "empty", tbl: empty, kind: "TABLE", ddl: "CREATE TABLE " + empty + mergeTree, want: 0},
+		{
+			// ClickHouse doesn't track the row count of a TinyLog table.
+			name: "tinylog", tbl: tinyLog, kind: "TABLE", want: -1,
+			ddl: "CREATE TABLE " + tinyLog + " (v Int32) ENGINE = TinyLog",
+		},
+		{name: "view", tbl: view, kind: "VIEW", ddl: "CREATE VIEW " + view + " AS SELECT v FROM " + base, want: -1},
+		{
+			// This view's rows are in the target table. A materialized view that
+			// stores its own rows isn't tested here. It makes ClickHouse create a
+			// table named ".inner_id.<uuid>", which sorts before the Sakila tables,
+			// and could fail tests that run at the same time in other packages.
+			name: "mv_to", tbl: mvTo, kind: "VIEW", want: -1,
+			ddl: "CREATE MATERIALIZED VIEW " + mvTo + " TO " + target + " AS SELECT v FROM " + base,
+		},
+	}
+
+	for _, tc := range tables {
+		th.ExecSQL(src, tc.ddl)
+		t.Cleanup(func() { th.ExecSQL(src, "DROP "+tc.kind+" IF EXISTS "+tc.tbl) })
+	}
+	th.ExecSQL(src, "INSERT INTO "+base+" VALUES (1), (2)")
+	th.ExecSQL(src, "INSERT INTO "+tinyLog+" VALUES (1), (2)")
+
+	srcMeta, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
+	require.NoError(t, err)
+
+	for _, tc := range tables {
+		t.Run(tc.name, func(t *testing.T) {
+			tblMeta, err := th.Open(src).TableMetadata(th.Context, tc.tbl, driver.WithRowCounts)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, tblMeta.RowCount)
+
+			got := srcMeta.Table(tc.tbl)
+			require.NotNil(t, got)
+			require.Equal(t, tc.want, got.RowCount)
+		})
+	}
 }
 
 // TestClickHouse_Layout verifies that a table's sort order and partitioning
@@ -807,12 +932,12 @@ func TestClickHouse_Layout(t *testing.T) {
 	}
 
 	grip := th.Open(src)
-	srcMd, err := grip.SourceMetadata(th.Context, false)
+	srcMd, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	for tbl, wantLayout := range want {
 		// Per-table path.
-		md, err := grip.TableMetadata(th.Context, tbl)
+		md, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Equal(t, wantLayout, md.Layout, tbl)
 
@@ -823,7 +948,7 @@ func TestClickHouse_Layout(t *testing.T) {
 	}
 
 	// A sakila table, created with ORDER BY its id column.
-	md, err := grip.TableMetadata(th.Context, sakila.TblActor)
+	md, err := grip.TableMetadata(th.Context, sakila.TblActor, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
 		{Column: "actor_id", Direction: metadata.SortAsc},
@@ -1011,10 +1136,10 @@ func TestMetadata_TableVanished(t *testing.T) {
 				scanSrc := src.Clone()
 				scanSrc.Handle += "_" + tc.name
 				sep := "?"
-				if strings.Contains(scanSrc.Location, "?") {
+				if strings.Contains(scanSrc.Location.Reveal(), "?") {
 					sep = "&"
 				}
-				scanSrc.Location += sep + tc.dsnParams
+				scanSrc.Location = scanSrc.Location.WithText(scanSrc.Location.Reveal() + sep + tc.dsnParams)
 				scanDB = th.OpenDB(scanSrc)
 			}
 

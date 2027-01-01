@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -13,32 +14,30 @@ import (
 // (nil source, invalid handle) that are shadowed by earlier guards when
 // reached via the public VerifyIntegrity path.
 func TestValidSource(t *testing.T) {
-	require.Error(t, validSource(nil))
+	require.Error(t, ValidSource(nil))
 
 	// Invalid handle.
-	require.Error(t, validSource(&Source{
+	require.Error(t, ValidSource(&Source{
 		Handle:   "bad-handle",
-		Type:     drivertype.SQLite,
-		Location: "/tmp/x.db",
+		Location: location.Parse(drivertype.SQLite, "/tmp/x.db"),
 	}))
 
 	// Empty location.
-	require.Error(t, validSource(&Source{
-		Handle: "@x",
-		Type:   drivertype.SQLite,
+	require.Error(t, ValidSource(&Source{
+		Handle:   "@x",
+		Location: location.Parse(drivertype.SQLite, ""),
 	}))
 
 	// Unknown driver type.
-	require.Error(t, validSource(&Source{
+	require.Error(t, ValidSource(&Source{
 		Handle:   "@x",
-		Location: "/tmp/x.db",
+		Location: location.Parse(drivertype.None, "/tmp/x.db"),
 	}))
 
 	// Valid.
-	require.NoError(t, validSource(&Source{
+	require.NoError(t, ValidSource(&Source{
 		Handle:   "@x",
-		Type:     drivertype.SQLite,
-		Location: "/tmp/x.db",
+		Location: location.Parse(drivertype.SQLite, "/tmp/x.db"),
 	}))
 }
 
@@ -123,7 +122,10 @@ func TestCollection_nilEntryDefenseInDepth(t *testing.T) {
 		c := &Collection{}
 		c.data.Sources = []*Source{
 			nil,
-			{Handle: "@prod/real", Type: drivertype.Type("sqlite3"), Location: "/tmp/a.db"},
+			{
+				Handle:   "@prod/real",
+				Location: location.Parse(drivertype.Type("sqlite3"), "/tmp/a.db"),
+			},
 		}
 		return c
 	}
@@ -144,7 +146,6 @@ func TestCollection_nilEntryDefenseInDepth(t *testing.T) {
 	require.NotPanics(t, func() { _, _ = c.HandlesInGroup("prod") })
 	require.NotPanics(t, func() { _, _ = c.Tree("/") })
 	require.NotPanics(t, func() { _, _ = c.SetActive("@prod/real", false) })
-	require.NotPanics(t, func() { _, _ = c.SetScratch("@prod/real") })
 
 	clone := newColl().Clone()
 	require.Equal(t, []string{"@prod/real"}, clone.Handles())

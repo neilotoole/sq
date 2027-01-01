@@ -431,9 +431,12 @@ func (d *HunkDoc) Err() error {
 }
 
 // NewHunk returns a new hunk, where offset is the nominal line number in the
-// unified diff that this hunk would be part of. The returned hunk is not
-// sealed, and any call to [Hunk.Read] will block until [Hunk.Seal] is invoked.
-func (d *HunkDoc) NewHunk(offset int) (*Hunk, error) {
+// unified diff that this hunk would be part of. Args leftOffset and rightOffset
+// are the number of items, such as table rows, that precede the hunk on each
+// side; they differ from each other after an item is added or removed. The
+// returned hunk is not sealed, and any call to [Hunk.Read] will block until
+// [Hunk.Seal] is invoked.
+func (d *HunkDoc) NewHunk(offset, leftOffset, rightOffset int) (*Hunk, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -448,9 +451,11 @@ func (d *HunkDoc) NewHunk(offset int) (*Hunk, error) {
 	}
 
 	h := &Hunk{
-		offset:  offset,
-		sealed:  make(chan struct{}),
-		bodyBuf: d.bufFactory(),
+		offset:      offset,
+		leftOffset:  leftOffset,
+		rightOffset: rightOffset,
+		sealed:      make(chan struct{}),
+		bodyBuf:     d.bufFactory(),
 	}
 	d.hunks = append(d.hunks, h)
 	return h, nil
@@ -465,19 +470,27 @@ var (
 // [io.Reader]. The hunk is written to via [Hunk.Write], and then sealed via
 // [Hunk.Seal]. Until sealed, [Hunk.Read] blocks.
 type Hunk struct {
-	err     error
-	rdr     io.Reader
-	sealed  chan struct{}
-	bodyBuf ioz.Buffer
-	header  []byte
-	offset  int
-	rdrOnce sync.Once
-	mu      sync.Mutex
+	err         error
+	rdr         io.Reader
+	sealed      chan struct{}
+	bodyBuf     ioz.Buffer
+	header      []byte
+	offset      int
+	leftOffset  int
+	rightOffset int
+	rdrOnce     sync.Once
+	mu          sync.Mutex
 }
 
 // Offset returns the nominal offset of this hunk in its doc's body.
 func (h *Hunk) Offset() int {
 	return h.offset
+}
+
+// SideOffsets returns the number of items, such as table rows, that precede
+// the hunk on each side.
+func (h *Hunk) SideOffsets() (left, right int) {
+	return h.leftOffset, h.rightOffset
 }
 
 // Close implements io.Closer.
@@ -591,4 +604,27 @@ func terminateNewline(b []byte) []byte {
 	copy(s, b)
 	s[len(b)] = newline
 	return s
+}
+
+// WriteLines writes each line of text to w, between prefix and suffix. In a
+// diff, every line needs its own prefix, such as "+", but a table row can have
+// more than one line, if a value has newlines. Arg suffix must end with a
+// newline, because the line's own newline isn't written.
+//
+// It calls w.Write only once, because w is typically a [Hunk], whose buffer can
+// be a file. Then each call is a disk write.
+func WriteLines(w io.Writer, prefix, text, suffix []byte) error {
+	if len(text) == 0 {
+		return nil
+	}
+
+	numLines := bytes.Count(text, []byte{'\n'}) + 1
+	buf := make([]byte, 0, len(text)+numLines*(len(prefix)+len(suffix)))
+	for line := range bytes.Lines(text) {
+		buf = append(buf, prefix...)
+		buf = append(buf, bytes.TrimSuffix(line, []byte{'\n'})...)
+		buf = append(buf, suffix...)
+	}
+	_, err := w.Write(buf)
+	return errz.Err(err)
 }

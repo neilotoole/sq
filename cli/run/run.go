@@ -16,9 +16,11 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -75,6 +77,11 @@ type Run struct {
 	// ConfigStore manages config persistence.
 	ConfigStore config.Store
 
+	// OutputFile is the file that Stdout writes to if --output is set, or else
+	// nil. It isn't closed by [Run.Close]: once the run is closed, the CLI
+	// either commits or discards it.
+	OutputFile *ioz.OutputFile
+
 	// Stdin typically is os.Stdin, but can be changed for testing.
 	Stdin *os.File
 
@@ -99,9 +106,21 @@ type Run struct {
 	// the command's pre-run rebuilds the registry.
 	ExtraDriverProviders map[drivertype.Type]driver.Provider
 
+	// IngestEngine is the engine of each scratch DB that sq ingests a document
+	// into. If nil, cli.FinishRunInit uses SQLite. sq itself never sets it: tests
+	// use it to have sq use DuckDB. The ingest cache still expects SQLite, so with
+	// another database, a run can't use a document source that an earlier run
+	// cached. See driver.OptJoinEngine for the engine that executes joins.
+	IngestEngine driver.ScratchEngine
+
 	// SecretRegistry resolves ${scheme:path} placeholders in source Locations
-	// at connect time. Initialized once per run by preRun.
+	// at connect time, and holds the secrets to mask in errors and the log. It's
+	// created by initRun, and preRun registers the resolvers.
 	SecretRegistry *secret.Registry
+
+	// Shutdown lets a driver ask for more time if the user interrupts sq. It's
+	// nil if nothing handles interrupts, as in tests.
+	Shutdown *shutdown.Grace
 
 	// Files manages file access.
 	Files *files.Files
@@ -110,6 +129,10 @@ type Run struct {
 	// sets a checker that caches in the Files cache dir. Tests set one with a
 	// fake fetch, so that no test reaches the network.
 	UpdateChecker *updatecheck.Checker
+
+	// UpdateSession is the background update check for this command, or nil
+	// if the command doesn't check.
+	UpdateSession *updatecheck.Session
 
 	// Grips mediates access to driver.Grip instances.
 	Grips *driver.Grips
@@ -128,8 +151,8 @@ type Run struct {
 	Theme *theme.Palette
 
 	// ThemeBackground is the result of terminal background detection for
-	// this run, if it ran. It's for diagnostics, such as "sq config theme
-	// ls".
+	// this run, if it ran. It's for the theme browser, and for diagnostics,
+	// such as "sq config theme ls".
 	ThemeBackground *termz.Background
 
 	// Cleanup holds cleanup functions, except log closing, which
@@ -146,6 +169,11 @@ type Run struct {
 	// the currently executing command. This field will
 	// be set before the command's runFunc is invoked.
 	Args []string
+
+	// DataWritten is set once the command has changed data in a source, and is about to
+	// say so. If the user interrupted sq, its --output file is gone by then, so the error
+	// must not suggest that nothing was saved.
+	DataWritten bool
 }
 
 // Close should be invoked to dispose of any open resources
@@ -177,7 +205,7 @@ func (ru *Run) DB(ctx context.Context, src *source.Source, mode driver.AccessMod
 }
 
 // NewQueryContext returns a *libsq.QueryContext constructed from ru.
-func NewQueryContext(ru *Run, args map[string]string) *libsq.QueryContext {
+func NewQueryContext(ru *Run, args map[string]any) *libsq.QueryContext {
 	return &libsq.QueryContext{
 		Collection: ru.Config.Collection,
 		Grips:      ru.Grips,

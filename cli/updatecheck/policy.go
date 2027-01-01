@@ -3,6 +3,7 @@ package updatecheck
 import (
 	"slices"
 	"strconv"
+	"strings"
 
 	"golang.org/x/mod/semver"
 
@@ -70,6 +71,66 @@ func UserAllows(getenv func(string) string, optEnabled bool) (allowed bool, reas
 		return false, "update.check is false"
 	}
 	return true, ""
+}
+
+// Invocation describes a command, for InvocationAllows.
+type Invocation struct {
+	// Getenv is typically os.Getenv.
+	Getenv func(key string) string
+
+	// Command is the command path, such as "sq config edit".
+	Command string
+
+	// Completing is true for shell completion.
+	Completing bool
+
+	// Version is true when the --version flag is set.
+	Version bool
+
+	// Help is true if the command only prints its help, as a command group
+	// such as "sq tbl" does.
+	Help bool
+
+	// StdoutTerminal is true if the command's output goes to a terminal. It's
+	// false if --output is set.
+	StdoutTerminal bool
+
+	// StderrTerminal is true if stderr is a terminal.
+	StderrTerminal bool
+}
+
+// noticeExcludedCmds are the commands, with their subcommands, that never
+// get an update notice: commands about sq itself, which have their own
+// update reporting or no place for a notice, and full-screen commands. The
+// config commands are here so that "sq config set update.check false" doesn't
+// make a request before it turns checks off, and the cache commands so that a
+// check doesn't write to the cache that "sq cache clear" is clearing.
+var noticeExcludedCmds = []string{
+	"sq version",
+	"sq help",
+	"sq completion",
+	"sq man",
+	"sq skill",
+	"sq explore",
+	"sq config",
+	"sq cache",
+}
+
+// InvocationAllows reports whether a command may check for updates in the
+// background and show a notice. It allows only commands that a person is
+// probably watching: both stdout and stderr are terminals, sq isn't in CI, and
+// the command isn't excluded. That includes a command in a shell script that
+// was started at a terminal, because sq can't tell the difference.
+func InvocationAllows(inv Invocation) bool {
+	if inv.Completing || inv.Version || inv.Help || !inv.StdoutTerminal || !inv.StderrTerminal {
+		return false
+	}
+	for _, excluded := range noticeExcludedCmds {
+		if inv.Command == excluded || strings.HasPrefix(inv.Command, excluded+" ") {
+			return false
+		}
+	}
+	return !IsCI(inv.Getenv)
 }
 
 // ciEnvars are set by common CI systems.

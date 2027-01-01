@@ -105,8 +105,8 @@ func TestCmdAdd_DatabricksForms(t *testing.T) {
 
 			src, err := tr.Run.Config.Collection.Get(tc.wantHandle)
 			require.NoError(t, err)
-			require.Equal(t, drivertype.Databricks, src.Type)
-			require.Equal(t, tc.wantLoc, src.Location)
+			require.Equal(t, drivertype.Databricks, src.Type())
+			require.Equal(t, tc.wantLoc, src.Location.Reveal())
 		})
 	}
 }
@@ -182,8 +182,8 @@ func TestCmdAdd_DatabricksPlaceholderHandle(t *testing.T) {
 
 			src, err := tr.Run.Config.Collection.Get(tc.wantHandle)
 			require.NoError(t, err)
-			require.Equal(t, drivertype.Databricks, src.Type)
-			require.Equal(t, tc.wantLoc, src.Location)
+			require.Equal(t, drivertype.Databricks, src.Type())
+			require.Equal(t, tc.wantLoc, src.Location.Reveal())
 		})
 	}
 }
@@ -241,8 +241,8 @@ func TestCmdAdd_DatabricksPrecedence(t *testing.T) {
 		require.NoError(t, tr.Exec("add", rel, "--handle", "@file", "--skip-verify"))
 		src, err := tr.Run.Config.Collection.Get("@file")
 		require.NoError(t, err)
-		require.Equal(t, drivertype.CSV, src.Type)
-		require.Equal(t, abs, src.Location)
+		require.Equal(t, drivertype.CSV, src.Type())
+		require.Equal(t, abs, src.Location.Reveal())
 
 		// An explicit --driver databricks wins over the existing file.
 		tr = testrun.New(ctx, t, tr)
@@ -252,9 +252,9 @@ func TestCmdAdd_DatabricksPrecedence(t *testing.T) {
 		requireNoDBXSecret(t, tr)
 		src, err = tr.Run.Config.Collection.Get("@dbx")
 		require.NoError(t, err)
-		require.Equal(t, drivertype.Databricks, src.Type)
+		require.Equal(t, drivertype.Databricks, src.Type())
 		require.Equal(t, "databricks://token:"+dbxTestPAT+"@"+dbxTestHost+":443/sql/1.0/warehouses/abc.csv",
-			src.Location)
+			src.Location.Reveal())
 	})
 
 	t.Run("driver_databricks_strict", func(t *testing.T) {
@@ -274,11 +274,11 @@ func TestCmdAdd_DatabricksPrecedence(t *testing.T) {
 	t.Run("driver_other_skips_classifier", func(t *testing.T) {
 		const in = "https://token:" + dbxTestPAT + "@" + dbxTestHost + dbxTestWH
 		tr := testrun.New(ctx, t, nil)
-		require.NoError(t, tr.Exec("add", in, "--handle", "@pg", "--driver", "postgres", "--skip-verify"))
-		src, err := tr.Run.Config.Collection.Get("@pg")
+		require.NoError(t, tr.Exec("add", in, "--handle", "@csv", "--driver", "csv", "--skip-verify"))
+		src, err := tr.Run.Config.Collection.Get("@csv")
 		require.NoError(t, err)
-		require.Equal(t, drivertype.Pg, src.Type)
-		require.Equal(t, in, src.Location)
+		require.Equal(t, drivertype.CSV, src.Type())
+		require.Equal(t, in, src.Location.Reveal())
 	})
 
 	t.Run("invalid_form", func(t *testing.T) {
@@ -312,8 +312,8 @@ func TestCmdAdd_DatabricksPasswordPrompt(t *testing.T) {
 
 			src, err := tr.Run.Config.Collection.Get("@dbx")
 			require.NoError(t, err)
-			require.Equal(t, drivertype.Databricks, src.Type)
-			require.Equal(t, dbxTestCanon, src.Location)
+			require.Equal(t, drivertype.Databricks, src.Type())
+			require.Equal(t, dbxTestCanon, src.Location.Reveal())
 		})
 	}
 
@@ -374,9 +374,9 @@ func TestCmdAdd_DatabricksPasswordPrompt(t *testing.T) {
 		requireNoDBXSecret(t, tr)
 		src, err := tr.Run.Config.Collection.Get("@dbx")
 		require.NoError(t, err)
-		got, err := gokeyring.Get("sq", extractKeyringID(t, src.Location))
-		require.NoError(t, err)
-		require.Equal(t, dbxTestCanon, got)
+		got, values := keyringValues(t, src.Location.Reveal())
+		require.Equal(t, strings.Replace(dbxTestCanon, dbxTestPAT, "${keyring:ID}", 1), got)
+		require.Equal(t, []string{dbxTestPAT}, values)
 	})
 }
 
@@ -391,6 +391,18 @@ func TestCompleteAddLocation_Databricks(t *testing.T) {
 		wantResult cobra.ShellCompDirective
 	}{
 		{arg: "databricks:", want: []string{"databricks://"}, wantResult: stdDirective},
+		{
+			// Databricks is a hosted service, so localhost isn't offered, and
+			// the shell mustn't complete filenames instead (gh2451).
+			arg:        "databricks://token@",
+			want:       nil,
+			wantResult: stdDirective | cobra.ShellCompDirectiveNoFileComp,
+		},
+		{
+			arg:        "databricks://token@l",
+			want:       []string{"databricks://token@l/", "databricks://token@l:443/"},
+			wantResult: stdDirective,
+		},
 		{
 			// The HTTP path is required, so "?" isn't offered after the host.
 			arg: "databricks://token@h.cloud.databricks.com",
@@ -458,6 +470,7 @@ func TestCompleteAddLocation_DatabricksHistory(t *testing.T) {
 	require.Equal(t, stdDirective, got.result, got.directives)
 	for _, v := range got.values {
 		require.NotContains(t, v, dbxTestPAT)
+		require.NotContains(t, v, "localhost") // Databricks is a hosted service (gh2451).
 	}
 	require.True(t, slicesContainsPrefix(got.values, "databricks://token@"+dbxTestHost), got.values)
 }

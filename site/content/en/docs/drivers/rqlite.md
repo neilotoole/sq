@@ -139,6 +139,21 @@ By default, the driver asks the node it connects to for the addresses of the oth
 cluster. It uses them to follow the leader and to fail over, so you can connect through any node.
 This works when your machine can resolve the nodes' hostnames, typically through internal DNS.
 
+If a node fails, or doesn't answer within the [`timeout`](#timeout), `sq` sends a query to the next
+node. It does that with a write, such as an `INSERT`, only if the first node can't have started it, so
+that `sq` doesn't run the write twice. Otherwise, `sq` reports an error, and rqlite may still complete
+the write:
+
+```text
+rqlite: can't tell whether the write completed: request to 127.0.0.1:14001 timed out
+```
+
+In a script, a `PRAGMA` counts as a write.
+
+A node passes a write on to the leader. If it gets no reply, some versions of rqlite send the write
+to the leader again, so it can still run more than once. That affects rqlite 7.16 to 8.17, and 10.0
+to 10.6.
+
 ### Single-node localhost
 
 If you run a single rqlite node in Docker and connect to it from your host, discovery gets in the
@@ -185,8 +200,11 @@ only through a proxy. For a multi-node cluster, leave it off.
 
 ### `timeout`
 
-Timeout in seconds for each HTTP request to the node. Defaults to `10`. Increase it for slow links
-or large writes.
+Timeout in seconds for each HTTP request to the node, including one that runs a query. Defaults to
+`10`. Increase it for slow links, slow queries or large writes.
+
+[`conn.open-timeout`](/docs/config#connopen-timeout) also limits the time taken to connect, but not
+the time that a query takes.
 
 ### `tls`
 
@@ -200,6 +218,53 @@ HTTP. Usually set automatically at add time: see
 Valid only in combination with `tls=true`. See
 [Self-signed certificates](#self-signed-certificates).
 
+## SQL scripts
+
+Use [`sq sql --script`](/docs/cmd/sql#sql-scripts) to run a SQL script:
+
+```shell
+$ cat people.sql
+CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT);
+INSERT INTO person (name) VALUES ('Alice'), ('Bob') RETURNING id;
+SELECT * FROM person;
+
+$ sq sql --src @rq --script people.sql
+id
+1
+2
+id  name
+1   Alice
+2   Bob
+3 statements executed, 2 rows affected
+```
+
+rqlite runs each statement in its own transaction, so if a statement fails, what ran before it stays.
+A script can't have `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` or `RELEASE`. The `sqlite3` tool's
+`.dump` command writes a `BEGIN TRANSACTION` and a `COMMIT`, so remove them from a dump before you run
+it:
+
+```text
+sq: sql: dump.sql:2: statement 2 failed (1 completed): BEGIN is not supported: rqlite runs each statement in its own transaction
+```
+
+- If a statement takes longer than 10 seconds, `sq` stops waiting for it, and the script fails. To
+  allow more time, use the [`timeout`](#timeout) parameter.
+- If `sq` stops waiting for a statement, or is [interrupted](#interrupted-writes), rqlite can still
+  complete it.
+- Each statement is a request to the server, so it's faster to insert many rows with each `INSERT`.
+- `PRAGMA foreign_keys` doesn't change whether rqlite enforces foreign keys. Start the server with its
+  `-fk` option to enforce them.
+- Temporary tables, and some `PRAGMA` settings, such as `case_sensitive_like`, apply to the rest of
+  the script. They're shared with the server's other clients, and stay after the script ends.
+- After a `PRAGMA` or `CREATE TEMP`, the script's queries run where its writes do. Until such a query
+  ends, the server can't do any other writes.
+- In a script, `random()` gives the same value for every row of a statement's result on rqlite before
+  10.10, which replaces the function with a value before it runs the statement.
+- If a `RETURNING` clause has a new line or a tab right after the word `RETURNING`, rqlite before 10.10
+  makes the changes, but doesn't return the rows. `sq` reports that as an error. Use a space there.
+- A script needs rqlite 7.18 or later. If the server requires a login, the user needs both the `query`
+  and `execute` permissions, even for a script that only has queries.
+
 ## Writes
 
 {{< alert icon="👉" >}}
@@ -211,13 +276,13 @@ The error tells you how many rows were written:
 
 ```shell
 $ sq @person.data --insert @rq.person
-sq: insert @rq.person failed: insert into person: 5000 rows written;
-1 row in an unconfirmed batch: there were 1 statement errors
+sq: insert @rq.person failed: insert into person: 5000 rows written: there were 1 statement errors
 UNIQUE constraint failed: person.id
 ```
 
-An _unconfirmed_ batch is one that failed, or that got no answer from the node, so its rows may not
-be in the table.
+`sq` writes the rows in batches. If rqlite rejects a batch, as here, none of that batch's rows are in
+the table. If `sq` doesn't get an answer for a batch, the error also says how many rows are in an
+_unconfirmed_ batch. Those rows may or may not be in the table.
 
 Other commands behave as follows:
 
@@ -225,6 +290,25 @@ Other commands behave as follows:
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | [`sq tbl copy`](/docs/cmd/tbl-copy)         | Nothing is copied. The new table and its rows are written together, or not at all.                                  |
 | [`sq tbl truncate`](/docs/cmd/tbl-truncate) | The rows are deleted first, then the `AUTOINCREMENT` counter is reset. If the reset fails, the rows are still gone. |
+
+### Interrupted writes
+
+rqlite has no way to stop a write once the server has it. If you press `Ctrl-C` during one, `sq` waits
+for up to 8 seconds to find out whether it was saved. Press `Ctrl-C` again to exit without waiting.
+
+```shell
+$ sq sql --src @rq 'INSERT INTO account SELECT * FROM big_table'
+^CWaiting for rqlite to finish the write
+sq: canceled: the write may have been saved
+```
+
+- **Saved:** the output is the same as if you hadn't pressed `Ctrl-C`.
+- **Not saved:** `sq` prints `canceled`. For example, the statement failed, or `sq` hadn't sent it yet.
+- **Not known:** `sq` prints `canceled: the write may have been saved`. rqlite can still complete the
+  write after `sq` exits.
+
+For a write with a `RETURNING` clause, `sq` always says that it may have been saved. A query is stopped
+at once.
 
 ### Copy a table
 
@@ -235,6 +319,10 @@ trigger names to be unique, so `sq` adds the new table's name to each one. For e
 
 If a table has a foreign key to itself, the copy's foreign key points to the copy.
 
+A trigger that refers to the original table refers to the copy instead. The copy fails, and creates
+nothing, if `sq` can't copy a trigger faithfully. For example, that happens if the trigger has a CTE
+or alias with the same name as the new table.
+
 ## UUID columns
 
 UUID columns work [as they do in SQLite](/docs/drivers/sqlite#uuid), with one exception: `sq` shows
@@ -242,40 +330,11 @@ a UUID stored as a 16-byte `BLOB` as base64 text.
 
 ## Limitations
 
-### Foreign keys and indexes
-
-[`sq inspect`](/docs/inspect) doesn't report every table detail for rqlite yet. It reports more when
-you inspect a table by name, as in `sq inspect @rq.film_actor`:
-
-| Detail                         | Inspect the source | Inspect one table |
-| ------------------------------ | ------------------ | ----------------- |
-| The table's own foreign keys   | No                 | Yes               |
-| Foreign keys from other tables | No                 | No                |
-| Indexes and unique constraints | No                 | No                |
-
-As a result, an [entity-relationship diagram](/docs/inspect#mermaid-erd) of an rqlite source shows
-the tables without their relationships. Follow
-[#2181](https://github.com/neilotoole/sq/issues/2181) for progress.
-
-Until then, you can get the same details with SQL:
-
-```shell
-# List the indexes on a table
-$ sq sql --src @rq "
-  SELECT name, sql FROM sqlite_master
-  WHERE type = 'index' AND tbl_name = 'film_actor'"
-
-# List every foreign key in the database
-$ sq sql --src @rq "
-  SELECT m.name AS tbl, f.\"from\" AS col, f.\"table\" AS ref_tbl, f.\"to\" AS ref_col
-  FROM sqlite_master AS m, pragma_foreign_key_list(m.name) AS f
-  WHERE m.type = 'table'"
-```
-
 ### Schemas and catalogs
 
 SQLite has no schemas or catalogs that you can create, so neither does rqlite. `sq inspect` always
-shows the schema as `main` and the catalog as `default`.
+shows the schema as `main` and the catalog as `default`. If the source's `schema` field has a
+schema that doesn't exist, SLQ queries, `--insert` and the `sq tbl` commands fail.
 
 ## Inspect
 
@@ -286,20 +345,44 @@ endpoints, SQLite pragmas, and `sqlite_master`.
 
 | Field        | Source                                                                     |
 | ------------ | -------------------------------------------------------------------------- |
-| `name`       | first row of `pragma_database_list` (typically `main`)                     |
+| `name`       | hardcoded `main` (rqlite has no other schemas)                             |
 | `schema`     | same as `name`                                                             |
 | `catalog`    | hardcoded `default` (SQLite has no catalog concept)                        |
 | `user`       | not populated by this driver                                               |
-| `db_product` | `"rqlite (SQLite " + db_version + ")"`                                     |
-| `db_version` | `sqlite_version()` reported by the rqlite leader                           |
+| `db_product` | `rqlite` followed by the server version when available                     |
+| `db_version` | rqlite server version from the `X-Rqlite-Version` response header          |
+| `db_semver`  | canonical form of the rqlite version, when available                       |
+| `db_dialect` | SQLite and its version from `sqlite_version()`                             |
 | `size`       | not reported. rqlite does not expose a single-file size over its HTTP API. |
+
+The server version is for the node named in the source location. With cluster discovery, another
+node may run the SQL. If the version header is unavailable, `db_version` is empty and `db_semver`
+is omitted. `db_dialect` still identifies SQLite.
+
+`--dbprops` and verbose JSON or YAML report SQLite pragmas over the rqlite query API. Each pragma
+is read separately. Pragmas that the server doesn't support, or doesn't let a query read, are omitted.
+rqlite v10.11.2 and later refuse some, such as `cache_size`.
 
 ### Per-table fields
 
-| Field       | Source                                                  |
-| ----------- | ------------------------------------------------------- |
-| `row_count` | live `SELECT COUNT(*) FROM "tbl"` per table             |
-| `size`      | not reported. rqlite does not expose per-table storage. |
+| Field        | Source                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `row_count`  | live `SELECT COUNT(*) FROM "tbl"` per table; `-1` if the table has an `error`          |
+| `size`       | not reported. rqlite does not expose per-table storage.                                |
+| `error`      | SQLite's error, for a [table or view](#unreadable-tables-and-views) that can't be read |
+| `definition` | `sql` from `sqlite_master`, only if the table has an `error`                           |
+
+### Unreadable tables and views
+
+`sq inspect` lists a view or virtual table that can't be read, such as a view that reads a dropped
+table, with the reason, and prints a warning to `stderr`. This works in the same way
+[as for SQLite](/docs/drivers/sqlite#unreadable-tables-and-views), but it's the rqlite server, not
+`sq`, that must have a virtual table's module and tokenizer. A view also can't be read if it uses a
+pragma that the server refuses.
+
+Servers older than rqlite v10.6.0 don't return SQLite's error codes. On those, `sq` recognizes only
+an error for something that's missing, such as a table or function. With any other error,
+`sq inspect` of the whole source fails.
 
 ## Example usage
 
@@ -342,7 +425,7 @@ example script. Note that the script requires the `rqlited` binary
 platforms):
 
 ```shell
-curl -fsSL -o sakila-start-rqlite-cluster.sh \
+$ curl -fsSL -o sakila-start-rqlite-cluster.sh \
     https://raw.githubusercontent.com/neilotoole/sq/master/drivers/rqlite/sakila-start-rqlite-cluster.sh \
     && chmod +x sakila-start-rqlite-cluster.sh
 ```

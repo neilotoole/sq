@@ -30,6 +30,19 @@ type TableReadPlanner interface {
 	PlanTableRead(ctx context.Context, grip Grip, read *TableRead) (*TableReadPlan, error)
 }
 
+// PlanTableRead returns the plan for read, a read of a table of grip's source
+// whose rows are copied to the scratch database. If grip's driver is a
+// [TableReadPlanner], the driver plans the read. Otherwise the plan reads every
+// column of every row, and applies none of the filters.
+func PlanTableRead(ctx context.Context, grip Grip, read *TableRead) (*TableReadPlan, error) {
+	drvr := grip.SQLDriver()
+	if planner, ok := drvr.(TableReadPlanner); ok {
+		return planner.PlanTableRead(ctx, grip, read)
+	}
+	stmt := "SELECT * FROM " + read.Table.Render(drvr.Dialect().Enquote)
+	return &TableReadPlan{SQL: stmt, Stmt: stmt}, nil
+}
+
 // TableReadCol is a column of a table that a TableReadPlanner reads.
 type TableReadCol struct {
 	// Operand returns val, a value that a query compares with the column, as a
@@ -78,7 +91,11 @@ type TableRead struct {
 	Offset int
 
 	// Limit is the maximum number of rows to return, after Offset, or -1. The
-	// plan can use it only if it applies every filter, and OrderBy.
+	// plan can use it only if it applies every filter, and OrderBy. The
+	// exception is zero: the query needs the read's columns, but none of its
+	// rows, so the plan can ignore the filters, OrderBy and Distinct. The scratch
+	// database doesn't evaluate the filters either, whatever is in
+	// TableReadPlan.Applied.
 	Limit int
 
 	// Distinct means that duplicate rows are dropped. It's set only if Whole is

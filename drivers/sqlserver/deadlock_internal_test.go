@@ -137,7 +137,7 @@ func TestGripTableMetadata_RetryDeadlock(t *testing.T) {
 				failErr: mssql.Error{Number: errCodeDeadlockVictim},
 			}
 			g := &grip{db: fake.open(t), src: &source.Source{Handle: "@ms"}, drvr: &driveri{}}
-			_, err := g.TableMetadata(context.Background(), "actor")
+			_, err := g.TableMetadata(context.Background(), "actor", sqdriver.WithRowCounts)
 			require.Error(t, err)
 			require.False(t, isErrDeadlockVictim(err))
 			require.ErrorContains(t, err, "no rows for query: sp_spaceused")
@@ -161,12 +161,37 @@ func TestGripTableMetadata_NotFoundNotRetried(t *testing.T) {
 		failErr: mssql.Error{Number: errCodeBadObject},
 	}
 	g := &grip{db: fake.open(t), src: &source.Source{Handle: "@ms"}, drvr: &driveri{}}
-	_, err := g.TableMetadata(context.Background(), "actor")
+	_, err := g.TableMetadata(context.Background(), "actor", sqdriver.WithRowCounts)
 	require.Error(t, err)
 	require.True(t, errz.Has[*sqdriver.NotExistError](err))
 	require.ErrorContains(t, err, "table {actor} not found", "the lookup's error, not the query's")
 	require.Zero(t, fake.fails, "the existence query ran")
 	require.Equal(t, 2, fake.queries, "one lookup, then the existence query")
+}
+
+func TestGripTableMetadata_Schema(t *testing.T) {
+	for _, tc := range []struct{ name, schema, qualified string }{
+		{"default", "", "[dbo].[actor]"},
+		{"override", "sales.eu]", "[sales.eu]]].[actor]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeCatalogDB{}
+			g := &grip{db: fake.open(t), src: &source.Source{Handle: "@ms", Schema: tc.schema}, drvr: &driveri{}}
+			_, err := g.TableMetadata(t.Context(), "actor", sqdriver.WithRowCounts)
+			// The fake stops at the first per-table query.
+			require.ErrorContains(t, err, "no rows for query: sp_spaceused")
+			require.Len(t, fake.log, 2)
+			if tc.schema == "" {
+				require.Contains(t, fake.log[0], "TABLE_SCHEMA = OBJECT_SCHEMA_NAME(OBJECT_ID(QUOTENAME(@p1)))")
+			} else {
+				require.Contains(t, fake.log[0], "TABLE_SCHEMA = @p2")
+				require.Len(t, fake.args[0], 2)
+				require.Equal(t, tc.schema, fake.args[0][1].Value)
+			}
+			require.Len(t, fake.args[1], 1)
+			require.Equal(t, tc.qualified, fake.args[1][0].Value)
+		})
+	}
 }
 
 // TestDoRetryDeadlock_ContextErrStack checks that doRetryDeadlock returns a
@@ -183,21 +208,25 @@ func TestDoRetryDeadlock_ContextErrStack(t *testing.T) {
 // Its first fails queries whose text contains failOn (any query, if failOn is
 // empty) fail with failErr, when they run or, if atNext is true, while their
 // rows are read: after the first row, or at the first row of a single-row
-// result. Each query that doesn't fail when it runs returns the rows of the
-// first entry in fakeCatalogRows whose key is in the query text, or no rows
-// if the query text contains noRowsFor (such a query never fails). failedAt
-// is the number of queries run when the last failure was injected, and log
-// holds the text of each query run.
+// result. A lookup returns a table in the requested schema or dbo. Other
+// queries use the first matching entry in fakeCatalogRows. A query matching
+// noRowsFor always returns no rows. failedAt records the query number of the
+// last injected failure. log and args record all queries and their arguments.
 type fakeCatalogDB struct {
-	failErr   error
-	failOn    string
-	noRowsFor string
-	log       []string
-	mu        sync.Mutex
-	fails     int
-	queries   int
-	failedAt  int
-	atNext    bool
+	failErr        error
+	failOn         string
+	noRowsFor      string
+	log            []string
+	args           [][]driver.NamedValue
+	objectIDs      []sql.NullInt64
+	objectIDIdx    int
+	tableName      string
+	cannedMetadata bool
+	mu             sync.Mutex
+	fails          int
+	queries        int
+	failedAt       int
+	atNext         bool
 }
 
 // fakeLookupKey identifies grip.TableMetadata's table lookup.
@@ -209,7 +238,6 @@ var fakeCatalogRows = []struct {
 	key  string
 	rows [][]driver.Value
 }{
-	{fakeLookupKey, [][]driver.Value{{"sakila", "dbo", "BASE TABLE"}}},
 	{"FROM sys.databases", [][]driver.Value{{"master"}, {"model"}}},
 	{"SELECT DB_NAME()", [][]driver.Value{{"sakila"}}},
 	{"FROM sys.schemas", [][]driver.Value{{"dbo"}, {"sales"}}},
@@ -258,13 +286,14 @@ func (c *fakeCatalogConn) Begin() (driver.Tx, error) {
 }
 
 // QueryContext implements driver.QueryerContext.
-func (c *fakeCatalogConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+func (c *fakeCatalogConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	f := c.db
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	f.queries++
 	f.log = append(f.log, query)
+	f.args = append(f.args, args)
 	if f.noRowsFor != "" && strings.Contains(query, f.noRowsFor) {
 		return &fakeCatalogResult{cols: 1}, nil
 	}
@@ -279,6 +308,50 @@ func (c *fakeCatalogConn) QueryContext(_ context.Context, query string, _ []driv
 		}
 	}
 
+	if f.cannedMetadata {
+		switch {
+		case query == "sp_spaceused":
+			name := f.tableName
+			if name == "" {
+				name = "actor"
+			}
+			rows := [][]driver.Value{{name, "1", "16 KB", "8 KB", "8 KB", "0 KB"}}
+			return &fakeCatalogResult{rows: rows, failErr: failErr}, nil
+		case strings.Contains(query, "SELECT OBJECT_ID(@p1)"):
+			if f.objectIDIdx >= len(f.objectIDs) {
+				return nil, errors.New("fakeCatalogConn: unexpected OBJECT_ID query")
+			}
+			id := f.objectIDs[f.objectIDIdx]
+			f.objectIDIdx++
+			var value driver.Value
+			if id.Valid {
+				value = id.Int64
+			}
+			return &fakeCatalogResult{rows: [][]driver.Value{{value}}, failErr: failErr}, nil
+		case strings.Contains(query, "c.TABLE_CATALOG"):
+			name := f.tableName
+			if name == "" {
+				name = "actor"
+			}
+			row := []driver.Value{
+				"sakila", "dbo", name, "id", int64(1), nil, true, "int",
+				nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+				false, false, nil,
+			}
+			return &fakeCatalogResult{rows: [][]driver.Value{row}, failErr: failErr}, nil
+		case strings.Contains(query, "FROM sys.indexes"):
+			return &fakeCatalogResult{cols: 1, failErr: failErr}, nil
+		}
+	}
+
+	if strings.Contains(query, fakeLookupKey) {
+		var schema driver.Value = "dbo"
+		if len(args) == 2 {
+			schema = args[1].Value
+		}
+		rows := [][]driver.Value{{"sakila", schema, "BASE TABLE"}}
+		return &fakeCatalogResult{rows: rows, failErr: failErr}, nil
+	}
 	for _, r := range fakeCatalogRows {
 		if strings.Contains(query, r.key) {
 			return &fakeCatalogResult{rows: r.rows, failErr: failErr}, nil

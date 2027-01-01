@@ -6,7 +6,6 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
-	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
 // VisitJoin implements slq.SLQVisitor.
@@ -103,7 +102,7 @@ func (v *parseTreeVisitor) VisitJoinTable(ctx *slq.JoinTableContext) any {
 			name0: tblName,
 		},
 		handle: handle,
-		tbl:    tablefq.From(tblName),
+		tbl:    tblName,
 	}
 
 	var aliasCtx *slq.AliasContext

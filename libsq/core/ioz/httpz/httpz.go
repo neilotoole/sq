@@ -205,6 +205,30 @@ func RedactURLError(err error) error {
 	return err
 }
 
+// URLErrorReason returns the reason that net/url couldn't parse a URL,
+// without any of the URL. Use it for a URL that can hold a password, such as
+// a database location. Arg err is the error from url.Parse, or from a parser
+// that calls it and returns its error. If err wraps a *url.Error, which quotes
+// the whole URL, the result is that error's cause. Another parser's own
+// errors can show input that isn't in double quotes, which isn't masked.
+//
+// The cause can quote part of the URL too. For a password with an unescaped
+// '/', '?' or '#', net/url reads the start of the password as a port, as in
+// `invalid port ":S3CRET" after host`. So the cause is masked as
+// RedactURLError masks it, and matches the original for errors.Is, but not
+// for errors.As. Unlike RedactURLError, URLErrorReason doesn't modify err.
+func URLErrorReason(err error) error {
+	if err == nil {
+		return nil
+	}
+	if ue, ok := errors.AsType[*url.Error](err); ok && ue.Err != nil {
+		err = ue.Err
+	}
+	masked := &url.Error{Op: "parse", Err: err}
+	_ = RedactURLError(masked)
+	return masked.Err
+}
+
 // quotedRx matches a double-quoted string, as formatted by %q.
 var quotedRx = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 

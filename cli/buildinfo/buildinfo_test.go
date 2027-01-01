@@ -17,6 +17,16 @@ import (
 	"github.com/neilotoole/sq/cli/buildinfo"
 )
 
+func TestJSONSchemaFor(t *testing.T) {
+	for _, revision := range []string{"rev1", "rev2", "rev3"} {
+		require.NotContains(t, buildinfo.JSONSchemaFor(revision).Global, "config")
+	}
+	for _, revision := range []string{"rev4", "rev10", "dev"} {
+		require.Equal(t, "https://sq.io/jsonschema/"+revision+"/config.schema.json",
+			buildinfo.JSONSchemaFor(revision).Global["config"])
+	}
+}
+
 const buildinfoPkg = "github.com/neilotoole/sq/cli/buildinfo"
 
 // releaseBuildConfigs are the goreleaser configs that build sq binaries.

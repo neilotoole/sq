@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/shopspring/decimal"
 	excelize "github.com/xuri/excelize/v2"
@@ -23,9 +24,14 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
-type recordWriter struct {
-	out   io.Writer
-	pr    *output.Printing
+// Workbook is an XLSX file with a worksheet for each of several results. The
+// file is held in memory until Write. The results must be written one after
+// another.
+type Workbook struct {
+	out io.Writer
+	pr  *output.Printing
+
+	// xfile is nil if there are no worksheets.
 	xfile *excelize.File
 
 	// mDecimalPlacesStyles maps decimal places to
@@ -38,27 +44,92 @@ type recordWriter struct {
 	// The map should not be directly accessed; instead use
 	// getDecimalStyle.
 	mDecimalPlacesStyles map[int]int
-	recMeta              record.Meta
-	nextRow              int
 	timeStyle            int
 	dateStyle            int
 	datetimeStyle        int
 	headerStyle          int
+}
+
+// NewWorkbook returns a Workbook without any worksheets, for out.
+func NewWorkbook(out io.Writer, pr *output.Printing) *Workbook {
+	return &Workbook{out: out, pr: pr}
+}
+
+// NewRecordWriter returns the writer for the next result. Its Open adds the
+// worksheet, and its Close doesn't write the file: see Write.
+func (b *Workbook) NewRecordWriter() output.RecordWriter {
+	return &recordWriter{book: b, header: b.pr.ShowHeader}
+}
+
+// Write writes the file, unless there are no worksheets. It must be called after
+// the last result is closed, and the Workbook can't be used for more results.
+// Calling it again does nothing.
+func (b *Workbook) Write() error {
+	if b.xfile == nil {
+		return nil
+	}
+	xfile := b.xfile
+	b.xfile = nil
+	defer func() { _ = xfile.Close() }()
+	if err := xfile.Write(b.out); err != nil {
+		return errz.Wrap(err, "excel: unable to write XLSX")
+	}
+	return nil
+}
+
+// addSheet adds a worksheet, and returns its name. The first is SheetName, and a
+// number follows that name for the others, from 2.
+func (b *Workbook) addSheet() (name string, err error) {
+	if b.xfile != nil {
+		name = SheetName + strconv.Itoa(b.xfile.SheetCount+1)
+		_, err = b.xfile.NewSheet(name)
+		return name, errw(err)
+	}
+
+	if b.xfile, err = NewFile(); err != nil {
+		return "", err
+	}
+	b.mDecimalPlacesStyles = map[int]int{}
+	if err = b.initStyles(); err != nil {
+		_ = b.xfile.Close()
+		b.xfile = nil
+		return "", err
+	}
+	return SheetName, nil
+}
+
+// dropSheet removes the last worksheet, which is named name.
+func (b *Workbook) dropSheet(name string) {
+	if b.xfile.SheetCount > 1 {
+		_ = b.xfile.DeleteSheet(name)
+		return
+	}
+	// A file must have a worksheet.
+	_ = b.xfile.Close()
+	b.xfile = nil
+}
+
+type recordWriter struct {
+	book *Workbook
+
+	// sheet is the name of the worksheet. It's set by Open.
+	sheet   string
+	recMeta record.Meta
+	nextRow int
 
 	mu     sync.Mutex
 	header bool
+
+	// writeBook is true if Close writes book.
+	writeBook bool
 }
 
 var _ output.NewRecordWriterFunc = NewRecordWriter
 
-// NewRecordWriter returns an output.RecordWriter instance for XLSX.
+// NewRecordWriter returns an output.RecordWriter instance for XLSX. It writes a
+// file with one worksheet. For several, see Workbook.
 func NewRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
-	return &recordWriter{
-		out:                  out,
-		pr:                   pr,
-		header:               pr.ShowHeader,
-		mDecimalPlacesStyles: map[int]int{},
-	}
+	return &recordWriter{book: NewWorkbook(out, pr), header: pr.ShowHeader, writeBook: true}
 }
 
 // initStyles sets up the datetime styles. See:
@@ -68,34 +139,34 @@ func NewRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
 // - https://support.microsoft.com/en-gb/office/format-numbers-as-dates-or-times-418bd3fe-0577-47c8-8caa-b4d30c528309#bm2
 //
 //nolint:lll
-func (w *recordWriter) initStyles() error {
+func (b *Workbook) initStyles() error {
 	var err error
 
-	if w.headerStyle, err = w.xfile.NewStyle(&excelize.Style{
+	if b.headerStyle, err = b.xfile.NewStyle(&excelize.Style{
 		Font: &excelize.Font{Bold: true},
 	}); err != nil {
 		return errw(err)
 	}
 
-	if w.pr.ExcelDatetimeFormat != "" {
-		if w.datetimeStyle, err = w.xfile.NewStyle(&excelize.Style{
-			CustomNumFmt: &w.pr.ExcelDatetimeFormat,
+	if b.pr.ExcelDatetimeFormat != "" {
+		if b.datetimeStyle, err = b.xfile.NewStyle(&excelize.Style{
+			CustomNumFmt: &b.pr.ExcelDatetimeFormat,
 		}); err != nil {
 			return errz.Wrap(err, "excel: failed to set excel datetime style")
 		}
 	}
 
-	if w.pr.ExcelDateFormat != "" {
-		if w.dateStyle, err = w.xfile.NewStyle(&excelize.Style{
-			CustomNumFmt: &w.pr.ExcelDateFormat,
+	if b.pr.ExcelDateFormat != "" {
+		if b.dateStyle, err = b.xfile.NewStyle(&excelize.Style{
+			CustomNumFmt: &b.pr.ExcelDateFormat,
 		}); err != nil {
 			return errz.Wrap(err, "excel: failed to set excel date style")
 		}
 	}
 
-	if w.pr.ExcelTimeFormat != "" {
-		if w.timeStyle, err = w.xfile.NewStyle(&excelize.Style{
-			CustomNumFmt: &w.pr.ExcelTimeFormat,
+	if b.pr.ExcelTimeFormat != "" {
+		if b.timeStyle, err = b.xfile.NewStyle(&excelize.Style{
+			CustomNumFmt: &b.pr.ExcelTimeFormat,
 		}); err != nil {
 			return errz.Wrap(err, "excel: failed to set excel time style")
 		}
@@ -107,7 +178,7 @@ func (w *recordWriter) initStyles() error {
 // getDecimalStyle returns the Excel style ID that should be used
 // for the given decimal.Decimal value. For each distinct precision (number
 // of digits after the decimal point), a style is created and cached.
-func (w *recordWriter) getDecimalStyle(dec decimal.Decimal) (int, error) {
+func (b *Workbook) getDecimalStyle(dec decimal.Decimal) (int, error) {
 	const (
 		// See: github.com/xuri/excelize/v2/numfmt.go
 		// There's a bunch of built-in number formats found
@@ -126,7 +197,7 @@ func (w *recordWriter) getDecimalStyle(dec decimal.Decimal) (int, error) {
 	if i := strings.IndexByte(s, '.'); i >= 0 {
 		places = len(s) - i - 1
 	}
-	if styleID, ok := w.mDecimalPlacesStyles[places]; ok {
+	if styleID, ok := b.mDecimalPlacesStyles[places]; ok {
 		return styleID, nil
 	}
 
@@ -144,11 +215,11 @@ func (w *recordWriter) getDecimalStyle(dec decimal.Decimal) (int, error) {
 		style.CustomNumFmt = new("0." + strings.Repeat("0", places))
 	}
 
-	styleID, err := w.xfile.NewStyle(style)
+	styleID, err := b.xfile.NewStyle(style)
 	if err != nil {
 		return 0, errw(err)
 	}
-	w.mDecimalPlacesStyles[places] = styleID
+	b.mDecimalPlacesStyles[places] = styleID
 	return styleID, nil
 }
 
@@ -159,29 +230,36 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 
 	w.recMeta = recMeta
 	var err error
-	if w.xfile, err = NewFile(); err != nil {
+	if w.sheet, err = w.book.addSheet(); err != nil {
 		return err
 	}
-
-	if err = w.initStyles(); err != nil {
+	if err = w.initSheet(); err != nil {
+		w.book.dropSheet(w.sheet)
 		return err
 	}
+	return nil
+}
 
+// initSheet writes the header row, and sets the column widths.
+func (w *recordWriter) initSheet() error {
 	if w.header {
 		w.nextRow++
 		for i, colName := range w.recMeta.MungedNames() {
 			cell := cellName(i, 0)
-			if err := w.xfile.SetCellStr(SheetName, cell, colName); err != nil {
+			if err := checkTextLen(colName); err != nil {
+				return errz.Wrapf(err, "excel: cell %s: column name", cell)
+			}
+			if err := w.book.xfile.SetCellStr(w.sheet, cell, colName); err != nil {
 				return errw(err)
 			}
 
-			if err := w.xfile.SetCellStyle(SheetName, cell, cell, w.headerStyle); err != nil {
+			if err := w.book.xfile.SetCellStyle(w.sheet, cell, cell, w.book.headerStyle); err != nil {
 				return errw(err)
 			}
 		}
 	}
 
-	for i, field := range recMeta {
+	for i, field := range w.recMeta {
 		wantWidth := -1
 		switch field.Kind() { //nolint:exhaustive
 		case kind.Datetime:
@@ -216,7 +294,7 @@ func (w *recordWriter) setColWidth(col, width int) error {
 	if err != nil {
 		return errw(err)
 	}
-	return errw(w.xfile.SetColWidth(SheetName, colName, colName, float64(width)))
+	return errw(w.book.xfile.SetColWidth(w.sheet, colName, colName, float64(width)))
 }
 
 // Flush implements output.RecordWriter.
@@ -229,17 +307,25 @@ func (w *recordWriter) Close(context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	err := w.xfile.Write(w.out)
-	if err != nil {
-		return errz.Wrap(err, "excel: unable to write XLSX")
+	if w.writeBook {
+		return w.book.Write()
 	}
 	return nil
 }
 
-// WriteRecords implements output.RecordWriter.
+// WriteRecords implements output.RecordWriter. If a record can't be written, the
+// worksheet has the records before it, and none of its values.
 func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) error { //nolint:gocognit
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	var partial bool // True if the row at nextRow may have only some of its cells.
+	defer func() {
+		if partial {
+			// With only some of its cells, the row would look like a record that has
+			// NULL for the others.
+			_ = w.book.xfile.RemoveRow(w.sheet, w.nextRow+1)
+		}
+	}()
 
 	for _, rec := range recs {
 		select {
@@ -248,6 +334,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 		default:
 		}
 		rowi := w.nextRow
+		partial = true
 
 		for j, val := range rec {
 			cellIndex := cellName(j, rowi)
@@ -258,8 +345,8 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 			case []byte:
 				if len(val) != 0 {
 					b64 := base64.StdEncoding.EncodeToString(val)
-					if err := w.xfile.SetCellValue(SheetName, cellIndex, b64); err != nil {
-						return errw(err)
+					if err := w.setText(j, cellIndex, b64); err != nil {
+						return err
 					}
 				}
 
@@ -269,11 +356,11 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 				// time format style unless the cell value is set as a float.
 				if w.recMeta[j].Kind() == kind.Time {
 					if timeFloat, err := timeOnlyStringToExcelFloat(val); err == nil {
-						if err = w.xfile.SetCellStyle(SheetName, cellIndex, cellIndex, w.timeStyle); err != nil {
+						if err = w.book.xfile.SetCellStyle(w.sheet, cellIndex, cellIndex, w.book.timeStyle); err != nil {
 							return errw(err)
 						}
 
-						if err = w.xfile.SetCellValue(SheetName, cellIndex, timeFloat); err != nil {
+						if err = w.book.xfile.SetCellValue(w.sheet, cellIndex, timeFloat); err != nil {
 							return errw(err)
 						}
 
@@ -283,40 +370,40 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 					// If there's an error, just continue below, using a plain ol' string.
 				}
 
-				if err := w.xfile.SetCellStr(SheetName, cellIndex, val); err != nil {
-					return errw(err)
+				if err := w.setText(j, cellIndex, val); err != nil {
+					return err
 				}
 			case bool:
-				if err := w.xfile.SetCellBool(SheetName, cellIndex, val); err != nil {
+				if err := w.book.xfile.SetCellBool(w.sheet, cellIndex, val); err != nil {
 					return errw(err)
 				}
 			case int64:
-				if err := w.xfile.SetCellInt(SheetName, cellIndex, val); err != nil {
+				if err := w.book.xfile.SetCellInt(w.sheet, cellIndex, val); err != nil {
 					return errw(err)
 				}
 			case float64:
-				if err := w.xfile.SetCellFloat(SheetName, cellIndex, val, -1, 64); err != nil {
+				if err := w.book.xfile.SetCellFloat(w.sheet, cellIndex, val, -1, 64); err != nil {
 					return errw(err)
 				}
 			case decimal.Decimal:
-				styleID, err := w.getDecimalStyle(val)
+				styleID, err := w.book.getDecimalStyle(val)
 				if err != nil {
 					return err
 				}
 
-				if err = w.xfile.SetCellStyle(SheetName, cellIndex, cellIndex, styleID); err != nil {
+				if err = w.book.xfile.SetCellStyle(w.sheet, cellIndex, cellIndex, styleID); err != nil {
 					return errw(err)
 				}
 
 				if stringz.DecimalFloatOK(val) {
-					if err = w.xfile.SetCellFloat(SheetName, cellIndex, val.InexactFloat64(), -1, 64); err != nil {
+					if err = w.book.xfile.SetCellFloat(w.sheet, cellIndex, val.InexactFloat64(), -1, 64); err != nil {
 						return errw(err)
 					}
 				} else {
 					// The decimal can't be stored as a float without losing precision.
 					// We need to use a string instead.
-					if err = w.xfile.SetCellStr(SheetName, cellIndex, val.String()); err != nil {
-						return errw(err)
+					if err = w.setText(j, cellIndex, val.String()); err != nil {
+						return err
 					}
 				}
 
@@ -324,36 +411,36 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 				switch w.recMeta[j].Kind() { //nolint:exhaustive
 				default:
 					// Shouldn't happen
-					if err := w.xfile.SetCellValue(SheetName, cellIndex, val); err != nil {
+					if err := w.book.xfile.SetCellValue(w.sheet, cellIndex, val); err != nil {
 						return errw(err)
 					}
 
 				case kind.Datetime:
-					if err := w.xfile.SetCellStyle(SheetName, cellIndex, cellIndex, w.datetimeStyle); err != nil {
+					if err := w.book.xfile.SetCellStyle(w.sheet, cellIndex, cellIndex, w.book.datetimeStyle); err != nil {
 						return errw(err)
 					}
 
-					if err := w.xfile.SetCellValue(SheetName, cellIndex, val); err != nil {
+					if err := w.book.xfile.SetCellValue(w.sheet, cellIndex, val); err != nil {
 						return errw(err)
 					}
 				case kind.Date:
-					if err := w.xfile.SetCellStyle(SheetName, cellIndex, cellIndex, w.dateStyle); err != nil {
+					if err := w.book.xfile.SetCellStyle(w.sheet, cellIndex, cellIndex, w.book.dateStyle); err != nil {
 						return errw(err)
 					}
 
-					if err := w.xfile.SetCellValue(SheetName, cellIndex, val); err != nil {
+					if err := w.book.xfile.SetCellValue(w.sheet, cellIndex, val); err != nil {
 						return errw(err)
 					}
 
 				case kind.Time:
-					if err := w.xfile.SetCellStyle(SheetName, cellIndex, cellIndex, w.timeStyle); err != nil {
+					if err := w.book.xfile.SetCellStyle(w.sheet, cellIndex, cellIndex, w.book.timeStyle); err != nil {
 						return errw(err)
 					}
 
 					// Excel prefers that time-only values be represented as float, so
 					// we try that first.
 					if timeFloat, err := timeOnlyToExcelFloat(val); err == nil {
-						if err = w.xfile.SetCellValue(SheetName, cellIndex, timeFloat); err != nil {
+						if err = w.book.xfile.SetCellValue(w.sheet, cellIndex, timeFloat); err != nil {
 							return errw(err)
 						}
 
@@ -363,25 +450,59 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 
 					// No success with the float approach. Just default to setting
 					// the time.Time value, and let Excel figure it out.
-					if err := w.xfile.SetCellValue(SheetName, cellIndex, val); err != nil {
+					if err := w.book.xfile.SetCellValue(w.sheet, cellIndex, val); err != nil {
 						return errw(err)
 					}
 				}
 			default:
 				// should never happen
 				s := fmt.Sprintf("%v", val)
-				if err := w.xfile.SetCellStr(SheetName, cellIndex, s); err != nil {
-					return errw(err)
+				if err := w.setText(j, cellIndex, s); err != nil {
+					return err
 				}
 			}
 		}
 
 		w.nextRow++
+		partial = false
 	}
 
 	return nil
 }
 
+// setText sets the text of cell, which is in the zero-indexed col. It returns an
+// error if the text is too long.
+func (w *recordWriter) setText(col int, cell, text string) error {
+	if err := checkTextLen(text); err != nil {
+		// The name can be as long as the text: for example, SQLite names an
+		// unaliased column after its expression.
+		const maxNameWidth = 64
+		colName := stringz.Ellipsify(w.recMeta[col].MungedName(), maxNameWidth)
+		return errz.Wrapf(err, "excel: column {%s}: cell %s", colName, cell)
+	}
+	return errw(w.book.xfile.SetCellStr(w.sheet, cell, text))
+}
+
+// checkTextLen returns an error if text is too long for a cell. Without this check,
+// excelize would cut the text, and not return an error.
+func checkTextLen(text string) error {
+	if len(text) <= excelize.TotalCellChars {
+		// Text never has more UTF-16 code units than UTF-8 bytes.
+		return nil
+	}
+
+	// Excel counts UTF-16 code units: for example, two for an emoji.
+	var n int
+	for _, r := range text {
+		n += utf16.RuneLen(r)
+	}
+	if n > excelize.TotalCellChars {
+		return errz.Errorf("text has %d characters, but Excel allows %d", n, excelize.TotalCellChars)
+	}
+	return nil
+}
+
+// SheetName is the name of the first worksheet.
 const SheetName = "data"
 
 // NewFile returns a new file with a single, empty sheet named "data".

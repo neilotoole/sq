@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"encoding/hex"
+	"log/slog"
 	"math"
 	"math/big"
 	"strconv"
@@ -19,9 +20,9 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
-	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/core/uuidz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -65,7 +66,14 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn
 		}
 	}
 
-	appender, err := newAppender(conn, destTbl, destMeta.Names())
+	tbl, err := d.qualify(tablefq.New(destTbl))
+	if err != nil {
+		return nil, err
+	}
+	appender, err := newAppender(log, conn, tbl, destMeta.Names())
+	if errz.Has[*errz.PanicError](err) {
+		return nil, err
+	}
 	if err != nil {
 		// For example, a column named twice. If the table can't be written at
 		// all, the INSERT returns DuckDB's usual error.
@@ -86,27 +94,39 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn
 		stmts:      map[int]*driver.StmtExecer{},
 	}
 
-	go func() {
-		defer close(errCh)
-		if err := bi.run(ctx, msg, recCh); err != nil {
-			errCh <- err
-		}
-	}()
+	insert := func() error { return bi.run(ctx, msg, recCh) }
+	cleanup := func() error { return bi.close(log) }
+	go driver.RunBatchInsert(log, errCh, insert, cleanup)
 
 	return driver.NewBatchInsert(recCh, errCh, bi.written, newInsertMungeFunc(destTbl, destMeta)), nil
 }
 
-// newAppender returns an Appender for cols of tbl. DuckDB finds tbl as it does
-// for an unqualified name in SQL. A column that isn't in cols gets its default.
-func newAppender(conn *sql.Conn, tbl string, cols []string) (*duckdbdriver.Appender, error) {
+// rawConn calls fn with the driver's connection behind conn, and returns an error
+// if fn panics. Always use it here in place of conn.Raw. If fn panics, conn.Raw
+// closes conn, in a defer, and that waits for the transaction to end. So the panic
+// must be recovered before conn.Raw sees it: anywhere else is too late, since
+// conn.Raw doesn't return.
+func rawConn(log *slog.Logger, conn *sql.Conn, desc string, fn func(driverConn any) error) error {
+	return conn.Raw(func(driverConn any) error {
+		return errz.Guard(log, "duckdb: "+desc, func() error { return fn(driverConn) })
+	})
+}
+
+// createAppender creates an Appender. A test replaces it.
+var createAppender = duckdbdriver.NewAppenderWithColumns
+
+// newAppender returns an Appender for cols of tbl. DuckDB finds tbl, which may
+// have a catalog and schema, as it does for the same name in SQL. A column that
+// isn't in cols gets its default.
+func newAppender(log *slog.Logger, conn *sql.Conn, tbl tablefq.T, cols []string) (*duckdbdriver.Appender, error) {
 	var appender *duckdbdriver.Appender
-	err := conn.Raw(func(driverConn any) error {
+	err := rawConn(log, conn, "create appender", func(driverConn any) error {
 		c, ok := driverConn.(sqldriver.Conn)
 		if !ok {
 			return errz.Errorf("unexpected DuckDB connection type: %T", driverConn)
 		}
 		var err error
-		appender, err = duckdbdriver.NewAppenderWithColumns(c, "", "", tbl, cols)
+		appender, err = createAppender(c, tbl.Catalog, tbl.Schema, tbl.Table, cols)
 		return err
 	})
 	return appender, errw(err)
@@ -132,20 +152,10 @@ type appendInserter struct {
 }
 
 // run writes the records received on recCh until recCh is closed, ctx is done,
-// or a write fails. It then releases the Appender and any statements.
-func (bi *appendInserter) run(ctx context.Context, msg string, recCh <-chan []any) (err error) {
+// or a write fails. The caller must then call close.
+func (bi *appendInserter) run(ctx context.Context, msg string, recCh <-chan []any) error {
 	pbar := progress.FromContext(ctx).NewUnitCounter(msg, "rec")
 	defer pbar.Stop()
-
-	defer func() {
-		if closeErr := bi.close(); closeErr != nil {
-			if err == nil {
-				err = closeErr
-				return
-			}
-			lg.WarnIfError(lg.FromContext(ctx), lgm.CloseDBStmt, closeErr)
-		}
-	}()
 
 	chunk := make([][]any, 0, appendChunkRows)
 	flush := func() error {
@@ -178,7 +188,7 @@ func (bi *appendInserter) run(ctx context.Context, msg string, recCh <-chan []an
 			}
 			chunk = append(chunk, rec)
 			if len(chunk) == appendChunkRows {
-				if err = flush(); err != nil {
+				if err := flush(); err != nil {
 					return err
 				}
 			}
@@ -227,7 +237,7 @@ func (bi *appendInserter) convertChunk(chunk [][]any) ([][]sqldriver.Value, bool
 func (bi *appendInserter) appendChunk(ctx context.Context, rows [][]sqldriver.Value) (appended bool, err error) {
 	// The Appender uses the connection directly, so hold the connection's
 	// lock, which Raw does.
-	err = bi.conn.Raw(func(any) error {
+	err = rawConn(lg.FromContext(ctx), bi.conn, "append rows", func(any) error {
 		for _, row := range rows {
 			// The Appender buffers a whole chunk in Go, so an error here is
 			// about a value. DuckDB hasn't seen any of the rows.
@@ -246,6 +256,10 @@ func (bi *appendInserter) appendChunk(ctx context.Context, rows [][]sqldriver.Va
 
 // insertChunk writes chunk with INSERT statements.
 func (bi *appendInserter) insertChunk(ctx context.Context, chunk [][]any) (int64, error) {
+	if len(bi.stmts) == 0 { // Log it only once.
+		lg.FromContext(ctx).Debug("Not using DuckDB Appender for some rows", lga.Table, bi.tbl)
+	}
+
 	numCols := len(bi.cols)
 	maxRows := max(bi.drvr.Dialect().MaxBatchValues/numCols, 1)
 
@@ -279,7 +293,7 @@ func (bi *appendInserter) insertChunk(ctx context.Context, chunk [][]any) (int64
 
 // close releases the Appender and the INSERT statements. It returns the first
 // error.
-func (bi *appendInserter) close() error {
+func (bi *appendInserter) close(log *slog.Logger) error {
 	var firstErr error
 	for _, stmt := range bi.stmts {
 		if err := stmt.Close(); err != nil && firstErr == nil {
@@ -287,7 +301,7 @@ func (bi *appendInserter) close() error {
 		}
 	}
 
-	err := bi.conn.Raw(func(any) error {
+	err := rawConn(log, bi.conn, "close appender", func(any) error {
 		// Close would write any rows still buffered after a failed flush, and
 		// return that flush's error again.
 		clearErr := bi.appender.Clear()
@@ -316,7 +330,7 @@ type appendConverter func(v any) (sqldriver.Value, bool)
 func newAppendConverter(dbTypeName string) appendConverter {
 	switch dbTypeName {
 	case "BOOLEAN":
-		return convertSame[bool]
+		return convertBool
 	case "TINYINT":
 		return convertInt(math.MinInt8, math.MaxInt8)
 	case "SMALLINT":
@@ -363,6 +377,24 @@ func newAppendConverter(dbTypeName string) appendConverter {
 func convertSame[T any](v any) (sqldriver.Value, bool) {
 	_, ok := v.(T)
 	return v, ok
+}
+
+// convertBool accepts text because that's how ingest passes a bool that it
+// detected from text, such as in a CSV file (see kind.Detector). Text other than
+// these forms is left to INSERT.
+func convertBool(v any) (sqldriver.Value, bool) {
+	switch v := v.(type) {
+	case bool:
+		return v, true
+	case string:
+		switch strings.ToLower(v) {
+		case "true", "t", "1":
+			return true, true
+		case "false", "f", "0":
+			return false, true
+		}
+	}
+	return nil, false
 }
 
 // decimalToBigInt returns d as an integer. It returns false if d has a fraction,
@@ -519,6 +551,53 @@ func (t decimalType) convertAppend(v any) (sqldriver.Value, bool) {
 		return t.convert(decimal.NewFromInt(v))
 	case decimal.Decimal:
 		return t.convert(v)
+	case string:
+		return t.parse(v)
 	}
 	return nil, false
+}
+
+// parse returns s as a DuckDB decimal of type t. Ingest passes a decimal that
+// it detected from text as a string (see kind.Detector).
+//
+// It accepts only ASCII digits, with an optional sign and decimal point, such as
+// "-1.50", ".5" or "5.". It returns false for any other text, or if t can't hold
+// the value exactly. Then the INSERT decides whether to convert the text, round
+// it or return an error.
+func (t decimalType) parse(s string) (sqldriver.Value, bool) {
+	neg := strings.HasPrefix(s, "-")
+	if neg || strings.HasPrefix(s, "+") {
+		s = s[1:]
+	}
+	whole, frac, _ := strings.Cut(s, ".")
+	if whole == "" && frac == "" || !isDigits(whole) || !isDigits(frac) {
+		return nil, false
+	}
+
+	// Without the zeros that don't matter, the length is at most t.width.
+	whole = strings.TrimLeft(whole, "0")
+	frac = strings.TrimRight(frac, "0")
+	if len(whole) > int(t.width)-int(t.scale) || len(frac) > int(t.scale) {
+		return nil, false
+	}
+
+	unscaled := "0" + whole + frac + strings.Repeat("0", int(t.scale)-len(frac))
+	n, ok := new(big.Int).SetString(unscaled, 10)
+	if !ok {
+		return nil, false
+	}
+	if neg {
+		n.Neg(n)
+	}
+	return duckdbdriver.Decimal{Width: t.width, Scale: t.scale, Value: n}, true
+}
+
+// isDigits returns true if s has only ASCII digits, or is empty.
+func isDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

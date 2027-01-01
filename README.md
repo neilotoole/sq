@@ -9,14 +9,14 @@
 [![Packaging status](https://repology.org/badge/tiny-repos/sq.svg)](https://repology.org/project/sq/versions)
 [![Discussions](https://img.shields.io/badge/Discussions-181717?logo=github&logoColor=white)](https://github.com/neilotoole/sq/discussions)
 
-_`sq` is the ergonomic lovechild of SQL+jq_
+_`sq`: the ergonomic lovechild of SQL+jq_
 
 `sq` is a command-line data wrangler for SQL databases and file formats like
 CSV, Excel, and JSON. It plays (and pipes) nicely with [jq](https://jqlang.org/) and other
 command-line tools.
 
 Explore an unfamiliar schema, join a CSV file to a Postgres table, or load an Excel worksheet
-into SQLite.
+into SQLite, and much more.
 
 **[CHANGELOG](./CHANGELOG.md) · [Install](#install) · [Try it](#try-it) ·
 [Data sources](#data-sources) · [Output options](#output-options) ·
@@ -26,7 +26,7 @@ into SQLite.
 ## Query data
 
 _SLQ_, the [query language](https://sq.io/docs/query) of `sq`, combines SQL with jq-style pipelines.
-This query starts with the `actor` table in Postgres, selects the `first_name` and `last_name`
+This query below starts with the `actor` table in Postgres, selects the `first_name` and `last_name`
 columns, then takes two rows. Add [`--jsonl`](https://sq.io/docs/output#jsonl) to get one JSON
 object per line.
 
@@ -162,6 +162,7 @@ Use the same `sq` commands to inspect and query a database table, an Excel works
       <a href="https://sq.io/docs/drivers/oracle">Oracle</a>,
       <a href="https://sq.io/docs/drivers/clickhouse">ClickHouse</a>,
       <a href="https://sq.io/docs/drivers/databricks">Databricks</a>,
+      <a href="https://sq.io/docs/drivers/bigquery">BigQuery</a>,
       <a href="https://sq.io/docs/drivers/cassandra">Cassandra</a>,
       <a href="https://sq.io/docs/drivers/rqlite">rqlite</a>
     </td>
@@ -225,10 +226,12 @@ Use [`--insert`](https://sq.io/docs/output#insert) to write query results direct
 | Environment      | Command                                                      |
 | ---------------- | ------------------------------------------------------------ |
 | macOS (Homebrew) | `brew install sq`                                            |
-| Linux            | `/bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"`        |
+| Linux            | `sudo /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"`   |
 | Windows (Scoop)  | `scoop install sq`                                           |
 | Docker           | `docker run -it --rm neilotoole/sq zsh`                      |
 | Kubernetes       | `kubectl run sq-shell -it --rm --image=neilotoole/sq -- zsh` |
+
+On Arch or Alpine Linux, use the [Linux instructions](https://sq.io/docs/install#linux) instead.
 
 The Docker and Kubernetes commands start an interactive shell with `sq`, `jq`, `yq`, `sqlite3`,
 and [other tools](./packages/docker/README.md#included-tools). Use `neilotoole/sq:full` for Vim

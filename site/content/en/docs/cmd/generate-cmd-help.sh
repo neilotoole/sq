@@ -53,6 +53,7 @@ cmds=(
   "group"
   "help"
   "inspect"
+  "jsonschema config"
   "jsonschema error"
   "jsonschema theme"
   "ls"

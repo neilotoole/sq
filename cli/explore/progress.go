@@ -41,6 +41,8 @@ func (m *Model) loading() (time.Time, string) {
 		return m.loads.source, "Listing tables"
 	case m.focused == paneSources && m.overview == nil && m.overviewErr == nil:
 		return m.loads.source, "Source overview"
+	case m.schema.checkingFK():
+		return m.loads.table, "Checking foreign key"
 	case m.stopTable != nil:
 		return m.loads.table, "Table metadata"
 	default:

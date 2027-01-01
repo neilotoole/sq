@@ -94,15 +94,20 @@ func (w *configWriter) Opt(cfg output.ConfigOptions, opt options.Opt) error {
 	reg2 := &options.Registry{}
 	reg2.Add(opt)
 	cfg.Values = o2
-	return w.Options(reg2, cfg)
+	w.tbl.pr.ShowHeader = w.tbl.pr.Verbose
+	return w.doPrintOptions(reg2, cfg)
 }
 
 // Options implements output.ConfigWriter.
 func (w *configWriter) Options(reg *options.Registry, cfg output.ConfigOptions) error {
 	w.tbl.pr.ShowHeader = w.tbl.pr.Verbose
-	return w.doPrintOptions(reg, cfg)
+	visible := &options.Registry{}
+	visible.Add(reg.VisibleOpts(cfg.Values)...)
+	return w.doPrintOptions(visible, cfg)
 }
 
+// doPrintOptions prints the options that are set in cfg. If verbose, it also
+// prints the others that reg has, even if they're hidden.
 func (w *configWriter) doPrintOptions(reg *options.Registry, cfg output.ConfigOptions) error {
 	o := cfg.Values
 	if o == nil {

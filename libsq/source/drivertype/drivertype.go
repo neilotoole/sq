@@ -47,6 +47,9 @@ const (
 	// Cassandra is for Apache Cassandra.
 	Cassandra = Type("cassandra")
 
+	// BigQuery is for Google BigQuery.
+	BigQuery = Type("bigquery")
+
 	// CSV is for Comma-Separated Values.
 	CSV = Type("csv")
 

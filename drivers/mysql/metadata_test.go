@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -82,7 +83,7 @@ func TestDatabase_SourceMetadata_MySQL(t *testing.T) {
 			t.Parallel()
 
 			th, _, _, grip, _ := testh.NewWith(t, handle)
-			md, err := grip.SourceMetadata(th.Context, false)
+			md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, "sakila", md.Name)
 			require.Equal(t, handle, md.Handle)
@@ -104,7 +105,7 @@ func TestDatabase_TableMetadata(t *testing.T) {
 			t.Parallel()
 
 			th, _, _, grip, _ := testh.NewWith(t, handle)
-			md, err := grip.TableMetadata(th.Context, sakila.TblActor)
+			md, err := grip.TableMetadata(th.Context, sakila.TblActor, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, sakila.TblActor, md.Name)
 		})
@@ -156,7 +157,7 @@ func TestIndexes_ExpressionArity_MySQL(t *testing.T) {
 			_, err := db.ExecContext(th.Context,
 				"CREATE TABLE "+tbl+" (a INT, b VARCHAR(64), c INT)")
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			_, err = db.ExecContext(th.Context,
 				"CREATE INDEX ix_mixed ON "+tbl+" (a, (LOWER(b)), c)")
@@ -165,7 +166,7 @@ func TestIndexes_ExpressionArity_MySQL(t *testing.T) {
 				"CREATE INDEX ix_allexpr ON "+tbl+" ((LOWER(b)))")
 			require.NoError(t, err)
 
-			md, err := th.Open(src).TableMetadata(th.Context, tbl)
+			md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 			require.NoError(t, err)
 
 			var mixed *metadata.Index
@@ -210,14 +211,14 @@ func TestForeignKey_CompositeOrdering_MySQL(t *testing.T) {
 			_, err := db.ExecContext(th.Context,
 				"CREATE TABLE "+parent+" (a INT, b INT, PRIMARY KEY (b, a)) ENGINE=InnoDB")
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 			_, err = db.ExecContext(th.Context,
 				"CREATE TABLE "+child+" (x INT, y INT, FOREIGN KEY (x, y) REFERENCES "+parent+
 					" (b, a)) ENGINE=InnoDB")
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-			md, err := th.Open(src).TableMetadata(th.Context, child)
+			md, err := th.Open(src).TableMetadata(th.Context, child, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotNil(t, md.FK)
 			require.Len(t, md.FK.Outgoing, 1)
@@ -254,10 +255,10 @@ func TestMySQL_CheckConstraints(t *testing.T) {
   CONSTRAINT chk_score_positive CHECK (score > 0)
 ) ENGINE=InnoDB`)
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			// Per-table path.
-			md, err := th.Open(src).TableMetadata(th.Context, tbl)
+			md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotEmpty(t, md.CheckConstraints, "expected at least one CHECK constraint")
 
@@ -273,7 +274,7 @@ func TestMySQL_CheckConstraints(t *testing.T) {
 			require.NotEmpty(t, found.Clause)
 
 			// Source-wide path.
-			srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+			srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			var srcTbl *metadata.Table
 			for _, t2 := range srcMd.Tables {
@@ -316,14 +317,14 @@ func TestMySQL_Triggers(t *testing.T) {
   val  INT NOT NULL DEFAULT 0
 ) ENGINE=InnoDB`)
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			_, err = db.ExecContext(th.Context,
 				`CREATE TRIGGER trg_`+tbl+` BEFORE INSERT ON `+tbl+` FOR EACH ROW SET NEW.val = ABS(NEW.val)`)
 			require.NoError(t, err)
 
 			// Per-table path.
-			md, err := th.Open(src).TableMetadata(th.Context, tbl)
+			md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotEmpty(t, md.Triggers, "expected at least one trigger")
 
@@ -334,7 +335,7 @@ func TestMySQL_Triggers(t *testing.T) {
 			require.Nil(t, trig.Enabled, "MySQL has no per-trigger enabled state; Enabled must be nil")
 
 			// Source-wide path.
-			srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+			srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			var srcTbl *metadata.Table
 			for _, t2 := range srcMd.Tables {
@@ -370,7 +371,7 @@ func TestMySQL_ViewDefinition(t *testing.T) {
 			_, err := db.ExecContext(th.Context,
 				`CREATE TABLE `+tbl+` (id INT PRIMARY KEY, label VARCHAR(50)) ENGINE=InnoDB`)
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			_, err = db.ExecContext(th.Context,
 				`CREATE VIEW `+view+` AS SELECT id, label FROM `+tbl+` WHERE id > 0`)
@@ -384,12 +385,12 @@ func TestMySQL_ViewDefinition(t *testing.T) {
 			})
 
 			// Per-table path.
-			md, err := th.Open(src).TableMetadata(th.Context, view)
+			md, err := th.Open(src).TableMetadata(th.Context, view, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotEmpty(t, md.ViewDefinition, "ViewDefinition must be set for a view")
 
 			// Source-wide path.
-			srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+			srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			var srcView *metadata.Table
 			for _, t2 := range srcMd.Tables {
@@ -429,14 +430,14 @@ func TestForeignKey_OnDeleteOnUpdate_MySQL(t *testing.T) {
 			_, err := db.ExecContext(th.Context,
 				"CREATE TABLE "+parent+" (id INT PRIMARY KEY) ENGINE=InnoDB")
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 			_, err = db.ExecContext(th.Context,
 				"CREATE TABLE "+child+" (parent_id INT, FOREIGN KEY (parent_id) REFERENCES "+parent+
 					" (id) ON DELETE CASCADE ON UPDATE SET NULL) ENGINE=InnoDB")
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-			md, err := th.Open(src).TableMetadata(th.Context, child)
+			md, err := th.Open(src).TableMetadata(th.Context, child, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Len(t, md.FK.Outgoing, 1)
 			fk := md.FK.Outgoing[0]
@@ -474,19 +475,19 @@ func TestForeignKey_UnnamedPerTable_MySQL(t *testing.T) {
 			_, err := db.ExecContext(th.Context,
 				"CREATE TABLE "+parent+" (id INT PRIMARY KEY) ENGINE=InnoDB")
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 
 			_, err = db.ExecContext(th.Context,
 				"CREATE TABLE "+child1+" (c1 INT, FOREIGN KEY (c1) REFERENCES "+parent+
 					" (id) ON DELETE CASCADE ON UPDATE CASCADE) ENGINE=InnoDB")
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(child1)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(child1)) })
 
 			_, err = db.ExecContext(th.Context,
 				"CREATE TABLE "+child2+" (c2 INT, FOREIGN KEY (c2) REFERENCES "+parent+
 					" (id) ON DELETE SET NULL ON UPDATE RESTRICT) ENGINE=InnoDB")
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(child2)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(child2)) })
 
 			grip := th.Open(src)
 
@@ -498,7 +499,7 @@ func TestForeignKey_UnnamedPerTable_MySQL(t *testing.T) {
 			}
 
 			for tbl, want := range wantOutgoing {
-				md, err := grip.TableMetadata(th.Context, tbl)
+				md, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
 				require.NoError(t, err)
 				require.NotNil(t, md.FK)
 				require.Len(t, md.FK.Outgoing, 1, tbl)
@@ -512,7 +513,7 @@ func TestForeignKey_UnnamedPerTable_MySQL(t *testing.T) {
 			}
 
 			// The incoming path (getMySQLIncomingFKs) has the same join.
-			md, err := grip.TableMetadata(th.Context, parent)
+			md, err := grip.TableMetadata(th.Context, parent, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotNil(t, md.FK)
 			require.Len(t, md.FK.Incoming, 2)
@@ -555,13 +556,13 @@ func TestForeignKey_SameNameAsUniqueKey_MySQL(t *testing.T) {
 			_, err := db.ExecContext(th.Context,
 				"CREATE TABLE "+parent+" (id INT PRIMARY KEY) ENGINE=InnoDB")
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(parent)) })
 
 			_, err = db.ExecContext(th.Context, "CREATE TABLE "+child+
 				" (id INT PRIMARY KEY, a INT, UNIQUE KEY "+name+" (a), CONSTRAINT "+name+
 				" FOREIGN KEY (a) REFERENCES "+parent+" (id)) ENGINE=InnoDB")
 			require.NoError(t, err)
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
 			check := func(path string, tblMeta *metadata.Table) {
 				require.NotNil(t, tblMeta, path)
@@ -580,15 +581,15 @@ func TestForeignKey_SameNameAsUniqueKey_MySQL(t *testing.T) {
 			}
 
 			grip := th.Open(src)
-			md, err := grip.TableMetadata(th.Context, child)
+			md, err := grip.TableMetadata(th.Context, child, driver.WithRowCounts)
 			require.NoError(t, err)
 			check("TableMetadata", md)
 
-			srcMd, err := grip.SourceMetadata(th.Context, false)
+			srcMd, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			check("SourceMetadata", srcMd.Table(child))
 
-			md, err = grip.TableMetadata(th.Context, parent)
+			md, err = grip.TableMetadata(th.Context, parent, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotNil(t, md.FK)
 			require.Len(t, md.FK.Incoming, 1)
@@ -626,7 +627,7 @@ func TestCheckConstraints_ColumnAndTableSameName_MariaDB(t *testing.T) {
 		t.Skipf("server rejects a column and a table CHECK of one name: %v", err)
 	}
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 	check := func(path string, tblMeta *metadata.Table) {
 		require.NotNil(t, tblMeta, path)
@@ -641,11 +642,11 @@ func TestCheckConstraints_ColumnAndTableSameName_MariaDB(t *testing.T) {
 	}
 
 	grip := th.Open(src)
-	md, err := grip.TableMetadata(th.Context, tbl)
+	md, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 	check("TableMetadata", md)
 
-	srcMd, err := grip.SourceMetadata(th.Context, false)
+	srcMd, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	check("SourceMetadata", srcMd.Table(tbl))
 }
@@ -686,7 +687,7 @@ func TestCheckConstraints_SameNamePerTable_MySQL(t *testing.T) {
 				_, err := db.ExecContext(th.Context, "CREATE TABLE "+tc.tbl+
 					" (n INT, CONSTRAINT "+tc.name+" CHECK ("+tc.clause+")) ENGINE=InnoDB")
 				require.NoError(t, err)
-				t.Cleanup(func() { th.DropTable(src, tablefq.From(tc.tbl)) })
+				t.Cleanup(func() { th.DropTable(src, tablefq.New(tc.tbl)) })
 			}
 
 			want := map[string]struct{ name, clause string }{
@@ -704,10 +705,10 @@ func TestCheckConstraints_SameNamePerTable_MySQL(t *testing.T) {
 			}
 
 			grip := th.Open(src)
-			srcMd, err := grip.SourceMetadata(th.Context, false)
+			srcMd, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			for tbl := range want {
-				md, err := grip.TableMetadata(th.Context, tbl)
+				md, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
 				require.NoError(t, err)
 				check("TableMetadata", md)
 				check("SourceMetadata", srcMd.Table(tbl))

@@ -27,6 +27,7 @@
 package rqlite
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -40,10 +41,13 @@ import (
 
 	"github.com/rqlite/gorqlite"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/pragma"
+	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
@@ -53,7 +57,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -81,6 +85,9 @@ var _ driver.Provider = (*Provider)(nil)
 // Provider is the rqlite implementation of driver.Provider.
 type Provider struct {
 	Log *slog.Logger
+
+	// Shutdown lets the driver wait for the outcome of a write after Ctrl-C. It can be nil.
+	Shutdown *shutdown.Grace
 }
 
 // DriverFor implements driver.Provider.
@@ -89,14 +96,48 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log}, nil
+	return &driveri{log: p.Log, shutdown: p.Shutdown}, nil
 }
 
-var _ driver.SQLDriver = (*driveri)(nil)
+var (
+	_ driver.SQLDriver          = (*driveri)(nil)
+	_ driver.QueryWriteDetector = (*driveri)(nil)
+)
 
 // driveri is the rqlite implementation of driver.SQLDriver.
 type driveri struct {
-	log *slog.Logger
+	log      *slog.Logger
+	shutdown *shutdown.Grace
+
+	// schema is the schema override of the source that the driver was opened
+	// for, or empty. SQLite looks for an unqualified name in main, whatever the
+	// override, so statements name the schema: see qualify. It's set only on the
+	// driver that a grip returns, not on the one that Provider returns.
+	schema string
+}
+
+// withSchema returns a driver like d, but with schma, which may be empty, as its
+// schema override.
+func (d *driveri) withSchema(schma string) *driveri {
+	if schma == d.schema {
+		return d
+	}
+	return &driveri{log: d.log, shutdown: d.shutdown, schema: schma}
+}
+
+// qualify returns tbl with d's schema override, if tbl has no schema and d has
+// an override. Otherwise it returns tbl unchanged.
+func (d *driveri) qualify(tbl tablefq.T) tablefq.T {
+	if tbl.Schema == "" {
+		tbl.Schema = d.schema
+	}
+	return tbl
+}
+
+// tblfmt returns the name of table tbl for use in a statement, quoted, and with
+// d's schema override, if any.
+func (d *driveri) tblfmt(tbl string) string {
+	return d.qualify(tablefq.New(tbl)).Render(stringz.DoubleQuote)
 }
 
 // ConnParams implements driver.SQLDriver. The values come from rqlite's
@@ -130,18 +171,11 @@ func (d *driveri) ErrWrapFunc() func(error) error {
 	return errw
 }
 
-// DBProperties implements driver.SQLDriver. rqlite v10 surfaces a
-// SQLite version and a small cluster-level status payload over its
-// HTTP API rather than via pragmas, so this implementation returns
-// just the SQLite version. Richer cluster status (leader address,
-// node count) lands in a follow-up.
+// DBProperties implements driver.SQLDriver. It reads SQLite pragmas through
+// the rqlite query API. A pragma that the server refuses to read is omitted:
+// rqlite v10.11.2 and later let a query read only some of them.
 func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	const q = `SELECT sqlite_version()`
-	var v string
-	if err := db.QueryRowContext(ctx, q).Scan(&v); err != nil {
-		return nil, errw(err)
-	}
-	return map[string]any{"sqlite_version": v}, nil
+	return pragma.Properties(ctx, db, errw, isNotAuthorized, isColumnCountErr)
 }
 
 // DriverMetadata implements driver.Driver.
@@ -169,6 +203,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 		return nil, enrichConnError(err, src)
 	}
 
+	d = d.withSchema(src.Schema)
 	g := &grip{
 		log: d.log, db: db, src: src, drvr: d,
 		drvrw: &enrichingSQLDriver{driveri: d, src: src},
@@ -177,10 +212,12 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
-	loc, portAdded, err := locationWithDefaultPort(src.Location)
+// connInput returns the URL that doOpen passes to gorqlite, and the options that
+// it parses out of src's location.
+func connInput(ctx context.Context, src *source.Source) (string, dsnOpts, error) {
+	loc, portAdded, err := locationWithDefaultPort(src.Location.Reveal())
 	if err != nil {
-		return nil, err
+		return "", dsnOpts{}, err
 	}
 	if portAdded {
 		lg.FromContext(ctx).Debug(
@@ -190,48 +227,63 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		)
 	}
 
-	dsn, opts, err := dsnFromLocation(loc)
+	return dsnFromLocation(loc)
+}
+
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+	dsn, opts, err := connInput(ctx, src)
 	if err != nil {
 		return nil, err
 	}
 
-	var db *sql.DB
-	if opts.insecure {
-		db = sql.OpenDB(&insecureConnector{
-			dsn:    dsn,
-			client: newInsecureHTTPClient(clientTimeout(dsn, src.Options)),
-		})
-	} else {
-		db, err = sql.Open(sqDBDrvrName, dsn)
-		if err != nil {
-			// Don't include dsn in the error: it may carry credentials.
-			return nil, errz.Wrapf(enrichConnError(errw(err), src),
-				"failed to open rqlite source %s", src.Handle)
-		}
-	}
-
+	db := sql.OpenDB(&connector{
+		dsn:         dsn,
+		transport:   newTransport(opts.insecure),
+		openTimeout: driver.OptConnOpenTimeout.Get(src.Options),
+		reqTimeout:  requestTimeout(dsn),
+		grace:       d.shutdown,
+	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
 
-// clientTimeout returns the HTTP client timeout for the clients that
-// sq constructs itself: the insecure (skip-verify) connection path
-// and the conn param detection probe. gorqlite applies the
-// gorqlite-native ?timeout=N URL param (integer seconds) only when it
-// constructs its own http.Client; sq passes a custom client on these
-// paths, so the param must be honored here. ?timeout takes precedence
-// over conn.open-timeout, matching what gorqlite does on the default
-// path when no custom client is supplied.
-func clientTimeout(dsn string, o options.Options) time.Duration {
-	timeout := driver.OptConnOpenTimeout.Get(o)
-	if u, err := url.Parse(dsn); err == nil {
-		if v := u.Query().Get("timeout"); v != "" {
-			if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
-				timeout = time.Duration(secs) * time.Second
-			}
-		}
+// defaultRequestTimeout is the timeout for each HTTP request if the location
+// has no timeout param. It's the same as gorqlite's default.
+const defaultRequestTimeout = 10 * time.Second
+
+// requestTimeout returns the timeout for each HTTP request to the node,
+// including one that runs a query: the DSN's timeout param, in seconds, or
+// else defaultRequestTimeout. Option conn.open-timeout doesn't affect it,
+// because that option limits only the time taken to connect.
+func requestTimeout(dsn string) time.Duration {
+	if timeout, ok := timeoutParam(dsn); ok {
+		return timeout
 	}
-	return timeout
+	return defaultRequestTimeout
+}
+
+// probeTimeout returns the timeout for each request that detectConnParams
+// makes: loc's timeout param, or else conn.open-timeout.
+func probeTimeout(loc string, o options.Options) time.Duration {
+	if timeout, ok := timeoutParam(loc); ok {
+		return timeout
+	}
+	return driver.OptConnOpenTimeout.Get(o)
+}
+
+// timeoutParam returns the value of rawURL's timeout param, a whole number of
+// seconds. It returns false if the param is missing or isn't a positive
+// integer.
+func timeoutParam(rawURL string) (time.Duration, bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return 0, false
+	}
+	secs, err := strconv.Atoi(u.Query().Get("timeout"))
+	if err != nil || secs <= 0 {
+		return 0, false
+	}
+	return time.Duration(secs) * time.Second, true
 }
 
 // Truncate implements driver.Driver.
@@ -253,7 +305,9 @@ func clientTimeout(dsn string, o options.Options) time.Duration {
 // Truncate in a real Tx (sqlite3, postgres), where reset failure
 // rolls the DELETE back and they return (0, err). Callers checking
 // the affected count across drivers should be aware.
-func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, reset bool) (int64, error) {
+func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, reset bool) (
+	affected int64, err error,
+) {
 	db, err := d.doOpen(ctx, src)
 	if err != nil {
 		return 0, errw(err)
@@ -263,26 +317,53 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	// Truncate has src in hand (unlike most SQLDriver methods, which
 	// take a bare db), so its errors get the connection-error
 	// enrichments too, consistent with the query and metadata paths.
-	affected, err := sqlz.ExecAffected(ctx, db, "DELETE FROM "+stringz.DoubleQuote(tbl))
+	//
+	// Use src's override rather than d's: d may be Provider's driver, or that of
+	// another source.
+	d = d.withSchema(src.Schema)
+	affected, err = sqlz.ExecAffected(ctx, db, "DELETE FROM "+d.tblfmt(tbl))
 	if err != nil {
 		return affected, enrichConnError(errw(err), src)
 	}
 
-	if reset {
-		const seqProbe = `SELECT COUNT(name) FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'`
-		var seqCount int64
-		if err = db.QueryRowContext(ctx, seqProbe).Scan(&seqCount); err != nil {
-			return affected, enrichConnError(errw(err), src)
-		}
-		if seqCount > 0 {
-			if _, err = db.ExecContext(ctx,
-				"UPDATE sqlite_sequence SET seq = 0 WHERE name = ?", tbl); err != nil {
-				return affected, enrichConnError(errw(err), src)
-			}
+	if !reset {
+		return affected, nil
+	}
+	err = d.resetSequence(ctx, db, tbl)
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		// The rows are gone, so finish the job, even if ctx was canceled meanwhile. It does no harm
+		// to reset the counter twice.
+		resetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCancelLimit)
+		defer cancel()
+		if err = d.resetSequence(resetCtx, db, tbl); err != nil {
+			// "Canceled" alone would say that nothing was changed.
+			return affected, driver.NewCanceledWriteError(errz.Wrap(ctx.Err(), err.Error()))
 		}
 	}
-
+	if err != nil {
+		return affected, enrichConnError(errw(err), src)
+	}
 	return affected, nil
+}
+
+// resetCancelLimit is how long Truncate has to reset the table's counter if it was canceled. It
+// comes on top of defaultCancelLimit, and the two together must be less than shutdown.HoldLimit.
+const resetCancelLimit = time.Second
+
+// resetSequence resets the AUTOINCREMENT counter of tbl, if it has one.
+func (d *driveri) resetSequence(ctx context.Context, db sqlz.DB, tbl string) error {
+	seqProbe := "SELECT COUNT(name) FROM " + sl3shared.MasterTable(d.schema) +
+		" WHERE type='table' AND name='sqlite_sequence'"
+	var seqCount int64
+	if err := db.QueryRowContext(ctx, seqProbe).Scan(&seqCount); err != nil || seqCount == 0 {
+		return err
+	}
+	// sqlite_sequence holds the table's stored name, which may differ
+	// in case from tbl (gh1311).
+	seqReset := "UPDATE " + sl3shared.SequenceTable(d.schema) +
+		" SET seq = 0 WHERE name = ? COLLATE NOCASE"
+	_, err := db.ExecContext(ctx, seqReset, tbl)
+	return err
 }
 
 // ValidateSource implements driver.Driver. Guards both the driver
@@ -291,8 +372,8 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 // dsnFromLocation at every Open, but doing it here catches the
 // error at sq add time even when --skip-verify suppresses Ping.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	if src.Type != drivertype.Rqlite {
-		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Rqlite, src.Type)
+	if src.Type() != drivertype.Rqlite {
+		return nil, errz.Errorf("expected driver type {%s} but got {%s}", drivertype.Rqlite, src.Type())
 	}
 
 	// If the location contains a ${scheme:path} secret placeholder
@@ -300,13 +381,13 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// validation time: the URL grammar check runs at Open time on the
 	// resolved location instead.
 	//
-	// Use secret.ExtractRefs rather than a "${"-substring scan: a
+	// Use Location.Refs rather than a "${"-substring scan: a
 	// literal "${" or escaped "$${...}" in src.Location is not
 	// actually a placeholder and shouldn't suppress the grammar
 	// check. A malformed-placeholder error here surfaces as
 	// ValidateSource's error rather than producing a confusing
 	// parse failure later.
-	refs, err := secret.ExtractRefs(src.Location)
+	refs, err := src.Location.Refs()
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -317,7 +398,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	// Reuse the dsnFromLocation parser, which performs the full
 	// grammar + contradiction validation. We discard the dsn and
 	// opts because we only want the error side-effect.
-	if _, _, err := dsnFromLocation(src.Location); err != nil {
+	if _, _, err := dsnFromLocation(src.Location.Reveal()); err != nil {
 		return nil, err
 	}
 	return src, nil
@@ -339,8 +420,7 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 
 	var n int
 	if err = db.QueryRowContext(ctx, "SELECT 1").Scan(&n); err != nil {
-		return errz.Wrapf(enrichConnError(errw(err), src),
-			"ping %s: %s", src.Handle, src.RedactedLocation())
+		return errz.Wrapf(enrichConnError(errw(err), src), "ping %s", src.Handle)
 	}
 
 	return nil
@@ -381,9 +461,9 @@ func (d *driveri) Renderer() *render.Renderer {
 	// rqlite/SQLite has no real concept of schemas or catalogs; surface
 	// the same conventional values the sqlite3 driver uses so the
 	// rendered SQL doesn't fail on `schema()` / `catalog()`.
-	const schemaFrag = `(SELECT name FROM pragma_database_list ORDER BY seq limit 1)`
+	const schemaFrag = `(SELECT '` + defaultSchema + `')`
 	r.FunctionOverrides[ast.FuncNameSchema] = render.FuncOverrideString(schemaFrag)
-	const catalogFrag = `(SELECT 'default')`
+	const catalogFrag = `(SELECT '` + defaultCatalog + `')`
 	r.FunctionOverrides[ast.FuncNameCatalog] = render.FuncOverrideString(catalogFrag)
 
 	r.FunctionOverrides[ast.FuncNameContains] = renderFuncContainsInstr
@@ -417,10 +497,8 @@ func (d *driveri) Renderer() *render.Renderer {
 func locationWithDefaultPort(loc string) (string, bool, error) {
 	u, err := url.Parse(loc)
 	if err != nil {
-		// The *url.Error from url.Parse embeds the raw loc (including any
-		// inline credentials) in its message; stripURLError drops that
-		// wrapper so only the underlying cause is reported.
-		return "", false, errz.Wrap(stripURLError(err), "rqlite: parse location")
+		// The error can quote any part of loc, including the password.
+		return "", false, errz.Wrap(httpz.URLErrorReason(err), "rqlite: parse location")
 	}
 
 	if u.Hostname() == "" {
@@ -470,11 +548,9 @@ func dsnFromLocation(loc string) (string, dsnOpts, error) {
 
 	u, err := url.Parse(loc)
 	if err != nil {
-		// url.Error embeds the raw input URL in its message, which would
-		// echo inline credentials. stripURLError drops that wrapper so the
-		// underlying cause (e.g. "missing ']' in host") is preserved
-		// without the URL.
-		return "", opts, errz.Wrap(stripURLError(err), "rqlite: invalid location")
+		// The error can quote any part of loc, including the password.
+		// URLErrorReason keeps the reason, such as "missing ']' in host".
+		return "", opts, errz.Wrap(httpz.URLErrorReason(err), "rqlite: invalid location")
 	}
 
 	q := u.Query()
@@ -524,108 +600,33 @@ func dsnFromLocation(loc string) (string, dsnOpts, error) {
 
 // CopyTable implements driver.SQLDriver.
 //
-// rqlite has no interactive transactions, so the implementation uses
-// the faithful-DDL-rewrite shape via writeAtomic: read the source
-// table's CREATE statement from sqlite_master, extract the table
-// identifier with the shared sqlparser package, substitute the
-// destination name, and re-execute. When copyData is true the
-// rewritten CREATE and the INSERT-FROM-SELECT are sent as one atomic
-// batch.
+// The destination is created from the source table's own CREATE TABLE
+// statement, with the source's indexes and triggers (gh758) renamed to
+// "<orig-name>_<dest-table>", as the sqlite3 driver does. All the DDL is
+// built before the first write; see sl3shared.BuildCopyTableDDL.
 //
-// The rewrite preserves the original CREATE TABLE text modulo the
-// table identifier substitution and any self-referential FK rewrites.
-// Constraints carried across: UNIQUE, FOREIGN KEY, AUTOINCREMENT,
-// CHECK, composite PRIMARY KEY, exact DEFAULT expressions, WITHOUT
-// ROWID, and column comments. Self-referential foreign keys
-// (REFERENCES <src>(...) inside the same CREATE TABLE) are rewritten
-// to point at the destination so the destination's FKs resolve
-// against itself rather than the source (gh759). Cross-table FKs are
-// left untouched.
-//
-// The source table's companion objects (indexes and triggers, which
-// live as separate sqlite_master rows) are also copied (gh758), with
-// each companion renamed to "<orig-name>_<dest-table>" because index
-// and trigger names are schema-global in SQLite. The companion DDL
-// rides the same writeAtomic batch as the CREATE and INSERT, after the
-// data copy so that copied triggers don't fire on the rows being
-// copied. Matches the sqlite3 driver's behavior; see
-// copyTableCompanionDDL for the rewrite details.
+// rqlite has no interactive transactions, so the CREATE TABLE, the
+// INSERT ... SELECT (when copyData is true) and the companion DDL are sent
+// as one atomic batch via writeAtomic. The companions come after the data
+// copy so that copied triggers don't fire on the rows being copied.
 func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 	fromTbl, toTbl tablefq.T, copyData bool,
 ) (int64, error) {
-	masterTbl := tablefq.T{Schema: fromTbl.Schema, Table: "sqlite_master"}
-	q := fmt.Sprintf("SELECT sql FROM %s WHERE type='table' AND name=?",
-		masterTbl.Render(stringz.DoubleQuote))
-	var ogDDL string
-	if err := db.QueryRowContext(ctx, q, fromTbl.Table).Scan(&ogDDL); err != nil {
-		return 0, errz.Wrapf(errw(err),
-			"rqlite: copy table: failed to read DDL for {%s}", fromTbl.Table)
-	}
-
-	// Extract the table identifier with byte offsets so we can splice the
-	// new identifier in place without unanchored strings.Replace, which
-	// can misfire when the identifier recurs in CHECK exprs, default
-	// literals, or column names. Mirrors the sqlite3 driver's approach.
-	ogIdent, err := sqlparser.ExtractTableIdentFromCreateTableStmt(ogDDL)
+	fromTbl, toTbl = d.qualify(fromTbl), d.qualify(toTbl)
+	ddl, err := sl3shared.BuildCopyTableDDL(ctx, db, fromTbl, toTbl)
 	if err != nil {
-		return 0, errz.Wrap(err, "rqlite: copy table")
-	}
-	identStart := ogIdent.TableOffset
-	if ogIdent.SchemaOffset >= 0 {
-		identStart = ogIdent.SchemaOffset
-	}
-	identEnd := ogIdent.TableOffset + len(ogIdent.RawTable)
-	destQuoted := toTbl.Render(stringz.DoubleQuote)
-
-	edits := []sqlparser.Edit{{
-		Start:       identStart,
-		End:         identEnd,
-		Replacement: destQuoted,
-	}}
-
-	// Rewrite self-FKs so the destination's REFERENCES point at itself
-	// rather than the source (gh759). Cross-table FKs are left alone.
-	// SQLite's foreign_table grammar rule is a single any_name (no
-	// schema qualification permitted), so the replacement here is the
-	// destination's bare table token even when destQuoted carries a
-	// "schema"."table" prefix for the CREATE TABLE identifier edit.
-	destTableQuoted := stringz.DoubleQuote(toTbl.Table)
-	fkRefs, err := sqlparser.ExtractForeignTableRefsFromCreateTableStmt(ogDDL)
-	if err != nil {
-		return 0, errz.Wrap(err, "rqlite: copy table")
-	}
-	for _, r := range fkRefs {
-		if !strings.EqualFold(r.Table, ogIdent.Table) {
-			continue
-		}
-		edits = append(edits, sqlparser.Edit{
-			Start:       r.TableOffset,
-			End:         r.TableOffset + len(r.RawTable),
-			Replacement: destTableQuoted,
-		})
+		return 0, errz.Wrap(errw(err), "rqlite: copy table")
 	}
 
-	destDDL, err := sqlparser.ApplyEdits(ogDDL, edits)
-	if err != nil {
-		return 0, errz.Wrap(err, "rqlite: copy table: failed to apply DDL rewrites")
-	}
-
-	// Read and rewrite the companion (index and trigger) DDL up front,
-	// before any writes, so a rewrite failure aborts the copy cleanly.
-	companionStmts, err := copyTableCompanionDDL(ctx, db, fromTbl, toTbl)
-	if err != nil {
-		return 0, err
-	}
-
-	if !copyData && len(companionStmts) == 0 {
+	if !copyData && len(ddl.Companions) == 0 {
 		// Single-statement fast path: no batch needed.
-		if _, err = db.ExecContext(ctx, destDDL); err != nil {
+		if _, err = db.ExecContext(ctx, ddl.CreateTable); err != nil {
 			return 0, errw(err)
 		}
 		return 0, nil
 	}
 
-	stmts := []gorqlite.ParameterizedStatement{{Query: destDDL}}
+	stmts := []gorqlite.ParameterizedStatement{{Query: ddl.CreateTable}}
 	insertIdx := -1
 	if copyData {
 		insertIdx = len(stmts)
@@ -636,7 +637,7 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 	}
 	// Companions come after the data copy: a copied trigger must not
 	// fire on the rows being copied.
-	for _, companion := range companionStmts {
+	for _, companion := range ddl.Companions {
 		stmts = append(stmts, gorqlite.ParameterizedStatement{Query: companion})
 	}
 
@@ -648,66 +649,6 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 		return 0, nil
 	}
 	return results[insertIdx].RowsAffected, nil
-}
-
-// copyTableCompanionDDL reads the DDL of fromTbl's companion objects
-// (indexes and triggers) from sqlite_master and returns each statement
-// rewritten to apply to toTbl. Rows with NULL sql are automatic indexes
-// (e.g. backing a UNIQUE constraint or PRIMARY KEY) that the rewritten
-// CREATE TABLE already recreates, so the query excludes them.
-//
-// Index and trigger names are schema-global in SQLite, so each
-// companion is renamed by appending the destination table name:
-// "<orig-name>_<dest-table>". A trigger's ON <table> target, and any
-// table references in its body that name the source table, are
-// rewritten to the destination; references to other tables are left
-// untouched. See sqlparser.RewriteCreateIndexStmt and
-// sqlparser.RewriteCreateTriggerStmt. Mirrors the sqlite3 driver's
-// same-named helper.
-func copyTableCompanionDDL(ctx context.Context, db sqlz.DB,
-	fromTbl, toTbl tablefq.T,
-) ([]string, error) {
-	masterTbl := tablefq.T{Schema: fromTbl.Schema, Table: "sqlite_master"}
-	q := fmt.Sprintf("SELECT name, type, sql FROM %s WHERE tbl_name = ? "+
-		"AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name",
-		masterTbl.Render(stringz.DoubleQuote))
-	rows, err := db.QueryContext(ctx, q, fromTbl.Table)
-	if err != nil {
-		return nil, errw(err)
-	}
-	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
-
-	destTblIdent := stringz.DoubleQuote(toTbl.Table)
-	var stmts []string
-	for rows.Next() {
-		var name, typ, ddl string
-		if err = rows.Scan(&name, &typ, &ddl); err != nil {
-			return nil, errw(err)
-		}
-
-		// The companion lives in the destination table's schema.
-		newIdent := tablefq.T{Schema: toTbl.Schema, Table: name + "_" + toTbl.Table}.
-			Render(stringz.DoubleQuote)
-
-		var rewritten string
-		switch typ {
-		case "index":
-			rewritten, err = sqlparser.RewriteCreateIndexStmt(ddl, newIdent, destTblIdent)
-		case "trigger":
-			rewritten, err = sqlparser.RewriteCreateTriggerStmt(ddl, newIdent, destTblIdent)
-		default:
-			// Unreachable given the query predicate.
-			continue
-		}
-		if err != nil {
-			return nil, errz.Wrapf(err, "rqlite: copy table: rewrite %s {%s}", typ, name)
-		}
-		stmts = append(stmts, rewritten)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
-	return stmts, nil
 }
 
 // RecordMeta implements driver.SQLDriver.
@@ -728,6 +669,7 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, hi
 
 // DropTable implements driver.SQLDriver.
 func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifExists bool) error {
+	tbl = d.qualify(tbl)
 	var stmt string
 	if ifExists {
 		stmt = fmt.Sprintf("DROP TABLE IF EXISTS %s", tbl)
@@ -750,7 +692,10 @@ func (d *driveri) DropSchema(_ context.Context, _ sqlz.DB, _ string) error {
 
 // CreateTable implements driver.SQLDriver.
 func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-	query := buildCreateTableStmt(tblDef)
+	if err := sl3shared.CheckCreateTable(d.schema, tblDef.Name); err != nil {
+		return errz.Wrap(err, "rqlite")
+	}
+	query := buildCreateTableStmt(d.qualify(tablefq.New(tblDef.Name)), tblDef)
 
 	stmt, err := db.PrepareContext(ctx, query)
 	if err != nil {
@@ -766,47 +711,27 @@ func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Ta
 	return errw(stmt.Close())
 }
 
-// CurrentSchema implements driver.SQLDriver.
-func (d *driveri) CurrentSchema(ctx context.Context, db sqlz.DB) (string, error) {
-	const q = `SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1`
-	var name string
-	if err := db.QueryRowContext(ctx, q).Scan(&name); err != nil {
-		return "", errw(err)
-	}
-	return name, nil
+// defaultSchema is SQLite's name for the database that a connection opens. It's
+// the only schema of an rqlite source, because rqlite doesn't let a client attach
+// another database. So sq doesn't ask the server, which may refuse PRAGMA
+// database_list.
+const defaultSchema = "main"
+
+// CurrentSchema implements driver.SQLDriver. It returns [defaultSchema].
+func (d *driveri) CurrentSchema(_ context.Context, _ sqlz.DB) (string, error) {
+	return defaultSchema, nil
 }
 
-// SchemaExists implements driver.SQLDriver.
-func (d *driveri) SchemaExists(ctx context.Context, db sqlz.DB, schma string) (bool, error) {
-	if schma == "" {
-		return false, nil
-	}
-	const q = `SELECT COUNT(name) FROM pragma_database_list WHERE name = ?`
-	var count int
-	return count > 0, errw(db.QueryRowContext(ctx, q, schma).Scan(&count))
+// SchemaExists implements driver.SQLDriver. It returns true only for
+// [defaultSchema].
+func (d *driveri) SchemaExists(_ context.Context, _ sqlz.DB, schma string) (bool, error) {
+	return schma == defaultSchema, nil
 }
 
-// ListSchemas implements driver.SQLDriver.
-func (d *driveri) ListSchemas(ctx context.Context, db sqlz.DB) ([]string, error) {
-	const q = `SELECT name FROM pragma_database_list ORDER BY name`
-	rows, err := db.QueryContext(ctx, q)
-	if err != nil {
-		return nil, errw(err)
-	}
-	defer sqlz.CloseRows(d.log, rows)
-
-	var schemas []string
-	for rows.Next() {
-		var schma string
-		if err = rows.Scan(&schma); err != nil {
-			return nil, errw(err)
-		}
-		schemas = append(schemas, schma)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
-	return schemas, nil
+// ListSchemas implements driver.SQLDriver. It returns [defaultSchema] as the
+// only schema.
+func (d *driveri) ListSchemas(_ context.Context, _ sqlz.DB) ([]string, error) {
+	return []string{defaultSchema}, nil
 }
 
 // ListTableNames implements driver.SQLDriver. System tables
@@ -830,13 +755,7 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string,
 	// the filter also drops user tables such as "sqlite1data".
 	tblClause += ` AND name NOT LIKE 'sqlite\_%' ESCAPE '\'`
 
-	q := "SELECT name FROM "
-	if schma == "" {
-		q += "sqlite_master"
-	} else {
-		q += stringz.DoubleQuote(schma) + ".sqlite_master"
-	}
-	q += tblClause + " ORDER BY name"
+	q := "SELECT name FROM " + sl3shared.MasterTable(cmp.Or(schma, d.schema)) + tblClause + " ORDER BY name"
 
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
@@ -855,38 +774,44 @@ func (d *driveri) ListSchemaMetadata(ctx context.Context, db sqlz.DB) ([]*metada
 	}
 	schemas := make([]*metadata.Schema, len(names))
 	for i, name := range names {
-		schemas[i] = &metadata.Schema{Name: name, Catalog: "default"}
+		schemas[i] = &metadata.Schema{Name: name, Catalog: defaultCatalog}
 	}
 	return schemas, nil
 }
 
-// CatalogExists implements driver.SQLDriver. Like CurrentCatalog and
-// ListCatalogs, it reports the unsupported-catalog condition as an error
-// rather than a silent false, so a source configured with a catalog gets
-// an accurate diagnostic instead of a misleading "catalog doesn't exist".
-// Matches the sqlite3 driver.
-func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, _ string) (bool, error) {
-	return false, errz.New("rqlite: catalogs are not supported (SQLite has no catalogs)")
+// defaultCatalog is the catalog reported for every rqlite database. SQLite has
+// no catalogs, so, like the sqlite3 driver, sq reports one placeholder catalog
+// everywhere: --catalogs, --schemata, source metadata and SLQ catalog().
+const defaultCatalog = "default"
+
+// CatalogExists implements driver.SQLDriver. It returns true only for
+// [defaultCatalog]: SQLite has no catalogs.
+func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, catalog string) (bool, error) {
+	return catalog == defaultCatalog, nil
 }
 
-// CurrentCatalog implements driver.SQLDriver.
+// CurrentCatalog implements driver.SQLDriver. It returns [defaultCatalog]:
+// SQLite has no catalogs.
 func (d *driveri) CurrentCatalog(_ context.Context, _ sqlz.DB) (string, error) {
-	return "", errz.New("rqlite: catalogs are not supported (SQLite has no catalogs)")
+	return defaultCatalog, nil
 }
 
-// ListCatalogs implements driver.SQLDriver.
+// ListCatalogs implements driver.SQLDriver. It returns [defaultCatalog] as the
+// only catalog: SQLite has no catalogs.
 func (d *driveri) ListCatalogs(_ context.Context, _ sqlz.DB) ([]string, error) {
-	return nil, errz.New("rqlite: catalogs are not supported (SQLite has no catalogs)")
+	return []string{defaultCatalog}, nil
 }
 
-// TableExists implements driver.SQLDriver.
+// TableExists implements driver.SQLDriver. The name is matched
+// case-insensitively, as SQLite resolves identifiers (gh1311). If d has a schema
+// override, it's compared with [defaultSchema] here, because sl3shared.TableExists
+// would run PRAGMA database_list, which the server may refuse.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT COUNT(*) FROM sqlite_master WHERE name = ? AND type='table'`
-	var count int64
-	if err := db.QueryRowContext(ctx, query, tbl).Scan(&count); err != nil {
-		return false, errw(err)
+	if d.schema != "" && !strings.EqualFold(d.schema, defaultSchema) {
+		return false, nil
 	}
-	return count == 1, nil
+	exists, err := sl3shared.TableExists(ctx, db, "", tbl)
+	return exists, errw(err)
 }
 
 // PrepareInsertStmt implements driver.SQLDriver.
@@ -898,7 +823,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	stmt, err := driver.PrepareInsertStmt(ctx, d, db, destTbl, destColsMeta.Names(), numRows)
+	stmt, err := driver.PrepareInsertStmt(ctx, d, db, d.qualify(tablefq.New(destTbl)), destColsMeta.Names(), numRows)
 	if err != nil {
 		return nil, err
 	}
@@ -941,7 +866,7 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	query, err := buildUpdateStmt(destTbl, destColNames, where)
+	query, err := buildUpdateStmt(d.qualify(tablefq.New(destTbl)), destColNames, where)
 	if err != nil {
 		return nil, err
 	}
@@ -968,7 +893,7 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 	const queryTpl = "SELECT %s FROM %s LIMIT 1"
 
 	enquote := d.Dialect().Enquote
-	tblNameQuoted := enquote(tblName)
+	tblNameQuoted := d.tblfmt(tblName)
 
 	colsClause := "*"
 	if len(colNames) > 0 {
@@ -1027,7 +952,7 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 
 // AlterTableRename implements driver.SQLDriver.
 func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName string) error {
-	q := fmt.Sprintf(`ALTER TABLE %s RENAME TO %s`, stringz.DoubleQuote(tbl), stringz.DoubleQuote(newName))
+	q := fmt.Sprintf(`ALTER TABLE %s RENAME TO %s`, d.tblfmt(tbl), stringz.DoubleQuote(newName))
 	_, err := db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "rqlite: alter table: failed to rename table {%s} to {%s}", tbl, newName)
 }
@@ -1035,7 +960,7 @@ func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName
 // AlterTableAddColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
 	q := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s",
-		stringz.DoubleQuote(tbl), stringz.DoubleQuote(col), DBTypeForKind(knd))
+		d.tblfmt(tbl), stringz.DoubleQuote(col), DBTypeForKind(knd))
 	if knd == kind.UUID {
 		q += " COLLATE NOCASE"
 	}
@@ -1077,7 +1002,7 @@ func alterColTypeEdits(ctx context.Context, ddl string, colDef *sqlparser.ColDef
 // AlterTableRenameColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, col, newName string) error {
 	q := fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s",
-		stringz.DoubleQuote(tbl), stringz.DoubleQuote(col), stringz.DoubleQuote(newName))
+		d.tblfmt(tbl), stringz.DoubleQuote(col), stringz.DoubleQuote(newName))
 	_, err := db.ExecContext(ctx, q)
 	return errz.Wrapf(errw(err), "rqlite: alter table: failed to rename column {%s.%s} to {%s}", tbl, col, newName)
 }
@@ -1164,9 +1089,12 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 		return errz.New("rqlite: alter table: mismatched count of columns and kinds")
 	}
 
-	const q = `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`
+	// Use the table's stored name from here on, so that the rebuilt table
+	// keeps it, and its sqlite_sequence row is found (gh1311).
+	q := "SELECT name, sql FROM " + sl3shared.MasterTable(d.schema) +
+		" WHERE type='table' AND name = ? COLLATE NOCASE"
 	var ogDDL string
-	if err := db.QueryRowContext(ctx, q, tbl).Scan(&ogDDL); err != nil {
+	if err := db.QueryRowContext(ctx, q, tbl).Scan(&tbl, &ogDDL); err != nil {
 		return errz.Wrapf(errw(err),
 			"rqlite: alter table: failed to read DDL for {%s}", tbl)
 	}
@@ -1212,10 +1140,12 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 		knd := kinds[i] //nolint:gosec // G602 false positive: i < len(colDefs) == len(kinds)
 		edits = append(edits, alterColTypeEdits(ctx, ogDDL, colDef, knd)...)
 	}
+	// The stored DDL doesn't name the schema, so give the temporary table the
+	// schema of the original.
 	edits = append(edits, sqlparser.Edit{
 		Start:       tblIdent.TableOffset,
 		End:         tblIdent.TableOffset + len(tblIdent.RawTable),
-		Replacement: stringz.DoubleQuote(tmpName),
+		Replacement: d.tblfmt(tmpName),
 	})
 
 	nuDDL, err := sqlparser.ApplyEdits(ogDDL, edits)
@@ -1236,7 +1166,7 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	// The DROP TABLE in the batch removes the row, so without a restore
 	// the next AUTOINCREMENT insert would pick MAX(rowid)+1 rather than
 	// seq+1, silently reusing rowids of previously deleted rows (gh757).
-	srcSeq, err := readSqliteSequence(ctx, db, tbl)
+	srcSeq, err := readSqliteSequence(ctx, db, d.schema, tbl)
 	if err != nil {
 		return err
 	}
@@ -1244,13 +1174,14 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	stmts := []gorqlite.ParameterizedStatement{
 		{Query: nuDDL},
 		{Query: fmt.Sprintf(`INSERT INTO %s SELECT * FROM %s`,
-			stringz.DoubleQuote(tmpName), stringz.DoubleQuote(tbl))},
-		{Query: "DROP TABLE " + stringz.DoubleQuote(tbl)},
+			d.tblfmt(tmpName), d.tblfmt(tbl))},
+		{Query: "DROP TABLE " + d.tblfmt(tbl)},
 		{Query: fmt.Sprintf(`ALTER TABLE %s RENAME TO %s`,
-			stringz.DoubleQuote(tmpName), stringz.DoubleQuote(tbl))},
+			d.tblfmt(tmpName), stringz.DoubleQuote(tbl))},
 	}
 
 	if srcSeq.Valid {
+		seqTbl := sl3shared.SequenceTable(d.schema)
 		// Restore AUTOINCREMENT continuity (gh757). After the rename, the
 		// rebuilt table's sqlite_sequence row, created by the copy and
 		// renamed along with the table, holds MAX(rowid) of the copied
@@ -1264,12 +1195,12 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 		stmts = append(
 			stmts,
 			gorqlite.ParameterizedStatement{
-				Query:     "UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?",
+				Query:     "UPDATE " + seqTbl + " SET seq = max(seq, ?) WHERE name = ?",
 				Arguments: []any{srcSeq.Int64, tbl},
 			},
 			gorqlite.ParameterizedStatement{
-				Query: "INSERT INTO sqlite_sequence (name, seq) SELECT ?, ? " +
-					"WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?)",
+				Query: "INSERT INTO " + seqTbl + " (name, seq) SELECT ?, ? " +
+					"WHERE NOT EXISTS (SELECT 1 FROM " + seqTbl + " WHERE name = ?)",
 				Arguments: []any{tbl, srcSeq.Int64, tbl},
 			},
 		)
@@ -1317,10 +1248,10 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	return err
 }
 
-// readSqliteSequence returns the sqlite_sequence row for tbl. The result is
-// invalid (and err nil) if the sqlite_sequence table doesn't exist, or has
-// no row for tbl. Mirrors the sqlite3 driver's helper of the same name.
-func readSqliteSequence(ctx context.Context, db sqlz.DB, tbl string) (sql.NullInt64, error) {
+// readSqliteSequence returns the sqlite_sequence row for tbl in schma, which may
+// be empty. The result is invalid (and err nil) if the sqlite_sequence table
+// doesn't exist, or has no row for tbl. Mirrors the sqlite3 driver's helper of the same name.
+func readSqliteSequence(ctx context.Context, db sqlz.DB, schma, tbl string) (sql.NullInt64, error) {
 	var seq sql.NullInt64
 
 	// sqlite_sequence only exists once an AUTOINCREMENT table has been
@@ -1328,7 +1259,7 @@ func readSqliteSequence(ctx context.Context, db sqlz.DB, tbl string) (sql.NullIn
 	var n int
 	if err := db.QueryRowContext(
 		ctx,
-		"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'",
+		"SELECT COUNT(*) FROM "+sl3shared.MasterTable(schma)+" WHERE type='table' AND name='sqlite_sequence'",
 	).Scan(&n); err != nil {
 		return seq, errz.Wrap(errw(err),
 			"rqlite: alter table: failed to check for sqlite_sequence table")
@@ -1339,7 +1270,7 @@ func readSqliteSequence(ctx context.Context, db sqlz.DB, tbl string) (sql.NullIn
 
 	if err := db.QueryRowContext(
 		ctx,
-		"SELECT seq FROM sqlite_sequence WHERE name=?", tbl,
+		"SELECT seq FROM "+sl3shared.SequenceTable(schma)+" WHERE name=?", tbl,
 	).Scan(&seq); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return seq, errz.Wrapf(errw(err),
 			"rqlite: alter table: failed to read sqlite_sequence for {%s}", tbl)

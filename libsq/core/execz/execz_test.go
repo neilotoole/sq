@@ -3,6 +3,7 @@ package execz_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -17,6 +18,10 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/execz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -85,6 +90,32 @@ func TestCmd_LogValue_Variants(t *testing.T) {
 	})
 }
 
+// TestCmd_LogValue_Locations checks that an arg listed in Locations has its
+// password masked, whether or not it looks like a URL that sq knows.
+func TestCmd_LogValue_Locations(t *testing.T) {
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{loc: "postgres://alice:hunter2@h/d", want: "postgres://alice:xxxxx@h/d"},
+		{loc: "postgresql://alice:hunter2@h/d", want: "postgresql://alice:xxxxx@h/d"},
+		{loc: "postgresql://alice:hun/ter2@h/d", want: "postgresql://xxxxx"},
+		{loc: "host=h user=alice password=hunter2", want: "xxxxx"},
+		{loc: "host=h password='a hunter2' dbname=d", want: "xxxxx"},
+		{loc: "host=h dbname=postgres://alice:hunter2@h/d", want: "xxxxx"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.loc, func(t *testing.T) {
+			cmd := &execz.Cmd{
+				Name:      "pg_dump",
+				Args:      []string{"-c", "-d", tc.loc, "-f", "sakila.dump"},
+				Locations: []location.Loc{location.ParseLiteral(drivertype.Pg, tc.loc)},
+			}
+			require.Contains(t, cmd.LogValue().String(), "exec=pg_dump -c -d "+tc.want+" -f sakila.dump]")
+		})
+	}
+}
+
 // logExec logs cmd and returns the rendered log output.
 func logExec(t *testing.T, cmd *execz.Cmd) string {
 	t.Helper()
@@ -123,7 +154,7 @@ func TestCmd_String_Variants(t *testing.T) {
 // TestExec_NilCmd verifies that Exec returns an error (rather than panicking
 // in the deferred cleanup) when cmd is nil.
 func TestExec_NilCmd(t *testing.T) {
-	err := execz.Exec(context.Background(), nil)
+	err := execz.Exec(context.Background(), nil, nil)
 	require.Error(t, err)
 }
 
@@ -136,7 +167,7 @@ func TestExec_Success(t *testing.T) {
 	cmd.Stderr = &bytes.Buffer{}
 	cmd.NoProgress = true
 
-	require.NoError(t, execz.Exec(context.Background(), cmd))
+	require.NoError(t, execz.Exec(context.Background(), cmd, nil))
 	require.Equal(t, "hello stdout", stdout.String())
 }
 
@@ -150,7 +181,7 @@ func TestExec_NilStreamsDefault(t *testing.T) {
 	require.Nil(t, cmd.Stdout)
 	require.Nil(t, cmd.Stderr)
 
-	require.NoError(t, execz.Exec(context.Background(), cmd))
+	require.NoError(t, execz.Exec(context.Background(), cmd, nil))
 }
 
 // TestExec_DefaultProgressBar exercises the default (stdout-sizing) branch when
@@ -167,7 +198,7 @@ func TestExec_DefaultProgressBar(t *testing.T) {
 	cmd.Stderr = &bytes.Buffer{}
 	cmd.NoProgress = false
 
-	require.NoError(t, execz.Exec(context.Background(), cmd))
+	require.NoError(t, execz.Exec(context.Background(), cmd, nil))
 
 	got, err := os.ReadFile(f.Name())
 	require.NoError(t, err)
@@ -183,7 +214,7 @@ func TestExec_ProgressFromStderr(t *testing.T) {
 	cmd.Stderr = &bytes.Buffer{}
 	cmd.ProgressFromStderr = true
 
-	require.NoError(t, execz.Exec(context.Background(), cmd))
+	require.NoError(t, execz.Exec(context.Background(), cmd, nil))
 }
 
 // TestExec_Error verifies that a non-zero exit yields an error that carries the
@@ -198,7 +229,7 @@ func TestExec_Error(t *testing.T) {
 	cmd.ErrPrefix = "dump failed"
 	cmd.NoProgress = true
 
-	err := execz.Exec(context.Background(), cmd)
+	err := execz.Exec(context.Background(), cmd, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "dump failed", "error should carry the ErrPrefix")
 	require.Contains(t, err.Error(), "boom on stderr", "error should include captured stderr")
@@ -212,6 +243,72 @@ func TestExec_Error(t *testing.T) {
 	require.Equal(t, "boom on stderr\n", stderr.String())
 }
 
+// TestExec_ScrubsStderr verifies that a secret is masked both in what the caller's
+// Stderr gets and in the error.
+func TestExec_ScrubsStderr(t *testing.T) {
+	scrub := &secret.Scrubber{}
+	scrub.Add("hunter2pass")
+	stderr := &bytes.Buffer{}
+	cmd := helperCmd(t, helperControl{stderr: `bad "hunter2pass"`, exitCode: 3})
+	cmd.Stdout = &bytes.Buffer{}
+	cmd.Stderr = stderr
+	cmd.NoProgress = true
+
+	err := execz.Exec(t.Context(), cmd, scrub)
+	require.Error(t, err)
+	require.Equal(t, 3, errz.ExitCode(err))
+	for _, got := range []string{stderr.String(), err.Error()} {
+		require.Contains(t, got, `bad "xxxxx"`)
+		require.NotContains(t, got, "hunter2pass")
+	}
+}
+
+// TestExec_HeldStderrFails verifies what happens when Stderr fails, and gets its only
+// text after the command ends, because that text can be the start of a secret.
+func TestExec_HeldStderrFails(t *testing.T) {
+	scrub := &secret.Scrubber{}
+	scrub.Add("hunter2pass")
+
+	for _, tc := range []struct {
+		name      string
+		exitCode  int
+		wantCode  int
+		sensitive bool
+	}{
+		{name: "command_succeeds", wantCode: -1},
+		{name: "command_succeeds_sensitive", wantCode: -1, sensitive: true},
+		{name: "command_fails", exitCode: 3, wantCode: 3},
+		{name: "command_fails_sensitive", exitCode: 3, wantCode: 3, sensitive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logged bytes.Buffer
+			ctx := lg.NewContext(t.Context(), slog.New(slog.NewTextHandler(&logged, nil)))
+			cmd := helperCmd(t, helperControl{stderr: "hunter2", exitCode: tc.exitCode})
+			cmd.Stdout = &bytes.Buffer{}
+			cmd.Stderr = diagnosticWriter{}
+			cmd.SensitiveStderr = tc.sensitive
+			cmd.NoProgress = true
+
+			err := execz.Exec(ctx, cmd, scrub)
+			require.Error(t, err)
+			require.Equal(t, tc.wantCode, errz.ExitCode(err))
+			require.True(t, strings.HasSuffix(err.Error(), ": hunter2"), "the error has all of stderr: %v", err)
+
+			if tc.exitCode == 0 {
+				require.ErrorIs(t, err, errDiagnosticWriter)
+				require.Empty(t, logged.String())
+			} else {
+				require.NotErrorIs(t, err, errDiagnosticWriter)
+				require.NotEmpty(t, logged.String(), "the write error is logged")
+			}
+			if tc.sensitive {
+				require.NotContains(t, execz.ErrorForLog(err).Error(), "hunter2")
+				require.NotContains(t, logged.String(), "hunter2")
+			}
+		})
+	}
+}
+
 // TestExec_StartFailure_ExitCodeMinusOne verifies that when the command fails
 // to start (not an *exec.ExitError), ExitCode reports -1.
 func TestExec_StartFailure_ExitCodeMinusOne(t *testing.T) {
@@ -223,7 +320,7 @@ func TestExec_StartFailure_ExitCodeMinusOne(t *testing.T) {
 	}
 	cmd.NoProgress = true
 
-	err := execz.Exec(context.Background(), cmd)
+	err := execz.Exec(context.Background(), cmd, nil)
 	require.Error(t, err)
 	require.Equal(t, -1, errz.ExitCode(err),
 		"a start failure is not an ExitError, so ExitCode should be -1")
@@ -243,7 +340,7 @@ func TestExec_UsesOutputFile_Success(t *testing.T) {
 	cmd.UsesOutputFile = outFile
 	cmd.NoProgress = false
 
-	require.NoError(t, execz.Exec(context.Background(), cmd))
+	require.NoError(t, execz.Exec(context.Background(), cmd, nil))
 
 	got, err := os.ReadFile(outFile)
 	require.NoError(t, err)
@@ -265,7 +362,7 @@ func TestExec_UsesOutputFile_RemovedOnError(t *testing.T) {
 	cmd.UsesOutputFile = outFile
 	cmd.NoProgress = true
 
-	err := execz.Exec(context.Background(), cmd)
+	err := execz.Exec(context.Background(), cmd, nil)
 	require.Error(t, err)
 	require.NoFileExists(t, outFile, "the partial output file must be removed on error")
 }
@@ -281,7 +378,7 @@ func TestExec_CmdDirPath(t *testing.T) {
 	cmd.NoProgress = true
 	cmd.CmdDirPath = true
 
-	require.NoError(t, execz.Exec(context.Background(), cmd))
+	require.NoError(t, execz.Exec(context.Background(), cmd, nil))
 
 	if runtime.GOOS != "windows" {
 		require.Contains(t, stdout.String(), filepath.Dir(testExe(t)),
@@ -383,10 +480,13 @@ func TestHelperProcess(_ *testing.T) {
 	os.Exit(code) //nolint:revive // subprocess helper must exit directly
 }
 
+// errDiagnosticWriter is wrapped by each error from diagnosticWriter.
+var errDiagnosticWriter = errors.New("write failed")
+
 type diagnosticWriter struct{}
 
 func (diagnosticWriter) Write(p []byte) (int, error) {
-	return 0, errz.Errorf("write failed for %q", p)
+	return 0, errz.Wrapf(errDiagnosticWriter, "write failed for %q", p)
 }
 
 func TestErrorForLog_SensitiveStderr(t *testing.T) {
@@ -395,7 +495,7 @@ func TestErrorForLog_SensitiveStderr(t *testing.T) {
 	cmd.Stderr = diagnosticWriter{}
 	cmd.SensitiveStderr = true
 	cmd.NoProgress = true
-	err := execz.Exec(t.Context(), cmd)
+	err := execz.Exec(t.Context(), cmd, nil)
 	require.ErrorContains(t, err, "write failed")
 	require.ErrorContains(t, err, "WriterCanary")
 	logErr := execz.ErrorForLog(errz.Wrap(err, "command failed"))

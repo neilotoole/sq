@@ -207,14 +207,14 @@ func TestLive_InspectCheckConstraint(t *testing.T) {
 		require.NoError(t, dbxfixture.Redact(err), stmt)
 	}
 
-	tbl, err := grip.TableMetadata(th.Context, "checked")
+	tbl, err := grip.TableMetadata(th.Context, "checked", driver.WithRowCounts)
 	require.NoError(t, dbxfixture.Redact(err))
 	require.Len(t, tbl.CheckConstraints, 1)
 	require.Equal(t, "c", tbl.CheckConstraints[0].Name)
 	require.Equal(t, "checked", tbl.CheckConstraints[0].Table)
 	require.Contains(t, tbl.CheckConstraints[0].Clause, "x > 0")
 
-	md, err := grip.SourceMetadata(th.Context, false)
+	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, dbxfixture.Redact(err))
 	srcTbl := md.Table("checked")
 	require.NotNil(t, srcTbl)
@@ -237,7 +237,7 @@ func TestLive_RowCountUnknown(t *testing.T) {
 		require.NoError(t, dbxfixture.Redact(err), stmt)
 	}
 
-	md, err := grip.SourceMetadata(th.Context, false)
+	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, dbxfixture.Redact(err))
 	require.Equal(t, int64(1), md.TableCount)
 	require.Equal(t, int64(1), md.ViewCount)
@@ -251,11 +251,11 @@ func TestLive_RowCountUnknown(t *testing.T) {
 	require.Equal(t, sqlz.TableTypeView, broken.TableType)
 	require.Equal(t, int64(-1), broken.RowCount)
 
-	tbl, err := grip.TableMetadata(th.Context, "broken")
+	tbl, err := grip.TableMetadata(th.Context, "broken", driver.WithRowCounts)
 	require.NoError(t, dbxfixture.Redact(err))
 	require.Equal(t, int64(-1), tbl.RowCount)
 
-	tbl, err = grip.TableMetadata(th.Context, "KEPT")
+	tbl, err = grip.TableMetadata(th.Context, "KEPT", driver.WithRowCounts)
 	require.NoError(t, dbxfixture.Redact(err))
 	require.Equal(t, "kept", tbl.Name)
 	require.Equal(t, int64(2), tbl.RowCount)
@@ -278,11 +278,11 @@ func TestLive_ViewDefinition(t *testing.T) {
 		}
 	}
 
-	tbl, err := gripA.TableMetadata(ctx, "v")
+	tbl, err := gripA.TableMetadata(ctx, "v", driver.WithRowCounts)
 	require.NoError(t, dbxfixture.Redact(err))
 	require.Contains(t, tbl.ViewDefinition, "SELECT x FROM base")
 
-	md, err := gripA.SourceMetadata(ctx, false)
+	md, err := gripA.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, dbxfixture.Redact(err))
 	require.NotNil(t, md.Table("v"))
 	require.Contains(t, md.Table("v").ViewDefinition, "SELECT x FROM base")

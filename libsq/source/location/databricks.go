@@ -482,7 +482,7 @@ var dbxCloudDomains = []string{
 	".azuredatabricks.net",
 }
 
-// shortDatabricks returns the short form of a parsed databricks:// location,
+// joinDatabricks returns the short form of a parsed databricks:// location,
 // "[user@]workspace[:port][/catalog[.schema]]":
 //
 //   - The user is shown only if it isn't the PAT user "token".
@@ -499,25 +499,15 @@ var dbxCloudDomains = []string{
 // the catalog and schema are escaped by dbxEscapeName, and a non-printing
 // character in the host is percent-encoded, so no part can move a boundary or
 // split the line.
-func shortDatabricks(u *url.URL) string {
+//
+// The arguments are escaped already. Any of them other than host can be empty.
+func joinDatabricks(user, host, port, catalog, schema string) string {
 	sb := strings.Builder{}
-	if u.User != nil {
-		if name := u.User.Username(); name != "" && name != dbxPATUser {
-			sb.WriteString(url.QueryEscape(name))
-			sb.WriteString("@")
-		}
+	if user != "" && user != dbxPATUser {
+		sb.WriteString(user)
+		sb.WriteString("@")
 	}
 
-	// Trim the port from u.Host rather than use u.Hostname, which drops the
-	// brackets of an IPv6 address.
-	host, port := u.Host, u.Port()
-	switch {
-	case port != "":
-		host = strings.TrimSuffix(host, ":"+port)
-	case strings.HasSuffix(host, "]:") || strings.Count(host, ":") == 1:
-		// An empty port. Leave the colons of an unbracketed IPv6 address.
-		host = strings.TrimSuffix(host, ":")
-	}
 	if len(host) > 1 && !strings.HasSuffix(host, "]") {
 		// A trailing "." marks a fully qualified domain name.
 		host = strings.TrimSuffix(host, ".")
@@ -528,27 +518,89 @@ func shortDatabricks(u *url.URL) string {
 			break
 		}
 	}
-	sb.WriteString(dbxEscapeHost(host))
+	sb.WriteString(host)
 	if port != "" && port != dbxDefaultPort {
 		sb.WriteString(":")
 		sb.WriteString(port)
 	}
 
-	q := dbxQuery(u.RawQuery)
-	catalog, schema := q["catalog"], q["schema"]
 	switch {
 	case catalog != "":
 		sb.WriteString("/")
-		sb.WriteString(dbxEscapeName(catalog))
+		sb.WriteString(catalog)
 		if schema != "" {
 			sb.WriteString(".")
-			sb.WriteString(dbxEscapeName(schema))
+			sb.WriteString(schema)
 		}
 	case schema != "":
 		sb.WriteString("/?schema=")
-		sb.WriteString(dbxEscapeName(schema))
+		sb.WriteString(schema)
 	}
 
+	return sb.String()
+}
+
+// shortDatabricks returns the short form of text, which p was parsed from. What
+// display masks in a part is masked here too.
+func (p parsed) shortDatabricks(text string) string {
+	const mask = "xxxxx"
+	var user, host, port, catalog, schema string
+	for _, pt := range p.parts {
+		switch pt.kind {
+		case partUser:
+			tail := p.userTail(pt.span)
+			user = p.escapeLiteral(text, span{pt.start, tail.start}, false, url.QueryEscape)
+			if tail.start < tail.end {
+				user += mask
+			}
+		case partHost:
+			host = p.escapeLiteral(text, pt.span, false, dbxEscapeHost)
+			if text[pt.start-1] == '[' {
+				host = "[" + host + "]"
+			}
+		case partPort:
+			port = text[pt.start:pt.end]
+		case partParam:
+			if pt.bare {
+				continue
+			}
+			value := mask
+			if !p.isSecret(pt) {
+				value = p.escapeLiteral(text, pt.span, true, dbxEscapeName)
+			}
+			// The driver reads these two names only in lower case.
+			name, _ := decodeURL(p.shape, span{pt.whole.start, pt.start - len("=")}, true)
+			switch {
+			case name == "catalog" && catalog == "":
+				catalog = value
+			case name == "schema" && schema == "":
+				schema = value
+			}
+		case partPassword, partDatabase, partFragment, partPath:
+		}
+	}
+	return joinDatabricks(user, host, port, catalog, schema)
+}
+
+// escapeLiteral returns the text at sp, percent-decoded and then escaped with escape. Any
+// placeholder in it is kept as it is. In a param, "+" is a space.
+func (p parsed) escapeLiteral(text string, sp span, isParam bool, escape func(string) string) string {
+	var sb strings.Builder
+	addLiteral := func(end int) {
+		literal := text[sp.start:end]
+		if isParam {
+			literal = strings.ReplaceAll(literal, "+", " ")
+		}
+		sb.WriteString(escape(decodeEscapes(literal)))
+	}
+	for _, ref := range p.refs {
+		if ref.start >= sp.start && ref.end <= sp.end {
+			addLiteral(ref.start)
+			sb.WriteString(text[ref.start:ref.end])
+			sp.start = ref.end
+		}
+	}
+	addLiteral(sp.end)
 	return sb.String()
 }
 

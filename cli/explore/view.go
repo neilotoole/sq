@@ -60,9 +60,6 @@ func (m *Model) resizeView() string {
 
 	pr := m.cfg.Pr
 	quit := "q" + pr.Muted.Sprint(" quit")
-	if m.width >= 22 {
-		quit += "   ctrl+c" + pr.Muted.Sprint(" cancel")
-	}
 	prompt := []string{
 		pr.Header.Sprint("Terminal too small"),
 		"",
@@ -140,7 +137,7 @@ func (m *Model) layout() browse.Layout {
 		rows = m.sources.rows(pr, f.NameLimit())
 		cursor, offset = m.sources.selected, &m.sources.offset
 		if s := m.sources.selectedSource(); s != nil {
-			f.Status = string(s.Type)
+			f.Status = string(s.Type())
 		}
 	} else {
 		f.Header = "TABLES"
@@ -181,7 +178,8 @@ func (m *Model) layout() browse.Layout {
 }
 
 var shortHelp = map[string]string{
-	"↑/↓": "", "←/→": "", "r": "rows", "y": "copy", "R": "reload", "?": "keys", "c": "copy",
+	"↑/↓": "", "←/→": "", "r": "rows", "R": "reload", "c": "copy",
+	"f": "FKs",
 }
 
 func (m *Model) helpKeys() []key.Binding {
@@ -191,6 +189,22 @@ func (m *Model) helpKeys() []key.Binding {
 		return []key.Binding{h("enter", "apply"), h("esc", "clear")}
 	}
 	keys := []key.Binding{h("↑/↓", "up/down")}
+	help, quit := k.Help, k.Quit
+	width := m.width
+	var links []key.Binding
+	if m.focused != paneSources && m.preview == nil {
+		if m.schema.onForeignKey() {
+			links = append(links, h("enter", "follow"))
+			width -= len(" follow")
+		} else if m.schema.hasForeignKeys() {
+			links = append(links, k.FK)
+			width -= len(" f FKs")
+		}
+		if len(m.schema.history) > 0 {
+			links = append(links, k.JumpBack)
+			width -= len(" b back")
+		}
+	}
 	switch m.focused {
 	case paneSources:
 		if m.sources.selectedSource() != nil {
@@ -200,23 +214,32 @@ func (m *Model) helpKeys() []key.Binding {
 	case paneSchema:
 		n := m.schema.selectedNode()
 		member := m.schema.filter == "" && m.schema.enclosingGroup(n) != nil
-		keys = append(keys, h("←/→", "sources/details"))
-		// Leave room for preview and copy alongside the group shortcut.
+		// Budget for the compact shortcuts so preview and copy stay visible.
+		if !member {
+			width += len(" esc collapse")
+		}
+		if width < 60 {
+			keys = []key.Binding{h("↑↓←→", "")}
+			help, quit = h("?", ""), h("q", "")
+		} else {
+			keys = append(keys, h("←/→", "sources/details"))
+		}
 		if n.expandable() {
 			action := n.expandAction()
-			if member && m.width < 68 {
+			if width < 68 {
 				action = ""
 			}
 			keys = append(keys, h("enter", action))
 		}
+		keys = append(keys, links...)
 		filter := k.Filter
-		if member && m.width <= 80 {
+		if (member || len(links) > 0) && width <= 80 {
 			filter = h("/", "")
 		}
 		keys = append(keys, filter)
 		if member {
 			action := "collapse group"
-			if m.width < 80 {
+			if width < 80 {
 				action = "collapse"
 			}
 			keys = append(keys, h("esc", action))
@@ -248,17 +271,15 @@ func (m *Model) helpKeys() []key.Binding {
 			}
 		}
 		keys = []key.Binding{h("↑/↓", "scroll"), h("←/→", "pan"), k.Back}
+		keys = append(keys, links...)
 	}
 	if m.focusedTbl != "" {
 		keys = append(keys, k.Preview)
 	}
-	if m.currentAddress() != "" {
-		keys = append(keys, k.Copy)
-	}
 	if m.focused != paneDetail && m.sources.selectedSource() != nil {
 		keys = append(keys, k.Refresh)
 	}
-	return append(keys, k.Help, k.Quit)
+	return append(keys, help, quit)
 }
 
 func (m *Model) helpView() string {
@@ -270,15 +291,17 @@ func (m *Model) helpView() string {
 		{"←/→  h/l", "Sources, tables, details"},
 		{"tab  shift+tab", "Next or previous pane"},
 		{"enter  space", "Open a source or expand/collapse"},
+		{"f", "Show the table's foreign keys"},
+		{"enter", "Follow the selected foreign key"},
+		{"b", "Return to the previous foreign key"},
 		{"/", "Filter the list, then enter to keep"},
 		{"esc", "Clear filter, collapse group or go back"},
 		{"r", "Preview rows or run the query again"},
 		{"?", "Show preview keys while viewing rows"},
 		{"pgup/pgdown", "Scroll details by a page"},
 		{"R", "Reload metadata"},
-		{"y", "Copy the selected address"},
-		{"q", "Quit and accept the selection"},
-		{"ctrl+c", "Quit without selecting"},
+		{"q", "Quit"},
+		{"ctrl+c", "Quit, even while typing"},
 	}
 	if m.preview != nil {
 		lines[1] = "  " + pr.Header.Sprint("PREVIEW KEYS") + "   " + pr.Muted.Sprint("Fetched rows only")
@@ -294,12 +317,11 @@ func (m *Model) helpView() string {
 			{"a  d", "Sort column ascending or descending"},
 			{"u", "Restore original row order"},
 			{"c", "Copy a cell, row or column"},
-			{"y", "Copy the table address"},
 			{"r", "Fetch rows again"},
 			{"R", "Reload metadata"},
 			{"esc", "Close value, clear search or go back"},
-			{"q", "Quit and accept the selection"},
-			{"ctrl+c", "Quit without selecting"},
+			{"q", "Quit"},
+			{"ctrl+c", "Quit, even while typing"},
 		}
 	}
 	for _, line := range bindings {

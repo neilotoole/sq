@@ -135,7 +135,7 @@ func (tr *schemaTree) collapseGroup() bool {
 	if g == nil {
 		return false
 	}
-	g.expanded = false
+	tr.setExpanded(g, false)
 	tr.rebuild(g)
 	return true
 }

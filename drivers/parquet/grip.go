@@ -4,19 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
-	"net/url"
-	"path"
-	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -50,9 +47,20 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.dbGrip.BackingSource()
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return g.dbGrip.QualifyTable(tblName)
+}
+
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
-	md, err := g.dbGrip.SourceMetadata(ctx, noSchema)
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
+	md, err := g.dbGrip.SourceMetadata(ctx, noSchema, counts)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -60,90 +68,37 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	md.Handle = g.src.Handle
 	md.Driver = drivertype.Parquet
 	md.Location = g.src.Location
+	md.Name = g.src.Location.Short()
+	md.FQName = md.Name
 	for _, tbl := range md.Tables {
 		asMonotable(tbl)
 	}
 	md.RecomputeTableCounts()
 
-	if isRemote(g.src.Location) {
-		// DuckDB's httpfs reads remote files directly, so sq's download
-		// cache never holds them and files.Filesize can't report a size:
-		// for http(s) it looks in that cache, and for s3://, gs:// etc. it
-		// calls os.Stat on the URL. Derive the name from the URL path, and
-		// leave Size nil rather than make an extra request to find it.
-		md.Name = remoteFileName(g.src.Location)
-		md.FQName = md.Name
+	if isRemote(g.src.Location.Reveal()) {
+		// DuckDB's httpfs reads remote files directly, so sq's download cache
+		// never holds them and files.Filesize can't report a size. Leave it nil
+		// rather than make an extra request to find it.
+		md.Size = nil
 		return md, nil
 	}
 
-	if md.Name, err = location.Filename(g.src.Location); err != nil {
-		return nil, err
-	}
-	md.FQName = md.Name
-
-	var size int64
-	if size, err = g.files.Filesize(ctx, g.src); err != nil {
+	size, err := g.files.Filesize(ctx, g.src)
+	if err != nil {
 		return nil, err
 	}
 	md.Size = &size
-
 	return md, nil
 }
 
-// remoteFileName returns the file name of a remote location: the last segment
-// of its path. If the location has no path, it returns the host. If the
-// location doesn't parse, it returns the redacted location. It never returns
-// credentials from the location's userinfo or query string.
-//
-// For an object store, DuckDB uses everything after the bucket as the object
-// key, so '%', '?' and '#' in the name are literal, and are kept. For any
-// other URL, the query string and fragment are dropped, and the segment is
-// decoded after it's split from the path, so that an encoded slash ("%2F")
-// stays part of the name.
-func remoteFileName(loc string) string {
-	u, err := url.Parse(loc)
-	if err != nil {
-		return location.RedactLiteral(loc)
-	}
-	if u.Path == "" || u.Path == "/" {
-		return u.Host
-	}
-	if location.IsObjectStore(loc) {
-		return objectName(loc)
-	}
-	name := path.Base(u.EscapedPath())
-	if unescaped, err := url.PathUnescape(name); err == nil {
-		name = unescaped
-	}
-	return name
-}
-
-// objectName returns the last segment of an object-store location's key. Any
-// text from the first '?' or '#' on is taken from the redacted location. The
-// text before it isn't, because redacting a URL also re-encodes its path: a
-// space would become "%20".
-func objectName(loc string) string {
-	_, key, _ := strings.Cut(loc, "://")
-	_, key, _ = strings.Cut(key, "/")
-	i := strings.IndexAny(key, "?#")
-	if i < 0 {
-		return path.Base(key)
-	}
-	name := path.Base(key[:i])
-	redacted := location.RedactLiteral(loc)
-	if j := strings.IndexAny(redacted, "?#"); j >= 0 {
-		name += redacted[j:]
-	}
-	return name
-}
-
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	if tblName != source.MonotableName {
 		return nil, errz.Errorf("parquet: table name should be %q, but got: %s",
 			source.MonotableName, tblName)
 	}
-	md, err := g.dbGrip.TableMetadata(ctx, tblName)
+	md, err := g.dbGrip.TableMetadata(ctx, tblName, counts)
 	if err != nil {
 		return nil, errw(err)
 	}

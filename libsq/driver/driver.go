@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -105,14 +106,15 @@ type SQLDriver interface {
 	// ListSchemaMetadata returns the metadata for the schemas on db.
 	ListSchemaMetadata(ctx context.Context, db sqlz.DB) ([]*metadata.Schema, error)
 
-	// CurrentCatalog returns the current catalog name. An error is
-	// returned if the driver doesn't support catalogs.
+	// CurrentCatalog returns the current catalog name. If the database
+	// has no catalogs, it returns the placeholder name that the driver
+	// also reports in its source metadata, such as "default".
 	CurrentCatalog(ctx context.Context, db sqlz.DB) (string, error)
 
 	// ListCatalogs lists the available catalog names on db. The first
 	// returned element is the current catalog, and the remaining
-	// catalogs are sorted alphabetically. An error is returned
-	// if the driver doesn't support catalogs.
+	// catalogs are sorted alphabetically. If the database has no
+	// catalogs, the only element is the CurrentCatalog placeholder.
 	ListCatalogs(ctx context.Context, db sqlz.DB) ([]string, error)
 
 	// TableColumnTypes returns the column type info from
@@ -168,9 +170,14 @@ type SQLDriver interface {
 	// the standard multi-row INSERT approach. Drivers requiring custom
 	// insertion logic (e.g. ClickHouse's native Batch API, or DuckDB's
 	// Appender) implement their own method using the lower-level
-	// NewBatchInsert constructor. The src
-	// arg provides access to the source DSN, which some drivers need
-	// to open native connections. Batch size is computed internally
+	// NewBatchInsert constructor. If the inserter's goroutine panics, it
+	// must report that on ErrCh before it closes ErrCh, because the caller
+	// takes a closed ErrCh to mean that every record was inserted, and
+	// commits. It should send any error only once its counts are final: see
+	// RunBatchInsert.
+	//
+	// The src arg provides access to the source DSN, which some drivers
+	// need to open native connections. Batch size is computed internally
 	// by each driver.
 	NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn, db sqlz.DB,
 		src *source.Source, destTbl string, destColNames []string,
@@ -267,11 +274,10 @@ type SQLDriver interface {
 	// map or array.
 	DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error)
 
-	// DBSemver returns the database server version as a canonical semver
-	// string (e.g. "v8.0.36"), comparable via golang.org/x/mod/semver. The
-	// value reflects the running server, parsed from the engine's native
-	// version string; it is distinct from the free-form
-	// metadata.Source.DBVersion display value. An error is returned if the
+	// DBSemver returns the version sq generates SQL for as a canonical semver
+	// string (e.g. "v8.0.36"), comparable via golang.org/x/mod/semver. It
+	// matches the source's dialect semver when metadata.Source.DBDialect is
+	// present, or its database semver otherwise. An error is returned if the
 	// version cannot be determined or parsed.
 	DBSemver(ctx context.Context, db sqlz.DB) (string, error)
 }
@@ -296,6 +302,26 @@ const (
 	// written.
 	ExecErrUnconfirmed
 )
+
+// CanceledWriteError is the error of a statement that was canceled, if the driver
+// can't tell whether its changes were saved. A driver returns it instead of a bare
+// [context.Canceled], which the user sees as "canceled", and may take to mean that
+// nothing was saved. Use [NewCanceledWriteError] to create one.
+type CanceledWriteError struct {
+	cause error
+}
+
+// NewCanceledWriteError returns a CanceledWriteError for cause, which should be, or
+// wrap, [context.Canceled].
+func NewCanceledWriteError(cause error) error {
+	return errz.Err(&CanceledWriteError{cause: cause}, errz.Skip(1))
+}
+
+// Error implements error. The text is that of the cause.
+func (e *CanceledWriteError) Error() string { return e.cause.Error() }
+
+// Unwrap returns the cause.
+func (e *CanceledWriteError) Unwrap() error { return e.cause }
 
 // ExecErrClassifier classifies err, the error of a batch insert's
 // statement. Arg submitted reports whether the statement was handed to the
@@ -345,8 +371,25 @@ func ExecErrClassifierFor(drvr SQLDriver) ExecErrClassifier {
 type InsertConnPreparer interface {
 	// PrepareInsertConn is called before the insert's transaction begins on
 	// conn, a connection to destSrc. The query, against querySrc, is still
-	// being read, and may be using the same database as destSrc.
+	// being read, and may be using the same database as destSrc. If querySrc
+	// is a document source, PrepareInsertConn gets the source of the database
+	// that it was ingested into (see Grip.BackingSource).
+	//
+	// Until the insert finishes, the caller must not open another connection
+	// to destSrc: for a SQLite source with cache=shared, that can undo the
+	// configuration.
 	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
+}
+
+// IngestBoolConverter is an optional interface implemented by a SQLDriver whose
+// boolean columns store a string such as "true" as text, instead of converting
+// it to a boolean. A document source's booleans are ingested as strings, and a
+// filter such as "where(.active == true)" doesn't match text.
+type IngestBoolConverter interface {
+	// ConvertIngestBools converts the text in the named boolean columns of tbl
+	// to booleans. Each text value is one that strconv.ParseBool accepts.
+	// Other values, including null and the empty string, stay as they are.
+	ConvertIngestBools(ctx context.Context, db sqlz.DB, tbl string, colNames []string) error
 }
 
 // ReadOnlyConflictDetector is an optional interface implemented by
@@ -371,8 +414,42 @@ type ReadOnlyConflictDetector interface {
 	// location that expresses no access preference, or one that is
 	// already compatible with read-only access, returns ok=false.
 	// Implementations must not perform I/O: this is a pure inspection
-	// of the location string.
-	DetectReadOnlyConflict(loc string) (conflict string, ok bool)
+	// of the location's text.
+	DetectReadOnlyConflict(loc location.Loc) (conflict string, ok bool)
+}
+
+// ReadOnlyEscapeDetector is an optional interface implemented by a driver whose
+// read-only connections still allow some SQL to write. For example, DuckDB can
+// attach another file for writing. "sq sql" consults it before it runs SQL
+// against a source that was opened with ModeReadOnlyExplicit.
+//
+// A driver whose read-only mode refuses all writes, such as SQLite, doesn't need
+// it. Neither does a driver that ignores the mode.
+type ReadOnlyEscapeDetector interface {
+	// DetectReadOnlyEscape returns a description of what stmt does if it could
+	// write to a database, although it runs on a read-only connection to loc. The
+	// description is for use in an error message, such as "attaches a database for
+	// writing". Otherwise, it's empty. Arg stmt can have more than one statement.
+	// It isn't run.
+	//
+	// This protects against mistakes. It's no guarantee for SQL that's meant to
+	// get around it.
+	DetectReadOnlyEscape(loc location.Loc, stmt string) (escape string, err error)
+}
+
+// QueryWriteDetector is an optional interface implemented by a driver that runs some
+// SQL as a query, although it can write, and that can't tell whether the write was
+// saved if the query is canceled. For example, that's so for BigQuery's CALL, and for
+// Postgres's INSERT ... RETURNING. If such a query is canceled, its error is a
+// CanceledWriteError.
+type QueryWriteDetector interface {
+	// QueryMayWrite is called for a query that was canceled. It returns true if query,
+	// which can have more than one statement, isn't known to only read. It isn't run.
+	//
+	// Arg started is true if the query had started to return its result. If it's
+	// false, the driver returned an error for the query. If that error always says
+	// whether the write was saved, QueryMayWrite can return false.
+	QueryMayWrite(query string, started bool) bool
 }
 
 // ReadOnlyReopener is an optional interface implemented by a driver whose
@@ -387,8 +464,8 @@ type ReadOnlyReopener interface {
 	// returns false for an in-memory database, whose data is discarded when
 	// it's closed, for a location that demands write access, and for an
 	// invalid location. Implementations must not perform I/O: this is a pure
-	// inspection of the location string.
-	CanReopenReadOnly(loc string) bool
+	// inspection of the location's text.
+	CanReopenReadOnly(loc location.Loc) bool
 }
 
 // Metadata holds driver metadata.
@@ -426,8 +503,8 @@ type Metadata struct {
 	// ReadOnly is true if sq's own write operations on the driver's sources
 	// return a [FeatureUnavailableError] matching [errors.ErrUnsupported].
 	// See [Metadata.CheckWritable]. The document drivers (CSV, TSV, the JSON
-	// drivers, XLSX and user-defined drivers) are read-only: a write would
-	// change only the source's ingest cache, not the document. The field
+	// drivers, XLSX, Parquet and user-defined drivers) are read-only: a write would
+	// change at most the source's ingest cache, not the document. The field
 	// isn't shown in "sq driver ls" output.
 	ReadOnly bool `json:"-" yaml:"-"`
 
@@ -536,9 +613,9 @@ func NewNotExistError(err error, name string) error {
 // ConfirmNotExist is for a driver whose table metadata lookup can miss a table
 // that a query finds: the lookup may search only the catalog's tables and
 // views, missing a synonym, or ignore the source's schema and catalog
-// overrides, which a query applies. If lookupErr, the error of the lookup of
-// table tblName in src, is a NotExistError, ConfirmNotExist queries the table
-// as a query against src would, with the overrides, and reads no rows:
+// overrides, which a query applies. The tbl arg is the table's name in a query,
+// from [Grip.QualifyTable]. If lookupErr, the error of the lookup of the table,
+// is a NotExistError, ConfirmNotExist queries tbl, and reads no rows:
 //
 //   - If the query fails as not found, the table doesn't exist, and lookupErr
 //     is returned.
@@ -552,19 +629,9 @@ func NewNotExistError(err error, name string) error {
 // The query can't tell a missing table from a view whose table is missing,
 // which also fails as not found. So the driver's lookup should search where
 // a query does, and find such a view.
-func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *source.Source,
-	tblName string, lookupErr error,
-) error {
+func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl tablefq.T, lookupErr error) error {
 	if !errz.Has[*NotExistError](lookupErr) {
 		return lookupErr
-	}
-	// Name the table as a query against src does. A dialect without
-	// catalogs leaves the catalog out. With a catalog override and no schema
-	// override, that's catalog.table, unless the driver connects to the
-	// catalog, where the name is unqualified (sq#1840).
-	tbl := tablefq.T{Schema: src.Schema, Table: tblName}
-	if dia := drvr.Dialect(); dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
-		tbl.Catalog = src.Catalog
 	}
 	query := "SELECT * FROM " + tbl.Render(drvr.Dialect().Enquote) + " WHERE 1=0"
 	rows, err := db.QueryContext(ctx, query)
@@ -577,7 +644,7 @@ func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *sourc
 
 	switch err = drvr.ErrWrapFunc()(err); {
 	case err == nil:
-		return errz.Errorf("metadata of {%s} not found, but it can be queried", tblName)
+		return errz.Errorf("metadata of {%s} not found, but it can be queried", tbl.Table)
 	case errz.Has[*NotExistError](err):
 		return lookupErr
 	default:

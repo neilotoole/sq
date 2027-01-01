@@ -11,7 +11,46 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
+
+// noRows is what renderRange returns for a range that has no rows. SQL Server
+// rejects "FETCH NEXT 0 ROWS", so preRender puts it in the SELECT clause instead.
+const noRows = "TOP (0)"
+
+// maxCaseDepth is the number of levels that SQL Server lets CASE nest.
+const maxCaseDepth = 10
+
+// T-SQL has no scalar predicates. Cast to bit so the driver reports a bool.
+//
+// The SQL of a comparison is repeated, so it doubles in size at each level
+// of nesting. Fail at the level that SQL Server would reject: operands render
+// first, so the innermost comparison fails before the SQL grows.
+func renderPredicateValue(node ast.Node, sql string, nullTest bool, depth int) (string, error) {
+	if depth > maxCaseDepth {
+		return "", errz.Errorf("comparisons used as values are nested too deeply: SQL Server allows %d levels", maxCaseDepth)
+	}
+	if fn, ok := node.Parent().(*ast.FuncNode); ok && fn.Children()[0] == node {
+		switch strings.ToLower(fn.FuncName()) {
+		case "iif", "not":
+			// The first argument of IIF is a predicate, unlike its two result
+			// arguments. So is the operand of NOT, which _not(x) renders as a
+			// function call.
+			return sql, nil
+		}
+	}
+	if nullTest {
+		return "CAST(CASE WHEN " + sql + " THEN 1 ELSE 0 END AS bit)", nil
+	}
+	// If neither the predicate nor its negation is true, CASE returns NULL.
+	return "CAST(CASE WHEN " + sql + " THEN 1 WHEN NOT (" + sql + ") THEN 0 END AS bit)", nil
+}
+
+// renderValueCondition converts operand, a value, to a predicate. T-SQL doesn't
+// accept a value as a condition, not even a bit. A null stays unknown.
+func renderValueCondition(operand string) string {
+	return operand + " <> 0"
+}
 
 func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 	if rr == nil {
@@ -29,6 +68,10 @@ func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 		return "", nil
 	}
 
+	if rr.Limit == 0 {
+		return noRows, nil
+	}
+
 	offset := max(rr.Offset, 0)
 
 	var buf strings.Builder
@@ -43,6 +86,13 @@ func renderRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 }
 
 func preRender(_ *render.Context, f *render.Fragments) error {
+	if f.Range == noRows {
+		// For example: SELECT DISTINCT TOP (0) "first_name" FROM "actor"
+		f.Columns = noRows + " " + f.Columns
+		f.Range = ""
+		return nil
+	}
+
 	// SQL Server handles range (OFFSET, LIMIT) a little differently. If the query has a range,
 	// then the ORDER BY clause is required. If ORDER BY is not specified, we use a trick (SELECT 0)
 	// to satisfy SQL Server. For example:
@@ -105,15 +155,16 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive
 	kind.Unknown:  `DEFAULT ''`,
 }
 
-// buildCreateTableStmt builds a CREATE TABLE statement from tblDef.
+// buildCreateTableStmt builds a CREATE TABLE statement from tblDef. The table
+// is named tbl, which may have a schema, rather than tblDef.Name.
 // The implementation is minimal: it honors PKColName (as an inline
 // PRIMARY KEY, which implies NOT NULL) but not FK, etc. The PRIMARY KEY
 // clause is emitted after the DEFAULT / NOT NULL block, mirroring the
 // postgres and oracle builders (#1029).
-func buildCreateTableStmt(tblDef *schema.Table) string {
+func buildCreateTableStmt(tbl tablefq.T, tblDef *schema.Table) string {
 	sb := strings.Builder{}
 	sb.WriteString(`CREATE TABLE `)
-	sb.WriteString(stringz.DoubleQuote(tblDef.Name))
+	sb.WriteString(tblfmt(tbl))
 	sb.WriteString(" (")
 
 	for i, colDef := range tblDef.Cols {
@@ -142,40 +193,42 @@ func buildCreateTableStmt(tblDef *schema.Table) string {
 }
 
 // buildUpdateStmt builds an UPDATE statement string.
-func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
+func buildUpdateStmt(tbl tablefq.T, cols []string, where string) (string, error) {
 	if len(cols) == 0 {
 		return "", errz.Errorf("no columns provided")
 	}
 
 	sb := strings.Builder{}
 	sb.WriteString(`UPDATE `)
-	sb.WriteString(stringz.DoubleQuote(tbl))
+	sb.WriteString(tblfmt(tbl))
 	sb.WriteString(` SET `)
 	for i, col := range cols {
 		if i > 0 {
 			sb.WriteString(`, `)
 		}
 		sb.WriteString(stringz.DoubleQuote(col))
-		sb.WriteString(` = ?`)
+		sb.WriteString(` = @p`)
+		sb.WriteString(strconv.Itoa(i + 1))
 	}
 	if where != "" {
 		sb.WriteString(" WHERE ")
-		sb.WriteString(where)
+		// Replace the placeholders of only this clause, because a table or
+		// column name can have a question mark in it.
+		sb.WriteString(replacePlaceholders(where, len(cols)+1))
 	}
 
-	s := replacePlaceholders(sb.String())
-	return s, nil
+	return sb.String(), nil
 }
 
-// replacePlaceholders replaces all instances of the question mark
-// rune in input with $1, $2, $3 placeholders.
-func replacePlaceholders(input string) string {
+// replacePlaceholders replaces each question mark in input with a numbered
+// placeholder, such as @p1. The first number is start.
+func replacePlaceholders(input string, start int) string {
 	if input == "" {
 		return input
 	}
 
 	var sb strings.Builder
-	pCount := 1
+	pCount := start
 	var i int
 	for {
 		i = strings.IndexRune(input, '?')
@@ -196,6 +249,20 @@ func replacePlaceholders(input string) string {
 	}
 
 	return sb.String()
+}
+
+// renderFuncSchema renders schema(): the source's schema override if it has
+// one, or else the user's default schema. SQL Server can't change a session's
+// default schema, so SCHEMA_NAME() alone would return the user's default, while
+// the query's tables are those of the override. The name is looked up by its
+// ID, so that it has the catalog's spelling, as in the source's metadata. If
+// there's no such schema, the result is the override as given.
+func renderFuncSchema(rc *render.Context, fn *ast.FuncNode) (string, error) {
+	if rc.Schema == "" {
+		return render.RenderFuncDefault(rc, fn)
+	}
+	name := nstring(rc.Schema)
+	return "COALESCE(SCHEMA_NAME(SCHEMA_ID(" + name + ")), " + name + ")", nil
 }
 
 // renderFuncRowNum renders the rownum() function.

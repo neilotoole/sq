@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -61,15 +62,37 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.src, false
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return driver.DefaultQualifyTable(g.src, g.drvr.Dialect(), tblName)
+}
+
 // SourceMetadata implements driver.Grip. It retrieves metadata for the source,
 // including database version, current database, and optionally table/column
 // information.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getSourceMetadata(ctx, g.src, g.db, noSchema)
+	md, err := getSourceMetadata(ctx, g.src, g.db, noSchema)
+	if err != nil {
+		return nil, err
+	}
+	if counts == driver.NoRowCounts {
+		// The counts came with the other metadata, but NoRowCounts means the
+		// same on every driver.
+		for _, tbl := range md.Tables {
+			tbl.RowCount = -1
+		}
+	}
+	return md, nil
 }
 
 // DBSemver implements driver.Grip.
@@ -79,7 +102,8 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 
 // TableMetadata implements driver.Grip. It retrieves metadata for a specific
 // table, including column information.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+"."+tblName+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
@@ -88,7 +112,10 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	// the source does, or else the current database. ClickHouse matches a
 	// database name exactly.
 	md, err := getTableMetadata(ctx, g.db, g.src.Schema, tblName)
-	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
+	if md != nil && counts == driver.NoRowCounts {
+		md.RowCount = -1 // As in SourceMetadata.
+	}
+	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.QualifyTable(tblName), err)
 }
 
 // Close implements driver.Grip. It closes the database connection, ensuring

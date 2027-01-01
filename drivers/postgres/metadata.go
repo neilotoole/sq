@@ -197,15 +197,16 @@ func loadWithRetry[T any](ctx context.Context, load func() (T, error)) (T, error
 	return result, err
 }
 
-func getSourceMetadata(ctx context.Context, src *source.Source, db txDB, noSchema bool) (*metadata.Source, error) {
+func getSourceMetadata(ctx context.Context, src *source.Source, db txDB, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 	ctx = options.NewContext(ctx, src.Options)
 
 	md := &metadata.Source{
 		Handle:   src.Handle,
 		Location: src.Location,
-		Driver:   src.Type,
-		DBDriver: src.Type,
+		Driver:   src.Type(),
+		DBDriver: src.Type(),
 	}
 
 	var schema sql.NullString
@@ -239,11 +240,6 @@ current_setting('server_version'), version(), "current_user"()`
 	md.Schema = schema.String
 	md.FQName = md.Name + "." + schema.String
 
-	md.DBProperties, err = getPgSettings(ctx, db)
-	if err != nil {
-		return nil, err
-	}
-
 	if noSchema {
 		return md, nil
 	}
@@ -265,7 +261,7 @@ current_setting('server_version'), version(), "current_user"()`
 			}
 
 			tblMeta, mdErr := loadWithRetry(gCtx, func() (*metadata.Table, error) {
-				return getTableMetadata(gCtx, db, tblNames[i])
+				return getTableMetadata(gCtx, db, tblNames[i], counts)
 			})
 
 			if mdErr != nil {
@@ -425,22 +421,38 @@ func getPgSettings(ctx context.Context, db sqlz.DB) (map[string]any, error) {
 	return m, nil
 }
 
-// getAllTable names returns all table (or view) names in the current
+// Values of information_schema.tables.table_type.
+const (
+	tableTypeBase    = "BASE TABLE"
+	tableTypeView    = "VIEW"
+	tableTypeForeign = "FOREIGN"
+
+	// tableTypeForeignLegacy is what older Postgres versions, such as 9.6, use
+	// instead of tableTypeForeign.
+	tableTypeForeignLegacy = "FOREIGN TABLE"
+)
+
+// matviewNamesSQL selects, as table_name, the names of the materialized views
+// in a schema. The caller must append an expression for the schema's name.
+//
+// Matviews live only in pg_catalog (pg_class.relkind='m'), so a query for a
+// schema's relations must combine this with information_schema.tables. That
+// view leaves out a relation that the user has no access to, and so does this:
+// otherwise, one matview that the user can't read would fail the scan of the
+// whole source. Access to one column is enough to count the rows.
+const matviewNamesSQL = `SELECT c.relname AS table_name
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind = 'm' AND has_any_column_privilege(c.oid, 'SELECT') AND n.nspname = `
+
+// getAllTableNames returns all table (or view) names in the current
 // catalog & schema.
 func getAllTableNames(ctx context.Context, db sqlz.DB) ([]string, error) {
 	log := lg.FromContext(ctx)
 
-	// Matviews live only in pg_catalog (pg_class.relkind='m'), not in
-	// information_schema.tables, so they are UNIONed in explicitly.
-	const tblNamesQuery = `SELECT table_name FROM (
-  SELECT table_name FROM information_schema.tables
-  WHERE table_catalog = current_catalog AND table_schema = current_schema()
-  UNION
-  SELECT c.relname AS table_name
-  FROM pg_catalog.pg_class c
-  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-  WHERE c.relkind = 'm' AND n.nspname = current_schema()
-) AS t
+	const tblNamesQuery = `SELECT table_name FROM information_schema.tables
+WHERE table_catalog = current_catalog AND table_schema = current_schema()
+UNION ALL ` + matviewNamesSQL + `current_schema()
 ORDER BY table_name`
 
 	rows, err := db.QueryContext(ctx, tblNamesQuery)
@@ -469,18 +481,57 @@ ORDER BY table_name`
 	return tblNames, nil
 }
 
-func getTableMetadata(ctx context.Context, db txDB, tblName string) (*metadata.Table, error) {
+// getTableMetadata returns the metadata of the table, view or materialized view
+// tblName. If there's no such relation, the error is a driver.NotExistError.
+//
+// If the relation is dropped just before readTableMetadata reads its columns,
+// the column query returns no rows and no error. A relation that exists can
+// have no columns too, as with "CREATE TABLE t ()". So if there are no columns,
+// the relation is read again, to tell the two apart (#2574).
+//
+// The rows are counted after the columns and constraints are read. Counting runs
+// a view's query, which can be slow or have side effects, so neither the second
+// read nor a retry of an earlier query (see loadWithRetry) should repeat it.
+func getTableMetadata(ctx context.Context, db txDB, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
+	tblMeta, rel, err := readTableMetadata(ctx, db, tblName)
+	if err == nil && len(tblMeta.Columns) == 0 {
+		tblMeta, rel, err = readTableMetadata(ctx, db, tblName)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if tblMeta.RowCount, err = getRowCount(ctx, db, rel, counts); err != nil {
+		return nil, err
+	}
+	progress.Incr(ctx, 1)
+	debugz.DebugSleep(ctx)
+	return tblMeta, nil
+}
+
+// relation identifies a table, view or materialized view that was found in the
+// catalogs. If it's dropped and re-created, the new one has another oid.
+type relation struct {
+	schema string
+	name   string
+	oid    int64
+}
+
+// readTableMetadata reads the metadata of the relation tblName, apart from its
+// row count, for getTableMetadata. It also returns the relation that it found.
+// The queries aren't atomic: if the relation is dropped before its columns are
+// read, it's returned with no columns.
+func readTableMetadata(ctx context.Context, db txDB, tblName string,
+) (tblMeta *metadata.Table, rel relation, err error) {
 	log := lg.FromContext(ctx)
 
-	// Step A: resolve the relation from the catalogs on the bound name ($1).
-	// A table name can legally contain a double-quote (e.g. `we"ird`). The
+	// Resolve the relation from the catalogs on the bound name ($1). A table
+	// name can legally contain a double-quote (e.g. `we"ird`). The
 	// relation's OID is resolved via a pg_class JOIN on the raw name rather
 	// than a regclass text cast, which mis-parses such names; the size and
 	// comment functions then take the OID directly (#1025). The row count is
-	// NOT computed here: a relation name cannot be a bind parameter in a FROM
-	// clause, so the COUNT query must interpolate the identifier, and it runs
-	// as Step B only after this step confirms that tblName is a real relation
-	// in the current schema (#945).
+	// NOT computed here: see getRowCount.
 	const tablesQuery = `SELECT t.table_catalog, t.table_schema, t.table_name, t.table_type, t.is_insertable_into,
   pg_total_relation_size(c.oid) AS table_size,
   c.oid AS table_oid,
@@ -493,7 +544,7 @@ AND t.table_schema = current_schema()
 AND t.table_name = $1`
 
 	pgTbl := &pgTable{}
-	err := db.QueryRowContext(ctx, tablesQuery, tblName).
+	err = db.QueryRowContext(ctx, tablesQuery, tblName).
 		Scan(&pgTbl.tableCatalog, &pgTbl.tableSchema, &pgTbl.tableName, &pgTbl.tableType, &pgTbl.isInsertable,
 			&pgTbl.size, &pgTbl.oid, &pgTbl.comment)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -504,37 +555,20 @@ AND t.table_name = $1`
 		return getMatviewMetadata(ctx, db, tblName)
 	}
 	if err != nil {
-		return nil, errw(err)
+		return nil, relation{}, errw(err)
 	}
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
 
-	// Step B: tblName is confirmed to exist; fetch its row count. The COUNT
-	// identifier is double-quoted (escaped) and qualified with the schema
-	// resolved in Step A: an unqualified name resolves via the search path,
-	// where a same-named pg_temp relation would shadow the table and supply a
-	// row count belonging to a different relation than the OID describes. This
-	// mirrors getMatviewMetadata (#945). If the relation is dropped between
-	// the steps, the COUNT fails with 42P01, which errw maps to
-	// driver.NotExistError, and the source-wide scan tolerates it like any
-	// other mid-scan drop.
-	countQuery := `SELECT COUNT(*) FROM ` +
-		stringz.DoubleQuote(pgTbl.tableSchema) + `.` + stringz.DoubleQuote(pgTbl.tableName)
-	if err = db.QueryRowContext(ctx, countQuery).Scan(&pgTbl.rowCount); err != nil {
-		return nil, errw(err)
-	}
-	progress.Incr(ctx, 1)
-	debugz.DebugSleep(ctx)
-
-	tblMeta := tblMetaFromPgTable(pgTbl)
+	tblMeta = tblMetaFromPgTable(pgTbl)
 	if tblMeta.Name != tblName {
 		// Shouldn't happen, but we'll error if it does
-		return nil, errz.Errorf("table {%s} not found in %s.%s", tblName, pgTbl.tableCatalog, pgTbl.tableSchema)
+		return nil, relation{}, errz.Errorf("table {%s} not found in %s.%s", tblName, pgTbl.tableCatalog, pgTbl.tableSchema)
 	}
 
 	pgCols, err := getPgColumns(ctx, db, pgTbl.tableSchema, tblName)
 	if err != nil {
-		return nil, err
+		return nil, relation{}, err
 	}
 
 	for _, pgCol := range pgCols {
@@ -545,7 +579,7 @@ AND t.table_name = $1`
 	// We need to fetch the constraints to set the PK etc.
 	pgConstraints, err := getPgConstraints(ctx, db, tblName)
 	if err != nil {
-		return nil, err
+		return nil, relation{}, err
 	}
 
 	setTblMetaConstraints(log, tblMeta, pgConstraints)
@@ -560,77 +594,147 @@ AND t.table_name = $1`
 	// path, the wrapping Grip.TableMetadata applies the loaders with
 	// a tblName filter.
 
-	return tblMeta, nil
+	return tblMeta, relation{schema: pgTbl.tableSchema, name: tblName, oid: pgTbl.oid}, nil
+}
+
+// getRowCount returns the number of rows in rel, or -1 (unknown) if rel exists,
+// but can't be read:
+//
+//   - The database isn't in a state in which it can read rel (see
+//     errCodeNotInPrerequisiteState).
+//   - Another relation that rel reads doesn't exist. For example, rel is a view
+//     that calls a function that reads a dropped table, because Postgres doesn't
+//     track what a function reads (#2581). Or rel is a postgres_fdw foreign table
+//     whose table on the other server is gone.
+//
+// Failing instead would fail the scan of the whole source because of one
+// relation, or leave it out.
+//
+// A relation name can't be a bind parameter in a FROM clause, so the query has
+// to interpolate it. So rel must be a relation that was found in the catalogs
+// (#945). The name is qualified with the schema, because a same-named pg_temp
+// relation would shadow an unqualified one.
+//
+// If counts is driver.NoRowCounts, it returns -1 without a query. So a table
+// that can't be counted, such as a foreign table whose server isn't available,
+// still has metadata.
+func getRowCount(ctx context.Context, db sqlz.DB, rel relation, counts driver.RowCounts) (int64, error) {
+	if counts == driver.NoRowCounts {
+		return -1, nil
+	}
+
+	var count int64
+	query := `SELECT COUNT(*) FROM ` + stringz.DoubleQuote(rel.schema) + `.` + stringz.DoubleQuote(rel.name)
+	err := db.QueryRowContext(ctx, query).Scan(&count)
+	switch {
+	case err == nil:
+		return count, nil
+	case isErrNotInPrerequisiteState(err):
+	case isErrRelationNotExist(err):
+		if existErr := checkRelationExists(ctx, db, rel, err); existErr != nil {
+			return 0, existErr
+		}
+	default:
+		return 0, errw(err)
+	}
+
+	lg.FromContext(ctx).Warn("Row count is unknown", lga.Table, rel.name, lga.Err, err)
+	return -1, nil
+}
+
+// checkRelationExists checks whether rel still exists, after a query of it
+// failed with queryErr, a 42P01 that could be for rel, or for a relation that
+// rel reads.
+//
+//   - If rel exists, it returns nil.
+//   - If rel is gone, it returns a driver.NotExistError that names it.
+//   - If there's now another relation with rel's name, it returns queryErr. Then
+//     a scan of the source tries again (see loadWithRetry).
+//   - If the check fails, it returns the check's error. That must not be
+//     queryErr: if a scan's last try fails with that, the scan takes rel to be
+//     gone, and leaves it out.
+func checkRelationExists(ctx context.Context, db sqlz.DB, rel relation, queryErr error) error {
+	const query = `SELECT c.oid FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = $1 AND c.relname = $2`
+
+	var oid int64
+	err := db.QueryRowContext(ctx, query, rel.schema, rel.name).Scan(&oid)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return driver.NewNotExistError(errz.Errorf("table {%s} not found", rel.name), rel.name)
+	case err != nil:
+		return errw(err)
+	case oid != rel.oid:
+		return errw(queryErr)
+	default:
+		return nil
+	}
 }
 
 // getMatviewMetadata builds a *metadata.Table for a materialized view from
 // pg_catalog. Matviews are absent from information_schema, so this is the
-// fallback path from getTableMetadata. It is a two-step operation: first
-// confirm that name actually is a matview (returning the canonical not-found
-// error otherwise) and resolve its OID on the bound name, and only then run
-// the detail query against that OID. Passing the OID (rather than a
-// quote_ident($1)::regclass text lookup) pins the relation resolved in Step A
-// regardless of search_path, mirroring getTableMetadata's pg_class JOIN. Only
-// the COUNT(*) FROM identifier is interpolated, as a schema-qualified,
-// double-quoted (escaped) identifier, and only after Step A confirms name is
-// a real matview.
-func getMatviewMetadata(ctx context.Context, db txDB, name string) (*metadata.Table, error) {
+// fallback path from readTableMetadata, and like that function, it returns the
+// relation and doesn't set the row count. It first confirms that name actually is
+// a matview (returning the canonical not-found error otherwise) and resolves
+// its OID on the bound name, and only then runs the detail query against that
+// OID. Passing the OID (rather than a quote_ident($1)::regclass text lookup)
+// pins the relation resolved in Step A regardless of search_path, mirroring
+// readTableMetadata's pg_class JOIN.
+func getMatviewMetadata(ctx context.Context, db txDB, name string,
+) (tblMeta *metadata.Table, rel relation, err error) {
 	// Step A: confirm name is a matview in the current schema, resolving its
-	// OID, and get the catalog & schema for the FQ name.
+	// OID, and get the catalog & schema for the FQ name. A matview that the user
+	// can't read isn't found, as in matviewNamesSQL. It must not be another
+	// error: "sq diff" gets a table's metadata from both sources if either one
+	// lists it, and treats only a not-found error as a missing table.
 	const confirmQuery = `SELECT current_database(), current_schema(), c.oid
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'`
+WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'
+  AND has_any_column_privilege(c.oid, 'SELECT')`
 	var (
 		catalog, schema string
 		oid             int64
 	)
-	err := db.QueryRowContext(ctx, confirmQuery, name).Scan(&catalog, &schema, &oid)
+	err = db.QueryRowContext(ctx, confirmQuery, name).Scan(&catalog, &schema, &oid)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Not a matview (nor any other relation found in info-schema). The
+		// Not a readable matview (nor any other relation found in info-schema). The
 		// canonical not-found error is typed driver.NotExistError so that the
 		// source-wide scan in getSourceMetadata can tolerate a relation
 		// dropped mid-scan, the same as a 42P01 wrapped by errw (#945).
-		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", name), name)
+		return nil, relation{}, driver.NewNotExistError(errz.Errorf("table {%s} not found", name), name)
 	}
 	if err != nil {
-		return nil, errw(err)
+		return nil, relation{}, errw(err)
 	}
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
 
 	// Step B: name is confirmed a matview; the size/comment/viewdef functions
-	// take its OID directly. Only the COUNT(*) FROM identifier must be
-	// interpolated: a relation name cannot be a bind parameter in a FROM
-	// clause. DoubleQuote escapes it, and it is qualified with the schema
-	// resolved in Step A: an unqualified name resolves via the search path,
-	// where a same-named pg_temp relation would shadow the matview and supply
-	// a row count belonging to a different relation than the OID describes.
-	detailQuery := `SELECT
-  (SELECT COUNT(*) FROM ` + stringz.DoubleQuote(schema) + `.` + stringz.DoubleQuote(name) + `) AS row_count,
+	// take its OID directly.
+	const detailQuery = `SELECT
   pg_total_relation_size($1::oid) AS mv_size,
   obj_description($1::oid, 'pg_class') AS mv_comment,
   pg_get_viewdef($1::oid, true) AS view_def`
 
 	var (
-		rowCount int64
-		mvSize   sql.NullInt64
-		comment  sql.NullString
-		viewDef  sql.NullString
+		mvSize  sql.NullInt64
+		comment sql.NullString
+		viewDef sql.NullString
 	)
-	err = db.QueryRowContext(ctx, detailQuery, oid).Scan(&rowCount, &mvSize, &comment, &viewDef)
+	err = db.QueryRowContext(ctx, detailQuery, oid).Scan(&mvSize, &comment, &viewDef)
 	if err != nil {
-		return nil, errw(err)
+		return nil, relation{}, errw(err)
 	}
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
 
-	tblMeta := &metadata.Table{
+	tblMeta = &metadata.Table{
 		Name:           name,
 		FQName:         fmt.Sprintf("%s.%s.%s", catalog, schema, name),
 		TableType:      sqlz.TableTypeMaterializedView,
 		DBTableType:    "MATERIALIZED VIEW",
-		RowCount:       rowCount,
 		Comment:        comment.String,
 		ViewDefinition: viewDef.String,
 	}
@@ -640,11 +744,11 @@ WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'`
 
 	cols, err := getPgMatviewColumns(ctx, db, schema, name)
 	if err != nil {
-		return nil, err
+		return nil, relation{}, err
 	}
 	tblMeta.Columns = cols
 
-	return tblMeta, nil
+	return tblMeta, relation{schema: schema, name: name, oid: oid}, nil
 }
 
 // getPgMatviewColumns returns the columns of materialized view name in
@@ -739,13 +843,18 @@ func populateTableExtras(ctx context.Context, db sqlz.DB, tblMeta *metadata.Tabl
 		return nil
 	}
 
-	outgoing, err := getPgForeignKeys(ctx, db, tblMeta.Name)
+	keys, err := getPgForeignKeys(ctx, db, tblMeta.Name)
 	if err != nil {
 		return err
 	}
-	incoming, err := getPgIncomingFKs(ctx, db, tblMeta.Name)
-	if err != nil {
-		return err
+	var outgoing, incoming []*metadata.ForeignKey
+	for _, fk := range keys {
+		if fk.Table == tblMeta.Name {
+			outgoing = append(outgoing, fk)
+		}
+		if fk.RefSchema == "" && fk.RefTable == tblMeta.Name {
+			incoming = append(incoming, fk)
+		}
 	}
 	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
@@ -774,10 +883,9 @@ type pgTable struct {
 	tableSchema  string
 	tableName    string
 	tableType    string
-	oid          string
 	comment      sql.NullString
 	size         sql.NullInt64
-	rowCount     int64
+	oid          int64
 	isInsertable sqlz.NullBool // Use driver.NullBool because "YES", "NO" values
 }
 
@@ -786,7 +894,6 @@ func tblMetaFromPgTable(pgt *pgTable) *metadata.Table {
 		Name:        pgt.tableName,
 		FQName:      fmt.Sprintf("%s.%s.%s", pgt.tableCatalog, pgt.tableSchema, pgt.tableName),
 		DBTableType: pgt.tableType,
-		RowCount:    pgt.rowCount,
 		Comment:     pgt.comment.String,
 		Columns:     nil, // Note: columns are set independently later
 	}
@@ -796,9 +903,9 @@ func tblMetaFromPgTable(pgt *pgTable) *metadata.Table {
 	}
 
 	switch md.DBTableType {
-	case "BASE TABLE":
+	case tableTypeBase, tableTypeForeign, tableTypeForeignLegacy:
 		md.TableType = sqlz.TableTypeTable
-	case "VIEW":
+	case tableTypeView:
 		md.TableType = sqlz.TableTypeView
 	default:
 	}
@@ -941,7 +1048,10 @@ func getPgConstraints(ctx context.Context, db sqlz.DB, tblName string) ([]*pgCon
     )  AS constraint_fkey_table_name
 FROM information_schema.key_column_usage AS kcu
     LEFT JOIN information_schema.table_constraints AS tc
-    ON tc.constraint_name = kcu.constraint_name
+    ON  tc.table_catalog = kcu.table_catalog
+    AND tc.table_schema = kcu.table_schema
+    AND tc.table_name = kcu.table_name
+    AND tc.constraint_name = kcu.constraint_name
 WHERE kcu.table_catalog = current_catalog AND kcu.table_schema = current_schema()
 `
 
@@ -1048,6 +1158,7 @@ JOIN information_schema.key_column_usage  AS kcu
   ON  kcu.constraint_catalog = tc.constraint_catalog
   AND kcu.constraint_schema  = tc.constraint_schema
   AND kcu.constraint_name    = tc.constraint_name
+  AND kcu.table_name         = tc.table_name
 WHERE tc.constraint_type = 'UNIQUE'
   AND tc.table_catalog = current_catalog
   AND tc.table_schema  = current_schema()
@@ -1422,59 +1533,46 @@ WHERE ns.nspname = current_schema()
 	return kept, nil
 }
 
-// getPgForeignKeys returns the outgoing foreign-key constraints in the
-// current catalog and schema. If tblName is empty, FKs for every table
-// in the current schema are returned; otherwise only FKs declared on
-// tblName are returned.
-//
-// Composite foreign keys are returned as a single ForeignKey whose
-// Columns / RefColumns slices are ordered by the FK's column position.
-//
-// Cross-table linking (Table.FK.Incoming) is not done here; callers
-// must invoke [metadata.LinkForeignKeys] on the owning
-// [metadata.Source] after assigning FKs to tables.
+// getPgForeignKeys returns keys declared in the current schema. With
+// tblName set, it returns just the keys declared on or pointing to that
+// table. A self-reference is a single constraint in either query.
 func getPgForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
 	log := lg.FromContext(ctx)
 
-	// referential_constraints joined twice to key_column_usage: once
-	// for the referencing (FK) side and once for the referenced (PK)
-	// side. ccu.ordinal_position is matched to kcu.position_in_unique_constraint
-	// so composite keys line up positionally.
-	// NULLIF clears RefCatalog / RefSchema when the reference is in the
-	// current catalog / schema. This way the per-table inspect path
-	// produces the same normalized shape that source-level inspect
-	// gets from [metadata.LinkForeignKeys], without needing a Go-side
-	// post-processing pass.
+	// Constraint names can repeat across tables. Join each end by relation
+	// OID and pair the column numbers at the same position in the two arrays.
+	// Keep the visibility checks of information_schema.referential_constraints
+	// and key_column_usage for the declaring table and both columns.
 	query := `SELECT
-  rc.constraint_name,
-  kcu.table_name                                       AS fk_table,
-  kcu.column_name                                      AS fk_column,
-  kcu.ordinal_position,
-  NULLIF(ccu.table_catalog, current_catalog)           AS ref_catalog,
-  NULLIF(ccu.table_schema, current_schema())           AS ref_schema,
-  ccu.table_name                                       AS ref_table,
-  ccu.column_name                                      AS ref_column,
-  rc.delete_rule,
-  rc.update_rule
-FROM information_schema.referential_constraints AS rc
-JOIN information_schema.key_column_usage         AS kcu
-  ON  kcu.constraint_catalog = rc.constraint_catalog
-  AND kcu.constraint_schema  = rc.constraint_schema
-  AND kcu.constraint_name    = rc.constraint_name
-JOIN information_schema.key_column_usage         AS ccu
-  ON  ccu.constraint_catalog = rc.unique_constraint_catalog
-  AND ccu.constraint_schema  = rc.unique_constraint_schema
-  AND ccu.constraint_name    = rc.unique_constraint_name
-  AND ccu.ordinal_position   = kcu.position_in_unique_constraint
-WHERE kcu.table_catalog = current_catalog
-  AND kcu.table_schema  = current_schema()
+  con.oid, con.conname, child.relname, src.attname,
+  NULLIF(parent_ns.nspname, current_schema()), parent.relname, dst.attname,
+  con.confdeltype::text, con.confupdtype::text
+FROM pg_catalog.pg_constraint con
+JOIN pg_catalog.pg_class child ON child.oid = con.conrelid
+JOIN pg_catalog.pg_namespace child_ns ON child_ns.oid = child.relnamespace
+JOIN pg_catalog.pg_class parent ON parent.oid = con.confrelid
+JOIN pg_catalog.pg_namespace parent_ns ON parent_ns.oid = parent.relnamespace
+CROSS JOIN LATERAL generate_subscripts(con.conkey, 1) AS pos(i)
+JOIN pg_catalog.pg_attribute src ON src.attrelid = child.oid AND src.attnum = con.conkey[pos.i]
+JOIN pg_catalog.pg_attribute dst ON dst.attrelid = parent.oid AND dst.attnum = con.confkey[pos.i]
+WHERE con.contype = 'f'
+  AND child_ns.nspname = current_schema()
+  AND NOT pg_is_other_temp_schema(parent_ns.oid)
+  AND NOT src.attisdropped AND NOT dst.attisdropped
+  AND (pg_has_role(child.relowner, 'USAGE')
+    OR has_table_privilege(child.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+    OR has_any_column_privilege(child.oid, 'INSERT, UPDATE, REFERENCES'))
+  AND (pg_has_role(child.relowner, 'USAGE')
+    OR has_column_privilege(child.oid, src.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'))
+  AND (pg_has_role(parent.relowner, 'USAGE')
+    OR has_column_privilege(parent.oid, dst.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'))
 `
 	var args []any
 	if tblName != "" {
-		query += ` AND kcu.table_name = $1`
+		query += ` AND (child.relname = $1 OR (parent.relnamespace = child.relnamespace AND parent.relname = $1))`
 		args = append(args, tblName)
 	}
-	query += ` ORDER BY kcu.table_name, rc.constraint_name, kcu.ordinal_position`
+	query += ` ORDER BY child.relname, con.conname, con.oid, pos.i`
 
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -1482,44 +1580,35 @@ WHERE kcu.table_catalog = current_catalog
 	}
 	defer sqlz.CloseRows(log, rows)
 
-	type fkKey struct {
-		table, name string
-	}
-	byKey := map[fkKey]*metadata.ForeignKey{}
-	var fks []*metadata.ForeignKey
+	var (
+		fks     []*metadata.ForeignKey
+		fk      *metadata.ForeignKey
+		lastOID int64
+	)
 	for rows.Next() {
 		progress.Incr(ctx, 1)
 		debugz.DebugSleep(ctx)
 
 		var (
-			constraintName, fkTable, fkColumn string
-			refTable, refCol                  string
-			refCatalog, refSchema             sql.NullString
-			deleteRule, updateRule            sql.NullString
-			ordinalPosition                   int64
+			oid                                      int64
+			name, table, column, refTable, refColumn string
+			refSchema                                sql.NullString
+			onDelete, onUpdate                       string
 		)
-		if err = rows.Scan(&constraintName, &fkTable, &fkColumn, &ordinalPosition,
-			&refCatalog, &refSchema, &refTable, &refCol, &deleteRule, &updateRule); err != nil {
+		if err = rows.Scan(&oid, &name, &table, &column, &refSchema, &refTable, &refColumn,
+			&onDelete, &onUpdate); err != nil {
 			return nil, errw(err)
 		}
-
-		k := fkKey{table: fkTable, name: constraintName}
-		fk, ok := byKey[k]
-		if !ok {
+		if fk == nil || oid != lastOID {
 			fk = &metadata.ForeignKey{
-				Name:       constraintName,
-				Table:      fkTable,
-				RefCatalog: refCatalog.String,
-				RefSchema:  refSchema.String,
-				RefTable:   refTable,
-				OnDelete:   deleteRule.String,
-				OnUpdate:   updateRule.String,
+				Name: name, Table: table, RefSchema: refSchema.String, RefTable: refTable,
+				OnDelete: pgFKAction(onDelete), OnUpdate: pgFKAction(onUpdate),
 			}
-			byKey[k] = fk
 			fks = append(fks, fk)
+			lastOID = oid
 		}
-		fk.Columns = append(fk.Columns, fkColumn)
-		fk.RefColumns = append(fk.RefColumns, refCol)
+		fk.Columns = append(fk.Columns, column)
+		fk.RefColumns = append(fk.RefColumns, refColumn)
 	}
 	if err = closeRows(rows); err != nil {
 		return nil, err
@@ -1527,90 +1616,22 @@ WHERE kcu.table_catalog = current_catalog
 	return fks, nil
 }
 
-// getPgIncomingFKs returns the foreign-key constraints declared on
-// other tables in the current schema whose referenced side is tblName.
-// The same query shape as getPgForeignKeys, but filtered on the
-// referenced (ccu) side rather than the referencing (kcu) side. Used
-// by the single-table inspect path to populate [Table.FK].Incoming
-// without walking every other table.
-func getPgIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
-	log := lg.FromContext(ctx)
-
-	const query = `SELECT
-  rc.constraint_name,
-  kcu.table_name              AS fk_table,
-  kcu.column_name             AS fk_column,
-  kcu.ordinal_position,
-  ccu.table_name              AS ref_table,
-  ccu.column_name             AS ref_column,
-  rc.delete_rule,
-  rc.update_rule
-FROM information_schema.referential_constraints AS rc
-JOIN information_schema.key_column_usage         AS kcu
-  ON  kcu.constraint_catalog = rc.constraint_catalog
-  AND kcu.constraint_schema  = rc.constraint_schema
-  AND kcu.constraint_name    = rc.constraint_name
-JOIN information_schema.key_column_usage         AS ccu
-  ON  ccu.constraint_catalog = rc.unique_constraint_catalog
-  AND ccu.constraint_schema  = rc.unique_constraint_schema
-  AND ccu.constraint_name    = rc.unique_constraint_name
-  AND ccu.ordinal_position   = kcu.position_in_unique_constraint
-WHERE ccu.table_catalog = current_catalog
-  AND ccu.table_schema  = current_schema()
-  AND ccu.table_name    = $1
-ORDER BY kcu.table_name, rc.constraint_name, kcu.ordinal_position`
-
-	rows, err := db.QueryContext(ctx, query, tblName)
-	if err != nil {
-		return nil, errw(err)
+// pgFKAction translates pg_constraint's confdeltype and confupdtype codes.
+func pgFKAction(code string) string {
+	switch code {
+	case "a":
+		return "NO ACTION"
+	case "r":
+		return "RESTRICT"
+	case "c":
+		return "CASCADE"
+	case "n":
+		return "SET NULL"
+	case "d":
+		return "SET DEFAULT"
+	default:
+		return ""
 	}
-	defer sqlz.CloseRows(log, rows)
-
-	type fkKey struct {
-		table, name string
-	}
-	byKey := map[fkKey]*metadata.ForeignKey{}
-	var fks []*metadata.ForeignKey
-	for rows.Next() {
-		progress.Incr(ctx, 1)
-		debugz.DebugSleep(ctx)
-
-		var (
-			constraintName, fkTable, fkColumn string
-			refTable, refCol                  string
-			deleteRule, updateRule            sql.NullString
-			ordinalPosition                   int64
-		)
-		if err = rows.Scan(&constraintName, &fkTable, &fkColumn, &ordinalPosition,
-			&refTable, &refCol, &deleteRule, &updateRule); err != nil {
-			return nil, errw(err)
-		}
-
-		k := fkKey{table: fkTable, name: constraintName}
-		fk, ok := byKey[k]
-		if !ok {
-			fk = &metadata.ForeignKey{
-				Name:     constraintName,
-				Table:    fkTable,
-				RefTable: refTable,
-				OnDelete: deleteRule.String,
-				OnUpdate: updateRule.String,
-			}
-			// RefCatalog/RefSchema are left empty: the referenced
-			// table is the current one we're inspecting, which by
-			// construction lives in current_catalog / current_schema,
-			// so omitting matches the in-source convention used by
-			// [metadata.LinkForeignKeys].
-			byKey[k] = fk
-			fks = append(fks, fk)
-		}
-		fk.Columns = append(fk.Columns, fkColumn)
-		fk.RefColumns = append(fk.RefColumns, refCol)
-	}
-	if err = closeRows(rows); err != nil {
-		return nil, err
-	}
-	return fks, nil
 }
 
 // closeRows invokes rows.Err and rows.Close, returning

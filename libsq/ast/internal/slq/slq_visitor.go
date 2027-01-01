@@ -82,6 +82,9 @@ type SLQVisitor interface {
 	// Visit a parse tree produced by SLQParser#rowRange.
 	VisitRowRange(ctx *RowRangeContext) interface{}
 
+	// Visit a parse tree produced by SLQParser#rowRangeBound.
+	VisitRowRangeBound(ctx *RowRangeBoundContext) interface{}
+
 	// Visit a parse tree produced by SLQParser#exprElement.
 	VisitExprElement(ctx *ExprElementContext) interface{}
 

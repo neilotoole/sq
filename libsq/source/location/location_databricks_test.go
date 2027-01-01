@@ -15,7 +15,7 @@ const (
 )
 
 func TestParse_Databricks(t *testing.T) {
-	fields, err := location.Parse(dbxLoc)
+	fields, err := location.ParseFields(dbxLoc)
 	require.NoError(t, err)
 	require.Equal(t, "databricks", fields.Scheme)
 	require.Equal(t, drivertype.Databricks, fields.DriverType)
@@ -28,27 +28,27 @@ func TestParse_Databricks(t *testing.T) {
 }
 
 func TestParse_DatabricksRawSemicolonCatalog(t *testing.T) {
-	fields, err := location.Parse("databricks://token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
+	fields, err := location.ParseFields("databricks://token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
 		"/sql/1.0/warehouses/0123456789abcdef?catalog=qa;east&schema=s")
 	require.NoError(t, err)
 	require.Equal(t, "qa;east", fields.Name)
 }
 
 func TestParse_DatabricksEscapedCatalogKey(t *testing.T) {
-	fields, err := location.Parse("databricks://token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
+	fields, err := location.ParseFields("databricks://token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
 		"/sql/1.0/warehouses/0123456789abcdef?%63atalog=qa;east&%73chema=a=b")
 	require.NoError(t, err)
 	require.Equal(t, "qa;east", fields.Name)
 }
 
 func TestParse_DatabricksMalformedRedaction(t *testing.T) {
-	_, err := location.Parse("databricks://token:dapiSECRET@ho st/x")
+	_, err := location.ParseFields("databricks://token:dapiSECRET@ho st/x")
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), dbxSecret)
 }
 
 func TestRedact_Databricks(t *testing.T) {
-	got := location.Redact(dbxLoc)
+	got := location.Parse(drivertype.None, dbxLoc).Display()
 	require.NotContains(t, got, dbxSecret)
 	require.Contains(t, got, "token:xxxxx@")
 }
@@ -201,7 +201,7 @@ func TestShort_Databricks(t *testing.T) {
 		{
 			name: "workspace_suffix_partly_encoded",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "%3Fo=123?catalog=c",
-			want: ws + "/c",
+			want: "databricks://xxxxx",
 		},
 		{
 			name: "workspace_suffix_fully_encoded",
@@ -211,17 +211,17 @@ func TestShort_Databricks(t *testing.T) {
 		{
 			name: "workspace_suffix_placeholder",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "%3Fo=${env:WS}?catalog=c",
-			want: ws + "/c",
+			want: "databricks://xxxxx",
 		},
 		{
 			name: "id_ampersand_equals",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443/sql/1.0/warehouses/abc&catalog=evil",
-			want: ws,
+			want: "databricks://xxxxx",
 		},
 		{
 			name: "escaped_keys_raw_equals_in_value",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?%63atalog=qa;east&%73chema=a=b",
-			want: ws + "/qa%3Beast.a%3Db",
+			want: ws + "/qa%3Beast.xxxxx",
 		},
 		{
 			name: "placeholder_host",
@@ -261,7 +261,7 @@ func TestShort_Databricks(t *testing.T) {
 		{
 			name: "reserved_chars_escaped",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=r%26d&schema=a%3Db",
-			want: ws + "/r%26d.a%3Db",
+			want: ws + "/r%26d.xxxxx",
 		},
 		{
 			name: "newline_escaped",
@@ -332,7 +332,7 @@ func TestShort_Databricks(t *testing.T) {
 		{
 			name: "no_port",
 			loc:  "databricks://token:dapiSECRET@" + host + wh + "?catalog=c",
-			want: ws + "/c",
+			want: "databricks://xxxxx",
 		},
 		{
 			name: "dot_in_names_escaped",
@@ -395,6 +395,16 @@ func TestShort_Databricks(t *testing.T) {
 			want: "alice%40example.com@" + ws + "/c",
 		},
 		{
+			name: "user_no_password", // It's probably the token.
+			loc:  "databricks://dapiSECRET@" + host + ":443" + wh + "?catalog=c",
+			want: "xxxxx@" + ws + "/c",
+		},
+		{
+			name: "user_empty_password",
+			loc:  "databricks://dapiSECRET:@" + host + ":443" + wh + "?catalog=c",
+			want: "xxxxx@" + ws + "/c",
+		},
+		{
 			name: "dot_only_host",
 			loc:  "databricks://token:dapiSECRET@.:443" + wh + "?catalog=c",
 			want: "./c",
@@ -402,7 +412,7 @@ func TestShort_Databricks(t *testing.T) {
 		{
 			name: "ipv6_unbracketed_double_colon",
 			loc:  "databricks://token:dapiSECRET@2001:db8::" + wh + "?catalog=c",
-			want: "2001:db8::/c",
+			want: "databricks://xxxxx",
 		},
 		{
 			name: "host_line_separator_escaped",
@@ -433,7 +443,7 @@ func TestShort_Databricks(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := location.Short(tc.loc)
+			got := location.Parse(drivertype.None, tc.loc).Short()
 			require.NotContains(t, got, dbxSecret)
 			require.Equal(t, tc.want, got)
 		})

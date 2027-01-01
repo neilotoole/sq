@@ -1,6 +1,7 @@
 package explore
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -11,16 +12,18 @@ import (
 	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 func TestDetails_Source(t *testing.T) {
 	m := newTestModel(t)
-	m.focusedSrc.Location = "postgres://test:secret@localhost/db"
-	m.focusedSrc.Type = "postgres"
+	m.focusedSrc.Location = m.focusedSrc.Location.WithText("postgres://test:secret@localhost/db")
+	m.focusedSrc.Location = m.focusedSrc.Location.WithType("postgres")
 	size := int64(1024)
 	m.Update(sourceOverviewLoadedMsg{handle: "@test", meta: &metadata.Source{
-		DBProduct: "PostgreSQL 16", Location: "sensitive", Size: &size,
+		DBProduct: "PostgreSQL 16", Location: location.Parse(drivertype.None, "sensitive"), Size: &size,
 	}})
 	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"abc", "def"}})
 	v := m.content()
@@ -36,6 +39,17 @@ func TestDetails_NarrowField(t *testing.T) {
 	d := details{pr: m.cfg.Pr, width: 14}
 	d.field("Location", "/tmp/records/cities.csv", d.pr.Location)
 	require.Equal(t, []string{"Location:", "/tmp/records/", "cities.csv"}, d.lines)
+}
+
+func TestDetails_ProblemScrubbed(t *testing.T) {
+	m := newTestModel(t)
+	scrubbing(m, "hunter2pass")
+	// Narrow enough that wrapping would split the password, were it not masked first.
+	d := details{pr: m.cfg.Pr, width: 8}
+	d.problem(errors.New("cannot open hunter2pass"))
+	got := strings.Join(d.lines, "\n")
+	require.Contains(t, got, "xxxxx")
+	require.NotContains(t, got, "hunter")
 }
 
 func TestDetails_Table(t *testing.T) {
@@ -158,7 +172,16 @@ func TestPreviewLines(t *testing.T) {
 	require.NotContains(t, strings.Join(lines, ""), "\x1b")
 	require.True(t, utf8.ValidString(lines[1]))
 	require.Contains(t, lines[1], "…")
-	require.True(t, strings.HasPrefix(lines[1], "▸"))
-	require.LessOrEqual(t, ansi.StringWidth(strings.TrimPrefix(lines[1], "▸")), 40)
+	require.True(t, strings.HasPrefix(lines[1], "▸ "))
+	require.LessOrEqual(t, ansi.StringWidth(strings.TrimPrefix(lines[1], "▸ ")), 40)
 	require.Equal(t, text, m.preview.rows[0][0])
+}
+
+func TestDetails_TableError(t *testing.T) {
+	m := newTestModel(t)
+	d := details{pr: m.cfg.Pr, width: 60}
+	d.table(&metadata.Table{
+		TableType: "virtual", RowCount: -1, Error: "no such module: sq_missing",
+	}, &schemaNode{kind: nodeTable})
+	require.Contains(t, strings.Join(d.lines, "\n"), "Error:        no such module: sq_missing")
 }

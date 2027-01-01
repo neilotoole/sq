@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -28,7 +29,7 @@ func TestSourceMetadata_Sakila(t *testing.T) {
 
 	grip := th.Open(src)
 
-	md, err := grip.SourceMetadata(context.Background(), false)
+	md, err := grip.SourceMetadata(context.Background(), false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Contains(t, md.DBProduct, "DuckDB")
 	require.NotEmpty(t, md.DBVersion)
@@ -50,7 +51,7 @@ func TestTableMetadata_Actor(t *testing.T) {
 
 	grip := th.Open(src)
 
-	tblMeta, err := grip.TableMetadata(context.Background(), "actor")
+	tblMeta, err := grip.TableMetadata(context.Background(), "actor", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "actor", tblMeta.Name)
 	require.NotEmpty(t, tblMeta.Columns)
@@ -103,14 +104,14 @@ func TestTableMetadata_PrimaryKey(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("single_pk", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "actor")
+		md, err := grip.TableMetadata(ctx, "actor", driver.WithRowCounts)
 		require.NoError(t, err)
 		pkCols := pkColumnNames(md.Columns)
 		require.Equal(t, []string{"actor_id"}, pkCols)
 	})
 
 	t.Run("composite_pk", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "film_actor")
+		md, err := grip.TableMetadata(ctx, "film_actor", driver.WithRowCounts)
 		require.NoError(t, err)
 		pkCols := pkColumnNames(md.Columns)
 		require.ElementsMatch(t, []string{"actor_id", "film_id"}, pkCols)
@@ -121,8 +122,7 @@ func TestTableMetadata_PrimaryKey(t *testing.T) {
 		// sakila fixture with an ad-hoc table.
 		memSrc := &source.Source{
 			Handle:   "@pk_whitespace",
-			Type:     drivertype.DuckDB,
-			Location: "duckdb://:memory:",
+			Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 		}
 		th.Add(memSrc)
 		memGrip := th.Open(memSrc)
@@ -135,7 +135,7 @@ func TestTableMetadata_PrimaryKey(t *testing.T) {
 			`CREATE TABLE t ("first, last" VARCHAR, "age" INTEGER, PRIMARY KEY ("first, last"))`)
 		require.NoError(t, err)
 
-		md, err := memGrip.TableMetadata(ctx, "t")
+		md, err := memGrip.TableMetadata(ctx, "t", driver.WithRowCounts)
 		require.NoError(t, err)
 		pkCols := pkColumnNames(md.Columns)
 		require.Equal(t, []string{"first, last"}, pkCols)
@@ -175,7 +175,7 @@ func TestSourceMetadata_Empty(t *testing.T) {
 	src := th.Source("@emptydb_duck")
 	grip := th.Open(src)
 
-	md, err := grip.SourceMetadata(context.Background(), false)
+	md, err := grip.SourceMetadata(context.Background(), false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, md.Name)
 	require.NotEmpty(t, md.Schema)
@@ -231,8 +231,7 @@ func TestInspect_GeneratedColumn(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@gen_col_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -254,7 +253,7 @@ func TestInspect_GeneratedColumn(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("per_table", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "t")
+		md, err := grip.TableMetadata(ctx, "t", driver.WithRowCounts)
 		require.NoError(t, err)
 
 		colByName := make(map[string]*metadata.Column, len(md.Columns))
@@ -288,7 +287,7 @@ func TestInspect_GeneratedColumn(t *testing.T) {
 	})
 
 	t.Run("source_level", func(t *testing.T) {
-		srcMd, err := grip.SourceMetadata(ctx, false)
+		srcMd, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 		require.NoError(t, err)
 
 		var tbl *metadata.Table
@@ -337,8 +336,7 @@ func TestInspect_GeneratedColumn_UnbalancedParenInDefault(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@gen_paren_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -354,7 +352,7 @@ func TestInspect_GeneratedColumn_UnbalancedParenInDefault(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("per_table", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "t")
+		md, err := grip.TableMetadata(ctx, "t", driver.WithRowCounts)
 		require.NoError(t, err)
 
 		colByName := make(map[string]*metadata.Column, len(md.Columns))
@@ -375,7 +373,7 @@ func TestInspect_GeneratedColumn_UnbalancedParenInDefault(t *testing.T) {
 	})
 
 	t.Run("source_level", func(t *testing.T) {
-		srcMd, err := grip.SourceMetadata(ctx, false)
+		srcMd, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 		require.NoError(t, err)
 
 		var tbl *metadata.Table
@@ -406,8 +404,7 @@ func TestInspect_CheckConstraint(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@check_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -423,7 +420,7 @@ func TestInspect_CheckConstraint(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("per_table", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "t")
+		md, err := grip.TableMetadata(ctx, "t", driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Len(t, md.CheckConstraints, 1)
 		cc := md.CheckConstraints[0]
@@ -435,7 +432,7 @@ func TestInspect_CheckConstraint(t *testing.T) {
 	})
 
 	t.Run("source_level", func(t *testing.T) {
-		srcMd, err := grip.SourceMetadata(ctx, false)
+		srcMd, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 		require.NoError(t, err)
 		var tbl *metadata.Table
 		for _, tb := range srcMd.Tables {
@@ -456,8 +453,7 @@ func TestInspect_ViewDefinition(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@view_def_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -471,14 +467,14 @@ func TestInspect_ViewDefinition(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("per_table", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "v")
+		md, err := grip.TableMetadata(ctx, "v", driver.WithRowCounts)
 		require.NoError(t, err)
 		require.NotEmpty(t, md.ViewDefinition)
 		require.Contains(t, md.ViewDefinition, "SELECT")
 	})
 
 	t.Run("source_level", func(t *testing.T) {
-		srcMd, err := grip.SourceMetadata(ctx, false)
+		srcMd, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 		require.NoError(t, err)
 		var viewTbl *metadata.Table
 		for _, tbl := range srcMd.Tables {
@@ -543,7 +539,7 @@ func TestInspect_ResolvedTypes(t *testing.T) {
 	wantTable[3].Generated = true
 	wantTable[3].GeneratedExpr = "CAST((amount * 2) AS DECIMAL(8, 0))"
 
-	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name string
@@ -552,7 +548,7 @@ func TestInspect_ResolvedTypes(t *testing.T) {
 		{name: "t", want: wantTable},
 		{name: "v", want: wantView},
 	} {
-		tableMeta, err := grip.TableMetadata(th.Context, tc.name)
+		tableMeta, err := grip.TableMetadata(th.Context, tc.name, driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Equal(t, tc.want, tableMeta.Columns, "TableMetadata %s", tc.name)
 		fromSource := srcMeta.Table(tc.name)
@@ -587,12 +583,12 @@ func TestInspect_GeometryTypeFields(t *testing.T) {
 		},
 	}
 	t.Run("table", func(t *testing.T) {
-		tableMeta, err := grip.TableMetadata(th.Context, "shapes")
+		tableMeta, err := grip.TableMetadata(th.Context, "shapes", driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Equal(t, want, tableMeta.Columns)
 	})
 	t.Run("source", func(t *testing.T) {
-		srcMeta, err := grip.SourceMetadata(th.Context, false)
+		srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 		require.NoError(t, err)
 		tableMeta := srcMeta.Table("shapes")
 		require.NotNil(t, tableMeta)
@@ -614,7 +610,7 @@ func TestInspect_DefaultNull(t *testing.T) {
 	_, err := db.ExecContext(th.Context, "CREATE TABLE defaults (bare VARCHAR, explicit VARCHAR DEFAULT NULL)")
 	require.NoError(t, err)
 
-	original, err := grip.TableMetadata(th.Context, "defaults")
+	original, err := grip.TableMetadata(th.Context, "defaults", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Empty(t, original.Column("bare").DefaultValue)
 	explicit := original.Column("explicit")
@@ -623,10 +619,10 @@ func TestInspect_DefaultNull(t *testing.T) {
 		explicit.ColumnType, explicit.DefaultValue))
 	require.NoError(t, err)
 
-	redeclared, err := grip.TableMetadata(th.Context, "redeclared")
+	redeclared, err := grip.TableMetadata(th.Context, "redeclared", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "NULL", redeclared.Column("explicit").DefaultValue)
-	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Empty(t, srcMeta.Table("defaults").Column("bare").DefaultValue)
 	require.Equal(t, "NULL", srcMeta.Table("defaults").Column("explicit").DefaultValue)
@@ -653,7 +649,7 @@ func TestSourceMetadata_ForeignKeys(t *testing.T) {
 	src := th.Source(sakila.Duck)
 	grip := th.Open(src)
 
-	md, err := grip.SourceMetadata(context.Background(), false)
+	md, err := grip.SourceMetadata(context.Background(), false, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	tblByName := make(map[string]*metadata.Table, len(md.Tables))
@@ -703,7 +699,7 @@ func TestTableMetadata_ForeignKeys(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("outgoing", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "film")
+		md, err := grip.TableMetadata(ctx, "film", driver.WithRowCounts)
 		require.NoError(t, err)
 		require.NotNil(t, md.FK)
 		// film has FKs to language (language_id, original_language_id).
@@ -715,7 +711,7 @@ func TestTableMetadata_ForeignKeys(t *testing.T) {
 	})
 
 	t.Run("incoming", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "actor")
+		md, err := grip.TableMetadata(ctx, "actor", driver.WithRowCounts)
 		require.NoError(t, err)
 		require.NotNil(t, md.FK)
 		owners := make([]string, 0, len(md.FK.Incoming))
@@ -732,8 +728,7 @@ func TestTableMetadata_CompositeForeignKey(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@composite_fk_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -750,7 +745,7 @@ func TestTableMetadata_CompositeForeignKey(t *testing.T) {
     )`)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(ctx, "child")
+	md, err := grip.TableMetadata(ctx, "child", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 1)
@@ -769,8 +764,7 @@ func TestTableMetadata_ReservedWordForeignKeyColumn(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@reserved_fk_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -784,7 +778,7 @@ func TestTableMetadata_ReservedWordForeignKeyColumn(t *testing.T) {
 		`CREATE TABLE child ("from" INT, FOREIGN KEY ("from") REFERENCES parent (id))`)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(ctx, "child")
+	md, err := grip.TableMetadata(ctx, "child", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 1)
@@ -801,8 +795,7 @@ func TestTableMetadata_UniqueConstraints(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@unique_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -819,7 +812,7 @@ func TestTableMetadata_UniqueConstraints(t *testing.T) {
     )`)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(ctx, "t")
+	md, err := grip.TableMetadata(ctx, "t", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.UniqueConstraints, 2)
 
@@ -841,8 +834,7 @@ func TestTableMetadata_Indexes(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@indexes_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -865,7 +857,7 @@ func TestTableMetadata_Indexes(t *testing.T) {
 	_, err = db.ExecContext(ctx, `CREATE INDEX ix_quotecol ON t("a""b")`)
 	require.NoError(t, err)
 
-	md, err := grip.TableMetadata(ctx, "t")
+	md, err := grip.TableMetadata(ctx, "t", driver.WithRowCounts)
 	require.NoError(t, err)
 
 	idxByName := make(map[string]*metadata.Index, len(md.Indexes))
@@ -911,8 +903,7 @@ func TestSourceMetadata_SkipsFKMetadataOnViews(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@views_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 	}
 	th.Add(src)
 	grip := th.Open(src)
@@ -925,7 +916,7 @@ func TestSourceMetadata_SkipsFKMetadataOnViews(t *testing.T) {
 	_, err = db.ExecContext(ctx, `CREATE VIEW v AS SELECT id FROM t`)
 	require.NoError(t, err)
 
-	md, err := grip.SourceMetadata(ctx, false)
+	md, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.Tables, 2)
 }
@@ -983,8 +974,7 @@ func TestMetadata_MaxOpenOne(t *testing.T) {
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@max_open_one_duck",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://:memory:",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://:memory:"),
 		Options: options.Options{
 			driver.OptConnMaxOpen.Key(): 1,
 		},
@@ -1007,14 +997,14 @@ func TestMetadata_MaxOpenOne(t *testing.T) {
 		return ctx
 	}
 
-	tblMeta, err := grip.TableMetadata(callCtx(), "t")
+	tblMeta, err := grip.TableMetadata(callCtx(), "t", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), tblMeta.RowCount)
 	require.Len(t, tblMeta.Columns, 2)
 	require.True(t, tblMeta.Column("id").PrimaryKey)
 	require.False(t, tblMeta.Column("name").PrimaryKey)
 
-	srcMeta, err := grip.SourceMetadata(callCtx(), false)
+	srcMeta, err := grip.SourceMetadata(callCtx(), false, driver.WithRowCounts)
 	require.NoError(t, err)
 	srcTbl := srcMeta.Table("t")
 	require.NotNil(t, srcTbl)
