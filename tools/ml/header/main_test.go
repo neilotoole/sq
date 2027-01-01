@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -117,11 +118,13 @@ func TestReport(t *testing.T) {
 }
 
 func TestFeatures(t *testing.T) {
-	names := filepath.Join(tu.TempDir(t), "names.txt")
-	require.NoError(t, os.WriteFile(names, []byte("id\nname\n"), 0o600))
-	out := filepath.Join(tu.TempDir(t), "cases.jsonl")
+	dir := tu.TempDir(t)
+	known, none := filepath.Join(dir, "known.txt"), filepath.Join(dir, "none.txt")
+	require.NoError(t, os.WriteFile(known, []byte("id\nname\njoined\n"), 0o600))
+	require.NoError(t, os.WriteFile(none, []byte("other\n"), 0o600))
+	out := filepath.Join(dir, "cases.jsonl")
 
-	require.NoError(t, run([]string{"features", "-names", names + "," + names, writeSamples(t), out}, nil))
+	require.NoError(t, run([]string{"features", "-names", none + "," + known, writeSamples(t), out}, nil))
 	lines, err := os.ReadFile(out)
 	require.NoError(t, err)
 	vectors, err := os.ReadFile(out + ".f32")
@@ -130,6 +133,13 @@ func TestFeatures(t *testing.T) {
 	require.Positive(t, n)
 	// Four bytes per number, and a second list of names adds NumNameFeatures.
 	require.Len(t, vectors, n*4*(sharedFeatures+2*4))
+
+	// The first case has the header id,name,joined. Its last 8 numbers are those of
+	// the first list, which has none of these words, and then those of the second.
+	x := make([]float32, sharedFeatures+2*4)
+	require.NoError(t, binary.Read(bytes.NewReader(vectors), binary.LittleEndian, x))
+	require.Zero(t, x[sharedFeatures])
+	require.EqualValues(t, 1, x[sharedFeatures+4])
 }
 
 // TestFetch verifies that a file that isn't in the local directory is downloaded.

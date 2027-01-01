@@ -57,7 +57,12 @@ This installs the packages, downloads the data and checks it against the checksu
 which records the data, the settings, and the errors on publishers that a model didn't train on.
 It takes just under 3 minutes, plus the download the first time.
 
-Then update the expected scores in `TestScore` in `internal/headerdetect/model_test.go`.
+Before you commit a new model:
+
+- Update the expected scores in `TestScore` in `internal/headerdetect/model_test.go`.
+- If the last release has another model, give the ingest cache a new version: raise the number in
+  `cacheDBName` and `cacheChecksumsName` in `libsq/files/cache.go`. Otherwise, files that are already
+  cached keep the old answer. The same goes for a change to the rules or the features.
 
 On an Apple Silicon Mac, the same data and settings give the same `model.json`, byte for byte.
 Other machines may differ in the last digits. A change to the data moves the errors more: on whole
@@ -77,13 +82,15 @@ make header-eval MODEL_BASE=origin/master # or against the one at another commit
 It prints a table per test set, with the errors on whole files, on files cut to a few rows,
 on only the text columns, and with every word replaced by a made-up one in Latin letters, Arabic
 letters and Chinese characters. Put these tables in the description of any pull request that changes
-header detection or the model. To get them in Markdown, pipe the output: `make header-eval | pbcopy`
-copies only the tables. They also say how many files each number is out of.
+header detection or the model. Some words stay as they are: those that mean something to `sq`, such as
+`true` and `Jan`, those with a letter outside A to Z, and URLs and email addresses. To get the tables in Markdown, pipe the output: `make header-eval | pbcopy`
+copies nothing else. They also say how many files each number is out of.
 
 Both models run with the rules of your checkout. To measure a change to the rules or the features,
 save the counts before the change and add them after it:
 
 ```bash
+mkdir -p .data/work
 go run ./header eval -model before=../../internal/headerdetect/model.json -save .data/work/before.json .data/*-test.jsonl.gz
 # ... make the change, then:
 go run ./header eval -model after=../../internal/headerdetect/model.json -with before=.data/work/before.json .data/*-test.jsonl.gz
