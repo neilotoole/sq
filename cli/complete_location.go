@@ -83,11 +83,12 @@ func completeAddLocation(cmd *cobra.Command, args []string, toComplete string) (
 		}
 		src := newLocSuggestions(ru.Config.Collection, shape.Type, lg.FromContext(ctx))
 		candidates := generateCandidates(ctx, shape, m, src, drvr)
-		if len(candidates) == 0 && m.Current == driver.SegAuthority {
-			// There may be no host to suggest, if the segment has
-			// NoLocalhost. Without NoFileComp, the shell would complete
-			// filenames instead: for "bigquery://", bash lists the root
-			// directory.
+		if len(candidates) == 0 {
+			// Without NoFileComp, the shell would complete filenames
+			// instead, and they'd be wrong. Bash splits words at ":", so
+			// for "sqlite3://usr/", which is a relative path, it offers the
+			// files in "/usr/", and for "bigquery://" the root directory.
+			// suggestPathFile has already listed any files that do match.
 			return nil, locCompStdDirective | cobra.ShellCompDirectiveNoFileComp
 		}
 		return candidates, locCompStdDirective
@@ -201,7 +202,9 @@ func matchShape(toComplete string, shapes []driver.LocationShape) (
 // share that prefix: building them with filepath.Join would rewrite
 // "my/" as "my\" on Windows, and every candidate would be dropped.
 // Directories are marked with a trailing separator: the last one in
-// toComplete, or "/" if it has none. Errors are logged and swallowed.
+// toComplete, or "/" if it has none. Hidden files are listed only if the
+// filename portion of toComplete starts with a dot. Errors are logged and
+// swallowed.
 func locCompListFiles(ctx context.Context, toComplete string) []string {
 	dirPrefix, partial, sep := splitDirPrefix(toComplete)
 	dir := dirPrefix
@@ -218,7 +221,8 @@ func locCompListFiles(ctx context.Context, toComplete string) []string {
 		return []string{toComplete}
 	}
 
-	names, err := ioz.ReadDir(dir, false, true, false)
+	includeHidden := strings.HasPrefix(partial, ".")
+	names, err := ioz.ReadDir(dir, false, true, includeHidden)
 	if err != nil {
 		lg.FromContext(ctx).Warn("Read dir", lga.Path, dir, lga.Err, err)
 	}
