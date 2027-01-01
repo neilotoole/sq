@@ -9,8 +9,9 @@ upgrade.
 ## Unreleased
 
 Every command now starts faster, and [diagrams](https://sq.io/docs/inspect/diagrams) have a new
-look. There's also a new revision of the [JSON Schemas](https://sq.io/docs/jsonschema), which adds
-`sq tbl copy` and `sq tbl truncate`.
+look. There's also a new revision (`rev6`) of the [JSON Schemas](https://sq.io/docs/jsonschema),
+which adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
+[`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate).
 
 > [!IMPORTANT]
 > There were several `sq` releases over the holidays. **Before upgrading**, review the breaking
@@ -60,8 +61,9 @@ look. There's also a new revision of the [JSON Schemas](https://sq.io/docs/jsons
     [custom date and time formats](https://sq.io/docs/config#formatdatetime) are now escaped in
     JSON, XML, HTML and Markdown. If you escaped a JSON format by hand, as in `%Y \"%m\"`, remove
     the backslashes. (🫡: [@Zhfrn88](https://github.com/Zhfrn88))
-  - ☢️ [#2619]: [`format.time`](https://sq.io/docs/config#formattime) now also applies to times from
-    files, such as CSV, and from several databases, such as SQLite and MySQL.
+  - ☢️ [#2619]: When printing results, `sq` ignored
+    [`format.time`](https://sq.io/docs/config#formattime) for time columns from some databases. It
+    now uses it.
   - [#2619], [#2622]: Fixed some invalid [YAML](https://sq.io/docs/output#yaml), and some text that
     could be read as a number.
 - **[`sq diff`](https://sq.io/docs/diff)**:
