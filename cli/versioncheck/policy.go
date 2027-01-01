@@ -49,6 +49,9 @@ type Invocation struct {
 
 	// StderrTerminal is true if stderr is a terminal.
 	StderrTerminal bool
+
+	// GroupLeader is typically the result of IsProcessGroupLeader.
+	GroupLeader bool
 }
 
 // noticeExcludedCmds are the commands, with their subcommands, that never
@@ -68,21 +71,45 @@ var noticeExcludedCmds = []string{
 	"sq cache",
 }
 
-// InvocationAllows reports whether a command may check for updates in the
-// background and show a notice. It allows only commands that a person is
-// probably watching: both stdout and stderr are terminals, sq isn't in CI, and
-// the command isn't excluded. That includes a command in a shell script that
-// was started at a terminal, because sq can't tell the difference.
-func InvocationAllows(inv Invocation) bool {
-	if inv.Completing || inv.Version || inv.Help || !inv.StdoutTerminal || !inv.StderrTerminal {
-		return false
+// InvocationAllows reports whether a command may check for a new version in the
+// background and show a notice, and if not, the reason, for the log. It allows
+// only commands that a person probably typed: both stdout and stderr are
+// terminals, sq isn't in CI, sq leads its process group, and the command isn't
+// excluded.
+//
+// A command in a script file usually isn't the leader of its group. The
+// exceptions are a command that the script runs with exec or "&", a script that
+// the user sources, and a lone command in "bash -c". On Windows, sq can't tell
+// that it's in a script.
+func InvocationAllows(inv Invocation) (allowed bool, reason string) {
+	switch {
+	case inv.Completing:
+		return false, "shell completion"
+	case inv.Version:
+		return false, "--version"
+	case inv.Help:
+		return false, "command only prints help"
+	case isNoticeExcluded(inv.Command):
+		return false, "excluded command"
+	case !inv.StdoutTerminal:
+		return false, "stdout is not a terminal"
+	case !inv.StderrTerminal:
+		return false, "stderr is not a terminal"
+	case IsCI(inv.Getenv):
+		return false, "CI"
+	case !inv.GroupLeader:
+		return false, "not the process group leader"
+	default:
+		return true, ""
 	}
-	for _, excluded := range noticeExcludedCmds {
-		if inv.Command == excluded || strings.HasPrefix(inv.Command, excluded+" ") {
-			return false
-		}
-	}
-	return !IsCI(inv.Getenv)
+}
+
+// isNoticeExcluded reports whether command is one of noticeExcludedCmds, or a
+// subcommand of one.
+func isNoticeExcluded(command string) bool {
+	return slices.ContainsFunc(noticeExcludedCmds, func(excluded string) bool {
+		return command == excluded || strings.HasPrefix(command, excluded+" ")
+	})
 }
 
 // ciEnvars are set by common CI systems.

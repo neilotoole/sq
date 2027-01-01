@@ -19,6 +19,9 @@ import (
 // noticeIsTerminal is a seam for testing.
 var noticeIsTerminal = termz.IsTerminal
 
+// noticeIsGroupLeader is a seam for testing.
+var noticeIsGroupLeader = versioncheck.IsProcessGroupLeader
+
 // startUpdateSession starts the background version check for cmd, and
 // returns nil if the command, the user or the build doesn't allow it. All
 // of those are decided here, before any request starts.
@@ -39,13 +42,14 @@ func startUpdateSession(
 		// themselves, so ru.Stdout is still the terminal.
 		StdoutTerminal: noticeIsTerminal(ru.Stdout) && !cmdFlagChanged(cmd, flag.FileOutput),
 		StderrTerminal: noticeIsTerminal(ru.Stderr),
+		GroupLeader:    noticeIsGroupLeader(),
 	}
-	if !versioncheck.InvocationAllows(inv) {
-		return nil
+	allowed, reason := versioncheck.InvocationAllows(inv)
+	if allowed && versioncheck.IsDevVersion(buildinfo.Version) {
+		allowed, reason = false, reasonDevBuild
 	}
-
-	if versioncheck.IsDevVersion(buildinfo.Version) {
-		lg.FromContext(ctx).Debug("Version check skipped", "reason", reasonDevBuild)
+	if !allowed {
+		lg.FromContext(ctx).Debug("Version check skipped", "reason", reason)
 		return nil
 	}
 

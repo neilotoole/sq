@@ -41,38 +41,57 @@ func TestIsDevVersion(t *testing.T) {
 func TestInvocationAllows(t *testing.T) {
 	t.Parallel()
 
+	const excluded = "excluded command"
+
 	testCases := []struct {
 		name    string
 		command string
 		mod     func(inv *versioncheck.Invocation)
-		want    bool
+		// wantReason is empty if the command may check.
+		wantReason string
 	}{
-		{name: "ls", command: "sq ls", want: true},
-		{name: "query", command: "sq slq", want: true},
-		{name: "similar_name", command: "sq versionx", want: true},
-		{name: "version", command: "sq version"},
-		{name: "help", command: "sq help"},
-		{name: "completion", command: "sq completion bash"},
-		{name: "man", command: "sq man"},
-		{name: "skill", command: "sq skill"},
-		{name: "skill_install", command: "sq skill install"},
-		{name: "explore", command: "sq explore"},
-		{name: "config_set", command: "sq config set"},
-		{name: "config_edit", command: "sq config edit"},
-		{name: "theme_browse", command: "sq config theme browse"},
-		{name: "cache_clear", command: "sq cache clear"},
-		{name: "cache_stat", command: "sq cache stat"},
-		{name: "command_group", command: "sq tbl", mod: func(inv *versioncheck.Invocation) { inv.Help = true }},
-		{name: "version_flag", command: "sq ls", mod: func(inv *versioncheck.Invocation) { inv.Version = true }},
-		{name: "completing", command: "sq ls", mod: func(inv *versioncheck.Invocation) { inv.Completing = true }},
-		{name: "stdout_piped", command: "sq ls", mod: func(inv *versioncheck.Invocation) { inv.StdoutTerminal = false }},
+		{name: "ls", command: "sq ls"},
+		{name: "query", command: "sq slq"},
+		{name: "similar_name", command: "sq versionx"},
+		{name: "version", command: "sq version", wantReason: excluded},
+		{name: "help", command: "sq help", wantReason: excluded},
+		{name: "completion", command: "sq completion bash", wantReason: excluded},
+		{name: "man", command: "sq man", wantReason: excluded},
+		{name: "skill", command: "sq skill", wantReason: excluded},
+		{name: "skill_install", command: "sq skill install", wantReason: excluded},
+		{name: "explore", command: "sq explore", wantReason: excluded},
+		{name: "config_set", command: "sq config set", wantReason: excluded},
+		{name: "config_edit", command: "sq config edit", wantReason: excluded},
+		{name: "theme_browse", command: "sq config theme browse", wantReason: excluded},
+		{name: "cache_clear", command: "sq cache clear", wantReason: excluded},
+		{name: "cache_stat", command: "sq cache stat", wantReason: excluded},
 		{
-			name: "stderr_redirected", command: "sq ls",
+			name: "command_group", command: "sq tbl", wantReason: "command only prints help",
+			mod: func(inv *versioncheck.Invocation) { inv.Help = true },
+		},
+		{
+			name: "version_flag", command: "sq ls", wantReason: "--version",
+			mod: func(inv *versioncheck.Invocation) { inv.Version = true },
+		},
+		{
+			name: "completing", command: "sq ls", wantReason: "shell completion",
+			mod: func(inv *versioncheck.Invocation) { inv.Completing = true },
+		},
+		{
+			name: "stdout_piped", command: "sq ls", wantReason: "stdout is not a terminal",
+			mod: func(inv *versioncheck.Invocation) { inv.StdoutTerminal = false },
+		},
+		{
+			name: "stderr_redirected", command: "sq ls", wantReason: "stderr is not a terminal",
 			mod: func(inv *versioncheck.Invocation) { inv.StderrTerminal = false },
 		},
 		{
-			name: "ci", command: "sq ls",
+			name: "ci", command: "sq ls", wantReason: "CI",
 			mod: func(inv *versioncheck.Invocation) { inv.Getenv = envFunc(map[string]string{"CI": "true"}) },
+		},
+		{
+			name: "script", command: "sq ls", wantReason: "not the process group leader",
+			mod: func(inv *versioncheck.Invocation) { inv.GroupLeader = false },
 		},
 	}
 
@@ -85,11 +104,14 @@ func TestInvocationAllows(t *testing.T) {
 				Command:        tc.command,
 				StdoutTerminal: true,
 				StderrTerminal: true,
+				GroupLeader:    true,
 			}
 			if tc.mod != nil {
 				tc.mod(&inv)
 			}
-			require.Equal(t, tc.want, versioncheck.InvocationAllows(inv))
+			allowed, reason := versioncheck.InvocationAllows(inv)
+			require.Equal(t, tc.wantReason, reason)
+			require.Equal(t, tc.wantReason == "", allowed)
 		})
 	}
 }

@@ -29,6 +29,7 @@ func setupUpdateNotice(t *testing.T) {
 	t.Helper()
 	setupVersionUpdateCheck(t, "v0.50.0", true)
 	t.Cleanup(cli.SetNoticeIsTerminalForTest(func(io.Writer) bool { return true }))
+	t.Cleanup(cli.SetNoticeGroupLeaderForTest(true))
 }
 
 // cacheRelease makes v0.60.0 the latest known release for tr, as after a lookup
@@ -77,6 +78,32 @@ func TestUpdateNotice_nix(t *testing.T) {
 	cacheRelease(t, tr)
 	require.NoError(t, tr.Exec("ls"))
 	require.Contains(t, tr.ErrOut.String(), "\nsq v0.60.0 is available (you have v0.50.0).\n")
+}
+
+// TestUpdateNotice_script verifies that a command in a script, which isn't its
+// process group's leader, doesn't check or show a notice that's due, and that
+// "sq version" still does.
+func TestUpdateNotice_script(t *testing.T) {
+	setupUpdateNotice(t)
+	t.Cleanup(cli.SetNoticeGroupLeaderForTest(false))
+
+	// The testrun's default fetch fails the test if it's called.
+	tr := testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr)
+	cacheRelease(t, tr)
+	require.NoError(t, tr.Exec("ls"))
+	require.Nil(t, tr.Run.UpdateSession)
+	require.Empty(t, tr.ErrOut.String())
+
+	tr.Reset()
+	require.NoError(t, tr.Exec("version", "--text"))
+	require.Equal(t, "sq v0.50.0    Update available: v0.60.0\n", tr.Out.String())
+
+	// The script didn't use up the notice.
+	t.Cleanup(cli.SetNoticeGroupLeaderForTest(true))
+	tr.Reset()
+	require.NoError(t, tr.Exec("ls"))
+	require.Equal(t, "\n"+wantNotice, tr.ErrOut.String())
 }
 
 // TestUpdateNotice_error verifies that a command that fails doesn't show a
