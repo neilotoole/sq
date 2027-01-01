@@ -16,22 +16,23 @@ import (
 // bashCompleteStubs stands in for the parts of a completion that the script
 // from "sq completion bash" gets from elsewhere: bash itself, the
 // bash-completion package, and sq. The args are the word being completed,
-// COMP_TYPE, COMP_WORDBREAKS, the directive from sq, and the suggestions. Those
-// are from sq or, if the directive is 16 (complete directory names), from
-// _filedir. It prints each element of the resulting COMPREPLY in brackets.
+// COMP_TYPE, COMP_WORDBREAKS, the directive from sq, and the suggestions. In
+// the word, "|" marks the cursor, if it isn't at the end. The suggestions are
+// from sq or, if the directive is 8 or 16 (complete file or directory names),
+// from _filedir. It prints each element of the resulting COMPREPLY in brackets.
 const bashCompleteStubs = `
 typed=$1 comp_type=$2 wordbreaks=$3 sq_directive=$4
 shift 4
 suggestions=("$@")
 
 _init_completion() {
-    cur=$typed
-    words=(sq add "$typed")
+    cur=${typed%|*}
+    words=(sq add "${typed/|/}")
     cword=2
 }
 
 sq() {
-    [[ $sq_directive == 16 ]] || printf '%s\n' "${suggestions[@]}"
+    [[ $sq_directive == 8 || $sq_directive == 16 ]] || printf '%s\n' "${suggestions[@]}"
     printf ':%s\n' "$sq_directive"
 }
 
@@ -39,9 +40,14 @@ _filedir() {
     COMPREPLY=("${suggestions[@]}")
 }
 
+# The builtin works only when bash calls the function.
+compopt() {
+    :
+}
+
 COMP_WORDBREAKS=$wordbreaks
 COMP_TYPE=$comp_type
-__start_sq 2>/dev/null
+__start_sq
 for reply in "${COMPREPLY[@]}"; do
     printf '[%s]\n' "$reply"
 done
@@ -69,12 +75,15 @@ func TestCompletionBash_WordBreaks(t *testing.T) {
 
 	const (
 		// These are values that bash gives COMP_TYPE: for Tab, for a second
-		// Tab, which only lists the suggestions, and for menu-complete.
-		tab  = "9"
-		list = "63"
-		menu = "37"
+		// Tab, which only lists the suggestions, for menu-complete, and for
+		// insert-completions.
+		tab    = "9"
+		list   = "63"
+		menu   = "37"
+		insert = "42"
 
-		// This is bash's default COMP_WORDBREAKS.
+		// This is bash's default COMP_WORDBREAKS, without the "@". The
+		// bash-completion package turns off the option that adds it.
 		defaultBreaks = " \t\n\"'><=;|&(:"
 	)
 
@@ -152,7 +161,7 @@ func TestCompletionBash_WordBreaks(t *testing.T) {
 			want:        []string{`true\&readTimeout=`},
 		},
 		{
-			// Bash inserts "true\&allow", the part that they share.
+			// Bash inserts the part that they share, so the "\&" must be kept.
 			name:        "second_params",
 			typed:       `mysql://u@h/db\?tls=true\&a`,
 			compType:    tab,
@@ -167,8 +176,7 @@ func TestCompletionBash_WordBreaks(t *testing.T) {
 			want:        []string{"true&allowAllFiles=", "true&allowOldPasswords="},
 		},
 		{
-			// They share only what's typed, so bash inserts nothing. If they
-			// were escaped, it would insert the "\" on the first Tab.
+			// They share only what's typed, so bash must insert nothing.
 			name:        "params_nothing_to_insert",
 			typed:       "sqlite3://my.db?",
 			compType:    tab,
@@ -236,8 +244,8 @@ func TestCompletionBash_WordBreaks(t *testing.T) {
 			want:        []string{`//u@h/db\?sslmode=disable`},
 		},
 		{
-			// Both would be escaped after "report". If they were, bash would
-			// insert "report\", because they'd share the "\" too.
+			// If they were escaped, bash would insert "report\", because
+			// they'd share the "\" too.
 			name:        "differ_at_special_chars",
 			typed:       "sqlite3://re",
 			compType:    tab,
@@ -254,13 +262,71 @@ func TestCompletionBash_WordBreaks(t *testing.T) {
 			want:        []string{`true\&allowAllFiles=`, `true\&allowOldPasswords=`},
 		},
 		{
+			name:        "insert_completions",
+			notBash3:    true,
+			typed:       `mysql://u@h/db\?tls=true\&a`,
+			compType:    insert,
+			suggestions: []string{"mysql://u@h/db?tls=true&allowAllFiles=", "mysql://u@h/db?tls=true&allowOldPasswords="},
+			want:        []string{`true\&allowAllFiles=`, `true\&allowOldPasswords=`},
+		},
+		{
 			// Bash escapes file and directory names itself.
+			name:        "files",
+			typed:       `./my\ f`,
+			compType:    tab,
+			directive:   "8",
+			suggestions: []string{"./my file1", "./my file2"},
+			want:        []string{"./my file1", "./my file2"},
+		},
+		{
 			name:        "directories",
-			typed:       "./my",
+			typed:       `./my\ d`,
 			compType:    tab,
 			directive:   "16",
 			suggestions: []string{"./my dir1", "./my dir2"},
 			want:        []string{"./my dir1", "./my dir2"},
+		},
+		{
+			name:        "single_quotes_backslash",
+			notBash3:    true,
+			typed:       `postgres://u:'a\$'b:c@h/db?sslmode=dis`,
+			compType:    tab,
+			suggestions: []string{`postgres://u:a\$b:c@h/db?sslmode=disable`},
+			want:        []string{"disable"},
+		},
+		{
+			name:        "double_quotes_escapes",
+			notBash3:    true,
+			typed:       "postgres://u:\"a\\$b\\`c\\\\d:\"@h/db?sslmode=dis",
+			compType:    tab,
+			suggestions: []string{"postgres://u:a$b`c\\d:@h/db?sslmode=disable"},
+			want:        []string{"disable"},
+		},
+		{
+			// Bash replaces the text after the opening quote, and escapes
+			// would be literal there.
+			name:        "in_single_quotes",
+			notBash3:    true,
+			typed:       "'mysql://u@h/db?tls=true&a|'",
+			compType:    tab,
+			suggestions: []string{"mysql://u@h/db?tls=true&allowAllFiles=", "mysql://u@h/db?tls=true&allowOldPasswords="},
+			want:        []string{"mysql://u@h/db?tls=true&allowAllFiles=", "mysql://u@h/db?tls=true&allowOldPasswords="},
+		},
+		{
+			name:        "in_double_quotes",
+			notBash3:    true,
+			typed:       `"mysql://u:a\"b@h/db?a|"`,
+			compType:    tab,
+			suggestions: []string{`mysql://u:a"b@h/db?allowAllFiles=`, `mysql://u:a"b@h/db?allowOldPasswords=`},
+			want:        []string{`mysql://u:a\"b@h/db?allowAllFiles=`, `mysql://u:a\"b@h/db?allowOldPasswords=`},
+		},
+		{
+			name:        "in_quotes_after_break",
+			notBash3:    true,
+			typed:       "sqlite3://dt=1/'re|'",
+			compType:    tab,
+			suggestions: []string{"sqlite3://dt=1/real.db", "sqlite3://dt=1/rest.db"},
+			want:        []string{"real.db", "rest.db"},
 		},
 		{
 			name:        "none",

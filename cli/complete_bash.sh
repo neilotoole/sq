@@ -22,7 +22,7 @@ __sq_handle_special_char()
     # Find the last ":" or "=" that bash splits at: one that isn't escaped or
     # quoted. "start" is the offset in cur of the text after it. "plain" is cur
     # without escapes and quotes, and "len" is the matching offset in that.
-    local cur=$1 plain="" quote="" start=0 len=0 i char
+    local cur=$1 plain="" quote="" start=0 len=0 quote_start quote_len i char
     for ((i = 0; i < ${#cur}; i++)); do
         char=${cur:i:1}
         if [[ $char == "$quote" ]]; then
@@ -30,6 +30,7 @@ __sq_handle_special_char()
             continue
         elif [[ -z $quote && $char == [\'\"] ]]; then
             quote=$char
+            quote_start=$((i + 1)) quote_len=${#plain}
             continue
         elif [[ $char == \\ && $quote != \' ]]; then
             # In double quotes, "\" escapes only these characters.
@@ -44,43 +45,38 @@ __sq_handle_special_char()
         plain+=$char
     done
 
-    local escaped
+    if [[ -n $quote ]]; then
+        # The cursor is inside quotes, and bash replaces the text after the
+        # opening one.
+        start=$quote_start len=$quote_len
+    fi
+
+    local before=${plain:0:len} typed=${plain:len} escaped
     if ((len > 0)); then
         # A suggestion may be escaped or not, whatever the user typed.
-        plain=${plain:0:len}
-        printf -v escaped %q "$plain"
+        printf -v escaped %q "$before"
         for i in "${!COMPREPLY[@]}"; do
             if [[ ${COMPREPLY[i]} == "$escaped"* ]]; then
                 COMPREPLY[i]=${COMPREPLY[i]#"$escaped"}
             else
-                COMPREPLY[i]=${COMPREPLY[i]#"$plain"}
+                COMPREPLY[i]=${COMPREPLY[i]#"$before"}
             fi
         done
     fi
 
     # Cobra escapes a single suggestion, but not several, because bash may list
-    # them. But bash also inserts the start that they share, and if that has a
-    # "&", the command would end there. So escape that part, unless:
+    # them. But bash also inserts the start that they share. If the user typed
+    # "\&", that would replace it with "&", which ends the command. So put back
+    # what was typed, unless:
     # - Bash only lists them (63), or Cobra has escaped them (37 and 42).
     # - They're file or directory names (directives 8 and 16). Bash escapes those.
-    # - It's what was typed, so there's nothing to insert.
     ((${#COMPREPLY[@]} > 1)) || return 0
+    [[ ${cur:start} != "$typed" ]] || return 0
     case ${COMP_TYPE-} in
         37 | 42 | 63) return 0 ;;
     esac
     (((${directive:-0} & 24) == 0)) || return 0
-
-    local reply shared=${COMPREPLY[0]}
-    for reply in "${COMPREPLY[@]}"; do
-        while [[ $reply != "$shared"* ]]; do
-            shared=${shared%?}
-        done
-    done
-    [[ -z $shared || $shared == "${cur:start}" ]] && return 0
-
-    # If the rest were escaped too, they could share a "\" after this part.
-    printf -v escaped %q "$shared"
     for i in "${!COMPREPLY[@]}"; do
-        COMPREPLY[i]=$escaped${COMPREPLY[i]#"$shared"}
+        COMPREPLY[i]=${cur:start}${COMPREPLY[i]#"$typed"}
     done
 }
