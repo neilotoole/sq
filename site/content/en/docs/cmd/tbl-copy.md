@@ -16,6 +16,28 @@ database's own table copy functionality, so it can't copy a table from one datab
 doesn't support [Cassandra](/docs/drivers/cassandra#writes). The
 [tutorial](/docs/tutorial#insert--modify) shows it in use.
 
+## JSON output
+
+Use `--json` (`-j`) for the result as JSON:
+
+```json
+$ sq tbl copy @demo.actor .actor_copy --json
+{
+  "target": "@demo",
+  "from_table": "actor",
+  "to_table": "actor_copy",
+  "data_copied": true,
+  "rows_affected": 200
+}
+```
+
+`target` is the handle of the source that has both tables. With `--data=false`, `data_copied` is
+`false` and `rows_affected` is `null`. `rows_affected` is also `null` if the database can't report
+a count.
+
+To print the {{< jsonschema "tbl/tbl-copy" >}} without copying anything, run
+`sq tbl copy @demo.actor --jsonschema`.
+
 ## Reference
 
 {{< readfile file="tbl-copy.help.txt" code="true" lang="text" >}}

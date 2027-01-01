@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/dev/cmd/tbl/tbl-truncate.schema.json",
+  "title": "sq tbl truncate @sakila/pg.actor --json",
+  "description": "The truncated tables, in the order that they were given. If the command fails partway, these are the tables truncated before that.",
+  "examples": [
+    [
+      {
+        "target": "@sakila/pg",
+        "table": "actor",
+        "rows_affected": 200
+      },
+      {
+        "target": "@sakila/dbx",
+        "table": "film",
+        "rows_affected": null
+      }
+    ]
+  ],
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "$ref": "#/$defs/TruncatedTable"
+  },
+  "$defs": {
+    "TruncatedTable": {
+      "description": "A table that was truncated.",
+      "type": "object",
+      "required": [
+        "rows_affected",
+        "table",
+        "target"
+      ],
+      "properties": {
+        "rows_affected": {
+          "description": "rows_affected is the number of rows removed. It is null if the database can't report a count.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "table": {
+          "description": "table is the name of the table that was truncated.",
+          "type": "string"
+        },
+        "target": {
+          "description": "target is the handle of the source that has the table.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

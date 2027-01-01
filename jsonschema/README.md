@@ -49,36 +49,38 @@ Use `sq help --json` to discover commands and flags. To see which arguments or f
 select a particular schema, run `sq help inspect -jM | jq '.commands.inspect.modes'`.
 [`schemacatalog.json`](schemacatalog.json) lists every schema and its URL.
 
-The table shows ordinary commands. **`add`, `mv` and `rm` change your configuration.**
-Append `--jsonschema` to preview their output safely. Here `@sales` is a source handle
-and `orders` is a table or view.
+The table shows ordinary commands. **`add`, `mv` and `rm` change your configuration, and
+`tbl copy` and `tbl truncate` change your database.** Append `--jsonschema` to preview their
+output safely. Here `@sales` is a source handle and `orders` is a table or view.
 
-| Command                               | Schema file                                                                              |
-| ------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `sq add ./sakila.db --json`           | [`cmd/add/add.schema.json`](cmd/add/add.schema.json)                                     |
-| `sq cache location --json`            | [`cmd/cache/cache-location.schema.json`](cmd/cache/cache-location.schema.json)           |
-| `sq cache stat --json`                | [`cmd/cache/cache-stat.schema.json`](cmd/cache/cache-stat.schema.json)                   |
-| `sq config get conn.max-open --json`  | [`cmd/config/config-get.schema.json`](cmd/config/config-get.schema.json)                 |
-| `sq config location --json`           | [`cmd/config/config-location.schema.json`](cmd/config/config-location.schema.json)       |
-| `sq config ls --json`                 | [`cmd/config/config-ls.schema.json`](cmd/config/config-ls.schema.json)                   |
-| `sq config theme ls --json`           | [`cmd/config/config-theme-ls.schema.json`](cmd/config/config-theme-ls.schema.json)       |
-| `sq config theme show --json`         | [`cmd/config/config-theme-show.schema.json`](cmd/config/config-theme-show.schema.json)   |
-| `sq driver ls --json`                 | [`cmd/driver/driver-ls.schema.json`](cmd/driver/driver-ls.schema.json)                   |
-| `sq group --json`                     | [`cmd/group/group.schema.json`](cmd/group/group.schema.json)                             |
-| `sq help --json`                      | [`cmd/help/help.schema.json`](cmd/help/help.schema.json)                                 |
-| `sq inspect @sales --catalogs --json` | [`cmd/inspect/inspect--catalogs.schema.json`](cmd/inspect/inspect--catalogs.schema.json) |
-| `sq inspect @sales --dbprops --json`  | [`cmd/inspect/inspect--dbprops.schema.json`](cmd/inspect/inspect--dbprops.schema.json)   |
-| `sq inspect @sales --overview --json` | [`cmd/inspect/inspect--overview.schema.json`](cmd/inspect/inspect--overview.schema.json) |
-| `sq inspect @sales --schemata --json` | [`cmd/inspect/inspect--schemata.schema.json`](cmd/inspect/inspect--schemata.schema.json) |
-| `sq inspect @sales --json`            | [`cmd/inspect/inspect--source.schema.json`](cmd/inspect/inspect--source.schema.json)     |
-| `sq inspect @sales.orders --json`     | [`cmd/inspect/inspect--table.schema.json`](cmd/inspect/inspect--table.schema.json)       |
-| `sq ls --group --json`                | [`cmd/ls/ls--group.schema.json`](cmd/ls/ls--group.schema.json)                           |
-| `sq ls --json`                        | [`cmd/ls/ls.schema.json`](cmd/ls/ls.schema.json)                                         |
-| `sq mv staging sakila --json`         | [`cmd/mv/mv--group.schema.json`](cmd/mv/mv--group.schema.json)                           |
-| `sq mv @pg @sakila/pg --json`         | [`cmd/mv/mv--source.schema.json`](cmd/mv/mv--source.schema.json)                         |
-| `sq rm @sakila/pg --json`             | [`cmd/rm/rm.schema.json`](cmd/rm/rm.schema.json)                                         |
-| `sq src --json`                       | [`cmd/src/src.schema.json`](cmd/src/src.schema.json)                                     |
-| `sq version --json`                   | [`cmd/version/version.schema.json`](cmd/version/version.schema.json)                     |
+| Command                                | Schema file                                                                              |
+| -------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `sq add ./sakila.db --json`            | [`cmd/add/add.schema.json`](cmd/add/add.schema.json)                                     |
+| `sq cache location --json`             | [`cmd/cache/cache-location.schema.json`](cmd/cache/cache-location.schema.json)           |
+| `sq cache stat --json`                 | [`cmd/cache/cache-stat.schema.json`](cmd/cache/cache-stat.schema.json)                   |
+| `sq config get conn.max-open --json`   | [`cmd/config/config-get.schema.json`](cmd/config/config-get.schema.json)                 |
+| `sq config location --json`            | [`cmd/config/config-location.schema.json`](cmd/config/config-location.schema.json)       |
+| `sq config ls --json`                  | [`cmd/config/config-ls.schema.json`](cmd/config/config-ls.schema.json)                   |
+| `sq config theme ls --json`            | [`cmd/config/config-theme-ls.schema.json`](cmd/config/config-theme-ls.schema.json)       |
+| `sq config theme show --json`          | [`cmd/config/config-theme-show.schema.json`](cmd/config/config-theme-show.schema.json)   |
+| `sq driver ls --json`                  | [`cmd/driver/driver-ls.schema.json`](cmd/driver/driver-ls.schema.json)                   |
+| `sq group --json`                      | [`cmd/group/group.schema.json`](cmd/group/group.schema.json)                             |
+| `sq help --json`                       | [`cmd/help/help.schema.json`](cmd/help/help.schema.json)                                 |
+| `sq inspect @sales --catalogs --json`  | [`cmd/inspect/inspect--catalogs.schema.json`](cmd/inspect/inspect--catalogs.schema.json) |
+| `sq inspect @sales --dbprops --json`   | [`cmd/inspect/inspect--dbprops.schema.json`](cmd/inspect/inspect--dbprops.schema.json)   |
+| `sq inspect @sales --overview --json`  | [`cmd/inspect/inspect--overview.schema.json`](cmd/inspect/inspect--overview.schema.json) |
+| `sq inspect @sales --schemata --json`  | [`cmd/inspect/inspect--schemata.schema.json`](cmd/inspect/inspect--schemata.schema.json) |
+| `sq inspect @sales --json`             | [`cmd/inspect/inspect--source.schema.json`](cmd/inspect/inspect--source.schema.json)     |
+| `sq inspect @sales.orders --json`      | [`cmd/inspect/inspect--table.schema.json`](cmd/inspect/inspect--table.schema.json)       |
+| `sq ls --group --json`                 | [`cmd/ls/ls--group.schema.json`](cmd/ls/ls--group.schema.json)                           |
+| `sq ls --json`                         | [`cmd/ls/ls.schema.json`](cmd/ls/ls.schema.json)                                         |
+| `sq mv staging sakila --json`          | [`cmd/mv/mv--group.schema.json`](cmd/mv/mv--group.schema.json)                           |
+| `sq mv @pg @sakila/pg --json`          | [`cmd/mv/mv--source.schema.json`](cmd/mv/mv--source.schema.json)                         |
+| `sq rm @sakila/pg --json`              | [`cmd/rm/rm.schema.json`](cmd/rm/rm.schema.json)                                         |
+| `sq src --json`                        | [`cmd/src/src.schema.json`](cmd/src/src.schema.json)                                     |
+| `sq tbl copy @sales.orders --json`     | [`cmd/tbl/tbl-copy.schema.json`](cmd/tbl/tbl-copy.schema.json)                           |
+| `sq tbl truncate @sales.orders --json` | [`cmd/tbl/tbl-truncate.schema.json`](cmd/tbl/tbl-truncate.schema.json)                   |
+| `sq version --json`                    | [`cmd/version/version.schema.json`](cmd/version/version.schema.json)                     |
 
 With no active source, `sq src --json` returns `null`. Scripts can check for an active
 source with `jq -e '. != null'`. A successful `sq rm --json` returns an array even for

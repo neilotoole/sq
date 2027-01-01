@@ -119,6 +119,7 @@ func TestJSONSchema(t *testing.T) {
 		run("rm/rm", "rm", "prod", "--compact")
 		run("rm/rm", "rm", "/")
 	})
+	t.Run("tbl", func(t *testing.T) { testTblSchemas(t, v) })
 	t.Run("driver-ls", func(t *testing.T) {
 		for _, opts := range [][]string{nil, {"--verbose"}, {"--compact"}} {
 			tr := testrun.New(context.Background(), t, nil).Hush()

@@ -118,6 +118,16 @@
       "url": "https://sq.io/jsonschema/dev/cmd/src/src.schema.json"
     },
     {
+      "name": "sq tbl copy @sakila/pg.actor --json",
+      "description": "The source table, the new table, and the number of rows copied.",
+      "url": "https://sq.io/jsonschema/dev/cmd/tbl/tbl-copy.schema.json"
+    },
+    {
+      "name": "sq tbl truncate @sakila/pg.actor --json",
+      "description": "The truncated tables, in the order that they were given. If the command fails partway, these are the tables truncated before that.",
+      "url": "https://sq.io/jsonschema/dev/cmd/tbl/tbl-truncate.schema.json"
+    },
+    {
       "name": "sq version --json",
       "description": "Build, JSON Schema and host details.",
       "url": "https://sq.io/jsonschema/dev/cmd/version/version.schema.json"
