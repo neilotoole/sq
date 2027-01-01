@@ -53,10 +53,8 @@ func (e monoEncoder) doEncodeTime(b []byte, v any, fn func(time.Time) string, as
 				return b, nil
 			}
 		}
-		b = append(b, '"')
-		b = append(b, []byte(s)...)
-		b = append(b, '"')
-		return b, nil
+		// A custom format can have any characters in it, such as a quote.
+		return encodeString(b, s, false)
 	case string:
 		// If we've got a string, assume it's in the correct format
 		return encodeString(b, v, false)
@@ -178,9 +176,12 @@ func (e *colorEncoder) doEncodeTime(b []byte, v any, fn func(time.Time) string, 
 			}
 		}
 
-		b = append(b, '"')
-		b = append(b, []byte(s)...)
-		b = append(b, '"')
+		// A custom format can have any characters in it, such as a quote.
+		var err error
+		b, err = encodeString(b, s, false)
+		if err != nil {
+			return b[0:start], err
+		}
 		b = append(b, clr.Suffix...)
 		return b, nil
 

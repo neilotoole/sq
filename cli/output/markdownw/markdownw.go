@@ -128,6 +128,8 @@ func (w *RecordWriter) writeRecord(rec record.Record) error {
 			case kind.Date:
 				s = w.pr.FormatDate(val)
 			}
+			// A custom format can have any characters in it.
+			s = escapeMarkdown(s)
 		}
 
 		w.buf.WriteString(s + " ")
