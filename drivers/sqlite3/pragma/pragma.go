@@ -29,6 +29,14 @@ var skip = map[string]bool{
 	"wal_checkpoint":     true,
 }
 
+// notOnDemandModule is a condition on the rows of pragma_module_list that
+// leaves out the modules for SQLite's pragma and JSON functions. SQLite adds
+// each of them to a connection's list when the connection first uses it, so
+// they tell which queries the connection has run, and not what the database or
+// the SQLite build has.
+const notOnDemandModule = `name NOT LIKE 'pragma\_%' ESCAPE '\'` +
+	` AND name NOT IN ('json_each', 'json_tree', 'jsonb_each', 'jsonb_tree')`
+
 // Properties reads the available settings. The optional skipQueryError
 // function recognizes driver-specific denials of an individual pragma.
 func Properties(ctx context.Context, db sqlz.DB, errw func(error) error,
@@ -72,7 +80,7 @@ func read(ctx context.Context, db sqlz.DB, name string, errw func(error) error,
 	query := "SELECT * FROM " + stringz.DoubleQuote(table) + "()"
 	if name == "module_list" {
 		// SQLite does not enumerate modules in a stable order across connections.
-		query += " ORDER BY 1"
+		query += " WHERE " + notOnDemandModule + " ORDER BY 1"
 	}
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {

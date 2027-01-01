@@ -42,6 +42,33 @@ func TestProperties(t *testing.T) {
 	}
 }
 
+// TestProperties_ModuleList verifies that module_list doesn't depend on what the
+// connection was used for before. SQLite adds the modules for the pragma and
+// JSON functions to a connection when it first uses them.
+func TestProperties_ModuleList(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	db.SetMaxOpenConns(1)
+
+	want, ok, err := pragma.Read(t.Context(), db, "module_list", wrapError)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Contains(t, want, "rtree")
+
+	for _, fn := range []string{
+		"pragma_table_list()", "pragma_cache_size()",
+		"json_each('[1]')", "json_tree('[1]')", "jsonb_each('[1]')", "jsonb_tree('[1]')",
+	} {
+		_, err = db.ExecContext(t.Context(), "SELECT * FROM "+fn)
+		require.NoError(t, err)
+		got, ok, err := pragma.Read(t.Context(), db, "module_list", wrapError)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, want, got, "after use of %s", fn)
+	}
+}
+
 // An application table or view can have the same name as a pragma function.
 // Neither discovery nor an individual read should return its rows.
 func TestProperties_ShadowedPragma(t *testing.T) {
