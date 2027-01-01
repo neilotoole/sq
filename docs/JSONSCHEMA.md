@@ -95,6 +95,14 @@ For `mv`, the first argument selects the output. Moving or renaming a handle ret
 a source. Renaming a group returns the destination group tree. The `add` preview checks
 explicit handles and storage flags without probing the location or reading a password.
 
+The same goes for `tbl copy` and `tbl truncate`, which change a database. The preview checks that
+each argument names a table, but not that the source or the table exists.
+
+```sh
+sq tbl copy @pg.actor --jsonschema
+sq tbl truncate @pg.actor .film --jsonschema
+```
+
 ### Empty results in JSON and YAML
 
 The table describes successful commands with `--json` or `--yaml`. To inspect the
