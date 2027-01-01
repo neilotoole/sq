@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	pgx "github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -33,6 +34,11 @@ const (
 	cancelSettle = 100 * time.Millisecond
 
 	cancelMsg = "Waiting for Postgres to cancel the statement"
+
+	// committingKey is in the custom data of a connection while tx.Commit runs. A commit
+	// is usually quick, and to close the connection doesn't stop it. So the driver waits
+	// for the server's answer, even if the server can't be asked to cancel the commit.
+	committingKey = "sq_committing"
 )
 
 var _ ctxwatch.Handler = (*cancelHandler)(nil)
@@ -46,7 +52,8 @@ var _ ctxwatch.Handler = (*cancelHandler)(nil)
 // HandleCancel.
 //
 // It differs from [pgconn.CancelRequestContextWatcherHandler] in that it doesn't wait if
-// the context's deadline passed, or if the server can't be asked.
+// the context's deadline passed, or if the server can't be asked. But it does wait for a
+// commit that the server can't be asked to cancel: see committingKey.
 type cancelHandler struct {
 	conn  *pgconn.PgConn
 	log   *slog.Logger
@@ -80,12 +87,15 @@ func (h *cancelHandler) HandleCancel(ctx context.Context) {
 	_ = h.conn.Conn().SetDeadline(deadline)
 	reqCtx, cancelReq := context.WithDeadline(context.Background(), deadline)
 	reqDone := make(chan struct{})
+	_, committing := h.conn.CustomData()[committingKey]
 	go func() {
 		defer close(reqDone)
 		if err := h.conn.CancelRequest(reqCtx); err != nil && reqCtx.Err() == nil {
 			// For example, a proxy may not support it.
 			h.log.Debug("Failed to ask Postgres to cancel the statement", lga.Err, err)
-			h.stopWaiting()
+			if !committing {
+				h.stopWaiting()
+			}
 			return
 		}
 		time.Sleep(cancelSettle)
@@ -115,6 +125,7 @@ func (h *cancelHandler) stopWaiting() {
 // connector wraps the connections of a pgx connector in conn.
 type connector struct {
 	sqldriver.Connector
+	grace *shutdown.Grace
 }
 
 // Connect implements [sqldriver.Connector].
@@ -129,7 +140,7 @@ func (c connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 		_ = dc.Close()
 		return nil, errz.Errorf("unexpected Postgres connection type %T", dc)
 	}
-	return &conn{pgxConn}, nil
+	return &conn{stdlibConn: pgxConn, grace: c.grace}, nil
 }
 
 // conn is a pgx connection whose errors say what became of a statement that was
@@ -137,6 +148,7 @@ func (c connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 // that it implements.
 type conn struct {
 	*stdlibConn
+	grace *shutdown.Grace
 }
 
 // stdlibConn is an alias so that the field of conn doesn't hide the Conn method, which
@@ -182,8 +194,56 @@ func (c *conn) PrepareContext(ctx context.Context, query string) (sqldriver.Stmt
 
 // BeginTx implements [sqldriver.ConnBeginTx].
 func (c *conn) BeginTx(ctx context.Context, opts sqldriver.TxOptions) (sqldriver.Tx, error) {
-	tx, err := c.stdlibConn.BeginTx(ctx, opts)
-	return tx, canceledErr(ctx, "", false, err)
+	// pgx keeps the context for the commit and the rollback.
+	txCtx, cancel := context.WithCancel(ctx)
+	pgxTx, err := c.stdlibConn.BeginTx(txCtx, opts)
+	if err != nil {
+		cancel()
+		return nil, canceledErr(ctx, "", false, err)
+	}
+	return &tx{Tx: pgxTx, conn: c, ctx: txCtx, cancel: cancel, readOnly: opts.ReadOnly}, nil
+}
+
+// tx is a transaction of a conn.
+type tx struct {
+	sqldriver.Tx
+	conn *conn
+	ctx  context.Context //nolint:containedctx // Commit has no ctx parameter.
+
+	// cancel cancels ctx.
+	cancel context.CancelFunc
+
+	readOnly bool
+}
+
+// Commit implements [sqldriver.Tx]. It can take long, for example if the server waits for
+// a replica, or runs deferred triggers. If the user interrupts sq, Commit is canceled like
+// any other statement, although the context of the transaction usually isn't: see
+// libsq.DBWriter.
+func (t *tx) Commit() error {
+	defer t.cancel()
+	custom := t.conn.Conn().PgConn().CustomData()
+	custom[committingKey] = true
+	defer delete(custom, committingKey)
+	stop := t.conn.grace.OnInterrupt(t.cancel)
+	defer stop()
+
+	query := "COMMIT"
+	if t.readOnly {
+		query = "" // There's nothing to save.
+	}
+	err := t.Tx.Commit()
+	stop() // For canceledErr, t.ctx must be canceled if sq has been interrupted.
+	if errors.Is(err, pgx.ErrTxCommitRollback) {
+		return err // The server's answer is that it rolled back.
+	}
+	return canceledErr(t.ctx, query, true, err)
+}
+
+// Rollback implements [sqldriver.Tx].
+func (t *tx) Rollback() error {
+	defer t.cancel()
+	return t.Tx.Rollback()
 }
 
 // inTx returns true if a transaction is open.

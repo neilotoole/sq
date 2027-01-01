@@ -358,7 +358,9 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.Pg, &postgres.Provider{
 		Log: log, Scrubber: ru.SecretRegistry.Scrubber(), Shutdown: ru.Shutdown,
 	})
-	dr.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
+	dr.AddProvider(drivertype.MSSQL, &sqlserver.Provider{
+		Log: log, Scrubber: ru.SecretRegistry.Scrubber(), Shutdown: ru.Shutdown,
+	})
 	dr.AddProvider(drivertype.MySQL, &mysql.Provider{
 		Log: log, Scrubber: ru.SecretRegistry.Scrubber(), Shutdown: ru.Shutdown,
 	})

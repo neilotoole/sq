@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -37,6 +38,9 @@ func TestCancel(t *testing.T) {
 		// setup is an additional statement to run first.
 		setup string
 
+		// running is the query to wait for, if write has others before it.
+		running string
+
 		// minVersion is the version of Postgres that has the statement, if it's new.
 		minVersion string
 
@@ -68,6 +72,28 @@ func TestCancel(t *testing.T) {
 				return err
 			},
 		},
+		{
+			// The trigger runs when the transaction is committed.
+			name: "commit", running: "commit",
+			setup: "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN\n" +
+				"PERFORM " + slow + "; RETURN NULL; END $$;\n" +
+				"CREATE CONSTRAINT TRIGGER tr AFTER INSERT ON t DEFERRABLE INITIALLY DEFERRED\n" +
+				"FOR EACH ROW EXECUTE PROCEDURE f();",
+			write: func(ctx context.Context, _ *scriptTest, db sqlz.DB) error {
+				conn, ok := db.(*sql.Conn)
+				if !ok {
+					return errz.Errorf("unexpected type %T", db)
+				}
+				tx, err := conn.BeginTx(ctx, nil)
+				if err != nil {
+					return err
+				}
+				if _, err = tx.ExecContext(ctx, "INSERT INTO t VALUES ('x')"); err != nil {
+					return errz.Append(err, tx.Rollback())
+				}
+				return tx.Commit()
+			},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -96,7 +122,8 @@ func TestCancel(t *testing.T) {
 			isRunning := func() bool {
 				var n int
 				require.NoError(t, db.QueryRowContext(st.th.Context,
-					"SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND state = 'active'", pid).Scan(&n))
+					"SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND $2::text IN ('', query)",
+					pid, tc.running).Scan(&n))
 				return n > 0
 			}
 

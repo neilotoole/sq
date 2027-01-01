@@ -24,9 +24,21 @@ a change that can break a script.
 
 ## Unreleased {#unreleased}
 
+On Postgres and SQLite, check any script that adds up row counts. On SQLite, a source that has a view
+`sq` can't read no longer fails, so check any script that relies on that. On any database, check
+scripts that read the SVG diagrams.
+
+### All commands
+
+This change affects `sq inspect @sales` and `sq inspect @sales.orders` with `--format svg-erd`
+([Diagrams](/docs/inspect/diagrams)).
+
+- ☢️ The SVG has a new structure. For example, it no longer has a `<g class="node">` element for each
+  table. If your script gets table or column names from the SVG, use `--json` instead. ([#2582])
+
 ### Table output
 
-This change affects `sq inspect @sales.orders` and the `tables` array of `sq inspect @sales`
+These changes affect `sq inspect @sales.orders` and the `tables` array of `sq inspect @sales`
 ([field reference](/docs/inspect/table)).
 
 - ☢️ Postgres: a view or table is now listed if its rows can't be counted because Postgres can't find
@@ -35,6 +47,14 @@ This change affects `sq inspect @sales.orders` and the `tables` array of `sq ins
   [`row_count`](/docs/inspect/table#table-row_count) is `-1`, which means unknown, and the source's
   `table_count` or `view_count` includes it. Before, `sq inspect @sales` left it out, and inspecting it
   by itself failed. If you add up row counts, skip negative values. ([#2583])
+- ☢️ SQLite: a view that `sq` can't read, such as one that reads a dropped table, is now listed with an
+  [`error`](/docs/inspect/table#table-error) and a
+  [`definition`](/docs/inspect/table#table-definition), and its `row_count` is `-1`. So is a virtual
+  table that `sq` can open but not count. Before, `sq inspect @sales` failed, or left out the table or
+  view. If you need every table to be readable, check for `error`. It can miss a failure, because
+  `sq inspect` doesn't read every row. ([#2490])
+- SQLite: a view that has the same name as a trigger now has the right `table_type` and columns.
+  Before, `sq inspect @sales` described it as a trigger. ([#2490])
 
 ## v0.61.0 {#v0-61-0}
 
@@ -462,9 +482,11 @@ each revision.
 [#2426]: https://github.com/neilotoole/sq/pull/2426
 [#2458]: https://github.com/neilotoole/sq/issues/2458
 [#2474]: https://github.com/neilotoole/sq/pull/2474
+[#2490]: https://github.com/neilotoole/sq/pull/2490
 [#2493]: https://github.com/neilotoole/sq/pull/2493
 [#2506]: https://github.com/neilotoole/sq/pull/2506
 [#2510]: https://github.com/neilotoole/sq/pull/2510
 [#2533]: https://github.com/neilotoole/sq/pull/2533
 [#2537]: https://github.com/neilotoole/sq/pull/2537
+[#2582]: https://github.com/neilotoole/sq/pull/2582
 [#2583]: https://github.com/neilotoole/sq/pull/2583

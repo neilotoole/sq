@@ -117,7 +117,9 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 		}
 
 		if pairs[i].Equal() {
-			_ = diffdoc.WriteLines(dest, dw.contextPrefix, rows1[i1], dw.contextSuffix)
+			if err = diffdoc.WriteLines(dest, dw.contextPrefix, rows1[i1], dw.contextSuffix); err != nil {
+				return
+			}
 			i++
 			i1++
 			i2++
@@ -140,7 +142,9 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 		// Deletion pass: every pair with a left side (removed + changed).
 		for p := i; p < end; p++ {
 			if pairs[p].Rec1() != nil {
-				_ = diffdoc.WriteLines(dest, dw.deletePrefix, rows1[i1], dw.deleteSuffix)
+				if err = diffdoc.WriteLines(dest, dw.deletePrefix, rows1[i1], dw.deleteSuffix); err != nil {
+					return
+				}
 				i1++
 			}
 		}
@@ -148,7 +152,9 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 		// Insertion pass: every pair with a right side (added + changed).
 		for p := i; p < end; p++ {
 			if pairs[p].Rec2() != nil {
-				_ = diffdoc.WriteLines(dest, dw.insertPrefix, rows2[i2], dw.insertSuffix)
+				if err = diffdoc.WriteLines(dest, dw.insertPrefix, rows2[i2], dw.insertSuffix); err != nil {
+					return
+				}
 				i2++
 			}
 		}

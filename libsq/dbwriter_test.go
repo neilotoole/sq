@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -134,6 +135,67 @@ func TestDBWriter_cancelDuringFinalBatchRollsBack(t *testing.T) {
 	var n int
 	require.NoError(t, grip.db.QueryRowContext(t.Context(), "SELECT count(*) FROM probe").Scan(&n))
 	require.Zero(t, n, "a canceled DBWriter must not commit")
+}
+
+// TestDBWriter_canceledInsertMayBeSaved verifies that if a write is canceled, Wait returns the
+// inserter's driver.CanceledWriteError, even though the tx is rolled back. If the write failed for
+// another reason, that's the only error.
+func TestDBWriter_canceledInsertMayBeSaved(t *testing.T) {
+	errMunge := errz.New("munge failed")
+
+	for _, canceled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("canceled_%t", canceled), func(t *testing.T) {
+			grip := newStubGrip(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			drvr := unknownInsertDriver{started: make(chan struct{})}
+			if !canceled {
+				drvr.mungeErr = errMunge
+			}
+			grip.sqlDriver = drvr
+			w := libsq.NewDBWriter("test", grip, "probe", 0)
+			recCh, _, err := w.Open(ctx, cancel, nil)
+			require.NoError(t, err)
+			<-drvr.started
+			if canceled {
+				cancel()
+			} else {
+				recCh <- record.Record{int64(1)}
+			}
+
+			_, err = w.Wait()
+			require.Equal(t, canceled, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+			if canceled {
+				require.ErrorIs(t, err, context.Canceled)
+				return
+			}
+			require.ErrorIs(t, err, errMunge)
+			require.NotErrorIs(t, err, context.Canceled)
+		})
+	}
+}
+
+// unknownInsertDriver is a driver.SQLDriver whose BatchInsert runs until it's canceled, and then
+// says that the insert may have been saved.
+type unknownInsertDriver struct {
+	writableSQLDriver
+	started  chan struct{}
+	mungeErr error
+}
+
+func (d unknownInsertDriver) NewBatchInsert(ctx context.Context, _ string, _ *sql.Conn, _ sqlz.DB,
+	_ *source.Source, _ string, _ []string,
+) (*driver.BatchInsert, error) {
+	errCh := make(chan error, 1)
+	go func() {
+		defer close(errCh)
+		close(d.started)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond) // The DBWriter then sees the cancellation before this error.
+		errCh <- driver.NewCanceledWriteError(ctx.Err())
+	}()
+	munge := func(record.Record) error { return d.mungeErr }
+	return driver.NewBatchInsert(make(chan []any), errCh, atomic.NewInt64(0), munge), nil
 }
 
 // stubGrip is a minimal driver.Grip over a plain SQLite *sql.DB. Only the

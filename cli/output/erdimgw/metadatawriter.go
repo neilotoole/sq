@@ -1,9 +1,8 @@
 // Package erdimgw implements output.MetadataWriter for the "png-erd" and
 // "svg-erd" formats: sq inspect's schema entity-relationship diagram
 // rendered to a PNG or SVG image file. The diagram is generated as Graphviz
-// DOT (see cli/output/internal/erddot) and rasterized by go-graphviz, which
-// embeds Graphviz as WebAssembly — so image export needs no external tool,
-// browser, or network.
+// DOT (see cli/output/internal/erddot) and drawn by zuzu, which is pure Go, so
+// image export needs no external tool, browser, or network.
 //
 // Like mermaidw, it supports only source and table schema inspection
 // (SourceMetadata and TableMetadata); the other metadata operations have no
@@ -11,32 +10,31 @@
 package erdimgw
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"image/png"
 	"io"
+	"io/fs"
+	"runtime/debug"
 	"slices"
-	"sync"
 
-	graphviz "github.com/goccy/go-graphviz"
+	"github.com/xo/zuzu"
+	"github.com/xo/zuzu/text"
+	"github.com/xo/zuzu/text/system"
 
 	"github.com/neilotoole/sq/cli/output"
-	"github.com/neilotoole/sq/cli/output/erdimgw/internal/gvtemp"
 	"github.com/neilotoole/sq/cli/output/internal/erddot"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-func init() { //nolint:gochecknoinits // It must run after go-graphviz's init func.
-	gvtemp.Restore()
-}
-
-// renderMu serializes go-graphviz rendering. go-graphviz runs Graphviz via a
-// process-global WebAssembly runtime that isn't safe for concurrent use, so
-// concurrent renders can corrupt its shared state. A single sq inspect renders
-// exactly one diagram, so in practice this lock is uncontended; it's here to
-// keep the writer safe if ever driven concurrently (e.g. by parallel tests).
-var renderMu sync.Mutex
+// pngScale is the number of pixels in a PNG per unit of the diagram. A text of
+// size 14 is then as large as 14pt at 96 DPI.
+const pngScale = 96.0 / 72
 
 var _ output.MetadataWriter = (*metadataWriter)(nil)
 
@@ -54,27 +52,37 @@ var errNothingToRender = errz.New(
 	"the png-erd/svg-erd format has nothing to render: no columns or foreign keys found",
 )
 
+// drawFunc draws chart, and returns the bytes of the image. The report lists
+// what couldn't be drawn.
+type drawFunc func(ctx context.Context, chart *zuzu.Chart, opts ...zuzu.RenderOption) ([]byte, zuzu.Report, error)
+
 // metadataWriter implements output.MetadataWriter for the "png-erd" and
-// "svg-erd" formats, rendering the schema ERD to an image via go-graphviz.
+// "svg-erd" formats, rendering the schema ERD to an image via zuzu.
 type metadataWriter struct {
 	out    io.Writer
-	ctx    context.Context
-	format graphviz.Format
+	errOut io.Writer
+	draw   drawFunc
+
+	// fonts holds the machine's fonts. They're used only for a diagram with
+	// characters that zuzu's built-in font lacks, so that any other diagram
+	// looks the same on every machine.
+	fonts fs.FS
 }
 
 // NewPNGMetadataWriter returns an output.MetadataWriter that renders the
-// schema ERD to a PNG image. The *output.Printing arg is accepted for
-// call-site consistency with the other metadata writers but is unused: the
-// rendered image carries no sq-side color, redaction, or provenance.
-func NewPNGMetadataWriter(out io.Writer, _ *output.Printing) output.MetadataWriter {
-	return &metadataWriter{out: out, ctx: context.Background(), format: graphviz.PNG}
+// schema ERD to a PNG image. Warnings are written to errOut. The
+// *output.Printing arg is accepted for call-site consistency with the other
+// metadata writers but is unused: the image has its own fixed colors, and no
+// redaction or provenance.
+func NewPNGMetadataWriter(out, errOut io.Writer, _ *output.Printing) output.MetadataWriter {
+	return &metadataWriter{out: out, errOut: errOut, draw: drawPNG, fonts: system.Fonts()}
 }
 
 // NewSVGMetadataWriter returns an output.MetadataWriter that renders the
-// schema ERD to an SVG image. See NewPNGMetadataWriter regarding the unused
-// *output.Printing arg.
-func NewSVGMetadataWriter(out io.Writer, _ *output.Printing) output.MetadataWriter {
-	return &metadataWriter{out: out, ctx: context.Background(), format: graphviz.SVG}
+// schema ERD to an SVG image. See NewPNGMetadataWriter regarding the other
+// args.
+func NewSVGMetadataWriter(out, errOut io.Writer, _ *output.Printing) output.MetadataWriter {
+	return &metadataWriter{out: out, errOut: errOut, draw: drawSVG, fonts: system.Fonts()}
 }
 
 // SourceMetadata implements output.MetadataWriter. It renders the
@@ -99,36 +107,99 @@ func (w *metadataWriter) TableMetadata(md *metadata.Table) error {
 	return w.render(erddot.TableDiagram(md, nil))
 }
 
-// render rasterizes the DOT source to w.format and writes the image bytes to
-// w.out. It returns errNothingToRender when dot is empty (erddot returns ""
-// when there's nothing to draw).
+// render draws the DOT source and writes the image to w.out. It returns
+// errNothingToRender when dot is empty (erddot returns "" when there's nothing
+// to draw).
 func (w *metadataWriter) render(dot string) error {
 	if dot == "" {
 		return errNothingToRender
 	}
 
-	renderMu.Lock()
-	defer renderMu.Unlock()
-
-	g, err := graphviz.New(w.ctx)
-	if err != nil {
-		return errz.Err(err)
-	}
-	// Close only tears down the WASM runtime/graph after Render has already
-	// written every byte to w.out; a teardown error can't corrupt or truncate
-	// the emitted image, and the process is short-lived, so it's safe to drop.
-	defer func() { _ = g.Close() }()
-	g.SetLayout(graphviz.DOT)
-
-	graph, err := graphviz.ParseBytes([]byte(dot))
+	ctx := context.Background()
+	chart, parseReport, err := zuzu.Parse([]byte(dot), zuzu.WithDialect(zuzu.DOT))
 	if err != nil {
 		return errz.Wrap(err, "render ERD: parse DOT")
 	}
-	defer func() { _ = graph.Close() }()
 
-	// Render writes the whole image in a single Write; its error (including any
-	// write failure to w.out) is surfaced here.
-	return errz.Err(g.Render(w.ctx, graph, w.format, w.out))
+	var opts []zuzu.RenderOption
+	if len(text.NewEstimate().Missing(dot)) > 0 {
+		opts = append(opts, zuzu.WithFonts(realFonts{w.fonts}))
+	}
+
+	img, drawReport, err := w.draw(ctx, chart, opts...)
+	if err != nil {
+		return errz.Wrap(err, "render ERD")
+	}
+
+	if _, err = w.out.Write(img); err != nil {
+		return errz.Err(err)
+	}
+
+	w.warn(slices.Concat(parseReport, drawReport))
+	return nil
+}
+
+// warn writes a warning to w.errOut for what report says is missing from the
+// diagram.
+func (w *metadataWriter) warn(report zuzu.Report) {
+	var missingChars bool
+	for _, issue := range report {
+		if errors.Is(issue, zuzu.ErrNoGlyph) {
+			// There's an issue for each character: one warning will do.
+			missingChars = true
+			continue
+		}
+		_, _ = fmt.Fprintf(w.errOut, "sq: warning: the diagram may be incomplete: %s\n", issue)
+	}
+	if missingChars {
+		_, _ = fmt.Fprintln(w.errOut, "sq: warning: the diagram is missing some characters, "+
+			"because no font on this machine has them")
+	}
+}
+
+// limitGarbage makes the garbage collector run more often, until restore is
+// called. It affects the whole process, so calls must not overlap. It overrides
+// the user's GOGC, even if that's "off", unless it's lower.
+//
+// The pixels of a big PNG can take hundreds of megabytes, and they're in use
+// until the file is written. By default, the garbage collector lets the heap grow
+// to twice what's in use before it runs, so about as much garbage again piles up.
+// With this, the peak for a schema of 200 tables is 1.0GB instead of 1.7GB, and
+// drawing takes slightly longer.
+func limitGarbage() (restore func()) {
+	const percent = 20
+	prev := debug.SetGCPercent(percent)
+	if prev >= 0 && prev < percent {
+		// The user has set GOGC even lower.
+		debug.SetGCPercent(prev)
+	}
+	return func() { debug.SetGCPercent(prev) }
+}
+
+// drawPNG is a drawFunc that returns a PNG.
+func drawPNG(ctx context.Context, chart *zuzu.Chart, opts ...zuzu.RenderOption) ([]byte, zuzu.Report, error) {
+	restoreGC := limitGarbage()
+	defer restoreGC()
+
+	img, report, err := chart.Image(ctx, append(opts, zuzu.WithScale(pngScale))...)
+	if err != nil {
+		return nil, nil, errz.Err(err)
+	}
+	buf := &bytes.Buffer{}
+	if err = png.Encode(buf, img); err != nil {
+		return nil, nil, errz.Err(err)
+	}
+	return buf.Bytes(), report, nil
+}
+
+// drawSVG is a drawFunc that returns an SVG.
+func drawSVG(ctx context.Context, chart *zuzu.Chart, opts ...zuzu.RenderOption) ([]byte, zuzu.Report, error) {
+	buf := &bytes.Buffer{}
+	report, err := chart.SVG(ctx, buf, opts...)
+	if err != nil {
+		return nil, nil, errz.Err(err)
+	}
+	return fitSVGText(buf.Bytes()), report, nil
 }
 
 // DBProperties implements output.MetadataWriter. DB properties have no ERD

@@ -29,6 +29,11 @@ fail, such as `:r`, and `QUIT`, `RESET` or `ED` on a line of its own. `$(name)` 
 `PRINT` output isn't shown. The script must be in UTF-8. Put a `GO` after every thousand or so
 `INSERT` statements: the server is slow to compile huge batches.
 
+If `sq` is interrupted during a write, it asks the server to stop the statement. It usually can't tell
+whether that was in time, and prints `canceled: the write may have been saved`, or for a script, which
+statement was interrupted. Check the table before you run the write again. `--insert` uses a transaction, so
+`canceled` means that it saved no rows.
+
 ## Schema and catalog
 
 SQL Server uses [schema and catalog](https://sq.io/docs/concepts/#schema--catalog) concepts. Use **`--src.schema`** when querying to target a schema (e.g. `INFORMATION_SCHEMA`, `dbo`).
