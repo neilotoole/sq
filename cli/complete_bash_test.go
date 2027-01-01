@@ -329,6 +329,28 @@ func TestCompletionBash_WordBreaks(t *testing.T) {
 			want:        []string{"real.db", "rest.db"},
 		},
 		{
+			name:        "quote_in_quotes",
+			typed:       `postgres://u:"p'w:x"@h/db?sslmode=dis`,
+			compType:    tab,
+			suggestions: []string{"postgres://u:p'w:x@h/db?sslmode=disable"},
+			want:        []string{"disable"},
+		},
+		{
+			name:        "in_quotes_after_break_single",
+			notBash3:    true,
+			typed:       "sqlite3://dt=1/'re|'",
+			compType:    tab,
+			suggestions: []string{"sqlite3://dt=1/real.db"},
+			want:        []string{"real.db"},
+		},
+		{
+			name:        "glob_chars",
+			typed:       `sqlite3://[a]\*=1/\[b]\ r`,
+			compType:    tab,
+			suggestions: []string{"sqlite3://[a]*=1/[b] r1.db", "sqlite3://[a]*=1/[b] r2.db"},
+			want:        []string{`1/\[b]\ r1.db`, `1/\[b]\ r2.db`},
+		},
+		{
 			name:        "none",
 			typed:       "sqlite3://dt=1/re",
 			compType:    tab,
