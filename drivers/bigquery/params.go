@@ -144,6 +144,9 @@ func argText(typ string, arg any) string {
 		if typ == typeBytes {
 			return base64.StdEncoding.EncodeToString(arg)
 		}
+		if typ == typeTime {
+			return cutTimeText(string(arg))
+		}
 		return string(arg)
 	case string:
 		if typ == typeBytes {

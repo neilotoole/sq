@@ -323,7 +323,8 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet,
 		return nil, errw(openErr)
 	}
 	defer lg.WarnIfCloseError(log, msgCloseRowIter, rows)
-	if err := sheet.loadSampleRows(cellIter{rows}, sampleSize); err != nil {
+	iter := cellIter{rows}
+	if err := sheet.loadSampleRows(iter, sampleSize); err != nil {
 		return nil, err
 	}
 
@@ -384,7 +385,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet,
 		var err error
 		var rest rowIter
 		if !dl.CanWidenIngest {
-			rest = cellIter{rows}
+			rest = iter
 		}
 		colKinds, colIngestMungeFns, colDetectors, err = detectSheetColumnKinds(
 			ctx, sheet, firstDataRow, rest, dl.IngestDecimal,

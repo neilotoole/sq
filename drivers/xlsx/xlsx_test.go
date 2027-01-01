@@ -1040,6 +1040,15 @@ func TestIngestCellValues(t *testing.T) {
 		{name: "time_millis", custom: "hh:mm:ss.000", value: clock + 0.12/86400, want: "14:30:15.12", kind: kind.Time},
 		{name: "time_tens", numFmt: 47, value: 20.0 / 86400, want: "00:00:20", kind: kind.Time},
 		{name: "time_last", numFmt: 21, value: 86399.9 / 86400, want: "23:59:59.9", kind: kind.Time},
+		// A time that Excel computes can be slightly less than a whole second. This
+		// is 2024-04-04 01:42:13 minus 2024-04-03 19:07:34.
+		{name: "time_computed", numFmt: 21, value: 0.2740624999933061, want: "06:34:39", kind: kind.Time},
+		{name: "time_round", numFmt: 21, value: 15.9996 / 86400, want: "00:00:16", kind: kind.Time},
+		{name: "time_almost_day", numFmt: 21, value: 0.9999999999999999, want: "00:00:00", kind: kind.Time},
+		{name: "time_last_micro", numFmt: 21, value: 86399.999999 / 86400, want: "23:59:59.999", kind: kind.Time},
+		// Only the time of day is used if a format without a date shows a date and time.
+		{name: "time_of_datetime", numFmt: 21, value: 45385 + 86399.9/86400, want: "23:59:59.9", kind: kind.Time},
+		{name: "time_negative", numFmt: 21, value: -0.25, want: "-0.25", kind: kind.Decimal},
 		{name: "time_text", numFmt: 49, value: "14:30:15.5", want: "14:30:15.5", kind: kind.Time},
 		{name: "datetime", numFmt: 22, value: moment, want: "2024-04-03T14:30:15Z", kind: kind.Datetime},
 		{
@@ -1107,7 +1116,7 @@ func TestIngestCellValues_MixedTime(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
 	style, err := xf.NewStyle(&excelize.Style{NumFmt: 21})
 	require.NoError(t, err)
-	for i, val := range []any{"val", 0.5, 0.5 + 0.5/86400, "12:00:00.000", "1.50", "a.0\ue000"} {
+	for i, val := range []any{"val", 0.5, 0.5 + 0.5/86400, "12:00:00.000", "1.50", "12:00:00.000\ue000", true} {
 		cell := fmt.Sprintf("A%d", i+1)
 		require.NoError(t, xf.SetCellValue(sheet, cell, val))
 		require.NoError(t, xf.SetCellStyle(sheet, cell, cell, style))
@@ -1119,7 +1128,7 @@ func TestIngestCellValues_MixedTime(t *testing.T) {
 	require.NoError(t, tr.Exec("add", "--handle", "@mixed", "--ingest.header=true", fp))
 	tr = testrun.New(t.Context(), t, tr).Hush()
 	require.NoError(t, tr.Exec("--csv", "@mixed."+sheet))
-	want := [][]string{{"val"}, {"12:00:00"}, {"12:00:00.5"}, {"12:00:00.000"}, {"1.50"}, {"a.0\ue000"}}
+	want := [][]string{{"val"}, {"12:00:00"}, {"12:00:00.5"}, {"12:00:00.000"}, {"1.50"}, {"12:00:00.000\ue000"}, {"TRUE"}}
 	require.Equal(t, want, tr.BindCSV())
 }
 

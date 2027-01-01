@@ -2,8 +2,10 @@ package xlsx
 
 import (
 	"context"
+	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,37 +22,59 @@ import (
 // more than 11 digits to 10 digits for that format.
 const numFmtNone = 1 << 30
 
-// Number formats that show the whole value of a date or time cell, in a layout
-// that kind.Detector recognizes. Excel's own short date format, by contrast,
-// has a two-digit year.
+// Number formats that show the whole value of a date or time cell. The formats
+// with a date have a layout that kind.Detector recognizes. Excel's own short
+// date format, by contrast, has a two-digit year.
+//
+// The format for a time shows the cell's number, which [cellIter] converts.
+// Excelize has a format for milliseconds, but it cuts the other digits, and a
+// time that Excel computes can be slightly less than a whole second.
 const (
 	isoDateFmt     = "yyyy-mm-dd"
-	isoTimeFmt     = `hh:mm:ss.000"` + timeMarker + `"`
+	isoTimeFmt     = `0.00000000000000000"` + timeMarker + `"`
 	isoDatetimeFmt = "yyyy-mm-dd hh:mm:ss"
 )
 
-// timeMarker ends the text of each cell that has isoTimeFmt, so that
-// [cellIter] can tell it from a text cell, such as "13:14:15.000". It's a
-// private-use character.
-const timeMarker = "\ue000"
+// timeMarker ends the text of each cell that has isoTimeFmt and a number.
+// Excelize doesn't add it to a text cell. The private-use characters are so that
+// no text has it by chance.
+const timeMarker = "\ue000sq-time\ue000"
 
-// cellIter is a rowIter for a file that was changed by useCellValues. It removes
-// the marker from each time, and the trailing zeros from its fractional seconds.
+// cellIter is a rowIter for a file that was changed by useCellValues. It
+// converts the number in each time cell to text.
 type cellIter struct{ rowIter }
 
 // Columns implements rowIter.
 func (it cellIter) Columns(opts ...excelize.Options) ([]string, error) {
 	cells, err := it.rowIter.Columns(opts...)
 	for i, cell := range cells {
-		s, ok := strings.CutSuffix(cell, timeMarker)
-		if !ok {
-			continue
-		}
-		if t, parseErr := time.Parse("15:04:05.000", s); parseErr == nil {
-			cells[i] = t.Format("15:04:05.999")
+		if s, ok := strings.CutSuffix(cell, timeMarker); ok {
+			if serial, parseErr := strconv.ParseFloat(s, 64); parseErr == nil {
+				cells[i] = timeOfSerial(serial)
+			}
 		}
 	}
 	return cells, err
+}
+
+// timeOfSerial returns the time of day of serial, which is a number of days, as
+// text with milliseconds if they aren't zero. Excel shows no more digits than
+// that. A negative number has no time, so its own text is returned.
+func timeOfSerial(serial float64) string {
+	if serial < 0 {
+		return strconv.FormatFloat(serial, 'f', -1, 64)
+	}
+
+	const day = 24 * time.Hour
+	_, frac := math.Modf(serial)
+	// Rounding to microseconds first tells midnight, with the error that a computed
+	// number can have, from the last milliseconds of a day.
+	t := time.Duration(math.Round(frac*float64(day/time.Microsecond))) * time.Microsecond
+	if t == day {
+		t = 0
+	}
+	t = min(t.Round(time.Millisecond), day-time.Millisecond)
+	return time.Time{}.Add(t).Format("15:04:05.999")
 }
 
 // excelBuiltinDateFmts holds the built-in number formats that show a date or a

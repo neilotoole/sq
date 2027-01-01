@@ -104,6 +104,7 @@ func TestParamFor(t *testing.T) {
 		{"date", fld(bigquery.DateFieldType), at, "DATE", "2024-01-02"},
 		{"time_of_day", fld(bigquery.TimeFieldType), at, "TIME", "03:04:05.678901"},
 		{"time_text", fld(bigquery.TimeFieldType), "03:04:05.678901234", "TIME", "03:04:05.678901"},
+		{"time_bytes", fld(bigquery.TimeFieldType), []byte("03:04:05.678901234"), "TIME", "03:04:05.678901"},
 		{"time_text_short", fld(bigquery.TimeFieldType), "03:04:05.5", "TIME", "03:04:05.5"},
 		{"datetime", fld(bigquery.DateTimeFieldType), at, "DATETIME", "2024-01-02 01:04:05.678901"},
 		{"timestamp", fld(bigquery.TimestampFieldType), at, "TIMESTAMP", "2024-01-02 01:04:05.678901+00:00"},
