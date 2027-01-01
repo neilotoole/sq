@@ -2,6 +2,7 @@
 package timez
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
@@ -134,6 +135,41 @@ func ParseDateOrTimestampUTC(s string) (time.Time, error) {
 
 	t, err := ParseDateUTC(s)
 	return t.UTC(), err
+}
+
+// timeOfDayLayouts are the layouts accepted by ParseTimeOfDay. Each also
+// accepts fractional seconds, if it has seconds.
+var timeOfDayLayouts = []string{
+	time.TimeOnly,
+	"15:04",
+	"15:04:05Z07:00",
+	"15:04:05Z07",
+	"15:04:05Z07:00:00",
+	"15:04Z07:00",
+	"15:04Z07",
+}
+
+// timeOfDayRegex matches a time with a valid UTC offset, if it has one.
+// [time.Parse] checks the time itself, but accepts an offset such as "+24:60".
+var timeOfDayRegex = regexp.MustCompile(`^[0-9:.,]+(Z|[+-]([01][0-9]|2[0-3])(:[0-5][0-9]){0,2})?$`)
+
+// ParseTimeOfDay parses s as a time of day, such as "13:14:15.5", with an
+// optional UTC offset, as in "13:14:15+02". It returns false if s isn't one.
+// The returned time is on 0001-01-01, the date that drivers such as DuckDB use
+// for a time of day, and is in UTC if s has no offset. The result doesn't
+// depend on the local time zone.
+func ParseTimeOfDay(s string) (time.Time, bool) {
+	if !timeOfDayRegex.MatchString(s) {
+		return time.Time{}, false
+	}
+	for _, layout := range timeOfDayLayouts {
+		// time.Parse would use the local time zone if it has the same offset.
+		if t, err := time.ParseInLocation(layout, s, time.UTC); err == nil {
+			// A layout without a date gives a date of 0000-01-01.
+			return t.AddDate(1, 0, 0), true
+		}
+	}
+	return time.Time{}, false
 }
 
 // MustParse is like time.Parse, but panics on error.

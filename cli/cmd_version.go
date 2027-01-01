@@ -13,7 +13,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
 )
@@ -23,36 +23,37 @@ func newVersionCmd(schemas commandRegistry) *cobra.Command {
 		Use:   "version",
 		Short: "Show version info",
 		Long: `Show version info.
-In a terminal, the output notes if a new version of sq is available. To find
-out, sq looks up the latest release at most once a day. It makes no request
-when the output is piped, in CI, or with --json or --yaml. Some builds and
-installs never check: use --verbose to see whether yours does.
 
 Use --check to look up the latest release now. If the lookup fails, the command
 fails. In JSON and YAML output, "latest_version" is null unless --check is set.
 
-To turn off update checks, set SQ_NO_UPDATE_CHECK=1, or run:
+Without --check, sq doesn't look for a new release unless you ask it to. To
+have "sq version" and other commands tell you about new releases, run:
 
-  $ sq config set update.check false
+  $ sq config set version.notify true
 
 Use --verbose, or --json or --yaml for more detail.
 
 Before upgrading, check the changelog: https://sq.io/changelog`,
 		RunE: execVersion,
 		Args: cobra.NoArgs,
-		Example: `  # Show version (note that an update is available)
+		Example: `  # Show version
   $ sq version
+  sq v0.57.0
+
+  # Look up the latest release
+  $ sq version --check
   sq v0.57.0    Update available: v0.58.0
 
   # Verbose output
-  $ sq version -v
+  $ sq version --check -v
   sq v0.57.0
   Version:               v0.57.0
   Commit:                #4e176716
   Timestamp:             2023-06-21T11:39:39Z
   Latest version:        v0.58.0 available
   Upgrade:               brew upgrade sq
-  Update check:          on
+  Version notices:       off
   JSON Schema revision:  rev1
   JSON Schema catalog:   https://sq.io/jsonschema/rev1/schemacatalog.json
   Host:                  darwin arm64 | Darwin 22.5.0 | macOS 13.4
@@ -86,7 +87,7 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
   $ sq version -j | jq -r .version
   v0.57.0
 
-  # Look up the latest release now, even when piped
+  # Get just the latest release
   $ sq version --check -j | jq -r .latest_version
   v0.58.0`,
 	}
@@ -101,30 +102,28 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
 	return cmd
 }
 
-// OptUpdateCheck turns automatic update checks on or off.
-var OptUpdateCheck = options.NewBool(
-	"update.check",
+// OptVersionNotify turns notices about new releases on or off. If it's off, sq
+// looks up the latest release only for "sq version --check".
+var OptVersionNotify = options.NewBool(
+	"version.notify",
 	nil,
-	true,
-	"Check for new sq releases",
-	`Check for new sq releases. When true, sq looks up the latest release at
-most once a day, when "sq version" or another command runs in a terminal.
-After another command succeeds, sq shows a notice on stderr if there's a
-new release. There's no request when the output is piped or in CI, or for
-"sq version" with --json or --yaml. This option can't turn checks on for
-builds and installs that never check, such as in Docker.
-Setting envar SQ_NO_UPDATE_CHECK to any non-empty value also turns checks off.
-"sq version --check" looks up the latest release regardless of this option.`,
+	false,
+	"Tell you about new sq releases",
+	`Tell you when there's a new release of sq. When true, sq looks up the latest
+release at most once a day, while a command runs in a terminal. The default is
+false: sq only checks when you run "sq version --check".`,
 )
+
+// reasonDevBuild is why a development build doesn't look up the latest release
+// by itself: its version can't be compared properly with a release.
+const reasonDevBuild = "development build"
 
 // versionIsTerminal is a seam for testing.
 var versionIsTerminal = termz.IsTerminal
 
-// versionChannel returns the way sq was installed, and whether it's running in
-// a container. It's a seam for testing.
-var versionChannel = func() (ch updatecheck.Channel, inContainer bool) {
-	p := updatecheck.HostProbe()
-	return updatecheck.DetectChannel(p), updatecheck.InContainer(p)
+// versionChannel returns the way sq was installed. It's a seam for testing.
+var versionChannel = func() versioncheck.Channel {
+	return versioncheck.DetectChannel(versioncheck.HostProbe())
 }
 
 func execVersion(cmd *cobra.Command, _ []string) error {
@@ -141,7 +140,7 @@ func execVersion(cmd *cobra.Command, _ []string) error {
 		check:   check,
 		text:    !isFormat(getFormat(cmd, o), format.JSON, format.YAML),
 		verbose: OptVerbose.Get(o),
-		optOn:   OptUpdateCheck.Get(o),
+		notify:  OptVersionNotify.Get(o),
 	})
 	if err != nil {
 		return err
@@ -158,55 +157,44 @@ type versionLookup struct {
 	text bool
 	// verbose is true for verbose output.
 	verbose bool
-	// optOn is the value of OptUpdateCheck.
-	optOn bool
+	// notify is the value of OptVersionNotify.
+	notify bool
 }
 
-// versionUpdateInfo looks up the latest release for "sq version", making a
-// request only when a person is likely to read the result. A version piped
-// to a script, as in "sq version | awk '{print $2}'", stays "sq vX.Y.Z". JSON
-// and YAML have a latest version only with --check, so that a script's result
-// doesn't depend on whether there was an earlier lookup. An error is returned
-// only if --check fails.
+// versionUpdateInfo looks up the latest release for "sq version". Without
+// --check, it makes a request only if the user has turned on notices, and only
+// when a person is likely to read the result. A version piped to a script, as
+// in "sq version | awk '{print $2}'", stays "sq vX.Y.Z". JSON and YAML have a
+// latest version only with --check, so that a script's result doesn't depend on
+// whether there was an earlier lookup. An error is returned only if --check
+// fails.
 func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in versionLookup,
 ) (ui output.UpdateInfo, err error) {
-	ch, inContainer := versionChannel()
-	ui.Hint = updatecheck.UpgradeHint(ch)
+	ui.Hint = versioncheck.UpgradeHint(versionChannel())
+	ui.Notify, ui.Check = in.notify, in.check
 
-	// Off is set even with --check, because it describes automatic checks.
-	ui.Off = versionOffReason(version, ch, inContainer, in.optOn)
-	allowed := ui.Off == ""
-	if allowed {
+	// Blocked is set even with --check, because it describes automatic checks.
+	if ui.Notify {
 		switch {
-		case updatecheck.IsCI(os.Getenv):
-			ui.Off = "CI"
+		case versioncheck.IsDevVersion(version):
+			ui.Blocked = reasonDevBuild
+		case versioncheck.IsCI(os.Getenv):
+			ui.Blocked = "CI"
 		case !versionIsTerminal(ru.Stdout):
-			ui.Off = "output is not a terminal"
+			ui.Blocked = "output is not a terminal"
 		}
 	}
 
 	switch {
 	case in.check:
-		ui.Latest, err = ru.UpdateChecker.Latest(ctx, updatecheck.ModeFetch, version, updatecheck.ExplicitTimeout)
-	case !allowed, !in.text:
-	case ui.Off == "":
-		ui.Latest, err = ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOrFetch, version, updatecheck.VersionTimeout)
+		ui.Latest, err = ru.UpdateChecker.Latest(ctx, versioncheck.ModeFetch, version, versioncheck.ExplicitTimeout)
+	case !ui.Notify, !in.text:
+	case ui.Blocked == "":
+		ui.Latest, err = ru.UpdateChecker.Latest(ctx, versioncheck.ModeCacheOrFetch, version, versioncheck.VersionTimeout)
 	case in.verbose:
-		ui.Latest, err = ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOnly, version, 0)
+		ui.Latest, err = ru.UpdateChecker.Latest(ctx, versioncheck.ModeCacheOnly, version, 0)
 	}
 	return ui, err
-}
-
-// versionOffReason returns why automatic update checks are off, or empty if
-// they're on. The build decides first, then the user.
-func versionOffReason(version string, ch updatecheck.Channel, inContainer, optOn bool) string {
-	if ok, reason := updatecheck.BuildAllows(buildinfo.UpdateCheck, version, ch, inContainer); !ok {
-		return reason
-	}
-	if ok, reason := updatecheck.UserAllows(os.Getenv, optOn); !ok {
-		return reason
-	}
-	return ""
 }
 
 func isFormat(fm format.Format, fms ...format.Format) bool {

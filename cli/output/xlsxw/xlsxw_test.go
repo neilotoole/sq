@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -319,4 +320,120 @@ func TestWorkbook_OpenFails(t *testing.T) {
 	xl, err := excelize.OpenReader(buf)
 	require.NoError(t, err)
 	require.Equal(t, []string{"data"}, xl.GetSheetList())
+}
+
+// TestRecordWriter_LongText verifies that a value too long for a cell is an error.
+// The limit is 32,767 UTF-16 code units, and excelize cuts longer text silently.
+func TestRecordWriter_LongText(t *testing.T) {
+	const wantErr = "excel: column {val}: cell B3: text has %d characters, but Excel allows 32767"
+	testCases := []struct {
+		name string
+		kind kind.Kind
+		val  any
+		// want is the cell's text, if it fits.
+		want string
+		// wantLen is the length in the error, if the value is too long.
+		wantLen int
+	}{
+		{name: "text_fits", kind: kind.Text, val: strings.Repeat("x", 32767), want: strings.Repeat("x", 32767)},
+		{name: "text_long", kind: kind.Text, val: strings.Repeat("x", 32768), wantLen: 32768},
+		// It's more than 32,767 bytes, but not characters.
+		{name: "two_byte_fits", kind: kind.Text, val: strings.Repeat("é", 32767), want: strings.Repeat("é", 32767)},
+		{name: "two_byte_long", kind: kind.Text, val: strings.Repeat("é", 32768), wantLen: 32768},
+		// Excel counts an emoji as two characters.
+		{name: "emoji_fits", kind: kind.Text, val: strings.Repeat("😀", 16383), want: strings.Repeat("😀", 16383)},
+		{name: "emoji_long", kind: kind.Text, val: strings.Repeat("😀", 16384), wantLen: 32768},
+		// Bytes are written as base64, which has four characters for three bytes.
+		{name: "bytes_fit", kind: kind.Bytes, val: make([]byte, 24573), want: strings.Repeat("A", 32764)},
+		{name: "bytes_long", kind: kind.Bytes, val: make([]byte, 24576), wantLen: 32768},
+		// A decimal is written as text if a float can't represent it.
+		{
+			name: "decimal_long", kind: kind.Decimal,
+			val: decimal.RequireFromString(strings.Repeat("7", 32768)), wantLen: 32768,
+		},
+		{name: "time_text_long", kind: kind.Time, val: strings.Repeat("x", 32768), wantLen: 32768},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			recMeta := record.Meta{
+				record.NewFieldMeta(&record.ColumnTypeData{Name: "id", Kind: kind.Int}, "id"),
+				record.NewFieldMeta(&record.ColumnTypeData{Name: "val", Kind: tc.kind}, "val"),
+			}
+			buf := &bytes.Buffer{}
+			w := xlsxw.NewRecordWriter(buf, output.NewPrinting())
+			require.NoError(t, w.Open(ctx, recMeta))
+			require.NoError(t, w.WriteRecords(ctx, []record.Record{{int64(1), nil}}))
+
+			err := w.WriteRecords(ctx, []record.Record{{int64(2), tc.val}})
+			if tc.wantLen > 0 {
+				require.EqualError(t, err, fmt.Sprintf(wantErr, tc.wantLen))
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, w.Close(ctx))
+			xl, err := excelize.OpenReader(buf)
+			require.NoError(t, err)
+			got, err := xl.GetCellValue("data", "B3")
+			require.NoError(t, err)
+			require.True(t, tc.want == got, "the text should be unchanged, but has length %d", len(got))
+		})
+	}
+}
+
+// TestRecordWriter_LongColumnName verifies that a column name too long for a cell
+// is an error, unless there's no header row. The error doesn't repeat the name.
+func TestRecordWriter_LongColumnName(t *testing.T) {
+	name := strings.Repeat("x", 32768)
+	recMeta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{Name: name, Kind: kind.Int}, name)}
+
+	pr := output.NewPrinting()
+	pr.ShowHeader = true
+	require.EqualError(t, xlsxw.NewRecordWriter(&bytes.Buffer{}, pr).Open(t.Context(), recMeta),
+		"excel: cell A1: column name: text has 32768 characters, but Excel allows 32767")
+
+	pr.ShowHeader = false
+	require.NoError(t, xlsxw.NewRecordWriter(&bytes.Buffer{}, pr).Open(t.Context(), recMeta))
+}
+
+// TestRecordWriter_LongText_Row verifies that the row of a value that's too long
+// isn't in the worksheet. Its other values would look as if they were the whole row.
+func TestRecordWriter_LongText_Row(t *testing.T) {
+	ctx := t.Context()
+	long := strings.Repeat("x", 32768)
+	buf := &bytes.Buffer{}
+	book := xlsxw.NewWorkbook(buf, output.NewPrinting())
+	w := book.NewRecordWriter()
+	require.NoError(t, w.Open(ctx, newWorkbookMeta(kind.Int, kind.Text, kind.Bool)))
+	require.Error(t, w.WriteRecords(ctx, []record.Record{
+		{int64(1), "a", true},
+		{int64(2), long, true},
+		{int64(3), "c", true},
+	}))
+	require.NoError(t, w.Close(ctx))
+	require.NoError(t, book.Write())
+
+	xl, err := excelize.OpenReader(buf)
+	require.NoError(t, err)
+	rows, err := xl.GetRows("data")
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"int", "text", "bool"}, {"1", "a", "TRUE"}}, rows)
+}
+
+// TestRecordWriter_LongText_LongName verifies that the error doesn't have all of a
+// long column name. For example, SQLite names an unaliased column after its
+// expression, which can be the value itself.
+func TestRecordWriter_LongText_LongName(t *testing.T) {
+	ctx := t.Context()
+	long := strings.Repeat("x", 32768)
+	pr := output.NewPrinting()
+	pr.ShowHeader = false
+	w := xlsxw.NewRecordWriter(&bytes.Buffer{}, pr)
+	recMeta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{Name: long, Kind: kind.Text}, long)}
+	require.NoError(t, w.Open(ctx, recMeta))
+	err := w.WriteRecords(ctx, []record.Record{{long}})
+	require.ErrorContains(t, err, "cell A1: text has 32768 characters, but Excel allows 32767")
+	require.ErrorContains(t, err, "column {xxxxxxxx")
+	require.Less(t, len(err.Error()), 200)
 }

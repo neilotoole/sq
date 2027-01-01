@@ -118,8 +118,8 @@ func suggestAuthority(m driver.MatchedLoc, src driver.Suggestions,
 		base = m.Scheme + "://"
 	}
 
-	// addLocalhost offers localhost (with optional default port) for
-	// host-based drivers.
+	// addLocalhost offers localhost (with optional default port), unless
+	// NoLocalhost is set on the segment.
 	addLocalhost := func() {
 		if noLocalhost {
 			return
@@ -134,7 +134,7 @@ func suggestAuthority(m driver.MatchedLoc, src driver.Suggestions,
 	tails := src.Tails(driver.SegAuthority)
 
 	if m.Hostname == "" {
-		// Empty host: offer localhost (when host-based) + history hosts/tails.
+		// Empty host: offer localhost (unless NoLocalhost) + history hosts/tails.
 		addLocalhost()
 		cs.addPrefixed(base, tails...)
 		for _, h := range hosts {
