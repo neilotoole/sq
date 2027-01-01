@@ -177,6 +177,10 @@ func TestUpdateNotice_none(t *testing.T) {
 			t.Helper()
 			t.Setenv("CI", "true")
 		}},
+		{name: "dev_build", args: []string{"ls"}, setup: func(t *testing.T, _ *testrun.TestRun) {
+			t.Helper()
+			setupVersionUpdateCheck(t, "v0.50.0-7-gabc1234", true)
+		}},
 		{
 			name: "stdout_not_terminal", args: []string{"ls"},
 			setup: func(t *testing.T, tr *testrun.TestRun) {

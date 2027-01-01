@@ -19,7 +19,7 @@ import (
 func TestIsProcessGroupLeader(t *testing.T) {
 	const envar = "SQ_TEST_GROUP_LEADER"
 	if os.Getenv(envar) != "" {
-		fmt.Printf("leader=%v\n", versioncheck.IsProcessGroupLeader())
+		fmt.Fprintf(os.Stdout, "leader=%v\n", versioncheck.IsProcessGroupLeader())
 		return
 	}
 

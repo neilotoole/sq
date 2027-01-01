@@ -249,6 +249,20 @@ func TestCmdVersion_updateCheck_piped(t *testing.T) {
 	require.Contains(t, tr.OutString(), "Version notices:       off (output is not a terminal)")
 }
 
+// TestCmdVersion_notify_stderrRedirected verifies that "sq version" checks if
+// only stderr is redirected, unlike other commands.
+func TestCmdVersion_notify_stderrRedirected(t *testing.T) {
+	setupVersionUpdateCheck(t, "v0.50.0", false)
+
+	tr := testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr)
+	tr.Run.UpdateChecker.Fetch, _ = fakeFetch("0.60.0")
+	stdout := tr.Run.Stdout
+	t.Cleanup(cli.SetVersionIsTerminalForTest(func(w io.Writer) bool { return w == stdout }))
+	require.NoError(t, tr.Exec("version", "--text"))
+	require.Equal(t, "sq v0.50.0    Update available: v0.60.0\n", tr.Out.String())
+}
+
 func TestCmdVersion_updateCheck_ci(t *testing.T) {
 	setupVersionUpdateCheck(t, "v0.50.0", true)
 	t.Setenv("CI", "true")
@@ -322,15 +336,21 @@ func TestCmdVersion_updateCheck_homebrew(t *testing.T) {
 // TestCmdVersion_notify_channels verifies that notices work however sq was
 // installed, including where sq used to never check.
 func TestCmdVersion_notify_channels(t *testing.T) {
-	testCases := map[versioncheck.Channel]string{
-		versioncheck.ChannelImage: "Upgrade:               docker pull ghcr.io/neilotoole/sq\n",
-		versioncheck.ChannelNix:   "", // There's no upgrade hint for Nix.
+	testCases := []struct {
+		channel     versioncheck.Channel
+		wantUpgrade string
+	}{
+		{
+			channel:     versioncheck.ChannelImage,
+			wantUpgrade: "Upgrade:               docker pull ghcr.io/neilotoole/sq\n",
+		},
+		{channel: versioncheck.ChannelNix}, // There's no upgrade hint for Nix.
 	}
 
-	for ch, wantUpgrade := range testCases {
-		t.Run(string(ch), func(t *testing.T) {
+	for _, tc := range testCases {
+		t.Run(string(tc.channel), func(t *testing.T) {
 			setupVersionUpdateCheck(t, "v0.50.0", true)
-			t.Cleanup(cli.SetVersionChannelForTest(ch))
+			t.Cleanup(cli.SetVersionChannelForTest(tc.channel))
 
 			tr := testrun.New(context.Background(), t, nil)
 			turnOnNotices(t, tr)
@@ -339,10 +359,10 @@ func TestCmdVersion_notify_channels(t *testing.T) {
 			got := tr.OutString()
 			require.Contains(t, got, "Latest version:        v0.60.0 available\n")
 			require.Contains(t, got, "Version notices:       on\n")
-			if wantUpgrade == "" {
+			if tc.wantUpgrade == "" {
 				require.NotContains(t, got, "Upgrade:")
 			} else {
-				require.Contains(t, got, wantUpgrade)
+				require.Contains(t, got, tc.wantUpgrade)
 			}
 		})
 	}
