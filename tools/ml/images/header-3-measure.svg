@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 350" width="900" height="350" role="img" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<title>Step 3: turn the table into 47 numbers</title>
+<rect x="1" y="1" width="898" height="348" rx="18" fill="#0d1420" stroke="#2d3d5e" stroke-width="1.5"/>
+<rect x="28" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="42" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">1  Read</text>
+<text x="42" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">the first rows</text>
+<path d="M187.1 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="201.6" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="215.6" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">2  Rules</text>
+<text x="215.6" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">settle clear cases</text>
+<path d="M360.7 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="375.2" y="24" width="149.6" height="66" rx="12" fill="#3a78e7" stroke="#3a78e7" stroke-width="1"/>
+<text x="389.2" y="51" font-size="15.5" fill="#ffffff" font-weight="600" text-anchor="start" xml:space="preserve">3  Measure</text>
+<text x="389.2" y="73" font-size="12.5" fill="#dce9ff" font-weight="400" text-anchor="start" xml:space="preserve">47 numbers</text>
+<path d="M534.3 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="548.8" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="562.8" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">4  Trees</text>
+<text x="562.8" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">600 small votes</text>
+<path d="M707.9 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="722.4" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="736.4" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">5  Score</text>
+<text x="736.4" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">add up, decide</text>
+<line x1="0" y1="112" x2="900" y2="112" stroke="#2d3d5e" stroke-width="1.5"/>
+<text x="28" y="138" font-size="11.5" fill="#a3b2cc" font-weight="700" text-anchor="start" xml:space="preserve">IN</text>
+<text x="474" y="138" font-size="11.5" fill="#a3b2cc" font-weight="700" text-anchor="start" xml:space="preserve">OUT</text>
+<path d="M446 145 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="28" y="163" font-size="14.5" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">the table</text>
+<text x="474" y="163" font-size="14.5" fill="#9dc4ff" font-weight="500" text-anchor="start" xml:space="preserve">47 numbers, for example 1.000, 0.073, 0.000</text>
+<line x1="28" y1="184" x2="872" y2="184" stroke="#2d3d5e" stroke-width="1.5"/>
+<rect x="28" y="204" width="159.2" height="120" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="42" y="241" font-size="27" fill="#9dc4ff" font-weight="700" text-anchor="start" xml:space="preserve">12</text>
+<text x="42" y="266" font-size="14.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">First row</text>
+<text x="42" y="288" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">Length, digits,</text>
+<text x="42" y="306" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">capitals and so on</text>
+<rect x="199.2" y="204" width="159.2" height="120" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="213.2" y="241" font-size="27" fill="#9dc4ff" font-weight="700" text-anchor="start" xml:space="preserve">12</text>
+<text x="213.2" y="266" font-size="14.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">Difference</text>
+<text x="213.2" y="288" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">First row, against</text>
+<text x="213.2" y="306" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">the rows below</text>
+<rect x="370.4" y="204" width="159.2" height="120" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="384.4" y="241" font-size="27" fill="#9dc4ff" font-weight="700" text-anchor="start" xml:space="preserve">14</text>
+<text x="384.4" y="266" font-size="14.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">Fit</text>
+<text x="384.4" y="288" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">Each value, against</text>
+<text x="384.4" y="306" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">its own column</text>
+<rect x="541.6" y="204" width="159.2" height="120" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="555.6" y="241" font-size="27" fill="#9dc4ff" font-weight="700" text-anchor="start" xml:space="preserve">5</text>
+<text x="555.6" y="266" font-size="14.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">Evidence</text>
+<text x="555.6" y="288" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">What the rules</text>
+<text x="555.6" y="306" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">noticed</text>
+<rect x="712.8" y="204" width="159.2" height="120" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="726.8" y="241" font-size="27" fill="#9dc4ff" font-weight="700" text-anchor="start" xml:space="preserve">4</text>
+<text x="726.8" y="266" font-size="14.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">Known words</text>
+<text x="726.8" y="288" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">Words that names</text>
+<text x="726.8" y="306" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">often have</text>
+</svg>

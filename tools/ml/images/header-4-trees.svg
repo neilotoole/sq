@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 638" width="900" height="638" role="img" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<title>Step 4: every tree asks a few questions, and gives a small number</title>
+<rect x="1" y="1" width="898" height="636" rx="18" fill="#0d1420" stroke="#2d3d5e" stroke-width="1.5"/>
+<rect x="28" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="42" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">1  Read</text>
+<text x="42" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">the first rows</text>
+<path d="M187.1 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="201.6" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="215.6" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">2  Rules</text>
+<text x="215.6" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">settle clear cases</text>
+<path d="M360.7 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="375.2" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="389.2" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">3  Measure</text>
+<text x="389.2" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">47 numbers</text>
+<path d="M534.3 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="548.8" y="24" width="149.6" height="66" rx="12" fill="#3a78e7" stroke="#3a78e7" stroke-width="1"/>
+<text x="562.8" y="51" font-size="15.5" fill="#ffffff" font-weight="600" text-anchor="start" xml:space="preserve">4  Trees</text>
+<text x="562.8" y="73" font-size="12.5" fill="#dce9ff" font-weight="400" text-anchor="start" xml:space="preserve">600 small votes</text>
+<path d="M707.9 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="722.4" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="736.4" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">5  Score</text>
+<text x="736.4" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">add up, decide</text>
+<line x1="0" y1="112" x2="900" y2="112" stroke="#2d3d5e" stroke-width="1.5"/>
+<text x="28" y="138" font-size="11.5" fill="#a3b2cc" font-weight="700" text-anchor="start" xml:space="preserve">IN</text>
+<text x="474" y="138" font-size="11.5" fill="#a3b2cc" font-weight="700" text-anchor="start" xml:space="preserve">OUT</text>
+<path d="M446 145 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="28" y="163" font-size="14.5" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">the 47 numbers</text>
+<text x="474" y="163" font-size="14.5" fill="#9dc4ff" font-weight="500" text-anchor="start" xml:space="preserve">600 small numbers, one from each tree</text>
+<line x1="28" y1="184" x2="872" y2="184" stroke="#2d3d5e" stroke-width="1.5"/>
+<text x="28" y="212" font-size="14" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">Tree 1 of 600, and the way people.csv goes through it</text>
+<path d="M133.5 446 C133.5 466 80.75 464 80.75 484" fill="none" stroke="#3a78e7" stroke-width="3"/>
+<path d="M133.5 446 C133.5 466 186.25 464 186.25 484" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
+<path d="M344.5 446 C344.5 466 291.75 464 291.75 484" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
+<path d="M344.5 446 C344.5 466 397.25 464 397.25 484" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
+<path d="M239 362 C239 382 133.5 380 133.5 400" fill="none" stroke="#3a78e7" stroke-width="3"/>
+<path d="M239 362 C239 382 344.5 380 344.5 400" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
+<path d="M661 530 C661 550 608.25 548 608.25 568" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
+<path d="M661 530 C661 550 713.75 548 713.75 568" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
+<path d="M581.875 446 C581.875 466 502.75 464 502.75 484" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
+<path d="M581.875 446 C581.875 466 661 464 661 484" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
+<path d="M700.562 362 C700.562 382 581.875 380 581.875 400" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
+<path d="M700.562 362 C700.562 382 819.25 380 819.25 400" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
+<path d="M469.781 278 C469.781 298 239 296 239 316" fill="none" stroke="#3a78e7" stroke-width="3"/>
+<path d="M469.781 278 C469.781 298 700.562 296 700.562 316" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
+<rect x="48.75" y="484" width="64" height="30" rx="15" fill="#1c3157" stroke="#3a78e7" stroke-width="2"/>
+<text x="80.75" y="504" font-size="13.5" fill="#4fd18b" font-weight="700" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">+0.07</text>
+<rect x="154.25" y="484" width="64" height="30" rx="15" fill="#0d1420" stroke="#2d3d5e" stroke-width="1"/>
+<text x="186.25" y="504" font-size="13.5" fill="#ff7f93" font-weight="500" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">-0.01</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="107.125" y="469" font-size="12" fill="#9dc4ff" font-weight="600" text-anchor="middle" xml:space="preserve">no</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="159.875" y="469" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">yes</text>
+<rect x="59.5" y="400" width="148" height="46" rx="10" fill="#1c3157" stroke="#3a78e7" stroke-width="2"/>
+<text x="133.5" y="419" font-size="12" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">Did the rules see</text>
+<text x="133.5" y="435" font-size="12" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">an odd name?</text>
+<rect x="259.75" y="484" width="64" height="30" rx="15" fill="#0d1420" stroke="#2d3d5e" stroke-width="1"/>
+<text x="291.75" y="504" font-size="13.5" fill="#ff7f93" font-weight="500" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">-0.07</text>
+<rect x="365.25" y="484" width="64" height="30" rx="15" fill="#0d1420" stroke="#2d3d5e" stroke-width="1"/>
+<text x="397.25" y="504" font-size="13.5" fill="#4fd18b" font-weight="500" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">+0.04</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="318.125" y="469" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">no</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="370.875" y="469" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">yes</text>
+<rect x="270.5" y="400" width="148" height="46" rx="10" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="344.5" y="419" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">More letters than</text>
+<text x="344.5" y="435" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">the rows below?</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="186.25" y="385" font-size="12" fill="#9dc4ff" font-weight="600" text-anchor="middle" xml:space="preserve">no</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="291.75" y="385" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">yes</text>
+<rect x="165" y="316" width="148" height="46" rx="10" fill="#1c3157" stroke="#3a78e7" stroke-width="2"/>
+<text x="239" y="335" font-size="12" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">Same words as</text>
+<text x="239" y="351" font-size="12" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">the values below?</text>
+<rect x="470.75" y="484" width="64" height="30" rx="15" fill="#0d1420" stroke="#2d3d5e" stroke-width="1"/>
+<text x="502.75" y="504" font-size="13.5" fill="#4fd18b" font-weight="500" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">+0.04</text>
+<rect x="576.25" y="568" width="64" height="30" rx="15" fill="#0d1420" stroke="#2d3d5e" stroke-width="1"/>
+<text x="608.25" y="588" font-size="13.5" fill="#ff7f93" font-weight="500" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">-0.09</text>
+<rect x="681.75" y="568" width="64" height="30" rx="15" fill="#0d1420" stroke="#2d3d5e" stroke-width="1"/>
+<text x="713.75" y="588" font-size="13.5" fill="#ff7f93" font-weight="500" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">-0.01</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="634.625" y="553" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">no</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="687.375" y="553" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">yes</text>
+<rect x="587" y="484" width="148" height="46" rx="10" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="661" y="503" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">More letters than</text>
+<text x="661" y="519" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">the rows below?</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="542.312" y="469" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">yes</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="621.438" y="469" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">no</text>
+<rect x="507.875" y="400" width="148" height="46" rx="10" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="581.875" y="419" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">Repeats words far</text>
+<text x="581.875" y="435" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">less than row 2?</text>
+<rect x="787.25" y="400" width="64" height="30" rx="15" fill="#0d1420" stroke="#2d3d5e" stroke-width="1"/>
+<text x="819.25" y="420" font-size="13.5" fill="#4fd18b" font-weight="500" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">+0.06</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="641.219" y="385" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">no</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="759.906" y="385" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">yes</text>
+<rect x="626.562" y="316" width="148" height="46" rx="10" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="700.562" y="335" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">More known words</text>
+<text x="700.562" y="351" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">than rows below?</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="354.391" y="301" font-size="12" fill="#9dc4ff" font-weight="600" text-anchor="middle" xml:space="preserve">no</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="585.172" y="301" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">yes</text>
+<rect x="395.781" y="232" width="148" height="46" rx="10" fill="#1c3157" stroke="#3a78e7" stroke-width="2"/>
+<text x="469.781" y="251" font-size="12" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">Same pattern as</text>
+<text x="469.781" y="267" font-size="12" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">the values below?</text>
+<text x="28" y="616" font-size="13" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">Above zero is a vote for a header. Below zero is a vote for data.</text>
+</svg>

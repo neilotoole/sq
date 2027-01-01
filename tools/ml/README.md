@@ -9,7 +9,8 @@ features and model are in [`internal/headerdetect`](../../internal/headerdetect)
 through `driver.DetectHeaderRow`. The tools call the same package, so they can't differ from what
 `sq` does.
 
-To train the model for the first time, follow the [tutorial](TUTORIAL.md).
+To learn how the model works, read [How the header model works](ARCHITECTURE.md). To train it for the
+first time, follow the [tutorial](TUTORIAL.md).
 
 ## What you need
 
@@ -54,20 +55,16 @@ This installs the packages, downloads the data and checks it against the checksu
 [`header/data.json`](header/data.json), trains, and writes
 `internal/headerdetect/model.json`. It also writes [`header/model-record.json`](header/model-record.json),
 which records the data, the settings, and the errors on publishers that a model didn't train on.
-It takes about 2 minutes, plus the download the first time.
+It takes just under 3 minutes, plus the download the first time.
 
 Then update the expected scores in `TestScore` in `internal/headerdetect/model_test.go`.
 
 On an Apple Silicon Mac, the same data and settings give the same `model.json`, byte for byte.
 Other machines may differ in the last digits. A change to the data moves the errors more: on whole
-files, training sets that differ in about 1% of their files give models with 77 to 82 errors on the
-GitTables test files, and 38 to 46 on the Wiki ones.
+files, the model in `sq` has 71 errors on the GitTables test files and 29 on the Wiki ones. Four models
+trained without a random 1% of the training files have 69 to 74, and 21 to 27.
 
-The model in `sq` has 80 and 45. A model that you train now differs a little, with 85 and 41, because
-the rules decide a few more files than they did when that one was trained. The change to the rules
-leaves the errors of the model in `sq` the same.
-
-Count a retrained model as about as good if it has no more than 25% above 80 and 45 on either, and look
+Count a retrained model as about as good if it has no more than 25% above 71 and 29 on either, and look
 into it if it does.
 
 ## Evaluate a model
