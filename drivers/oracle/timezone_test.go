@@ -21,12 +21,21 @@ import (
 // TestZonelessTimes verifies that DATE and TIMESTAMP values, which have no time
 // zone, are read as UTC, keeping their clock time, while the types with a zone
 // keep their instant. It also verifies that a value read from Oracle keeps its
-// clock time when it's written back. The sakiladb server runs on UTC, so the
-// America/New_York case stands in for a server in another zone: go-ora applies
-// the SERVER LOCATION zone exactly as it does the zone it detects.
+// clock time when it's written back.
 // See: https://github.com/neilotoole/sq/issues/2253
 func TestZonelessTimes(t *testing.T) {
 	tu.SkipShort(t, true)
+
+	if zone := os.Getenv("SQ_TEST_ORACLE_SERVER_TZ"); zone != "" {
+		th := testh.New(t)
+		db := th.OpenDB(th.Source(sakila.Ora))
+		var serverOffset, expectedOffset string
+		require.NoError(t, db.QueryRowContext(th.Context, `SELECT
+  TO_CHAR(SYSTIMESTAMP, 'TZH:TZM'),
+  TO_CHAR(SYSTIMESTAMP AT TIME ZONE :1, 'TZH:TZM')
+FROM DUAL`, zone).Scan(&serverOffset, &expectedOffset))
+		require.Equal(t, expectedOffset, serverOffset, "SYSTIMESTAMP offset for %s", zone)
+	}
 
 	newYork, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
@@ -83,8 +92,7 @@ FROM DUAL`, date, ts).Scan(&gotDate, &gotTS))
 
 // TestOpen_DoesNotQueryServerZone verifies that go-ora doesn't look up the
 // server's time zone when sq opens a source. If it did, it would apply that zone
-// to DATE and TIMESTAMP values. The test server runs on UTC, so the values can't
-// show the difference. Instead, the test reads go-ora's trace of its queries.
+// to DATE and TIMESTAMP values. The test reads go-ora's trace of its queries.
 // See: https://github.com/neilotoole/sq/issues/2253
 func TestOpen_DoesNotQueryServerZone(t *testing.T) {
 	tu.SkipShort(t, true)

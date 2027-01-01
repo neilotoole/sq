@@ -246,11 +246,60 @@ func TestPrepareInsertStmt_ArrayBind(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tbl := createInsertTestTable(t, th, s)
-			execer := prepareInsertTestStmt(t, th, s, tbl, len(tc.rows))
+			execer := prepareInsertTestStmt(t, th, s, tbl, insertTestCols, len(tc.rows))
 			execInsertTestRows(t, th, execer, tc.rows)
 			requireInsertTestRows(t, th, s, tbl, tc.rows)
 		})
 	}
+}
+
+func TestPrepareInsertStmt_TimeZones(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+	th, s := requireOracle(t)
+
+	tbl := strings.ToUpper(stringz.UniqTableName("ins_tz"))
+	_, err := s.db.ExecContext(th.Context, `CREATE TABLE "`+tbl+`" (
+		ID NUMBER(19,0), D DATE, TS TIMESTAMP, TSTZ TIMESTAMP WITH TIME ZONE,
+		TSLTZ TIMESTAMP WITH LOCAL TIME ZONE)`)
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(s.src, tablefq.New(tbl)) })
+
+	cols := []string{"ID", "D", "TS", "TSTZ", "TSLTZ"}
+	execer := prepareInsertTestStmt(t, th, s, tbl, cols, 2)
+	times := []time.Time{
+		time.Date(2024, 7, 8, 9, 10, 11, 654321000, time.UTC),
+		time.Date(2024, 1, 1, 22, 0, 0, 123456000, time.FixedZone("-05:00", -5*60*60)),
+	}
+	var args []any
+	for i, v := range times {
+		row := []any{int64(i + 1), v, v, v, v}
+		require.NoError(t, execer.Munge(row))
+		args = append(args, row...)
+	}
+	affected, err := execer.Exec(th.Context, args...)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), affected)
+
+	rows, err := s.db.QueryContext(th.Context, `SELECT
+		TO_CHAR(D, 'YYYY-MM-DD HH24:MI:SS'),
+		TO_CHAR(TS, 'YYYY-MM-DD HH24:MI:SS.FF6'),
+		TO_CHAR(TSTZ AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.FF6'),
+		TO_CHAR(TSLTZ AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.FF6')
+		FROM "`+tbl+`" ORDER BY ID`)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, rows.Close()) })
+	var got [][4]string
+	for rows.Next() {
+		var row [4]string
+		require.NoError(t, rows.Scan(&row[0], &row[1], &row[2], &row[3]))
+		got = append(got, row)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, [][4]string{
+		{"2024-07-08 09:10:11", "2024-07-08 09:10:11.654321", "2024-07-08 09:10:11.654321", "2024-07-08 09:10:11.654321"},
+		{"2024-01-01 22:00:00", "2024-01-01 22:00:00.123456", "2024-01-02 03:00:00.123456", "2024-01-02 03:00:00.123456"},
+	}, got)
 }
 
 // prepareInsertTestStmt prepares an insert of numRows rows to tbl. It
@@ -258,14 +307,14 @@ func TestPrepareInsertStmt_ArrayBind(t *testing.T) {
 // database/sql prepares the statement again on whichever pooled connection
 // an Exec gets, which can hide bugs in reusing a prepared statement.
 func prepareInsertTestStmt(t *testing.T, th *testh.Helper, s *sakilaSource, tbl string,
-	numRows int,
+	cols []string, numRows int,
 ) *driver.StmtExecer {
 	t.Helper()
 	conn, err := s.db.Conn(th.Context)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
 
-	execer, err := s.drvr.PrepareInsertStmt(th.Context, conn, tbl, insertTestCols, numRows)
+	execer, err := s.drvr.PrepareInsertStmt(th.Context, conn, tbl, cols, numRows)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, execer.Close()) })
 	return execer
@@ -296,7 +345,7 @@ func TestPrepareInsertStmt_TypeChangeAcrossExecs(t *testing.T) {
 	th, s := requireOracle(t)
 
 	tbl := createInsertTestTable(t, th, s)
-	execer := prepareInsertTestStmt(t, th, s, tbl, 2)
+	execer := prepareInsertTestStmt(t, th, s, tbl, insertTestCols, 2)
 
 	execs := [][]insertRow{
 		// NAME as long strings first, so a later NUMBER definition is
@@ -382,7 +431,7 @@ func TestPrepareInsertStmt_LongBindAcrossExecs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tbl := createInsertTestTable(t, th, s)
-			execer := prepareInsertTestStmt(t, th, s, tbl, 2)
+			execer := prepareInsertTestStmt(t, th, s, tbl, insertTestCols, 2)
 
 			var want []insertRow
 			for _, rows := range tc.execs {
@@ -487,7 +536,7 @@ func TestPrepareInsertStmt_ExecAfterClose(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tbl := createInsertTestTable(t, th, s)
-			execer := prepareInsertTestStmt(t, th, s, tbl, 2)
+			execer := prepareInsertTestStmt(t, th, s, tbl, insertTestCols, 2)
 
 			if len(tc.before) > 0 {
 				execInsertTestRows(t, th, execer, tc.before)
