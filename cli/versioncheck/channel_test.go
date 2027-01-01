@@ -12,14 +12,20 @@ import (
 	"github.com/neilotoole/sq/cli/versioncheck"
 )
 
-// aptList is the content of sq.list as install.sh writes it.
-const aptList = "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *\n"
-
-// aptPin is the content of the apt pin as install.sh writes it, and aptOldPin
-// is what it wrote before v0.58.0.
+// aptList is the content of sq.list as install.sh writes it, and aptFuryList is
+// what it wrote before v0.62.0.
 const (
-	aptOldPin = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: 501\n"
-	aptPin    = aptOldPin + "\nPackage: sq\nPin: version *\nPin-Priority: -1\n"
+	aptList     = "deb [signed-by=/usr/share/keyrings/sq.gpg] https://pkg.sq.io/apt/ * *\n"
+	aptFuryList = "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *\n"
+)
+
+// aptPin is the content of the apt pin as install.sh writes it. aptFuryPin is
+// what it wrote before v0.62.0, and aptOldPin is what it wrote before v0.58.0.
+const (
+	aptPinOther = "\nPackage: sq\nPin: version *\nPin-Priority: -1\n"
+	aptPin      = "Package: sq\nPin: origin pkg.sq.io\nPin-Priority: 501\n" + aptPinOther
+	aptOldPin   = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: 501\n"
+	aptFuryPin  = aptOldPin + aptPinOther
 )
 
 // fakeProbe returns a Probe for a host with the given files, as a map of path
@@ -140,6 +146,15 @@ func TestDetectChannel(t *testing.T) {
 			want: versioncheck.ChannelApt,
 		},
 		{
+			name: "apt_fury", goos: "linux", exe: usrBin,
+			files: map[string]string{
+				"/etc/apt/preferences.d/sq":       aptFuryPin,
+				"/var/lib/dpkg/info/sq.list":      "",
+				"/etc/apt/sources.list.d/sq.list": aptFuryList,
+			},
+			want: versioncheck.ChannelApt,
+		},
+		{
 			// Without the pin, apt can replace sq with Sequoia's sq.
 			name: "deb_without_pin", goos: "linux", exe: usrBin,
 			files: map[string]string{"/var/lib/dpkg/info/sq.list": ""},
@@ -150,7 +165,7 @@ func TestDetectChannel(t *testing.T) {
 			name: "apt_old_pin", goos: "linux", exe: usrBin,
 			files: map[string]string{
 				"/etc/apt/preferences.d/sq": aptOldPin, "/var/lib/dpkg/info/sq.list": "",
-				"/etc/apt/sources.list.d/sq.list": aptList,
+				"/etc/apt/sources.list.d/sq.list": aptFuryList,
 			},
 			want: versioncheck.ChannelAptOldPin,
 		},
@@ -176,6 +191,14 @@ func TestDetectChannel(t *testing.T) {
 			name: "apt_deb822", goos: "linux", exe: usrBin,
 			files: map[string]string{
 				"/etc/apt/preferences.d/sq": aptPin, "/var/lib/dpkg/info/sq.list": "",
+				"/etc/apt/sources.list.d/sq.sources": "Types: deb\nURIs: https://pkg.sq.io/apt/\nSuites: *\n",
+			},
+			want: versioncheck.ChannelApt,
+		},
+		{
+			name: "apt_fury_deb822", goos: "linux", exe: usrBin,
+			files: map[string]string{
+				"/etc/apt/preferences.d/sq": aptFuryPin, "/var/lib/dpkg/info/sq.list": "",
 				"/etc/apt/sources.list.d/sq.sources": "Types: deb\nURIs: https://apt.fury.io/neilotoole/\nSuites: *\n",
 			},
 			want: versioncheck.ChannelApt,
@@ -184,7 +207,7 @@ func TestDetectChannel(t *testing.T) {
 			name: "apt_deb822_disabled", goos: "linux", exe: usrBin,
 			files: map[string]string{
 				"/etc/apt/preferences.d/sq": aptPin, "/var/lib/dpkg/info/sq.list": "",
-				"/etc/apt/sources.list.d/sq.sources": "Enabled: no\nTypes: deb\nURIs: https://apt.fury.io/neilotoole/\n",
+				"/etc/apt/sources.list.d/sq.sources": "Enabled: no\nTypes: deb\nURIs: https://pkg.sq.io/apt/\n",
 			},
 			want: versioncheck.ChannelUnknown,
 		},
@@ -308,14 +331,17 @@ func TestInstallScript(t *testing.T) {
 
 	data, err := os.ReadFile(filepath.Join("..", "..", "install.sh"))
 	require.NoError(t, err)
-	require.Contains(t, string(data), " > /etc/apt/sources.list.d/sq.list\n")
+	require.Contains(t, string(data), "  echo \""+strings.TrimSpace(aptList)+"\" > /etc/apt/sources.list.d/sq.list\n")
 	require.Contains(t, string(data), " > /etc/yum.repos.d/sq.repo\n")
 
 	_, pin, ok := strings.Cut(string(data), " > /etc/apt/preferences.d/sq\n")
 	require.True(t, ok)
 	pin, _, ok = strings.Cut(pin, "\nEOF\n")
 	require.True(t, ok)
-	require.Contains(t, pin+"\n", "\nPackage: sq\nPin: version *\nPin-Priority: -1\n")
+	require.Contains(t, pin+"\n", aptPinOther)
+
+	// The pin has no effect unless it names the host in the repo's URL.
+	require.Contains(t, pin, "Package: sq\nPin: origin pkg.sq.io\nPin-Priority: 501\n")
 }
 
 func TestHostProbe(t *testing.T) {

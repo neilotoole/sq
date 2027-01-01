@@ -135,6 +135,24 @@ It supports these package managers:
 | `brew`          | Linux                                | `arm64` `amd64` | Homebrew's `sq` formula                           |
 | `nix`           | Linux with Nix installed             | `arm64` `amd64` | the nixpkgs `sq` package                          |
 
+### Package repositories {#repos}
+
+For `apt` and `yum`, `install.sh` uses the `sq` project's own repositories:
+
+| Package Manager | Repository               | Config file                       |
+| --------------- | ------------------------ | --------------------------------- |
+| `apt`           | `https://pkg.sq.io/apt/` | `/etc/apt/sources.list.d/sq.list` |
+| `yum`           | `https://pkg.sq.io/yum/` | `/etc/yum.repos.d/sq.repo`        |
+
+Before v0.62.0, `install.sh` used `apt.fury.io` and `yum.fury.io`. Those addresses still work, so you
+don't need to do anything. To switch to the new one, run the [install command](/docs/install) again.
+
+If your network only allows approved hosts, allow `pkg.sq.io`. For `apt`, also allow
+`gemfury.s3-accelerate.dualstack.amazonaws.com`, which the `.deb` files come from. Keep the `fury.io`
+address for machines that still use it.
+
+### Source
+
 `sq.io/install.sh` serves the copy of `install.sh` attached to the
 [latest release](https://github.com/neilotoole/sq/releases/latest). You can view its source on
 [GitHub](https://github.com/neilotoole/sq/blob/master/install.sh).
