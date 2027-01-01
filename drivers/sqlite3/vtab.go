@@ -44,8 +44,12 @@ const isUnreadableCandidateClause = `(type = 'view' OR (` + isVTabClause + `))`
 // set, if tblName is a virtual table or view and cause, the error from a query
 // that reads it, says that it can't be read. Otherwise, it returns nil. The name
 // is matched ignoring case, as SQLite does.
+//
+// If cause says that there's no such table, it could mean that tblName was
+// dropped, or that a table it reads is missing, even if it names tblName: see
+// [omitDroppedUnreadable]. If tblName is still in sqlite_master, it's the latter.
 func getUnreadableTable(ctx context.Context, db sqlz.DB, tblName string, cause error) (*metadata.Table, error) {
-	if !isUnreadableErr(cause) || isNotExistFor(errw(cause), tblName) {
+	if !isUnreadableErr(cause) {
 		return nil, nil //nolint:nilnil // Documented: not an unreadable table or view.
 	}
 
@@ -75,7 +79,8 @@ FROM sqlite_master WHERE name = ? COLLATE NOCASE AND ` + isUnreadableCandidateCl
 
 // getUnopenableTables returns metadata for each virtual table or view in db that
 // can't be opened, with [metadata.Table.Error] set. A table that opens may still
-// fail when its rows are read; see [newUnreadableTable].
+// fail when its rows are read; see [newUnreadableTable]. The result can include a
+// table that was dropped after it was listed; see [omitDroppedUnreadable].
 func getUnopenableTables(ctx context.Context, db sqlz.DB, schemaName string) ([]*metadata.Table, error) {
 	const q = `SELECT name, sql, type FROM sqlite_master WHERE ` + isUnreadableCandidateClause + ` ORDER BY name`
 
@@ -102,10 +107,6 @@ func getUnopenableTables(ctx context.Context, db sqlz.DB, schemaName string) ([]
 	for _, c := range candidates {
 		tblMeta, err := probeTable(ctx, db, schemaName, c.name, c.ddl, c.dbType)
 		if err != nil {
-			if isNotExistFor(err, c.name) {
-				// Dropped by concurrent DDL since it was listed.
-				continue
-			}
 			return nil, err
 		}
 		if tblMeta != nil {
@@ -153,9 +154,8 @@ func probeTable(ctx context.Context, db sqlz.DB, schemaName, tblName, ddl, dbTyp
 		return nil, errz.Err(ctx.Err())
 	}
 
-	wrapped := errw(err)
-	if isNotExistFor(wrapped, tblName) || !isUnreadableErr(err) {
-		return nil, wrapped
+	if !isUnreadableErr(err) {
+		return nil, errw(err)
 	}
 	return newUnreadableTable(tblName, schemaName+"."+tblName, dbType, ddl, err), nil
 }
@@ -201,9 +201,9 @@ func isUnreadableErr(err error) bool {
 	case sqlite3.ErrError:
 		// The generic code, as for "no such module" or "no such table".
 		return true
-	case sqlite3.ErrMismatch, sqlite3.ErrTooBig:
-		// A view's query failed on a value: a LIMIT that isn't an integer, or a
-		// string or blob that's too long.
+	case sqlite3.ErrMismatch, sqlite3.ErrTooBig, sqlite3.ErrRange:
+		// A view's query failed on a value: a LIMIT that isn't an integer, a string
+		// or blob that's too long, or an FTS5 column number that's out of range.
 		return true
 	default:
 		// A virtual table's own data is damaged.
@@ -212,10 +212,11 @@ func isUnreadableErr(err error) bool {
 }
 
 // omitDroppedUnreadable returns tblMetas without any unreadable table that no
-// longer exists. If a virtual table or view is dropped during the scan, SQLite's
-// error doesn't always make clear that it's that table that's missing, rather
-// than one that it reads: see [isNotExistFor]. It may also have been dropped
-// after it was found to be unreadable.
+// longer exists. If a virtual table or view is dropped during the scan, reading
+// it fails with "no such table", but so does reading one that uses a missing
+// table. The name in the error doesn't tell them apart: for a view declared as
+// "CREATE VIEW v AS SELECT v.* FROM t", SQLite says that there's no such table as
+// v. The table may also have been dropped after it was found to be unreadable.
 func omitDroppedUnreadable(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table) ([]*metadata.Table, error) {
 	isUnreadable := func(tblMeta *metadata.Table) bool { return tblMeta.Error != "" }
 	if !slices.ContainsFunc(tblMetas, isUnreadable) {

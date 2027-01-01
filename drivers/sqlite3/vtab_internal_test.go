@@ -43,12 +43,6 @@ func TestProbeTable_ErrorNotAboutTable(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, tblMeta, "the table can be opened")
 
-	// The table was dropped after it was listed.
-	tblMeta, err = probeTable(ctx, db, "main", "dropped", ddl, sqlz.TableTypeTable)
-	require.True(t, errz.Has[*driver.NotExistError](err))
-	require.True(t, isNotExistFor(err, "dropped"))
-	require.Nil(t, tblMeta)
-
 	// Another connection has locked the database. Discard db's idle
 	// connection, so that the probe must read the schema under the lock.
 	db.SetMaxIdleConns(-1)
@@ -138,6 +132,21 @@ func TestGetAllTableMetadata_ConcurrentDrop(t *testing.T) {
 			before: typeOf, drop: `DROP TABLE "a.b"`,
 		},
 		{
+			name:   "view_before_probe",
+			setup:  []string{`CREATE VIEW vw AS SELECT x FROM keep`},
+			before: probe, drop: `DROP VIEW vw`,
+		},
+		{
+			name:   "view_before_count",
+			setup:  []string{`CREATE VIEW vw AS SELECT x FROM keep`},
+			before: count, drop: `DROP VIEW vw`,
+		},
+		{
+			name:   "view_before_typeof",
+			setup:  []string{`CREATE VIEW vw AS SELECT x + 0 AS y FROM keep`},
+			before: typeOf, drop: `DROP VIEW vw`,
+		},
+		{
 			name:   "dotted_view_before_probe",
 			setup:  []string{`CREATE VIEW "v.w" AS SELECT x FROM keep`},
 			before: probe, drop: `DROP VIEW "v.w"`,
@@ -206,6 +215,24 @@ func TestGetTableMetadata_ConcurrentDrop(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "no such table: main.gone", tblMeta.Error)
 	require.Equal(t, int64(-1), tblMeta.RowCount)
+}
+
+// TestGetTableMetadata_Dropped verifies that a view that's dropped while it's
+// inspected is an error, and isn't reported as an unreadable view.
+func TestGetTableMetadata_Dropped(t *testing.T) {
+	for _, viewName := range []string{"vw", "v.w"} {
+		t.Run(viewName, func(t *testing.T) {
+			db := &ddlBeforeQueryDB{
+				DB:    openTestDB(t, `CREATE TABLE keep (x INTEGER)`, `CREATE VIEW "`+viewName+`" AS SELECT x + 0 AS y FROM keep`),
+				match: "SELECT typeof(", stmt: `DROP VIEW "` + viewName + `"`,
+			}
+			tblMeta, err := getTableMetadata(t.Context(), db, viewName, driver.WithRowCounts)
+			require.True(t, db.done)
+			require.NoError(t, db.err)
+			require.True(t, errz.Has[*driver.NotExistError](err))
+			require.Nil(t, tblMeta)
+		})
+	}
 }
 
 // TestGetAllTableMetadata_Batches verifies that if views in different batches
@@ -300,6 +327,7 @@ func TestIsUnreadableErr(t *testing.T) {
 		{"corrupt_vtab", sqlite3.Error{Code: sqlite3.ErrCorrupt, ExtendedCode: sqlite3.ErrCorruptVTab}, true},
 		{"mismatch", sqlite3.Error{Code: sqlite3.ErrMismatch}, true},
 		{"too_big", sqlite3.Error{Code: sqlite3.ErrTooBig}, true},
+		{"range", sqlite3.Error{Code: sqlite3.ErrRange}, true},
 		{"corrupt", sqlite3.Error{Code: sqlite3.ErrCorrupt}, false},
 		{"busy", sqlite3.Error{Code: sqlite3.ErrBusy}, false},
 		{"locked", sqlite3.Error{Code: sqlite3.ErrLocked}, false},

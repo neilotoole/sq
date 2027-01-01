@@ -485,26 +485,27 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 		return nil, err
 	}
 
-	// Any kind of table can be the target of a foreign key declaration: SQLite
-	// doesn't check the target until a row is written.
-	incoming, err := getTableIncomingFKs(ctx, db, tblMeta.Name)
-	if err != nil {
-		return nil, err
-	}
-
 	// pragma_foreign_key_list / pragma_index_list are only meaningful
 	// for real tables: views have no FKs or indexes, and SQLite
 	// virtual tables (FTS5, r-tree, etc.) can error on these pragmas
 	// depending on the module. Mirror the same guard the source-level
 	// path uses in getAllTableMetadata.
+	//
+	// A foreign key can reference a view or virtual table, but if SQLite enforces
+	// foreign keys, it rejects any write to the table that declares it. Such
+	// foreign keys aren't worth looking for here, because that means searching
+	// every table.
 	if tblMeta.TableType != sqlz.TableTypeTable {
-		tblMeta.FK = metadata.NewFKGroup(nil, incoming)
 		return tblMeta, nil
 	}
 
 	applyTableDDLMetadata(ctx, ddl, tblMeta)
 
 	outgoing, err := getTableForeignKeys(ctx, db, tblMeta.Name)
+	if err != nil {
+		return nil, err
+	}
+	incoming, err := getTableIncomingFKs(ctx, db, tblMeta.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -1070,29 +1071,12 @@ func completeTableMetadata(ctx context.Context, db sqlz.DB, tblMetas []*metadata
 	return kept, nil
 }
 
-// isNotExistFor reports whether err is a driver.NotExistError for table
-// tblName itself. A view whose query reads a missing table fails with a
-// NotExistError for that other table, which isn't a vanished tblName. SQLite
-// names that table with its schema, for which the error's Name is empty, so an
-// empty Name never matches, even for a table or view named "".
-//
-// The match is exact: the query names tblName as sqlite_master spells it, and
-// SQLite's error repeats the name as the query spells it.
-func isNotExistFor(err error, tblName string) bool {
-	nfe, ok := errz.As[*driver.NotExistError](err)
-	return ok && nfe.Name != "" && nfe.Name == tblName
-}
-
 // isVanished reports whether err, from a query that reads only tblMeta, means
-// that tblMeta was dropped. For a virtual table or view whose name SQLite's error
-// doesn't give in a usable form, such as "a.b", it returns false, and
-// [omitDroppedUnreadable] finds out whether the table still exists.
+// that tblMeta was dropped. It's always false for a virtual table or view, because
+// the missing table could be one that it reads. Such a table is listed as
+// unreadable, unless [omitDroppedUnreadable] finds that it no longer exists.
 func isVanished(tblMeta *metadata.Table, err error) bool {
-	if tblMeta.TableType == sqlz.TableTypeTable {
-		// An ordinary table doesn't read other tables.
-		return errz.Has[*driver.NotExistError](err)
-	}
-	return isNotExistFor(err, tblMeta.Name)
+	return tblMeta.TableType == sqlz.TableTypeTable && errz.Has[*driver.NotExistError](err)
 }
 
 // setTblRowCounts sets the row count of each of tblMetas, and returns tblMetas

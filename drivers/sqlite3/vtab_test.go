@@ -215,6 +215,10 @@ func TestMetadata_UncountableTables(t *testing.T) {
  SELECT w1.n FROM w AS w1 JOIN w AS w2 ON w1.n = w2.n`,
 		`CREATE VIEW num_mismatch AS SELECT n FROM num LIMIT (SELECT n FROM num WHERE id = 99)`,
 		`CREATE VIEW num_big AS SELECT zeroblob(3000000000) AS z WHERE length(zeroblob(3000000000)) > 0`,
+		`CREATE VIRTUAL TABLE doc USING fts5(body)`,
+		`INSERT INTO doc VALUES ('hello')`,
+		// The table has no column 2.
+		`CREATE VIEW num_range AS SELECT snippet(doc, 2, '', '', '', 8) AS s FROM doc WHERE doc MATCH 'hello'`,
 		`CREATE TRIGGER num_trg AFTER INSERT ON num BEGIN SELECT 1; END`,
 		`CREATE VIEW num_trg AS SELECT n FROM num WHERE abs(n) > 0`,
 		`CREATE TABLE child (id INTEGER PRIMARY KEY, fts_id INTEGER REFERENCES damaged_fts(rowid))`,
@@ -240,6 +244,7 @@ func TestMetadata_UncountableTables(t *testing.T) {
 		"num_with":     {err: overflow, typed: true},
 		"num_mismatch": {err: "datatype mismatch", typed: true},
 		"num_big":      {err: "string or blob too big"},
+		"num_range":    {err: "column index out of range"},
 		// Another table has a trigger of the same name.
 		"num_trg": {err: overflow, typed: true},
 	}
@@ -334,10 +339,63 @@ func TestMetadata_UnreadableView_Triggers(t *testing.T) {
 	require.Equal(t, view, tblMeta)
 }
 
-// TestMetadata_ReadableView_Relations verifies that inspecting a source, and
-// inspecting its tables by name, give the same metadata for a view and virtual
-// table that a foreign key references in a different case, and for a view that
-// has the same name as a trigger.
+// TestMetadata_UnreadableView_ErrorNamesView verifies that a view that exists is
+// listed even if SQLite's error says that there's no such table as that view, or
+// as another view that exists.
+func TestMetadata_UnreadableView_ErrorNamesView(t *testing.T) {
+	testCases := []struct {
+		name  string
+		stmts []string
+		// want has the error of each view.
+		want map[string]string
+	}{
+		{
+			name:  "itself",
+			stmts: []string{`CREATE VIEW broken AS SELECT broken.* FROM plain`},
+			want:  map[string]string{"broken": "no such table: broken"},
+		},
+		{
+			// To read the columns of inner_vw, SQLite opens outer_vw, whose error
+			// names inner_vw.
+			name: "each_other",
+			stmts: []string{
+				`CREATE VIEW inner_vw AS SELECT name FROM pragma_table_info('outer_vw')`,
+				`CREATE VIEW outer_vw AS SELECT inner_vw.* FROM plain`,
+			},
+			want: map[string]string{
+				"inner_vw": "no such table: inner_vw",
+				"outer_vw": "no such table: inner_vw",
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Add(testh.UnreadableVTabSource(t, "@vtab"))
+			for _, stmt := range tc.stmts {
+				th.ExecSQL(src, stmt)
+			}
+
+			srcMeta, err := th.SourceMetadata(src)
+			require.NoError(t, err)
+			require.Equal(t, int64(2), srcMeta.Table("plain").RowCount)
+			for viewName, wantErr := range tc.want {
+				view := srcMeta.Table(viewName)
+				require.NotNil(t, view, viewName)
+				require.Equal(t, wantErr, view.Error, viewName)
+
+				tblMeta, err := th.TableMetadata(src, viewName)
+				require.NoError(t, err, viewName)
+				require.Equal(t, view, tblMeta, viewName)
+			}
+		})
+	}
+}
+
+// TestMetadata_ReadableView_Relations verifies that a foreign key that
+// references a view or virtual table in a different case is linked to it, that a
+// view that has the same name as a trigger is described as a view, and that
+// inspecting an unreadable view by name gives the same foreign keys.
 func TestMetadata_ReadableView_Relations(t *testing.T) {
 	th := testh.New(t)
 	src := th.Add(testh.UnreadableVTabSource(t, "@vtab"))
@@ -371,6 +429,13 @@ func TestMetadata_ReadableView_Relations(t *testing.T) {
 
 		got, err := th.TableMetadata(src, tblName)
 		require.NoError(t, err)
+		if want.Error == "" {
+			// Finding the foreign keys means searching every table. That's not done
+			// for a readable view or virtual table by itself, because "sq diff"
+			// inspects each one in turn.
+			require.Nil(t, got.FK)
+			got.FK = want.FK
+		}
 		require.Equal(t, want, got)
 	}
 	require.Len(t, srcMeta.Table("vw").Columns, 1)
