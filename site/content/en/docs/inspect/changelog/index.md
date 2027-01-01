@@ -24,10 +24,11 @@ a change that can break a script.
 
 ## Unreleased {#unreleased}
 
-On Postgres and SQLite, check any script that adds up row counts. On SQLite, a source that has a view
-`sq` can't read no longer fails, so check any script that relies on that. On SQLite and rqlite, check
-scripts that read `module_list` or `table_list`. On CSV, Excel and other document sources, check
-scripts that read `synchronous`. On any database, check scripts that read the SVG diagrams.
+On Postgres, SQLite and rqlite, check any script that adds up row counts. On SQLite and rqlite, a
+source that has a view `sq` can't read no longer fails, so check any script that relies on that.
+Also check scripts that read `module_list` or `table_list` there. On CSV, Excel and other document
+sources, check scripts that read `synchronous`. On any database, check scripts that read the SVG
+diagrams.
 
 ### All commands
 
@@ -56,6 +57,16 @@ These changes affect `sq inspect @sales.orders` and the `tables` array of `sq in
   `sq inspect` doesn't read every row. ([#2490])
 - SQLite: a view that has the same name as a trigger now has the right `table_type` and columns.
   Before, `sq inspect @sales` described it as a trigger. ([#2490])
+- ☢️ rqlite: a view or virtual table that can't be read is now listed with an `error`, in the same
+  way as for SQLite. Before, `sq inspect @sales` failed, or left out the virtual table. If you need
+  every table to be readable, check for `error`. If you add up row counts, skip negative values.
+  ([#2604])
+- rqlite: a view that has the same name as a trigger now has the right `table_type` and columns.
+  Before, `sq inspect @sales` described it as a trigger. ([#2604])
+- rqlite: if a foreign key gives a view's name in another letter case, its `ref_table` now has the
+  view's own name. With `sq inspect @sales`, the view also has the key in its `fk.incoming`. Before,
+  `ref_table` had the name as the foreign key spells it, and the view didn't have the key. If your
+  script matches `ref_table`, check it against the view's name. ([#2604])
 
 ### DB props output
 
@@ -510,3 +521,4 @@ each revision.
 [#2583]: https://github.com/neilotoole/sq/pull/2583
 [#2595]: https://github.com/neilotoole/sq/pull/2595
 [#2599]: https://github.com/neilotoole/sq/pull/2599
+[#2604]: https://github.com/neilotoole/sq/pull/2604

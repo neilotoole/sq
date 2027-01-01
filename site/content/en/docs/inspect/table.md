@@ -218,8 +218,10 @@ jq: `.error` · string
 The reason that `sq` couldn't read the table. The table is still listed, but without its columns, and
 its [`row_count`](#table-row_count) is `-1`. Not present for a table that `sq` can read.
 
-At present, only a SQLite [virtual table or view](/docs/drivers/sqlite#unreadable-tables-and-views)
-can have an error. To list the tables that have one:
+At present, only a virtual table or view in
+[SQLite](/docs/drivers/sqlite#unreadable-tables-and-views) or
+[rqlite](/docs/drivers/rqlite#unreadable-tables-and-views) can have an error. To list the tables
+that have one:
 
 ```shell
 $ sq inspect @docs --json | jq -r '.tables[] | select(.error) | "\(.name): \(.error)"'
