@@ -884,15 +884,20 @@ haven't run `install.sh` since.
 [`pkg-repos.yml`](../.github/workflows/pkg-repos.yml) runs
 [`scripts/check-pkg-repos.sh`](../scripts/check-pkg-repos.sh) daily. It checks that the certificate
 isn't about to expire, that `pkg.sq.io` serves the same packages and keys as the `fury.io` addresses,
-and that the newest packages can be downloaded. If it fails:
+that the metadata is signed with that key, and that the newest packages can be downloaded. If it
+fails:
 
 1. Run the script locally, in case the failure was temporary. During a release, the two addresses can
    differ for a moment.
 2. Check the CNAME record with `dig pkg.sq.io CNAME`, and the domain's status on the Gemfury
    dashboard.
 3. If it can't be fixed soon, change `install.sh` back to the `fury.io` addresses, and
-   [replace the released copy](./RELEASING.md#installsh). Users who already moved to `pkg.sq.io` keep
-   a working `sq`, but get no updates until they run `install.sh` again, or `pkg.sq.io` is back.
+   [replace the released copy](./RELEASING.md#installsh).
+
+During an outage, `install.sh` fails without changing anything, because it tries the address with a
+temporary config first. Users who already moved to `pkg.sq.io` keep a working `sq`, and can use `apt`
+and `dnf` for other packages. They get no updates of `sq` until `pkg.sq.io` is back, or until they
+run an `install.sh` that uses another address.
 
 ### `repology`, downstream package versions
 

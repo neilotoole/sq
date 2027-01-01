@@ -139,13 +139,14 @@ It supports these package managers:
 
 For `apt` and `yum`, `install.sh` uses the `sq` project's own repositories:
 
-| Package Manager | Repository               | Config file                       |
-| --------------- | ------------------------ | --------------------------------- |
-| `apt`           | `https://pkg.sq.io/apt/` | `/etc/apt/sources.list.d/sq.list` |
-| `yum`           | `https://pkg.sq.io/yum/` | `/etc/yum.repos.d/sq.repo`        |
+| Package Manager | Repository               | Config files                                                      |
+| --------------- | ------------------------ | ----------------------------------------------------------------- |
+| `apt`           | `https://pkg.sq.io/apt/` | `/etc/apt/sources.list.d/sq.list` and `/etc/apt/preferences.d/sq` |
+| `yum`           | `https://pkg.sq.io/yum/` | `/etc/yum.repos.d/sq.repo`                                        |
 
 Before v0.62.0, `install.sh` used `apt.fury.io` and `yum.fury.io`. Those addresses still work, so you
 don't need to do anything. To switch to the new one, run the [install command](/docs/install) again.
+Don't edit the files instead: for `apt`, both name the host, and `sq` gets no updates if they differ.
 
 If your network only allows approved hosts, allow `pkg.sq.io`. For `apt`, also allow
 `gemfury.s3-accelerate.dualstack.amazonaws.com`, which the `.deb` files come from. Keep the `fury.io`
@@ -196,7 +197,8 @@ After you run the install command, use the name `sqio` with `apt`. Don't run `ap
 installs the encryption tool, and removes `sqio`.
 
 If you downloaded the `.deb`, install the new one with `sudo dpkg -i`. It replaces the old one. The
-file is now called `sqio_<version>_linux_<arch>.deb`.
+file is now called `sqio_<version>_linux_<arch>.deb`. Before you do that, check with `sq version` that
+you don't have the encryption tool: on Debian 12, Ubuntu 24.04 and older, `dpkg -i` replaces that too.
 
 To uninstall, remove `sqio`. If `apt upgrade` switched you, you also have an empty package called
 `sq`, and this removes both:

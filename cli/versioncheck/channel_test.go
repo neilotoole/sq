@@ -390,10 +390,12 @@ func TestInstallScript(t *testing.T) {
 
 	data, err := os.ReadFile(filepath.Join("..", "..", "install.sh"))
 	require.NoError(t, err)
-	require.Contains(t, string(data), "  echo \""+strings.TrimSpace(aptList)+"\" > /etc/apt/sources.list.d/sq.list\n")
-	require.Contains(t, string(data), " > /etc/yum.repos.d/sq.repo\n")
+	require.Contains(t, string(data), "  echo \""+strings.TrimSpace(aptList)+"\" > \"$tmp/sq.list\"\n")
+	require.Contains(t, string(data), "  stage_file \"$tmp/sq.list\" /etc/apt/sources.list.d/sq.list\n")
+	require.Contains(t, string(data), "  stage_file \"$tmp/sq-pin\" /etc/apt/preferences.d/sq\n")
+	require.Contains(t, string(data), "  stage_file \"$tmp/repos/sq.repo\" /etc/yum.repos.d/sq.repo\n")
 
-	_, pin, ok := strings.Cut(string(data), " > /etc/apt/preferences.d/sq\n")
+	_, pin, ok := strings.Cut(string(data), " > \"$tmp/sq-pin\"\n")
 	require.True(t, ok)
 	pin, _, ok = strings.Cut(pin, "\nEOF\n")
 	require.True(t, ok)
@@ -405,7 +407,8 @@ func TestInstallScript(t *testing.T) {
 	// The rule that prefers our sqio must be in place before sqio is installed.
 	before, _, ok := strings.Cut(string(data), "\n  apt install -y sqio sq-\n")
 	require.True(t, ok)
-	_, rule, ok := strings.Cut(before, " > /etc/apt/preferences.d/sqio\n")
+	require.Contains(t, before, "  stage_file \"$tmp/sqio-pin\" /etc/apt/preferences.d/sqio\n")
+	_, rule, ok := strings.Cut(before, " > \"$tmp/sqio-pin\"\n")
 	require.True(t, ok)
 	require.Contains(t, rule, "\nPackage: sqio\nPin: origin pkg.sq.io\nPin-Priority: 501\n")
 	require.Contains(t, rule, "\nPackage: sqio\nPin: origin apt.fury.io\nPin-Priority: 501\nEOF\n")

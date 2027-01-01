@@ -449,20 +449,30 @@ Until this is done, people with an older install stay on it, unless they rerun `
 
    It should be public straight away, because `sq` already is.
 5. Check that the index for each architecture lists `sq` `0.63.0`, with `Depends: sqio (>= 0.63.0)` and
-   `Homepage: https://sq.io`. Then test the move in containers, on `amd64` and `arm64`. That
-   release's `install.sh` now installs `sqio` straight away, so go back to v0.61.0 first:
+   `Homepage: https://sq.io`. Then test the move in containers, on `amd64` and `arm64`. Start from
+   v0.61.0, the last release to use `apt.fury.io`, and from v0.62.0, which uses `pkg.sq.io`. Their
+   `install.sh` now installs `sqio` straight away, so go back to the old package first:
 
    ```shell
-   docker run --rm debian:stable sh -c '
-     apt-get update -qq && apt-get install -y -qq curl
-     sh -c "$(curl -fsSL https://github.com/neilotoole/sq/releases/download/v0.61.0/install.sh)"
-     apt-get install -y --allow-downgrades sq=0.61.0 sqio- && sq version
-     apt upgrade -y
-     dpkg -l sq sqio && sq version'
+   for v in 0.61.0 0.62.0; do
+     docker run --rm -e V=$v debian:stable sh -ec '
+       apt-get update -qq && apt-get install -y -qq curl
+       curl -fsSL -o /tmp/install.sh "https://github.com/neilotoole/sq/releases/download/v$V/install.sh"
+       sh /tmp/install.sh
+       apt-get install -y --allow-downgrades "sq=$V" sqio-
+       sq version | grep -F "v$V"
+       apt upgrade -y
+       debs=$(dpkg-query -W -f="\${db:Status-Status} \${Package} \${Version}, " sq sqio)
+       [ "$debs" = "installed sq 0.63.0, installed sqio 0.63.0, " ] || { echo "FAIL: $debs"; exit 1; }
+       sq version | grep -F v0.63.0' && echo "v$v: PASS" || echo "v$v: FAIL"
+   done
    ```
 
-If something is wrong, delete version `0.63.0` of `sq` on Gemfury. People who haven't upgraded yet
-then stay on their old version. For those who have, `sqio` keeps working.
+If something is wrong, publish a fixed `sqio`, rather than delete the empty `sq`. Once people have the
+empty `sq`, deleting it is risky: those who last ran `install.sh` before v0.58.0 have a pin that
+doesn't block Sequoia, so a later `apt full-upgrade` could then replace `sqio` with Sequoia. Delete it
+only if you find the problem right away, before people upgrade. Those who haven't upgraded then stay
+on their old version.
 
 ### Renewing the Apple certificate
 
