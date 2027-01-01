@@ -10,7 +10,8 @@ var _ driver.QueryWriteDetector = (*driveri)(nil)
 
 // QueryMayWrite implements driver.QueryWriteDetector. DuckDB has saved what a statement
 // such as INSERT ... RETURNING writes before it returns the first row. If it's canceled
-// before that, nothing is saved.
+// before that, nothing is saved in the database. But a COPY with the option USE_TMP_FILE
+// false can leave a part of its file, which QueryMayWrite doesn't say.
 func (d *driveri) QueryMayWrite(query string, started bool) bool {
 	return started && mayWrite(query)
 }
@@ -71,15 +72,19 @@ func stmtMayWrite(toks []sqlToken) bool {
 // writes. That can be after a WITH clause or in it, as in "WITH x AS (DELETE FROM t
 // RETURNING a) SELECT a FROM x". The words can also be the names of columns.
 func queryWrites(toks []sqlToken) bool {
-	for i, tok := range toks[:len(toks)-1] {
+	for i := 1; i < len(toks)-1; i++ {
+		if !toks[i-1].isSymbol("(") && !toks[i-1].isSymbol(")") {
+			continue // A statement doesn't start here.
+		}
 		next := toks[i+1]
-		switch {
+		isName := next.kind == tokWord || next.kind == tokName
+		switch tok := toks[i]; {
 		case tok.isWord("INSERT") && (next.isWord("INTO") || next.isWord("OR")),
 			tok.isWord("DELETE") && next.isWord("FROM"),
-			tok.isWord("MERGE") && next.isWord("INTO"):
-			return true
-		case tok.isWord("UPDATE") && i > 0 && (toks[i-1].isSymbol("(") || toks[i-1].isSymbol(")")) &&
-			(next.kind == tokWord || next.kind == tokName):
+			tok.isWord("MERGE") && next.isWord("INTO"),
+			tok.isWord("UPDATE") && isName,
+			tok.isWord("TRUNCATE") && isName,
+			tok.isWord("COPY") && (isName || next.isSymbol("(")):
 			return true
 		}
 	}

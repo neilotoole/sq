@@ -383,6 +383,7 @@ func mayWrite(toks []string) bool {
 		return true
 	}
 	if verb == "EXPLAIN" && !slices.ContainsFunc(toks, func(tok string) bool {
+		tok = strings.Trim(tok, `"`) // As in `EXPLAIN ("analyze") DELETE FROM t`.
 		return strings.EqualFold(tok, "ANALYZE") || strings.EqualFold(tok, "ANALYSE")
 	}) {
 		return false // It doesn't run the statement.

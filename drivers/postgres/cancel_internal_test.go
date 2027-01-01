@@ -548,6 +548,7 @@ func TestStmtEffect(t *testing.T) {
 		{sql: "EXPLAIN UPDATE a SET b = 1"},
 		{sql: "EXPLAIN (COSTS off) DELETE FROM a"},
 		{sql: "EXPLAIN ANALYSE DELETE FROM a", mayWrite: true},
+		{sql: `EXPLAIN ("analyze") DELETE FROM a`, mayWrite: true},
 		{sql: "EXPLAIN (ANALYZE, COSTS off) DELETE FROM a", mayWrite: true},
 		{sql: "WITH t AS (DELETE FROM a RETURNING *) SELECT * FROM t", mayWrite: true},
 		{sql: "WITH t AS (UPDATE a SET b = 1 RETURNING *) SELECT * FROM t FOR UPDATE", mayWrite: true},

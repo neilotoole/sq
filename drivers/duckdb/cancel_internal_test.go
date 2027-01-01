@@ -19,6 +19,8 @@ func TestQueryMayWrite(t *testing.T) {
 		"SELECT 'INSERT INTO', \"update\"":  false,
 		"SELECT update, abs(update) FROM t": false,
 		"SELECT delete, insert FROM t":      false,
+		"SELECT delete FROM t":              false,
+		"SELECT copy, truncate FROM t":      false,
 		"WITH x AS (SELECT 1 AS a) SELECT a FROM x": false,
 		"EXPLAIN INSERT INTO t VALUES (1)":          false,
 		"EXPLAIN ANALYZE SELECT 1":                  false,
@@ -41,10 +43,13 @@ func TestQueryMayWrite(t *testing.T) {
 		"EXPLAIN (ANALYZE, FORMAT json) INSERT INTO t VALUES (1)":                  true,
 		"EXPLAIN ANALYZE WITH x AS (DELETE FROM t RETURNING a) SELECT a FROM x":    true,
 		"PRAGMA create_fts_index('t', 'a', 'b')":                                   true,
-		"CALL f()":                                                                 true,
-		"EXECUTE p":                                                                true,
-		"COPY t TO 'a.csv' (RETURN_FILES)":                                         true,
-		"; /* a */ INSERT INTO t VALUES (1)":                                       true,
+		"WITH x AS (TRUNCATE t) FROM x":                                            true,
+		"WITH x AS (COPY t TO 'a.csv') FROM x":                                     true,
+		"WITH x AS (COPY (SELECT 1) TO 'a.csv') FROM x":                            true,
+		"CALL f()":                           true,
+		"EXECUTE p":                          true,
+		"COPY t TO 'a.csv' (RETURN_FILES)":   true,
+		"; /* a */ INSERT INTO t VALUES (1)": true,
 	} {
 		require.Equal(t, want, d.QueryMayWrite(query, true), query)
 		require.False(t, d.QueryMayWrite(query, false), query)

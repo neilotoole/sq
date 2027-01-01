@@ -16,8 +16,8 @@ func (d *driveri) QueryMayWrite(query string, started bool) bool {
 }
 
 // readVerbs are the verbs of the statements that only read, or that only change the
-// session.
-var readVerbs = []string{"SELECT", "VALUES", "TABLE", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "LIST", "SET", "USE"}
+// session. For SET, see mayWrite.
+var readVerbs = []string{"SELECT", "VALUES", "TABLE", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "LIST", "USE"}
 
 // mayWrite returns true if stmt isn't known to only read. It doesn't know what a function
 // does. Databricks runs one statement at a time.
@@ -40,6 +40,9 @@ func mayWrite(stmt string) bool {
 			}
 		}
 		return false
+	case "SET":
+		// "SET TAG ON TABLE t a = b" saves something. The others change the session.
+		return strings.EqualFold(sc.next().text, "TAG") && strings.EqualFold(sc.next().text, "ON")
 	default:
 		return !slices.Contains(readVerbs, verb)
 	}

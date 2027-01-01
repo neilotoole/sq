@@ -584,11 +584,8 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	affected, waitErr := inserter.Wait() // Stop for the writer to finish processing
 	elapsed := time.Since(start)
 	if err := joinWriterErr(queryErr, waitErr); err != nil {
-		if queryErr == nil && errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) &&
-			stmtMayWrite(fromGrip, args[0]) {
-			// The query has completed. If it's a DELETE ... RETURNING, for example, its rows
-			// are gone from the source, although they weren't inserted.
-			err = driver.NewCanceledWriteError(err)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			err = canceledInsertErr(fromGrip, args[0], queryErr, err)
 		}
 		return errz.Wrapf(err, "insert %s.%s failed", destSrc.Handle, destTbl)
 	}
@@ -598,4 +595,22 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 
 	ru.DataWritten = true
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
+}
+
+// canceledInsertErr returns the error to report for an --insert that ended with err after
+// the user interrupted sq. That's err, unless query may have changed its source. For
+// example, if it's a DELETE ... RETURNING, its rows can be gone from the source, although
+// they weren't inserted. Arg queryErr is the error of query itself, and grip is that of
+// its source.
+func canceledInsertErr(grip driver.Grip, query string, queryErr, err error) error {
+	if !errors.Is(err, context.Canceled) || !stmtMayWrite(grip, query) {
+		return err
+	}
+	if queryErr != nil && !errz.Has[*driver.CanceledWriteError](queryErr) {
+		return err // The query didn't save anything.
+	}
+	if pwe, ok := errors.AsType[*libsq.PartialWriteError](err); ok {
+		pwe.SourceMayHaveChanged = true
+	}
+	return driver.NewCanceledWriteError(err)
 }
