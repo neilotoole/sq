@@ -19,7 +19,8 @@ import (
 )
 
 const wantNotice = "sq v0.60.0 is available (you have v0.50.0). To upgrade: see https://sq.io/docs/install#upgrade\n" +
-	"Check the CHANGELOG first: https://sq.io/changelog. To turn off these notices: SQ_NO_UPDATE_CHECK=1\n"
+	"Check the CHANGELOG first: https://sq.io/changelog. To turn off these notices: " +
+	"sq config set version.notify false\n"
 
 // setupUpdateNotice makes commands behave as in a release build v0.50.0,
 // run by a person at a terminal. Like setupVersionUpdateCheck, callers
@@ -53,6 +54,7 @@ func TestUpdateNotice(t *testing.T) {
 
 	// The testrun's default fetch fails the test if it's called.
 	tr := testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr)
 	cacheRelease(t, tr)
 	require.NoError(t, tr.Exec("ls"))
 	require.Equal(t, "\n"+wantNotice, tr.ErrOut.String())
@@ -70,6 +72,7 @@ func TestUpdateNotice_error(t *testing.T) {
 	setupUpdateNotice(t)
 
 	tr := testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr)
 	cacheRelease(t, tr)
 	require.Error(t, tr.Exec("inspect", "@does_not_exist"))
 	require.NotNil(t, tr.Run.UpdateSession)
@@ -93,6 +96,7 @@ func TestUpdateNotice_panic(t *testing.T) {
 	setupUpdateNotice(t)
 
 	tr := testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr)
 	cacheRelease(t, tr)
 	tr.Run.Stdout = panicWriter{}
 	require.Panics(t, func() { _ = tr.Exec("driver", "ls", "--json") })
@@ -134,13 +138,6 @@ func TestUpdateNotice_none(t *testing.T) {
 			t.Setenv("CI", "true")
 		}},
 		{
-			name: "envar", args: []string{"ls"},
-			setup: func(t *testing.T, _ *testrun.TestRun) {
-				t.Helper()
-				t.Setenv(versioncheck.EnvarNoUpdateCheck, "1")
-			},
-		},
-		{
 			name: "stdout_not_terminal", args: []string{"ls"},
 			setup: func(t *testing.T, tr *testrun.TestRun) {
 				t.Helper()
@@ -169,6 +166,7 @@ func TestUpdateNotice_none(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setupUpdateNotice(t)
 			tr := testrun.New(ctx, t, nil)
+			turnOnNotices(t, tr)
 			if tc.setup != nil {
 				tc.setup(t, tr)
 			}
@@ -196,20 +194,57 @@ func TestUpdateNotice_none(t *testing.T) {
 	}
 }
 
-// TestUpdateNotice_turnOff verifies that turning checks off makes no lookup,
-// and neither does the next command.
+// TestUpdateNotice_default verifies that there's no lookup and no notice unless
+// the user turns on notices, even if sq knows of a new release.
+func TestUpdateNotice_default(t *testing.T) {
+	setupUpdateNotice(t)
+
+	// The testrun's default fetch fails the test if it's called.
+	tr := testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("ls"))
+	require.Nil(t, tr.Run.UpdateSession)
+
+	tr.Reset()
+	cacheRelease(t, tr)
+	require.NoError(t, tr.Exec("ls"))
+	require.Nil(t, tr.Run.UpdateSession)
+	require.Empty(t, tr.ErrOut.String())
+}
+
+// TestUpdateNotice_turnOff verifies that after the user turns off notices, sq
+// doesn't mention a new release that it already knows of.
 func TestUpdateNotice_turnOff(t *testing.T) {
 	setupUpdateNotice(t)
 
 	// The testrun's default fetch fails the test if it's called.
 	tr := testrun.New(context.Background(), t, nil)
-	require.NoError(t, tr.Exec("config", "set", "update.check", "false"))
+	turnOnNotices(t, tr)
+	cacheRelease(t, tr)
+	require.NoError(t, tr.Exec("config", "set", "version.notify", "false"))
 	require.Nil(t, tr.Run.UpdateSession)
+	require.Empty(t, tr.ErrOut.String())
 
 	tr.Reset()
 	require.NoError(t, tr.Exec("ls"))
 	require.Nil(t, tr.Run.UpdateSession)
 	require.Empty(t, tr.ErrOut.String())
+
+	tr.Reset()
+	require.NoError(t, tr.Exec("version", "--text"))
+	require.Equal(t, "sq v0.50.0\n", tr.Out.String())
+}
+
+// TestUpdateNotice_oldEnvar verifies that the envar that used to turn off
+// notices has no effect.
+func TestUpdateNotice_oldEnvar(t *testing.T) {
+	setupUpdateNotice(t)
+	t.Setenv("SQ_NO_UPDATE_CHECK", "1")
+
+	tr := testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr)
+	cacheRelease(t, tr)
+	require.NoError(t, tr.Exec("ls"))
+	require.Equal(t, "\n"+wantNotice, tr.ErrOut.String())
 }
 
 // TestUpdateNotice_stop verifies that a command makes its lookup in the
@@ -223,6 +258,7 @@ func TestUpdateNotice_stop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	tr := testrun.New(ctx, t, nil)
+	turnOnNotices(t, tr)
 	addSL3(t, tr)
 
 	stdin, script, err := os.Pipe()

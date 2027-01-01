@@ -19,13 +19,13 @@ import (
 // noticeIsTerminal is a seam for testing.
 var noticeIsTerminal = termz.IsTerminal
 
-// startUpdateSession starts the background update check for cmd, and
+// startUpdateSession starts the background version check for cmd, and
 // returns nil if the command, the user or the build doesn't allow it. All
 // of those are decided here, before any request starts.
 func startUpdateSession(
 	ctx context.Context, ru *run.Run, cmd *cobra.Command, o options.Options, completing bool,
 ) *versioncheck.Session {
-	if ru.UpdateChecker == nil {
+	if ru.UpdateChecker == nil || !OptVersionNotify.Get(o) {
 		return nil
 	}
 
@@ -45,15 +45,15 @@ func startUpdateSession(
 	}
 
 	ch, inContainer := versionChannel()
-	if reason := versionOffReason(buildinfo.Version, ch, inContainer, OptUpdateCheck.Get(o)); reason != "" {
-		lg.FromContext(ctx).Debug("Update check off", "reason", reason)
+	if ok, reason := versioncheck.BuildAllows(buildinfo.UpdateCheck, buildinfo.Version, ch, inContainer); !ok {
+		lg.FromContext(ctx).Debug("Version check skipped", "reason", reason)
 		return nil
 	}
 
 	return ru.UpdateChecker.Start(ctx, buildinfo.Version)
 }
 
-// printUpdateNotice finishes the command's update check, and tells the user
+// printUpdateNotice finishes the command's version check, and tells the user
 // on stderr if a new release is available. Call it only after the command
 // has succeeded and the run is closed, so that the notice can't land above
 // an error or among progress bars.
@@ -78,5 +78,5 @@ func printUpdateNotice(ctx context.Context, ru *run.Run) {
 	}
 	fmt.Fprintln(w)
 	pr.Muted.Fprintln(w, "Check the CHANGELOG first: https://sq.io/changelog. To turn off these notices: "+
-		versioncheck.EnvarNoUpdateCheck+"=1")
+		"sq config set "+OptVersionNotify.Key()+" false")
 }

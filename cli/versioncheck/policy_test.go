@@ -113,43 +113,6 @@ func TestBuildAllows(t *testing.T) {
 	}
 }
 
-func TestUserAllows(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name       string
-		env        map[string]string
-		optEnabled bool
-		wantOK     bool
-		wantReason string
-	}{
-		{name: "defaults", optEnabled: true, wantOK: true},
-		{name: "envar_empty", env: map[string]string{versioncheck.EnvarNoUpdateCheck: ""}, optEnabled: true, wantOK: true},
-		{
-			name: "envar_1", env: map[string]string{versioncheck.EnvarNoUpdateCheck: "1"}, optEnabled: true,
-			wantReason: versioncheck.EnvarNoUpdateCheck,
-		},
-		{
-			name: "envar_0", env: map[string]string{versioncheck.EnvarNoUpdateCheck: "0"}, optEnabled: true,
-			wantReason: versioncheck.EnvarNoUpdateCheck,
-		},
-		{name: "option_false", optEnabled: false, wantReason: "update.check is false"},
-		{
-			name: "envar_wins", env: map[string]string{versioncheck.EnvarNoUpdateCheck: "true"}, optEnabled: false,
-			wantReason: versioncheck.EnvarNoUpdateCheck,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ok, reason := versioncheck.UserAllows(envFunc(tc.env), tc.optEnabled)
-			require.Equal(t, tc.wantOK, ok)
-			require.Equal(t, tc.wantReason, reason)
-		})
-	}
-}
-
 func TestInvocationAllows(t *testing.T) {
 	t.Parallel()
 

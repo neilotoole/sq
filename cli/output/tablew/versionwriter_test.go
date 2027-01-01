@@ -39,11 +39,11 @@ func TestVersionWriter_verbose_latestVersion(t *testing.T) {
 	}{
 		{
 			name: "newer",
-			ui:   output.UpdateInfo{Latest: "v0.54.0", Hint: hint},
+			ui:   output.UpdateInfo{Latest: "v0.54.0", Hint: hint, Notify: true},
 			want: []string{
 				"Latest version:        v0.54.0 available\n",
 				"Upgrade:               brew upgrade sq\n",
-				"Update check:          on\n",
+				"Version notices:       on\n",
 			},
 		},
 		{
@@ -66,25 +66,25 @@ func TestVersionWriter_verbose_latestVersion(t *testing.T) {
 		},
 		{
 			name: "unknown",
-			ui:   output.UpdateInfo{Hint: hint},
-			want: []string{"Latest version:        unknown\n", "Update check:          on\n"},
+			ui:   output.UpdateInfo{Hint: hint, Notify: true},
+			want: []string{"Latest version:        unknown\n", "Version notices:       on\n"},
 		},
 		{
 			name: "off",
-			ui:   output.UpdateInfo{Off: "SQ_NO_UPDATE_CHECK", Hint: hint},
+			ui:   output.UpdateInfo{Hint: hint},
 			want: []string{
 				"Latest version:        unknown\n",
-				"Update check:          off (SQ_NO_UPDATE_CHECK)\n",
+				"Version notices:       off\n",
 			},
 			notWant: []string{"Upgrade:"},
 		},
 		{
-			name: "off_with_check",
-			ui:   output.UpdateInfo{Latest: "v0.54.0", Off: "development build", Hint: hint},
+			name: "blocked_with_check",
+			ui:   output.UpdateInfo{Latest: "v0.54.0", Notify: true, Blocked: "development build", Hint: hint},
 			want: []string{
 				"Latest version:        v0.54.0 available\n",
 				"Upgrade:               brew upgrade sq\n",
-				"Update check:          off (development build)\n",
+				"Version notices:       off (development build)\n",
 			},
 		},
 	}

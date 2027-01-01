@@ -57,7 +57,7 @@ func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi host
 
 	w.pr.Label.Fprint(w.out, "Latest version:        ")
 	switch {
-	case latestVersion == "" && ui.Off != "":
+	case latestVersion == "" && (!ui.Notify || ui.Blocked != ""):
 		w.pr.Muted.Fprintln(w.out, "unknown")
 	case latestVersion == "":
 		w.pr.Error.Fprintf(w.out, "unknown\n")
@@ -71,11 +71,14 @@ func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi host
 		w.labeled("Upgrade:               ", ui.Hint)
 	}
 
-	updateCheck := "on"
-	if ui.Off != "" {
-		updateCheck = "off (" + ui.Off + ")"
+	notices := "on"
+	switch {
+	case !ui.Notify:
+		notices = "off"
+	case ui.Blocked != "":
+		notices = "off (" + ui.Blocked + ")"
 	}
-	w.labeled("Update check:          ", updateCheck)
+	w.labeled("Version notices:       ", notices)
 
 	w.labeled("JSON Schema revision:  ", bi.JSONSchema.Revision)
 	w.labeled("JSON Schema catalog:   ", bi.JSONSchema.Catalog)

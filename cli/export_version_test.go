@@ -25,7 +25,7 @@ func SetVersionChannelForTest(ch versioncheck.Channel, inContainer bool) (restor
 }
 
 // SetNoticeIsTerminalForTest replaces the terminal check that decides
-// whether a command may show an update notice, for tests in package
+// whether a command may show a version notice, for tests in package
 // cli_test. Call restore to undo it.
 func SetNoticeIsTerminalForTest(isTerminal func(io.Writer) bool) (restore func()) {
 	old := noticeIsTerminal

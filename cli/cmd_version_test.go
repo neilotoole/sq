@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -109,7 +114,7 @@ func TestCmdVersion(t *testing.T) {
 	}
 }
 
-// setupVersionUpdateCheck makes the update check behave as in a release
+// setupVersionUpdateCheck makes the version check behave as in a release
 // build installed from a release archive, with no CI envars set, and sets
 // whether stdout is a terminal. It changes package-level state and envars,
 // so callers can't run in parallel.
@@ -126,7 +131,14 @@ func setupVersionUpdateCheck(t *testing.T, version string, terminal bool) {
 	for _, name := range versioncheck.CIEnvars() {
 		t.Setenv(name, "")
 	}
-	t.Setenv(versioncheck.EnvarNoUpdateCheck, "")
+}
+
+// turnOnNotices sets version.notify in tr's config, and saves it, so that
+// runs created from tr have it too.
+func turnOnNotices(t *testing.T, tr *testrun.TestRun) {
+	t.Helper()
+	tr.Run.Config.Options[cli.OptVersionNotify.Key()] = true
+	require.NoError(t, tr.Run.ConfigStore.Save(tr.Context, tr.Run.Config))
 }
 
 // fakeFetch returns a fetch func that returns version, and a func that
@@ -140,11 +152,61 @@ func fakeFetch(version string) (fetch func(context.Context) (string, error), cal
 	return fetch, func() int { return int(n.Load()) }
 }
 
+func TestCmdVersion_notify_default(t *testing.T) {
+	setupVersionUpdateCheck(t, "v0.50.0", true)
+	ctx := context.Background()
+
+	// The testrun's default fetch fails the test if it's called.
+	for _, args := range [][]string{{"version"}, {"--version"}} {
+		tr := testrun.New(ctx, t, nil)
+		require.NoError(t, tr.Exec(args...))
+		require.Equal(t, "sq v0.50.0\n", tr.Out.String())
+	}
+
+	tr := testrun.New(ctx, t, nil)
+	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
+	require.Contains(t, tr.OutString(), "Version notices:       off\n")
+}
+
+// TestCmdVersion_notify_oldOption verifies that a saved update.check, from an
+// older sq, has no effect, and that the next save drops it.
+func TestCmdVersion_notify_oldOption(t *testing.T) {
+	setupVersionUpdateCheck(t, "v0.50.0", true)
+	ctx := context.Background()
+
+	for _, val := range []bool{true, false} {
+		t.Run(strconv.FormatBool(val), func(t *testing.T) {
+			tr := testrun.New(ctx, t, nil)
+			require.NoError(t, tr.Exec("config", "set", "monochrome", "true"))
+
+			// Edit the file, because saving config would drop the old option.
+			cfgPath := filepath.Join(tr.Run.ConfigStore.Location(), "sq.yml")
+			data, err := os.ReadFile(cfgPath)
+			require.NoError(t, err)
+			require.Contains(t, string(data), "options:\n")
+			edited := strings.Replace(string(data), "options:\n", fmt.Sprintf("options:\n  update.check: %v\n", val), 1)
+			require.NoError(t, os.WriteFile(cfgPath, []byte(edited), 0o600))
+
+			tr = testrun.New(ctx, t, tr)
+			require.Contains(t, tr.Run.Config.Options, "update.check")
+			require.NoError(t, tr.Exec("version", "--text"))
+			require.Equal(t, "sq v0.50.0\n", tr.Out.String())
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("config", "set", "monochrome", "false"))
+			data, err = os.ReadFile(cfgPath)
+			require.NoError(t, err)
+			require.NotContains(t, string(data), "update.check")
+		})
+	}
+}
+
 func TestCmdVersion_updateCheck_terminal(t *testing.T) {
 	setupVersionUpdateCheck(t, "v0.50.0", true)
 	ctx := context.Background()
 
 	tr := testrun.New(ctx, t, nil)
+	turnOnNotices(t, tr)
 	fetch, calls := fakeFetch("0.60.0")
 	tr.Run.UpdateChecker.Fetch = fetch
 	require.NoError(t, tr.Exec("version", "--text"))
@@ -172,16 +234,19 @@ func TestCmdVersion_updateCheck_piped(t *testing.T) {
 	ctx := context.Background()
 
 	tr := testrun.New(ctx, t, nil)
+	turnOnNotices(t, tr)
 	require.NoError(t, tr.Exec("version", "--text"))
 	require.Equal(t, "sq v0.50.0\n", tr.Out.String())
 
 	tr = testrun.New(ctx, t, nil)
+	turnOnNotices(t, tr)
 	require.NoError(t, tr.Exec("version", "--json"))
 	require.Contains(t, tr.OutString(), `"latest_version": null`)
 
 	tr = testrun.New(ctx, t, nil)
+	turnOnNotices(t, tr)
 	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
-	require.Contains(t, tr.OutString(), "Update check:          off (output is not a terminal)")
+	require.Contains(t, tr.OutString(), "Version notices:       off (output is not a terminal)")
 }
 
 func TestCmdVersion_updateCheck_ci(t *testing.T) {
@@ -189,45 +254,26 @@ func TestCmdVersion_updateCheck_ci(t *testing.T) {
 	t.Setenv("CI", "true")
 
 	tr := testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr)
 	require.NoError(t, tr.Exec("version", "--text"))
 	require.Equal(t, "sq v0.50.0\n", tr.Out.String())
 
 	tr = testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr)
 	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
-	require.Contains(t, tr.OutString(), "Update check:          off (CI)")
+	require.Contains(t, tr.OutString(), "Version notices:       off (CI)")
 }
 
 func TestCmdVersion_updateCheck_off(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("envar", func(t *testing.T) {
-		setupVersionUpdateCheck(t, "v0.50.0", true)
-		t.Setenv(versioncheck.EnvarNoUpdateCheck, "1")
-
-		tr := testrun.New(ctx, t, nil)
-		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
-		require.Contains(t, tr.OutString(), "Update check:          off (SQ_NO_UPDATE_CHECK)")
-		require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
-	})
-
-	t.Run("option", func(t *testing.T) {
-		setupVersionUpdateCheck(t, "v0.50.0", true)
-
-		tr := testrun.New(ctx, t, nil)
-		require.NoError(t, tr.Exec("config", "set", cli.OptUpdateCheck.Key(), "false"))
-
-		tr = testrun.New(ctx, t, tr)
-		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
-		require.Contains(t, tr.OutString(), "Update check:          off (update.check is false)")
-		require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
-	})
-
 	t.Run("dev_build", func(t *testing.T) {
 		setupVersionUpdateCheck(t, "v0.58.2-7-gabc1234", true)
 
 		tr := testrun.New(ctx, t, nil)
+		turnOnNotices(t, tr)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
-		require.Contains(t, tr.OutString(), "Update check:          off (development build)")
+		require.Contains(t, tr.OutString(), "Version notices:       off (development build)")
 		require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 	})
 
@@ -236,8 +282,9 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 		buildinfo.UpdateCheck = ""
 
 		tr := testrun.New(ctx, t, nil)
+		turnOnNotices(t, tr)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
-		require.Contains(t, tr.OutString(), "Update check:          off (not turned on in this build)")
+		require.Contains(t, tr.OutString(), "Version notices:       off (not turned on in this build)")
 		require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 	})
 
@@ -246,8 +293,9 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 		t.Cleanup(cli.SetVersionChannelForTest(versioncheck.ChannelNix, false))
 
 		tr := testrun.New(ctx, t, nil)
+		turnOnNotices(t, tr)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
-		require.Contains(t, tr.OutString(), "Update check:          off (Nix install)")
+		require.Contains(t, tr.OutString(), "Version notices:       off (Nix install)")
 		require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 	})
 }
@@ -258,6 +306,7 @@ func TestCmdVersion_updateCheck_cached(t *testing.T) {
 
 	// A successful lookup is cached.
 	tr := testrun.New(ctx, t, nil)
+	turnOnNotices(t, tr)
 	tr.Run.UpdateChecker.Fetch, _ = fakeFetch("0.60.0")
 	require.NoError(t, tr.Exec("version", "--check"))
 
@@ -265,24 +314,26 @@ func TestCmdVersion_updateCheck_cached(t *testing.T) {
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
 	require.Contains(t, tr.OutString(), "Latest version:        v0.60.0 available\n")
-	require.Contains(t, tr.OutString(), "Update check:          off (output is not a terminal)")
+	require.Contains(t, tr.OutString(), "Version notices:       off (output is not a terminal)")
 
-	// If the check is turned off, the cached release isn't shown.
-	t.Setenv(versioncheck.EnvarNoUpdateCheck, "1")
+	// If notices are turned off, the cached release isn't shown.
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "version.notify", "false"))
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
 	require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
-	require.Contains(t, tr.OutString(), "Update check:          off (SQ_NO_UPDATE_CHECK)")
+	require.Contains(t, tr.OutString(), "Version notices:       off\n")
 }
 
 func TestCmdVersion_updateCheck_homebrew(t *testing.T) {
 	// Homebrew builds sq from source without the release ldflags, so
-	// buildinfo.UpdateCheck is empty, but the update check is still on.
+	// buildinfo.UpdateCheck is empty, but the version check is still on.
 	setupVersionUpdateCheck(t, "v0.50.0", true)
 	buildinfo.UpdateCheck = ""
 	t.Cleanup(cli.SetVersionChannelForTest(versioncheck.ChannelHomebrew, false))
 
 	tr := testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr)
 	fetch, calls := fakeFetch("0.58.2")
 	tr.Run.UpdateChecker.Fetch = fetch
 	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
@@ -290,7 +341,7 @@ func TestCmdVersion_updateCheck_homebrew(t *testing.T) {
 	got := tr.OutString()
 	require.Contains(t, got, "Latest version:        v0.58.2 available")
 	require.Contains(t, got, "Upgrade:               brew upgrade sq")
-	require.Contains(t, got, "Update check:          on")
+	require.Contains(t, got, "Version notices:       on")
 }
 
 func TestCmdVersion_updateCheck_container(t *testing.T) {
@@ -301,21 +352,22 @@ func TestCmdVersion_updateCheck_container(t *testing.T) {
 	ctx := context.Background()
 
 	tr := testrun.New(ctx, t, nil)
+	turnOnNotices(t, tr)
 	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
-	require.Contains(t, tr.OutString(), "Update check:          off (container)")
+	require.Contains(t, tr.OutString(), "Version notices:       off (container)")
 	require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 
 	tr = testrun.New(ctx, t, nil)
+	turnOnNotices(t, tr)
 	tr.Run.UpdateChecker.Fetch, _ = fakeFetch("0.60.0")
 	require.NoError(t, tr.Exec("version", "--check", "--text", "--verbose"))
 	require.Contains(t, tr.OutString(), "Upgrade:               sudo apt update && sudo apt install")
-	require.Contains(t, tr.OutString(), "Update check:          off (container)")
+	require.Contains(t, tr.OutString(), "Version notices:       off (container)")
 }
 
 func TestCmdVersion_check(t *testing.T) {
-	// --check looks up the latest release even when piped and turned off.
+	// --check looks up the latest release even when piped, and with notices off.
 	setupVersionUpdateCheck(t, "v0.50.0", false)
-	t.Setenv(versioncheck.EnvarNoUpdateCheck, "1")
 
 	tr := testrun.New(context.Background(), t, nil)
 	fetch, calls := fakeFetch("0.60.0")
@@ -329,12 +381,12 @@ func TestCmdVersion_check(t *testing.T) {
 	require.NoError(t, tr.Exec("version", "--check", "--yaml"))
 	require.Contains(t, tr.OutString(), "latest_version: v0.60.0\n")
 
-	// The automatic update check is still reported as off.
+	// Notices are still reported as off.
 	tr = testrun.New(context.Background(), t, nil)
 	tr.Run.UpdateChecker.Fetch = fetch
 	require.NoError(t, tr.Exec("version", "--check", "--text", "--verbose"))
 	require.Contains(t, tr.OutString(), "Latest version:        v0.60.0 available")
-	require.Contains(t, tr.OutString(), "Update check:          off (SQ_NO_UPDATE_CHECK)")
+	require.Contains(t, tr.OutString(), "Version notices:       off\n")
 }
 
 func TestCmdVersion_check_error(t *testing.T) {
@@ -355,12 +407,11 @@ func TestCmdVersion_check_error(t *testing.T) {
 }
 
 func TestCmdVersion_checkFalse(t *testing.T) {
-	// --check=false is the same as no --check: no request when turned off.
+	// --check=false is the same as no --check: no request by default.
 	setupVersionUpdateCheck(t, "v0.50.0", true)
-	t.Setenv(versioncheck.EnvarNoUpdateCheck, "1")
 
 	tr := testrun.New(context.Background(), t, nil)
 	require.NoError(t, tr.Exec("version", "--check=false", "--text", "--verbose"))
-	require.Contains(t, tr.OutString(), "Update check:          off (SQ_NO_UPDATE_CHECK)")
+	require.Contains(t, tr.OutString(), "Version notices:       off\n")
 	require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 }

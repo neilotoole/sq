@@ -130,7 +130,7 @@ type Run struct {
 	// fake fetch, so that no test reaches the network.
 	UpdateChecker *versioncheck.Checker
 
-	// UpdateSession is the background update check for this command, or nil
+	// UpdateSession is the background version check for this command, or nil
 	// if the command doesn't check.
 	UpdateSession *versioncheck.Session
 

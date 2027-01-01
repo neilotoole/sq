@@ -24,7 +24,7 @@ const (
 	ExitGrace = 250 * time.Millisecond
 )
 
-// Session is the update check for one sq command. Start it when the command
+// Session is the version check for one sq command. Start it when the command
 // starts, and call Finish when the command succeeds, or Stop when it fails.
 // A nil Session does nothing.
 type Session struct {
@@ -82,7 +82,7 @@ func (s *Session) Finish(ctx context.Context, grace time.Duration) string {
 		select {
 		case <-s.done:
 		case <-t.C:
-			lg.FromContext(ctx).Debug("Update check: lookup still in flight at exit")
+			lg.FromContext(ctx).Debug("Version check: lookup still in flight at exit")
 		}
 		t.Stop()
 		s.Stop()
@@ -112,7 +112,7 @@ func (c *Checker) takeNotice(ctx context.Context, version string) string {
 
 	entry.NotifiedAt, entry.NotifiedVersion = c.now().UTC(), latest
 	if err := writeCache(c.CacheDir, entry); err != nil {
-		lg.WarnIfError(lg.FromContext(ctx), "Update notice skipped: write update check cache", err)
+		lg.WarnIfError(lg.FromContext(ctx), "Version notice skipped: write version check cache", err)
 		return ""
 	}
 	return latest

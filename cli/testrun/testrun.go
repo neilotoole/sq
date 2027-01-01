@@ -168,12 +168,12 @@ func newRun(ctx context.Context, tb testing.TB,
 		}
 	})
 
-	// A test that exercises an update check replaces Fetch.
+	// A test that exercises a version check replaces Fetch.
 	ru.UpdateChecker = &versioncheck.Checker{
 		CacheDir: cacheDir,
 		Fetch: func(context.Context) (string, error) {
-			tb.Errorf("unexpected update check request")
-			return "", errz.New("unexpected update check request")
+			tb.Errorf("unexpected version check request")
+			return "", errz.New("unexpected version check request")
 		},
 	}
 

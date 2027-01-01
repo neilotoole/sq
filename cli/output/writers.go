@@ -162,13 +162,16 @@ type UpdateInfo struct {
 	// Latest is the latest known sq release, or empty if unknown.
 	Latest string
 
-	// Off is the reason that automatic update checks are off, or empty if
-	// they're on. It doesn't depend on whether --check is set, or on the output
-	// format.
-	Off string
-
 	// Hint is how to upgrade sq for the way it was installed, or empty.
 	Hint string
+
+	// Blocked is why sq can't look up the latest release by itself, although
+	// Notify is true. It's empty if it can, or if Notify is false. It doesn't
+	// depend on whether --check is set, or on the output format.
+	Blocked string
+
+	// Notify is true if the user has turned on notices about new releases.
+	Notify bool
 }
 
 // VersionWriter prints the CLI version.

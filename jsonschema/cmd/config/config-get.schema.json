@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev5/cmd/config/config-get.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/cmd/config/config-get.schema.json",
   "title": "sq config get conn.max-open --json",
   "description": "One configuration value, or its details in verbose output.",
   "examples": [
@@ -540,15 +540,15 @@
             "null"
           ]
         },
-        "update.check": {
-          "description": "Check for new sq releases",
+        "verbose": {
+          "description": "Print verbose output",
           "type": [
             "boolean",
             "null"
           ]
         },
-        "verbose": {
-          "description": "Print verbose output",
+        "version.notify": {
+          "description": "Tell you about new sq releases",
           "type": [
             "boolean",
             "null"

@@ -10,10 +10,6 @@ import (
 	"github.com/neilotoole/sq/cli/buildinfo"
 )
 
-// EnvarNoUpdateCheck turns off automatic update checks when set to any
-// non-empty value. An explicit check, "sq version --check", still runs.
-const EnvarNoUpdateCheck = "SQ_NO_UPDATE_CHECK"
-
 // IsDevVersion reports whether version is not a release version: empty,
 // v0.0.0-dev, or a version with a prerelease or build suffix, such as the
 // "git describe" form v0.58.2-7-gabc1234. Semver sorts such a version below
@@ -60,19 +56,6 @@ func BuildAllows(setting, version string, ch Channel, inContainer bool) (allowed
 	}
 }
 
-// UserAllows reports whether the user permits automatic update checks. Arg
-// getenv is typically os.Getenv, and optEnabled is the value of the
-// update.check option. If not allowed, reason says why.
-func UserAllows(getenv func(string) string, optEnabled bool) (allowed bool, reason string) {
-	if getenv(EnvarNoUpdateCheck) != "" {
-		return false, EnvarNoUpdateCheck
-	}
-	if !optEnabled {
-		return false, "update.check is false"
-	}
-	return true, ""
-}
-
 // Invocation describes a command, for InvocationAllows.
 type Invocation struct {
 	// Getenv is typically os.Getenv.
@@ -100,10 +83,10 @@ type Invocation struct {
 }
 
 // noticeExcludedCmds are the commands, with their subcommands, that never
-// get an update notice: commands about sq itself, which have their own
+// get a version notice: commands about sq itself, which have their own
 // update reporting or no place for a notice, and full-screen commands. The
-// config commands are here so that "sq config set update.check false" doesn't
-// make a request before it turns checks off, and the cache commands so that a
+// config commands are here so that "sq config set version.notify false" doesn't
+// make a request before it turns notices off, and the cache commands so that a
 // check doesn't write to the cache that "sq cache clear" is clearing.
 var noticeExcludedCmds = []string{
 	"sq version",
