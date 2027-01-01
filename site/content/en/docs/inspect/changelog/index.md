@@ -63,6 +63,10 @@ These changes affect `sq inspect @sales.orders` and the `tables` array of `sq in
   ([#2604])
 - rqlite: a view that has the same name as a trigger now has the right `table_type` and columns.
   Before, `sq inspect @sales` described it as a trigger. ([#2604])
+- rqlite: if a foreign key gives a view's name in another letter case, its `ref_table` now has the
+  view's own name. With `sq inspect @sales`, the view also has the key in its `fk.incoming`. Before,
+  `ref_table` had the name as the foreign key spells it, and the view didn't have the key. If your
+  script matches `ref_table`, check it against the view's name. ([#2604])
 
 ### DB props output
 

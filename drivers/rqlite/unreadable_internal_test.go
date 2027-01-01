@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/rqlite/gorqlite"
@@ -612,6 +613,24 @@ func TestMetadata_Unreadable_Requests(t *testing.T) {
 	// columns of the other tables.
 	require.Equal(t, none+1, requests(driver.WithRowCounts, 400, `SELECT * FROM actor LIMIT 'x'`))
 	require.Equal(t, none+4, requests(driver.WithRowCounts, 400, `SELECT * FROM gone`))
+}
+
+// TestMetadata_Unreadable_OneConnection verifies that reading the metadata needs
+// only one connection at a time, and returns it to the pool.
+func TestMetadata_Unreadable_OneConnection(t *testing.T) {
+	s := newSQLiteServer(t, unreadableStmts...)
+	s.db.SetMaxOpenConns(1)
+	// Without a timeout, waiting for a second connection would never end.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for _, counts := range []driver.RowCounts{driver.WithRowCounts, driver.NoRowCounts} {
+		_, err := getAllTableMetadata(ctx, s.db, "main", counts)
+		require.NoError(t, err)
+		require.Zero(t, s.db.Stats().InUse)
+		_, err = getTableMetadata(ctx, s.db, "b_missing", counts)
+		require.NoError(t, err)
+		require.Zero(t, s.db.Stats().InUse)
+	}
 }
 
 // TestMetadata_TriggerWithViewName verifies that a view that has the same name as a

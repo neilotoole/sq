@@ -23,8 +23,9 @@ import (
 // This file handles virtual tables and views that SQLite can't read, such as a
 // view of a table that was dropped. The error is confined to that table's
 // metadata, so that it doesn't fail inspection of the whole source. It matches
-// the sqlite3 driver, except that it looks for those tables only if there's a
-// sign of one, and tests many in one request.
+// the sqlite3 driver, except that it makes fewer requests. It tests many tables in
+// one request, and only if the query that reads the columns of all tables fails, or
+// if the rows aren't counted, because then nothing else would read the views.
 // See: https://github.com/neilotoole/sq/issues/2482
 
 // getUnreadableTable returns metadata for tblName, with [metadata.Table.Error]
