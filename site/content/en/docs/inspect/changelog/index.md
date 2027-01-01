@@ -16,18 +16,8 @@ it. For other changes to `sq`, see the
 Read each release after the one you're upgrading from. ☢️ marks a change that can break a script. We
 expect fewer of these as the output settles.
 
-Field names are those of the JSON output. Changes are grouped by the output they affect:
-
-| Group           | Affects                                                                                                                                                                                  |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| General         | Changes that affect several outputs                                                                                                                                                      |
-| Source output   | `sq inspect @sales`, and the same [fields](/docs/inspect/source) with `--overview`                                                                                                       |
-| Table output    | `sq inspect @sales.orders`, and the same [fields](/docs/inspect/table) of each table in `sq inspect @sales`                                                                              |
-| DB props output | `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbprops)), and `db_properties` with `--verbose`. SQLite changes also apply to [document sources](/docs/concepts#document-source) |
-| Catalogs output | `sq inspect @sales --catalogs` ([fields](/docs/inspect/catalogs))                                                                                                                        |
-| Schemata output | `sq inspect @sales --schemata` ([fields](/docs/inspect/schemata))                                                                                                                        |
-| Text output     | `sq inspect --verbose`, if you don't choose another format, such as `--json`                                                                                                             |
-| Diagrams        | `sq inspect --format svg-erd` and the other [diagram formats](/docs/inspect/diagrams)                                                                                                    |
+Field names are those of the JSON output. Most headings link to the reference for that part of the
+output.
 
 <div class="inspect-changelog">
 
@@ -41,7 +31,7 @@ database properties and the SVG diagrams also changed.
 
 </summary>
 
-### Table output
+### [Tables](/docs/inspect/table) {#v0-62-0-tables}
 
 - ☢️ **Postgres: tables and views that can't be counted because another table is missing are now
   listed.** Their [`row_count`](/docs/inspect/table#table-row_count) is `-1` (unknown), and the
@@ -57,7 +47,10 @@ database properties and the SVG diagrams also changed.
   `Totals`, a key that says `TOTALS` used to give `TOTALS`, and now gives `Totals`. In
   `sq inspect @sales`, the view now has the key in `fk.incoming` too. ([#2604])
 
-### DB props output
+### [Database properties](/docs/inspect/dbprops) {#v0-62-0-database-properties}
+
+These are the properties in `--dbprops`, and in `db_properties` with `--verbose`. Changes for SQLite also
+apply to [document sources](/docs/concepts#document-source), such as CSV.
 
 - ☢️ **SQLite, rqlite: `module_list` no longer includes built-in pragma and JSON modules**, such as
   `pragma_cache_size`. To list the pragmas, run
@@ -71,7 +64,7 @@ database properties and the SVG diagrams also changed.
   broken view could make `ncol` `0` for other views and virtual tables. Now it's usually `0` only for
   the broken one. ([#2603])
 
-### Diagrams
+### [Diagrams](/docs/inspect/diagrams) {#v0-62-0-diagrams}
 
 - ☢️ **SVG diagrams have a new structure.** If your script gets table or column names from the SVG, use
   `--json` instead. ([#2582])
@@ -95,7 +88,7 @@ Postgres foreign tables and MariaDB system-versioned tables.
 
 </summary>
 
-### Source output
+### [Source](/docs/inspect/source) {#v0-61-0-source}
 
 - ☢️ **Postgres, MariaDB: [`table_count`](/docs/inspect/source#source-table_count) now includes
   Postgres foreign tables and MariaDB system-versioned tables.** ([#2537])
@@ -111,7 +104,7 @@ Postgres foreign tables and MariaDB system-versioned tables.
 - **Postgres: a materialized view that you don't have permission to read is now left out of
   `tables`**, as other tables are. Before, `sq inspect` failed. ([#2537])
 
-### Table output
+### [Tables](/docs/inspect/table) {#v0-61-0-tables}
 
 - ☢️ **ClickHouse: [`row_count`](/docs/inspect/table#table-row_count) is now `-1` (unknown) if
   ClickHouse doesn't report a count**, such as for most views and `Distributed` tables. Before, it was
@@ -145,12 +138,12 @@ Many database properties changed, and rqlite's version fields now describe the s
 
 </summary>
 
-### General
+### General {#v0-60-0-general}
 
 - ☢️ **Oracle, ClickHouse: it's now an error if the source's `schema` field names a schema that doesn't
   exist.** Before, the output had no tables. Correct the field, or remove it. ([#2351])
 
-### Source output
+### [Source](/docs/inspect/source) {#v0-60-0-source}
 
 - ☢️ **rqlite: `db_version`, `db_semver` and `db_product` now describe the server, not SQLite.** For
   example, `db_version` was `3.55.0`, and is now `v10.11.2`. For the SQLite version, use
@@ -171,7 +164,7 @@ Many database properties changed, and rqlite's version fields now describe the s
   [`db_properties`](/docs/inspect/source#source-db_properties).** For the version and settings
   together, use `--overview -v`. ([#2357])
 
-### Table output
+### [Tables](/docs/inspect/table) {#v0-60-0-tables}
 
 - ☢️ **SQL Server: [`row_count`](/docs/inspect/table#table-row_count) of a view is now `-1` (unknown)
   if SQL Server can't count its rows.** Before, it could be `0`, or `sq inspect` failed.
@@ -190,7 +183,10 @@ Many database properties changed, and rqlite's version fields now describe the s
   whole source. To find these tables, check for [`error`](/docs/inspect/table#table-error). Their
   `row_count` is `-1`. ([#2474])
 
-### DB props output
+### [Database properties](/docs/inspect/dbprops) {#v0-60-0-database-properties}
+
+These are the properties in `--dbprops`, and in `db_properties` with `--verbose`. Changes for SQLite also
+apply to [document sources](/docs/concepts#document-source), such as CSV.
 
 - ☢️ **ClickHouse, Oracle, rqlite: `--dbprops` now lists the database's settings, not its version and
   name.** Get those from `--overview` instead. On Oracle, the old keys are still there if your login
@@ -221,7 +217,7 @@ Many database properties changed, and rqlite's version fields now describe the s
   `xxxxx`.** ([#2357])
 - **ClickHouse: a URL is now `xxxxx` if `sq` recognizes credentials in it.** ([#2357])
 
-### Catalogs output
+### [Catalogs](/docs/inspect/catalogs) {#v0-60-0-catalogs}
 
 - ☢️ **ClickHouse: the schema you set is now the one marked as `active`.** You can set it with
   `--src.schema` or the source's `schema` field. ([#2351])
@@ -248,19 +244,19 @@ describe the schema you set.
 
 </summary>
 
-### General
+### General {#v0-59-0-general}
 
 - ☢️ **SQL Server, Oracle, ClickHouse: `sq inspect` now describes the schema you set** with
   `--src.schema` or the source's `schema` field. Before, it could describe the default schema, or a
   table with the same name in another schema. To describe the default schema, remove the setting.
   ([#2058], [#2278])
 
-### Source output
+### [Source](/docs/inspect/source) {#v0-59-0-source}
 
 - ☢️ **Oracle: [`size`](/docs/inspect/source#source-size) is now omitted if you set a schema that
   doesn't belong to the connected user.** This applies to the source and to each table. ([#2058])
 
-### Table output
+### [Tables](/docs/inspect/table) {#v0-59-0-tables}
 
 [`fk.outgoing`](/docs/inspect/table#foreign-keys) has the foreign keys that a table declares.
 `fk.incoming` has those in other tables that refer to it.
@@ -282,13 +278,15 @@ describe the schema you set.
 - **rqlite: the table name you give can now be in any case**, as in `sq inspect @rq.ACTOR`. Before, this
   failed. ([#1432])
 
-### DB props output
+### [Database properties](/docs/inspect/dbprops) {#v0-59-0-database-properties}
+
+These are the properties in `--dbprops`, and in `db_properties` with `--verbose`.
 
 - ☢️ **CSV, Excel and other document sources: `query_only` is gone.** It was always `0`. ([#2236])
 - ☢️ **CSV, Excel and other document sources: `journal_mode` is now always `delete`.** Before, it could
   also be `memory`. ([#2236])
 
-### Schemata output
+### [Schemata](/docs/inspect/schemata) {#v0-59-0-schemata}
 
 - **SQL Server, Oracle, ClickHouse: the schema you set is now marked as `active`.** ([#2058], [#2278])
 
@@ -311,17 +309,16 @@ MariaDB, boolean columns also changed in query results.
 
 </summary>
 
-### General
+### General {#v0-58-1-general}
 
 - ☢️ **`sq inspect .data` now reads piped data if there is any.** Before, it always inspected the active
   source. To inspect that source, use its handle, as in `sq inspect @sales.data`. ([#1949])
 - ☢️ **DuckDB, ClickHouse: `--src.schema` now applies even if the default schema has a table with the
   same name.** ([#1946])
 
-### Table output: columns
+### [Columns](/docs/inspect/table#column) {#v0-58-1-columns}
 
-These are changes to the items in [`columns`](/docs/inspect/table#column). For example, this is the
-first column of a SQLite table, declared as `amount DECIMAL(10,2) DEFAULT (1 + 6)`:
+These are changes to the items in `columns`. For example, this is the first column of a SQLite table, declared as `amount DECIMAL(10,2) DEFAULT (1 + 6)`:
 
 **Before** (`v0.57.0`)
 
@@ -418,22 +415,22 @@ first column of a SQLite table, declared as `amount DECIMAL(10,2) DEFAULT (1 + 6
 - ☢️ **`kind` of a column in a file is now `text` if a number would lose
   [precision](/docs/source/detect#number-precision).** Before, it was `decimal`. ([#2137])
 
-### Table output: other fields
+### [Tables](/docs/inspect/table) {#v0-58-1-tables}
 
 - ☢️ **Databricks: [`row_count`](/docs/inspect/table#table-row_count) can now be `-1` (unknown)**, such
   as for a view. If you add up row counts, leave out the negative ones. ([#1747])
 - **ClickHouse: [`layout`](/docs/inspect/table#table-layout) is a new field** with a table's
   partitioning and sort order. ([#1645])
 
-### Catalogs output
+### [Catalogs](/docs/inspect/catalogs) {#v0-58-1-catalogs}
 
 - **Oracle: the output now has the database name.** Before, the command returned an error. ([#1745])
 
-### Schemata output
+### [Schemata](/docs/inspect/schemata) {#v0-58-1-schemata}
 
 - **Oracle: `catalog` is now the database name.** Before, it was empty. ([#1745])
 
-### Text output
+### Text output {#v0-58-1-text-output}
 
 - ☢️ **The output now shows full column types, and the `UNIQUE CONSTRAINTS` heading is now `UNIQUE`.** In
   a script, use [JSON output](/docs/cmd/inspect#json-output) instead. ([#1892], [#1984])

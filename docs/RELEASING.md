@@ -168,7 +168,8 @@ when deciding whether to reuse the previous revision.
 For each release that changes `sq inspect`, add an entry at the top of the
 [inspect changelog](../site/content/en/docs/inspect/changelog/index.md). Give it a permanent
 anchor such as `## v0.58.0 {#v0-58-0}`. If PRs have already added changes under
-`## Unreleased {#unreleased}`, change that heading and anchor to the version's instead.
+`## Unreleased {#unreleased}`, change that heading, and all the anchors in the entry, to the
+version's instead.
 Each release is a collapsible box, and only the latest starts open: add `open` to the new entry's
 `<details>`, and remove it from the previous one.
 Link both schema catalogs by revision. Check changes that don't affect the schema, including SQL
@@ -194,7 +195,7 @@ background and changes that users won't notice.
 
   </summary>
 
-  ### Table output
+  ### [Tables](/docs/inspect/table) {#unreleased-tables}
 
   - ☢️ **MySQL: `default_value` of a string now has quotes**, so `G` is now `'G'`. ([#1888])
 
@@ -203,16 +204,18 @@ background and changes that users won't notice.
 
 - **Gist.** Say in one or two sentences what changed and on which databases. It's all that readers
   see of a closed box. Leave out links and what to do.
-- **Sections.** Group the changes by the command they affect, in this order: "General", "Source
-  output", "Table output", "DB props output", "Catalogs output", "Schemata output", "Text output" and
-  "Diagrams". Leave out empty sections. If "Table output" is long, split off "Table output: columns"
-  and group that by database.
-- **JSON Schema.** At release, end the entry with a "JSON Schema" section, with an anchor such as
-  `{#v0-58-0-json-schema}`. Say whether people who validate the output or generate code need to
-  update, and link to the new and previous revisions. Only this heading and the version's need
-  permanent anchors.
-- **Opening line.** The table at the top of the page says which commands each section affects, so
-  don't repeat it. Explain a field here if several bullets depend on it.
+- **Sections.** Group the changes by the part of the output they affect, in this order: "General",
+  "Source", "Tables", "Database properties", "Catalogs", "Schemata", "Text output" and "Diagrams".
+  "General" is for changes that affect several parts. Leave out empty sections. If there are many
+  changes to columns, put them in their own "Columns" section before "Tables", grouped by database.
+- **Headings.** Link each heading to its reference page, if it has one, and give it an anchor that
+  starts with the version's, as in `### [Tables](/docs/inspect/table) {#v0-58-0-tables}`. The
+  automatic anchor would include the link's path.
+- **JSON Schema.** At release, end the entry with a "JSON Schema" section. Say whether people who
+  validate the output or generate code need to update, and link to the new and previous revisions.
+- **Opening line.** Add one only if several bullets depend on it, for example to explain a field. Start
+  "Database properties" by saying that they're in `--dbprops`, and if there are SQLite changes, that
+  those also apply to document sources.
 - **Bullets.** Write one bullet per change. Start with the change in bold: the database, then the
   field or flag, and what it does now. A reader who skims only the bold text should know whether the
   change affects them. Then say what it did before, if that isn't clear, and what to do about it, in
