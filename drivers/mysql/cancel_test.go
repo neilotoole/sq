@@ -116,13 +116,30 @@ func TestCancel(t *testing.T) {
 					_, err = conn.ExecContext(st.th.Context, "USE "+st.schema)
 					require.NoError(t, err)
 					id := connID(t, st.th, conn)
-					isRunning := func() bool {
+					processIs := func(cond string) bool {
 						var n int
 						require.NoError(t, db.QueryRowContext(st.th.Context,
-							"SELECT count(*) FROM information_schema.processlist WHERE id = ? AND command <> 'Sleep'",
+							"SELECT count(*) FROM information_schema.processlist WHERE id = ? AND command "+cond,
 							id).Scan(&n))
 						return n > 0
 					}
+
+					// The command is "Prepare" while the server prepares a statement. If that's canceled,
+					// go-sql-driver closes the connection.
+					isRunning := func() bool { return processIs("IN ('Query', 'Execute')") }
+
+					// The server answers a statement just before its process list shows the
+					// connection as idle.
+					waitIdle := func() {
+						t.Helper()
+						for deadline := time.Now().Add(10 * time.Second); processIs("<> 'Sleep'"); {
+							require.True(t, time.Now().Before(deadline), "statement didn't stop")
+							time.Sleep(20 * time.Millisecond)
+						}
+					}
+
+					// Otherwise, the query of connID could be taken for the write.
+					waitIdle()
 
 					ctx, cancel := context.WithCancel(st.th.Context)
 					defer cancel()
@@ -141,7 +158,9 @@ func TestCancel(t *testing.T) {
 					}
 					require.ErrorIs(t, err, context.Canceled)
 					require.Equal(t, tc.wantUnknown, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
-					require.False(t, isRunning())
+
+					// If the statement hadn't stopped, it would still be waiting for the lock.
+					waitIdle()
 
 					// Without the lock, the statement would complete now, if it hadn't stopped.
 					require.NoError(t, tx.Rollback())

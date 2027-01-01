@@ -112,6 +112,11 @@ $ sq sql --src @sakila/pg 'INSERT INTO account SELECT * FROM big_table'
 - **Not known:** `sq` prints `canceled: the write may have been saved`. For example, the server doesn't
   answer, or a connection proxy doesn't support canceling a statement.
 
+The same applies to `--insert`, which uses a transaction. If you stop it while Postgres commits the
+transaction, for example while it runs deferred triggers, `sq` asks Postgres to cancel the commit.
+If Postgres was only waiting for a synchronous replica, it stops waiting, and `sq` reports the rows as
+inserted. They're saved on the server, but may not be on the replica yet.
+
 `sq` always says that the write may have been saved if you stop one of these:
 
 - `CALL` or `DO`, because the code that it runs can commit some of its changes.
@@ -146,11 +151,26 @@ error for the unknown count.
 
 `sq` treats a [foreign table](https://www.postgresql.org/docs/current/ddl-foreign-data.html) as a
 table. To count its rows, `sq inspect` has to read them from the other server or file, which can be
-slow. If the server isn't available, or the file is missing, `sq inspect` stops with an error.
+slow. If the server isn't available, or the file is missing, `sq inspect` stops with an error. If it's a
+Postgres server that's available, but its table is gone, the row count is
+[unknown](#unknown-row-counts).
 
 [`sq diff`](/docs/diff) also counts the rows by default. To compare only the structure of the tables,
 use `--schema`. That doesn't read the foreign table's data, so it works even if the server isn't
 available.
+
+## Unknown row counts
+
+To count the rows of a view, `sq inspect` has to run its query. The
+[`row_count`](/docs/inspect/table#table-row_count) of a table or view is `-1`, which means unknown, if:
+
+- Postgres isn't ready to read it. Examples are a [materialized view](#materialized-views) that isn't
+  filled, and a view that calls `currval()` for a sequence that the session hasn't used.
+- Postgres can't find another table that it needs for the count. For example, a view can call a function
+  that reads a table that was dropped, or that isn't on the source's `search_path`.
+
+To see the reason, turn on [logging](/docs/config#logging). Other errors, such as a permission error,
+make `sq inspect` fail.
 
 ## Inspect field provenance
 
@@ -169,7 +189,7 @@ available.
 
 ### Per-table fields
 
-| Field       | Source                                                                                                                                   |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `row_count` | live `SELECT COUNT(*)`, or `-1` if Postgres can't read the rows yet, as for a [materialized view](#materialized-views) that isn't filled |
-| `size`      | `pg_total_relation_size('tbl')` — table data plus its indexes and TOAST segments                                                         |
+| Field       | Source                                                                           |
+| ----------- | -------------------------------------------------------------------------------- |
+| `row_count` | live `SELECT COUNT(*)`, or `-1` if it's [unknown](#unknown-row-counts)           |
+| `size`      | `pg_total_relation_size('tbl')` — table data plus its indexes and TOAST segments |

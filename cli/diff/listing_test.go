@@ -106,9 +106,10 @@ func TestDiff_SchemaOverride(t *testing.T) {
 // the other side. See #1563.
 //
 // The left source has a view, broken, whose underlying table was dropped (on
-// SQLite only), and a table t with one row. The right source has an empty
-// table, empty, and a table t with two other rows, so t differs in data and in
-// row count.
+// SQLite only), and a table t with one row. The view still has metadata, so a
+// schema diff reports its known schema and error without querying the listing.
+// The right source has an empty table, empty, and a table t with two other
+// rows, so t differs in data and in row count.
 func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 	const (
 		handleA = "@onelist_a"
@@ -166,13 +167,13 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 			name:    "schema_other_side_fails",
 			modes:   diff.Modes{Schema: true, RowCount: true},
 			failFor: handleB, tbl1: "broken", tbl2: "empty",
-			wantErr: "matches a table in source metadata",
+			wantDiffs: true,
 		},
 		{
 			name:    "schema_same_side_fails",
 			modes:   diff.Modes{Schema: true, RowCount: true},
 			failFor: handleA, tbl1: "broken", tbl2: "empty",
-			wantErr: "listing the tables of @onelist_a failed: injected failure",
+			wantDiffs: true,
 		},
 		{
 			name:    "schema_same_side_fails_absent",
@@ -261,7 +262,8 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 			require.NoError(t, cli.FinishRunInit(ctx, ru))
 			require.NoError(t, ru.Config.Collection.Add(srcA))
 			require.NoError(t, ru.Config.Collection.Add(srcB))
-			ru.Out = &bytes.Buffer{}
+			out := &bytes.Buffer{}
+			ru.Out = out
 
 			pr := output.NewPrinting()
 			modes := tc.modes
@@ -273,7 +275,7 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 				Colors:      diffdoc.NewColors(),
 				Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(ctx)),
 			}
-			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 			diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
 				if handle == tc.failFor {
@@ -296,6 +298,9 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.wantDiffs, hasDiffs)
+			if tc.modes.Schema && tc.tbl1 == "broken" {
+				require.Contains(t, out.String(), "no such table: main.gone")
+			}
 		})
 	}
 }
@@ -356,7 +361,7 @@ func TestExecTableDiff_HealthyFetchesNoTableNames(t *testing.T) {
 				Colors:      diffdoc.NewColors(),
 				Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(ctx)),
 			}
-			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 			var fetches atomic.Int32
 			diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
@@ -442,7 +447,7 @@ func testExecTableDiffInterruptedListing(t *testing.T, leftTable string, rightMa
 		Colors:      diffdoc.NewColors(),
 		Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(ctx)),
 	}
-	cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+	cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 	diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
 		if handle == srcA.Handle {
@@ -510,7 +515,7 @@ func TestExecTableDiff_ConnMaxOpenOne_ProbeLookup(t *testing.T) {
 			Modes:            &diff.Modes{Data: true},
 			Lines:            3,
 			HunkMaxSize:      1,
-			RecordHunkWriter: diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, 3),
+			RecordHunkWriter: diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, 3, false),
 			Colors:           pr.Diff,
 			Concurrency:      tuning.OptErrgroupLimit.Default(),
 		}, out
@@ -626,7 +631,7 @@ func TestExecTableDiff_StopQueryErrorNotDelayed(t *testing.T) {
 				Colors:      diffdoc.NewColors(),
 				Concurrency: 1,
 			}
-			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 			diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
 				if handle == srcA.Handle {

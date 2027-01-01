@@ -353,19 +353,21 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	ru.Cleanup.AddC(ru.MDCache)
 
 	dr.AddProvider(drivertype.SQLite, &sqlite3.Provider{Log: log})
-	dr.AddProvider(drivertype.Rqlite, &rqlite.Provider{Log: log})
+	dr.AddProvider(drivertype.Rqlite, &rqlite.Provider{Log: log, Shutdown: ru.Shutdown})
 	dr.AddProvider(drivertype.DuckDB, &duckdb.Provider{Log: log})
 	dr.AddProvider(drivertype.Pg, &postgres.Provider{
 		Log: log, Scrubber: ru.SecretRegistry.Scrubber(), Shutdown: ru.Shutdown,
 	})
-	dr.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
+	dr.AddProvider(drivertype.MSSQL, &sqlserver.Provider{
+		Log: log, Scrubber: ru.SecretRegistry.Scrubber(), Shutdown: ru.Shutdown,
+	})
 	dr.AddProvider(drivertype.MySQL, &mysql.Provider{
 		Log: log, Scrubber: ru.SecretRegistry.Scrubber(), Shutdown: ru.Shutdown,
 	})
 	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
 	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log, Scrubber: ru.SecretRegistry.Scrubber()})
 	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
-	dr.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: log})
+	dr.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: log, Shutdown: ru.Shutdown})
 	dr.AddProvider(drivertype.BigQuery, &bigquery.Provider{Log: log, Shutdown: ru.Shutdown})
 	csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.CSV, csvp)

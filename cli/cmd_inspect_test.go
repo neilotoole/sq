@@ -115,9 +115,6 @@ func requireMatchingProperties(t *testing.T, handle string, want, got map[string
 			case "table_list":
 				require.Equal(t, actorTableEntry(t, value), actorTableEntry(t, got[name]))
 				continue
-			case "module_list":
-				require.Equal(t, nativeModules(t, value), nativeModules(t, got[name]))
-				continue
 			}
 		}
 		require.True(t, reflect.DeepEqual(value, got[name]), "different setting: %s", name)
@@ -136,21 +133,6 @@ func actorTableEntry(t *testing.T, value any) map[string]any {
 	}
 	t.Fatal("main.actor missing from table_list")
 	return nil
-}
-
-func nativeModules(t *testing.T, value any) []string {
-	t.Helper()
-	// rqlite's SQLite engine registers pragma modules on demand. Other
-	// requests can register them between the two settings snapshots.
-	require.IsType(t, []any{}, value)
-	var names []string
-	for _, entry := range value.([]any) {
-		require.IsType(t, "", entry)
-		if module := entry.(string); !strings.HasPrefix(module, "pragma_") {
-			names = append(names, module)
-		}
-	}
-	return names
 }
 
 func TestCmdInspect_DuckDBRepository(t *testing.T) {

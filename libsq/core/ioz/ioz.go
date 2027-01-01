@@ -10,6 +10,7 @@ import (
 	"io"
 	mrand "math/rand"
 	"os"
+	"regexp"
 	"sync"
 	"time"
 
@@ -88,18 +89,41 @@ func MarshalYAML(v any) ([]byte, error) {
 // problem, as in "[9:16] int was used where mapping is expected". It omits the
 // YAML library's excerpt of the lines around that position, because in a
 // config file they can include a source's password. The library's error isn't
-// in the returned error's chain, because its text has the excerpt too.
+// in the returned error's chain, because its text has the excerpt too. For the
+// same reason, quoted text with a URL is replaced with "...".
 func UnmarshallYAML(data []byte, v any) error {
-	err := yaml.Unmarshal(data, v)
+	return unmarshalYAML(data, v)
+}
+
+// UnmarshalYAMLStrict is like UnmarshallYAML, but it returns an error if data
+// has a field that the struct it's decoded into doesn't have.
+func UnmarshalYAMLStrict(data []byte, v any) error {
+	return unmarshalYAML(data, v, yaml.Strict())
+}
+
+func unmarshalYAML(data []byte, v any, opts ...yaml.DecodeOption) error {
+	err := yaml.UnmarshalWithOptions(data, v, opts...)
 	yamlErr, ok := errors.AsType[yaml.Error](err)
 	if !ok {
 		return errz.Err(err)
 	}
 	if tok := yamlErr.GetToken(); tok != nil && tok.Position == nil {
 		// FormatError needs the position.
-		return errz.New(yamlErr.GetMessage())
+		return errz.New(redactYAMLError(yamlErr.GetMessage()))
 	}
-	return errz.New(yamlErr.FormatError(false, false))
+	return errz.New(redactYAMLError(yamlErr.FormatError(false, false)))
+}
+
+// yamlErrorURL matches the quoted text in a YAML error, if it has a URL. The
+// library doesn't escape a quote inside the text, so the match runs from the
+// first quote in the message to the last.
+var yamlErrorURL = regexp.MustCompile(`(?s)".*://.*"`)
+
+// redactYAMLError returns msg, a message from the YAML library, without any
+// URL that it quotes, such as a source's location that was taken for a field
+// name because of a typo.
+func redactYAMLError(msg string) string {
+	return yamlErrorURL.ReplaceAllString(msg, `"..."`)
 }
 
 var _ io.Reader = (*delayReader)(nil)

@@ -127,14 +127,20 @@ func scriptErrLine(stmt sqlsplit.Stmt, err error) int {
 // batchTokens returns the tokens of batch, other than comments and any semicolons that
 // it starts with.
 func batchTokens(batch string) []string {
+	toks, _ := tokens(batch) // For a script, an error isn't possible: the splitter has already read it.
+	return toks
+}
+
+// tokens is like batchTokens, but can return an error, such as for an unterminated quote.
+func tokens(batch string) ([]string, error) {
 	toks, err := sqlsplit.Tokens(batch, sqlsplit.SQLServer())
 	if err != nil {
-		return nil // Not possible, because the splitter has already read it.
+		return nil, errz.Err(err)
 	}
 	for len(toks) > 0 && toks[0] == ";" {
 		toks = toks[1:]
 	}
-	return toks
+	return toks, nil
 }
 
 // isLineOfBatch returns true if the line number of an error is known to be that of the

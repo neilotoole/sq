@@ -398,3 +398,27 @@ func TestDiff_ModeFlags_Invalid(t *testing.T) {
 		})
 	}
 }
+
+// TestDiff_DBProps_SQLiteModuleList verifies that a diff of two SQLite databases
+// with the same content has no difference in module_list. The other parts of the
+// diff run queries at the same time as the dbprops are read, and some SQLite
+// modules are added to a connection only when it first uses them.
+func TestDiff_DBProps_SQLiteModuleList(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`
+
+	th := testh.New(t)
+	left := newSQLiteSource(t, th, "@left", ddl)
+	right := newSQLiteSource(t, th, "@right", ddl)
+
+	for _, args := range [][]string{{"--all"}, {"--schema", "--dbprops"}, {"--data", "--dbprops"}} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Hush().Add(left, right)
+			// The databases have different file paths, so there's always a difference.
+			err := tr.Exec(append([]string{"diff", left.Handle, right.Handle}, args...)...)
+			require.Equal(t, 1, errz.ExitCode(err))
+			out := tr.Out.String()
+			require.Contains(t, out, "right.db")
+			require.NotRegexp(t, `(?m)^[-+]- (pragma|json)_`, out)
+		})
+	}
+}

@@ -53,13 +53,13 @@ func TestHunkDoc_ReadRoundTrip(t *testing.T) {
 	)
 	newDoc := func() *diffdoc.HunkDoc {
 		doc := diffdoc.NewHunkDoc(diffdoc.Title(title), []byte(hdr))
-		h1, err := doc.NewHunk(1)
+		h1, err := doc.NewHunk(1, 1, 1)
 		require.NoError(t, err)
 		_, err = h1.Write([]byte(" ctx\n-old\n+new\n"))
 		require.NoError(t, err)
 		h1.Seal([]byte("@@ -1,2 +1,2 @@\n"), nil)
 
-		h2, err := doc.NewHunk(10)
+		h2, err := doc.NewHunk(10, 10, 10)
 		require.NoError(t, err)
 		_, err = h2.Write([]byte(" more\n"))
 		require.NoError(t, err)
@@ -90,7 +90,7 @@ func TestHunkDoc_ReadRoundTrip(t *testing.T) {
 // poisoned the doc with an "unexpected zero read" error.
 func TestHunkDoc_ZeroLengthRead(t *testing.T) {
 	doc := diffdoc.NewHunkDoc(diffdoc.Title("T\n"), []byte("H\n"))
-	h, err := doc.NewHunk(1)
+	h, err := doc.NewHunk(1, 1, 1)
 	require.NoError(t, err)
 	_, err = h.Write([]byte("body\n"))
 	require.NoError(t, err)
@@ -136,13 +136,13 @@ func TestHunkDoc_DoubleSealPanics(t *testing.T) {
 func TestHunkDoc_NewHunkAfterSeal(t *testing.T) {
 	doc := diffdoc.NewHunkDoc(nil, nil)
 	doc.Seal(nil)
-	_, err := doc.NewHunk(1)
+	_, err := doc.NewHunk(1, 1, 1)
 	require.Error(t, err)
 }
 
 func TestHunk_DoubleSealPanics(t *testing.T) {
 	doc := diffdoc.NewHunkDoc(nil, nil)
-	h, err := doc.NewHunk(1)
+	h, err := doc.NewHunk(1, 1, 1)
 	require.NoError(t, err)
 	h.Seal(nil, nil)
 	require.Panics(t, func() { h.Seal(nil, nil) })
@@ -623,4 +623,45 @@ func TestExecute_NestedReportsOwnDiffersOnly(t *testing.T) {
 	_, err := diffdoc.Execute(context.Background(), io.Discard, 2, []*diffdoc.Differ{first, second})
 	require.ErrorIs(t, err, wantErr)
 	require.NoError(t, <-innerErrCh, "the inner Execute's output was complete before its parent was canceled")
+}
+
+func TestWriteLines(t *testing.T) {
+	testCases := []struct {
+		name, in, want string
+	}{
+		{name: "empty", in: "", want: ""},
+		{name: "one_line", in: "a\n", want: "<+a>\n"},
+		{name: "no_final_newline", in: "a\nb", want: "<+a>\n<+b>\n"},
+		{name: "blank_line", in: "a\n\nb\n", want: "<+a>\n<+>\n<+b>\n"},
+		{name: "carriage_return", in: "a\r\nb\n", want: "<+a\r>\n<+b>\n"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := &bytes.Buffer{}
+			require.NoError(t, diffdoc.WriteLines(buf, []byte("<+"), []byte(tc.in), []byte(">\n")))
+			require.Equal(t, tc.want, buf.String())
+		})
+	}
+}
+
+// TestWriteLines_oneWrite verifies that WriteLines writes text with a single
+// Write call, however many lines it has. A hunk's buffer can be a file, where a
+// call per line makes a large diff many times slower.
+func TestWriteLines_oneWrite(t *testing.T) {
+	w := &countWriter{}
+	require.NoError(t, diffdoc.WriteLines(w, []byte("+"), []byte("a\nb\nc\n"), []byte("\n")))
+	require.Equal(t, 1, w.count)
+
+	require.NoError(t, diffdoc.WriteLines(w, []byte("+"), nil, []byte("\n")))
+	require.Equal(t, 1, w.count, "nothing to write")
+}
+
+// countWriter counts the calls to Write.
+type countWriter struct {
+	count int
+}
+
+func (w *countWriter) Write(p []byte) (int, error) {
+	w.count++
+	return len(p), nil
 }

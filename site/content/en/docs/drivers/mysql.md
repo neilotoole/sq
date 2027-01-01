@@ -102,7 +102,16 @@ $ sq sql --src @sakila/my 'INSERT INTO account SELECT * FROM big_table'
 - **Not saved:** `sq` prints `canceled`. For exceptions, see below.
 - **Not known:** `sq` prints `canceled: the write may have been saved`. For example, the server doesn't
   answer, it has no connection left for the `KILL QUERY`, or a load balancer sends that connection to
-  another server.
+  another server. Behind a proxy such as ProxySQL or MaxScale, `sq` doesn't send a `KILL QUERY`,
+  because it could stop another client's statement.
+
+The same applies to `--insert` into an existing table, which uses a transaction. If you stop it while
+the server commits the transaction, for example while that waits for a lock or a replica, `sq` asks
+the server to stop the commit. If that isn't possible, `sq` still waits for up to 8 seconds for the
+commit to finish.
+
+With semi-synchronous replication, MySQL goes on waiting for the replica. MariaDB stops waiting, and
+`sq` reports the rows as inserted. They're saved on the server, but may not be on the replica yet.
 
 `sq` always says that the write may have been saved if you stop one of these:
 
@@ -110,6 +119,7 @@ $ sq sql --src @sakila/my 'INSERT INTO account SELECT * FROM big_table'
   commit some of its changes.
 - `OPTIMIZE`, `REPAIR`, `GRANT`, `REVOKE`, `DROP DATABASE`, or a `DROP` or `RENAME` of several tables.
   These can be left partly done.
+- `CREATE OR REPLACE TABLE` in MariaDB, because it can drop the old table first.
 - An `INSERT ... RETURNING` in MariaDB, because the server starts its result before it inserts the rows.
 
 In these cases, `sq` prints only `canceled`, although some rows can be saved:

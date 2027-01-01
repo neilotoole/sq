@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -311,7 +312,9 @@ func execInspect(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
+		bar := newDrawBar(ctx, fm)
 		err = ru.Writers.Metadata.TableMetadata(tblMeta)
+		bar.Stop()
 		if tblMeta.Error != "" {
 			// The output has what's known about the table, but the table
 			// itself couldn't be read, so the command fails. That takes
@@ -420,11 +423,24 @@ func writeSourceMetadata(ctx context.Context, ru *run.Run, src *source.Source, g
 	srcMeta.Location = src.Location
 	srcMeta.DBProperties = properties
 
+	bar := newDrawBar(ctx, fm)
 	err = ru.Writers.Metadata.SourceMetadata(srcMeta, !overviewOnly)
+	bar.Stop()
 	// Write the warnings even if the writer failed: a diagram has nothing to
 	// draw if no table could be read, and the warnings say why.
 	writeTableWarnings(ru, src.Handle, srcMeta.Tables)
 	return err
+}
+
+// newDrawBar returns a progress bar for writing metadata in format fm. Drawing an
+// image of a big schema can take many seconds. The other formats are fast, so for
+// those, the bar does nothing.
+func newDrawBar(ctx context.Context, fm format.Format) progress.Bar {
+	var prog *progress.Progress
+	if isFormat(fm, format.PNGERD, format.SVGERD) {
+		prog = progress.FromContext(ctx)
+	}
+	return prog.NewWaiter("Draw diagram", progress.OptMemUsage)
 }
 
 // writeTableWarnings writes a warning to stderr for each table in tbls that

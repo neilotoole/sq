@@ -1281,7 +1281,7 @@ func VerifyIntegrity(coll *Collection) (repaired bool, err error) {
 			return false, errz.Errorf("collection item %d is nil", i)
 		}
 
-		err := validSource(src)
+		err := ValidSource(src)
 		if err != nil {
 			return false, errz.Wrapf(err, "collection item %d", i)
 		}

@@ -3,11 +3,13 @@ package mysql
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	sqldriver "database/sql/driver"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq"
@@ -74,6 +77,13 @@ func TestCancel_Outcome(t *testing.T) {
 		{name: "exec_kill_refused", sql: insert, on: refuses, wantErr: true, wantUnknown: true},
 		{name: "exec_no_id", sql: insert, on: hasNoID, wantErr: true, wantUnknown: true},
 		{name: "exec_other_server", sql: insert, on: isOther, wantErr: true, wantUnknown: true},
+		{name: "exec_proxy", sql: insert, on: isProxy, wantErr: true, wantUnknown: true},
+		{name: "exec_replace_stopped", sql: "CREATE OR REPLACE TABLE a (b INT)", on: stops, wantErr: true, wantUnknown: true},
+		{name: "exec_read_only", sql: insert, params: "?rejectReadOnly=true", on: isReadOnly, wantErr: true},
+		{
+			name: "exec_several_read_only", sql: insert + "; " + insert, params: "?rejectReadOnly=true&multiStatements=true",
+			on: isReadOnly, wantErr: true, wantUnknown: true,
+		},
 		{name: "exec_call_stopped", sql: "CALL a()", on: stops, wantErr: true, wantUnknown: true},
 		{
 			name: "exec_several_stopped", sql: insert + "; SELECT 1", params: "?multiStatements=true",
@@ -118,7 +128,7 @@ func TestCancel_Outcome(t *testing.T) {
 
 			require.Equal(t, tc.wantAffected, affected)
 			wantKills := int64(1)
-			if tc.on == hasNoID || tc.on == isOther || tc.on == completesFirst {
+			if tc.on == hasNoID || tc.on == isOther || tc.on == isProxy || tc.on == completesFirst {
 				wantKills = 0
 			}
 			require.Equal(t, wantKills, srvr.kills.Load())
@@ -315,6 +325,256 @@ func TestCancel_DriverWrites(t *testing.T) {
 	}
 }
 
+// TestCancel_Truncate verifies the outcome of a Truncate that's canceled during its TRUNCATE, which
+// commits by itself.
+func TestCancel_Truncate(t *testing.T) {
+	t.Parallel()
+	for _, on := range []onCancel{completes, stops, ignores} {
+		t.Run(string(on), func(t *testing.T) {
+			t.Parallel()
+			srvr, _, g := openCancel(t, on, shortLimit, "")
+			affected, err := g.drvr.Truncate(srvr.cancelWhenRunning(t), g.src, "a", true)
+			if on == completes {
+				require.NoError(t, err)
+				require.Equal(t, int64(3), affected) // A real server has 0, and Truncate then counts the rows.
+				return
+			}
+			require.ErrorIs(t, err, context.Canceled)
+			require.NotContains(t, err.Error(), "transaction has already")
+			require.Equal(t, on == ignores, errz.Has[*driver.CanceledWriteError](err))
+		})
+	}
+}
+
+// TestCancel_Commit verifies the outcome of a transaction's commit if the user interrupts sq,
+// although the context of the transaction isn't canceled.
+func TestCancel_Commit(t *testing.T) {
+	t.Parallel()
+	const short = 200 * time.Millisecond
+
+	testCases := []struct {
+		name  string
+		on    onCancel
+		limit time.Duration
+
+		// runTime is how long the commit runs if it isn't stopped. If it's zero, the commit
+		// doesn't end by itself.
+		runTime time.Duration
+
+		// before is true if sq is interrupted before the commit starts.
+		before bool
+
+		readOnly    bool
+		wantErr     bool
+		wantUnknown bool
+	}{
+		{name: "stops", on: stops, limit: longLimit, wantErr: true},
+		{name: "completes", on: completes, limit: longLimit},
+		// Without the request for more time, sq would exit before the limit.
+		{name: "no_answer", on: ignores, limit: shutdown.BaseLimit + time.Second, wantErr: true, wantUnknown: true},
+		{name: "conn_lost", on: hangsUp, limit: longLimit, wantErr: true, wantUnknown: true},
+		{name: "session_ended", on: shutsDown, limit: longLimit, wantErr: true, wantUnknown: true},
+		// The server can't be asked to stop the commit, but it still answers.
+		{name: "proxy", on: isProxy, limit: longLimit, runTime: short},
+		{name: "refused", on: refuses, limit: longLimit, runTime: short},
+		{name: "proxy_no_answer", on: isProxy, limit: short, wantErr: true, wantUnknown: true},
+		{name: "read_only", on: ignores, limit: short, readOnly: true, wantErr: true},
+		{name: "not_sent", on: ignores, limit: longLimit, before: true, wantErr: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srvr, grace, g := openCancel(t, tc.on, tc.limit, "")
+			srvr.slowCommit, srvr.runTime = true, tc.runTime
+			tx, err := g.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: tc.readOnly})
+			require.NoError(t, err)
+
+			hardStop := make(chan error, 1)
+			interrupt := func() { hardStop <- grace.Wait(nil) } // As main does.
+			if tc.before {
+				go interrupt()
+				<-grace.Interrupted()
+			} else {
+				go func() {
+					<-srvr.running
+					interrupt()
+				}()
+			}
+
+			start := time.Now()
+			err = tx.Commit()
+			require.Less(t, time.Since(start), longLimit/2)
+			select {
+			case stopErr := <-hardStop:
+				require.Fail(t, "sq would have exited", "%v", stopErr)
+			default:
+			}
+			if !tc.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, tc.wantUnknown, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+			if tc.before {
+				require.Empty(t, srvr.running)
+			}
+			// The connection is closed, so nothing is left of the transaction.
+			require.Zero(t, g.db.Stats().OpenConnections)
+		})
+	}
+}
+
+// TestCancel_CommitConnLost verifies the error if the connection is lost just when the user
+// interrupts sq, before the driver has begun to cancel the commit.
+func TestCancel_CommitConnLost(t *testing.T) {
+	t.Parallel()
+	_, _, g := openCancel(t, stops, longLimit, "")
+	for range 200 {
+		grace := shutdown.New()
+		withConn(t, g, func(c *cancelConn) {
+			connector := *c.connector
+			connector.grace = grace
+			lost := *c
+			lost.connector, lost.implConn = &connector, lostConn{implConn: c.implConn, grace: grace}
+			err := (&cancelTx{conn: &lost, ctx: t.Context()}).Commit()
+			require.True(t, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+		})
+	}
+}
+
+// lostConn is a connection that's lost during a statement, just after the user has interrupted sq.
+type lostConn struct {
+	implConn
+	grace *shutdown.Grace
+}
+
+// ExecContext implements sqldriver.ExecerContext.
+func (c lostConn) ExecContext(context.Context, string, []sqldriver.NamedValue) (sqldriver.Result, error) {
+	force := make(chan os.Signal)
+	go func() { _ = c.grace.Wait(force) }()
+	<-c.grace.Interrupted()
+	close(force)
+	return nil, mysql.ErrInvalidConn
+}
+
+// TestCancel_CommitNotInterrupted verifies that a commit isn't cut short if the user doesn't
+// interrupt sq, and that later statements on the connection are canceled as usual.
+func TestCancel_CommitNotInterrupted(t *testing.T) {
+	t.Parallel()
+	srvr, _, g := openCancel(t, isProxy, longLimit, "")
+	srvr.slowCommit, srvr.runTime = true, 200*time.Millisecond
+	conn, err := g.db.Conn(t.Context())
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	tx, err := conn.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	<-srvr.running
+
+	srvr.runTime = 0
+	start := time.Now()
+	_, err = conn.ExecContext(srvr.cancelWhenRunning(t), insert)
+	require.True(t, errz.Has[*driver.CanceledWriteError](err))
+	require.Less(t, time.Since(start), longLimit/2)
+}
+
+// TestCancel_Rollback verifies that a slow rollback doesn't keep sq from exiting once the user
+// has interrupted it, and that it's waited for otherwise.
+func TestCancel_Rollback(t *testing.T) {
+	t.Parallel()
+	const rollbackTime = 2 * rollbackLimit
+	for _, interrupted := range []bool{true, false} {
+		t.Run(strconv.FormatBool(interrupted), func(t *testing.T) {
+			t.Parallel()
+			srvr, grace, g := openCancel(t, stops, longLimit, "")
+			srvr.rollbackTime = rollbackTime
+			hardStop := make(chan error, 1)
+			tx, err := g.db.BeginTx(t.Context(), nil) // As DBWriter does, its context isn't canceled.
+			require.NoError(t, err)
+			_, err = tx.ExecContext(srvr.cancelWhenRunning(t), insert)
+			require.ErrorIs(t, err, context.Canceled)
+			if interrupted {
+				go func() { hardStop <- grace.Wait(nil) }()
+			}
+
+			start := time.Now()
+			require.NoError(t, tx.Rollback())
+			took := time.Since(start)
+			<-srvr.rollbacks
+			if !interrupted {
+				require.GreaterOrEqual(t, took, rollbackTime)
+				return
+			}
+			require.Less(t, took, rollbackTime)
+			select {
+			case err = <-hardStop:
+				require.Fail(t, "sq would have exited", "%v", err)
+			default:
+			}
+		})
+	}
+}
+
+// TestCancel_Limit verifies that the driver waits no longer than its limit, although the server
+// stops answering at an awkward time.
+func TestCancel_Limit(t *testing.T) {
+	t.Parallel()
+	const limit = time.Second
+
+	t.Run("after_statement", func(t *testing.T) {
+		t.Parallel()
+		srvr, _, g := openCancel(t, stallsAfter, limit, "")
+		withConn(t, g, func(c *cancelConn) {
+			start := time.Now()
+			res, err := c.ExecContext(srvr.cancelWhenRunning(t), insert, nil)
+			require.NoError(t, err)
+			affected, err := res.RowsAffected()
+			require.NoError(t, err)
+			require.Equal(t, int64(3), affected)
+			require.Less(t, time.Since(start), 2*limit)
+			require.False(t, c.IsValid())
+		})
+	})
+
+	t.Run("session", func(t *testing.T) {
+		t.Parallel()
+		srvr, _, g := openCancel(t, stops, limit, "")
+		srvr.stallSession = true
+		start := time.Now()
+		_, err := g.db.ExecContext(srvr.cancelWhenRunning(t), insert)
+		require.True(t, errz.Has[*driver.CanceledWriteError](err))
+		require.Less(t, time.Since(start), 3*limit)
+	})
+
+	t.Run("closing_rows", func(t *testing.T) {
+		t.Parallel()
+		srvr, _, g := openCancel(t, ignores, limit, "")
+		srvr.sendRow = true
+		withConn(t, g, func(c *cancelConn) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			rows, err := c.QueryContext(ctx, "SELECT 1", nil)
+			require.NoError(t, err)
+			<-srvr.running
+			time.AfterFunc(200*time.Millisecond, cancel)
+			start := time.Now()
+			require.ErrorIs(t, rows.Close(), context.Canceled) // It reads the rest of the rows.
+			require.Less(t, time.Since(start), 2*limit)
+		})
+	})
+}
+
+func TestGreetingID(t *testing.T) {
+	greeting := append([]byte{0, 0, 0, 0, 10}, "9.0\x00\x01\x02\x03\x04salt"...)
+	id, ok := greetingID(greeting)
+	require.True(t, ok)
+	require.Equal(t, uint32(0x04030201), id)
+	for n := range len(greeting) - len("salt") {
+		_, ok = greetingID(greeting[:n])
+		require.False(t, ok, n)
+	}
+}
+
 // TestStmtEffect tests mayWrite and commitsPartway.
 func TestStmtEffect(t *testing.T) {
 	testCases := []struct {
@@ -358,6 +618,12 @@ func TestStmtEffect(t *testing.T) {
 		{sql: "DROP TABLE a, b", mayWrite: true, partway: true},
 		{sql: "drop database a", mayWrite: true, partway: true},
 		{sql: "CREATE DATABASE a", mayWrite: true},
+		{sql: "CREATE OR REPLACE DATABASE a", mayWrite: true, partway: true},
+		{sql: "create or replace table a as select 1", mayWrite: true, partway: true},
+		{sql: "CREATE OR REPLACE SEQUENCE a", mayWrite: true, partway: true},
+		{sql: "CREATE OR REPLACE VIEW a AS SELECT 1, 2", mayWrite: true},
+		{sql: "CREATE OR REPLACE USER a", mayWrite: true},
+		{sql: "CREATE OR REPLACE USER a, b", mayWrite: true, partway: true},
 		{sql: "CREATE USER a, b", mayWrite: true, partway: true},
 		{sql: "CREATE TABLE a (b INT, c INT)", mayWrite: true},
 		{sql: "ALTER TABLE a ADD b INT, ADD c INT", mayWrite: true},
@@ -385,6 +651,13 @@ const (
 	refuses   onCancel = "refuses"   // It has an error for the KILL.
 	hasNoID   onCancel = "has_no_id" // It has an error for the query for the ID.
 	isOther   onCancel = "is_other"  // The connection for the KILL is to another server.
+	isProxy   onCancel = "is_proxy"  // It has connection IDs of its own.
+
+	// isReadOnly refuses the statement as go-sql-driver's rejectReadOnly expects.
+	isReadOnly onCancel = "is_read_only"
+
+	// stallsAfter is like completes, but the server doesn't answer the next statement.
+	stallsAfter onCancel = "stalls_after"
 
 	// completesFirst is for a statement that completes while the client still connects to
 	// send the KILL.
@@ -418,6 +691,21 @@ type cancelServer struct {
 
 	// sendRow is true if the server sends a row before the statement is canceled.
 	sendRow bool
+
+	// rollbackTime is how long a ROLLBACK takes. The rollbacks channel gets a value for each.
+	rollbackTime time.Duration
+	rollbacks    chan struct{}
+
+	// slowCommit is true if a COMMIT runs until it's stopped too.
+	slowCommit bool
+
+	// runTime is how long a statement runs if it isn't stopped. If it's zero, the statement
+	// doesn't end by itself.
+	runTime time.Duration
+
+	// stallSession is true if the server doesn't end its answer to the query for the ID, except on
+	// the first connection.
+	stallSession bool
 }
 
 // openCancel returns a new cancelServer, and a grip for it with the given limit.
@@ -429,7 +717,7 @@ func openCancel(t *testing.T, on onCancel, limit time.Duration, params string) (
 	require.NoError(t, err)
 	s := &cancelServer{
 		running: make(chan struct{}, 1), killed: make(chan struct{}, 1), ended: make(chan bool, 1),
-		on: on, version: "9.0.0",
+		on: on, version: "9.0.0", rollbacks: make(chan struct{}, 10),
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -500,7 +788,11 @@ func (s *cancelServer) serve(ctx context.Context, conn *packetConn) {
 		<-ctx.Done()
 		return
 	}
-	conn.send(s.greeting(connID))
+	greetingID := connID
+	if s.on == isProxy {
+		greetingID += 100
+	}
+	conn.send(s.greeting(greetingID))
 	if conn.receive() == nil {
 		return
 	}
@@ -531,10 +823,26 @@ func (s *cancelServer) serve(ctx context.Context, conn *packetConn) {
 			}
 		case cmd[0] != comQuery:
 			return
-		case strings.HasPrefix(query, "SET "):
+		case strings.HasPrefix(query, "SET "), strings.HasPrefix(query, "START TRANSACTION"),
+			query == "COMMIT" && !s.slowCommit:
 			conn.send(okPacket(0))
+		case query == "ROLLBACK":
+			s.rollbacks <- struct{}{}
+			select {
+			case <-time.After(s.rollbackTime):
+			case <-ctx.Done():
+			}
+			conn.send(okPacket(0))
+		case strings.HasPrefix(query, "SELECT COUNT("):
+			conn.sendHeader(1)
+			conn.send(rowPacket("7"))
+			conn.send(eofPacket())
 		case query == "DO 0":
 			s.absorbs.Add(1)
+			if s.on == stallsAfter {
+				<-ctx.Done()
+				return
+			}
 			conn.send(okPacket(0))
 		case strings.HasPrefix(query, "SELECT CONNECTION_ID()"):
 			if s.on == hasNoID {
@@ -547,6 +855,10 @@ func (s *cancelServer) serve(ctx context.Context, conn *packetConn) {
 			}
 			conn.sendHeader(3)
 			conn.send(rowPacket(strconv.FormatInt(connID, 10), host, s.version))
+			if connID > 1 && s.stallSession {
+				<-ctx.Done()
+				return
+			}
 			conn.send(eofPacket())
 		case strings.HasPrefix(query, "KILL QUERY "):
 			s.kills.Add(1)
@@ -575,13 +887,20 @@ func (s *cancelServer) run(ctx context.Context, conn *packetConn) bool {
 		conn.send(rowPacket("1"))
 	}
 	s.running <- struct{}{}
+	var ended <-chan time.Time
+	if s.runTime > 0 {
+		ended = time.After(s.runTime)
+	}
 	select {
 	case <-s.killed:
+	case <-ended:
+		conn.send(okPacket(0))
+		return true
 	case <-ctx.Done():
 		return false
 	}
 	switch s.on {
-	case completes, completesFirst, completesSilently:
+	case completes, completesFirst, completesSilently, stallsAfter:
 		conn.send(okPacket(3))
 	case hangsUp:
 		return false
@@ -591,7 +910,9 @@ func (s *cancelServer) run(ctx context.Context, conn *packetConn) bool {
 	case ignores:
 		<-ctx.Done()
 		return false
-	case stops, refuses, hasNoID, isOther: // The last three don't get here.
+	case isReadOnly:
+		conn.send(errPacket(1290, "HY000", "The server is running with the --read-only option"))
+	case stops, refuses, hasNoID, isOther, isProxy: // The last four don't get here.
 		conn.send(errPacket(errNumQueryInterrupted, "70100", "Query execution was interrupted"))
 	}
 	return true

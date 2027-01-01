@@ -156,7 +156,7 @@ The project uses GitHub Actions and Netlify for continuous integration:
 | Manual `workflow_dispatch`          | `.github/workflows/site-publish-dispatch.yml` publishes docs or dependency changes before the next release                    |
 | Daily schedule / manual             | `.github/workflows/site-links-nightly.yml` runs an external link crawl and verifies published schemas                         |
 | Daily schedule / manual             | `.github/workflows/site-data-nightly.yml` refreshes `data/github.toml`; push triggers Site CI only (no production deploy)     |
-| Hourly schedule / manual            | `.github/workflows/site-gh-cards.yml` updates the [GitHub link card](#github-link-cards) data, without a deploy               |
+| Hourly schedule / manual            | `.github/workflows/site-link-cards.yml` updates the [GitHub link card](#github-link-cards) data, without a deploy             |
 
 Merging to `master` with changes under `site/**` or `jsonschema/**` runs Site CI (lint, build, artifact
 validation) but does **not** update production. Netlify's git integration remains
@@ -220,26 +220,32 @@ set without one). Revoke it if leaked, or if this workflow is removed.
 ### GitHub link cards
 
 Hovering over a link to a GitHub issue or PR shows a card with its title, state, author and date.
-The browser gets the data from sq.io and never contacts GitHub:
+[`link-hovercard`](https://github.com/neilotoole/link-hovercard) shows the cards. It's an npm
+package, and its GitHub Action collects the data. The browser gets the data from sq.io and never
+contacts GitHub:
 
-1. Each hour, [`site-gh-cards.yml`](../.github/workflows/site-gh-cards.yml) looks up every issue
+1. Each hour, [`site-link-cards.yml`](../.github/workflows/site-link-cards.yml) looks up every issue
    and PR that `content/` and `layouts/` link to on `master`. It replaces the only commit on the
-   `site-gh-cards` branch with the result, `gh-cards.json`. If a run fails, the last file stays.
-2. A rewrite in `static/_redirects` serves that file at `/gh-cards.json`.
-3. Each site build saves a copy as `/gh-cards-saved.json`. The page uses it if:
-   - it can't load `/gh-cards.json`
+   `site-link-hovercard` branch with the result, `cards.json`. If a run fails, the last file stays.
+   GitHub skips many scheduled runs, so the real gap is often several hours. To update the cards now,
+   start the workflow by hand.
+2. A rewrite in `static/_redirects` serves that file at `/link-hovercard/cards.json`.
+3. Each site build saves a copy as `/link-hovercard-saved/cards.json`. The page uses it if:
+   - it can't load `/link-hovercard/cards.json`
    - a link is on the released site but no longer on `master`
-   - the entry in `/gh-cards.json` is one that the released script can't show
+   - the entry in `/link-hovercard/cards.json` is one that the released script can't show
 
 If neither file has a card for a link, the link works without one. An issue or PR that's no longer
-available on GitHub has a `null` entry in `/gh-cards.json`, and gets no card.
+available on GitHub has a `null` entry in `/link-hovercard/cards.json`, and gets no card.
 
-A local build has no `/gh-cards.json`, so it uses the saved copy. `make site-local` doesn't fetch
-one unless you set `SQ_SITE_OFFLINE=0`. To see cards for links you've just added, write the copy
-yourself, and it will be used until the next build that isn't offline:
+A local build has no `/link-hovercard/cards.json`, so it uses the saved copy. `make site-local`
+doesn't fetch one unless you set `SQ_SITE_OFFLINE=0`. To see cards for links you've just added,
+write the copy yourself from `site/`, and it will be used until the next build that isn't offline.
+Don't use `bunx`, which can download and run a different version:
 
 ```bash
-GITHUB_TOKEN=$(gh auth token) bun scripts/gen-gh-cards.js static/gh-cards-saved.json
+GITHUB_TOKEN=$(gh auth token) node_modules/.bin/link-hovercard \
+  --out static/link-hovercard-saved content layouts
 ```
 
 ### Commands

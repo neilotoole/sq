@@ -2,6 +2,7 @@ package diff
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -488,6 +490,56 @@ func runRecordDifferStop(t *testing.T, numLines, hunkMaxSize, stopAfter int, equ
 	require.NoError(t, err)
 
 	return string(out)
+}
+
+// failOnTextBuffer is an [ioz.Buffer] that fails each write that contains text
+// with err.
+type failOnTextBuffer struct {
+	ioz.Buffer
+	err  error
+	text string
+}
+
+func (b *failOnTextBuffer) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), b.text) {
+		return 0, b.err
+	}
+	return b.Buffer.Write(p)
+}
+
+// TestExecAndSeal_noteWriteError verifies that a failed write of the stop
+// trailer, or of the positional fallback note, fails the doc. Otherwise, the
+// diff would end without saying that it's incomplete, or how rows were aligned.
+func TestExecAndSeal_noteWriteError(t *testing.T) {
+	for _, text := range []string{"stopped after", "no usable primary key"} {
+		t.Run(text, func(t *testing.T) {
+			errFull := errors.New("disk full")
+			var canceled []error
+			rd := &recordDiffer{
+				cfg:       &Config{HunkMaxSize: 5000, StopAfter: 1, RecordHunkWriter: &fakeHunkWriter{}},
+				recMetaFn: func() (rm1, rm2 record.Meta) { return nil, nil },
+				cancelFn:  func(err error) { canceled = append(canceled, err) },
+			}
+			doc := diffdoc.NewHunkDoc(nil, nil, diffdoc.OptBufferFactory(func() ioz.Buffer {
+				return &failOnTextBuffer{Buffer: ioz.NewDefaultBuffer(), err: errFull, text: text}
+			}))
+
+			ch := make(chan record.Pair, 1)
+			ch <- record.NewPair(0, record.Record{"a"}, record.Record{"b"})
+			close(ch)
+			dbCtx, dbCancel := context.WithCancelCause(t.Context())
+			dbCancel(errz.ErrStop)
+
+			rd.execAndSeal(t.Context(), dbCtx, ch, doc)
+
+			require.ErrorIs(t, doc.Err(), errFull)
+			require.Len(t, canceled, 1)
+			require.ErrorIs(t, canceled[0], errFull)
+			got, err := io.ReadAll(doc)
+			require.ErrorIs(t, err, errFull)
+			require.Empty(t, got, "should not print part of a diff")
+		})
+	}
 }
 
 // TestStopTrailer_PresentWhenTruncated verifies that execAndSeal appends a
@@ -1801,4 +1853,19 @@ func TestCollate_CancelBeforeClose(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestErrTableNoMeta_ListedOrUnknown preserves coverage of #1563 for drivers
+// that still return no table metadata when a listed object's dependency is
+// missing. SQLite now returns partial metadata for such views (#2482).
+func TestErrTableNoMeta_ListedOrUnknown(t *testing.T) {
+	ctx := context.Background()
+	td := source.Table{Handle: "@src", Name: "broken"}
+	nfe := &driver.NotExistError{Name: "gone"}
+	require.ErrorContains(t, errTableNoMeta(ctx, td, nfe, listedPresent),
+		"matches a table in source metadata")
+	unknown := &sideListing{l: listingUnknown, err: errz.New("injected listing failure")}
+	require.ErrorContains(t, errTableNoMeta(ctx, td, nfe, unknown), "injected listing failure")
+	require.NoError(t, errTableNoMeta(ctx, td, nfe, listedAbsent))
+	require.NoError(t, errTableNoMeta(ctx, td, &driver.NotExistError{Name: "broken"}, unknown))
 }

@@ -218,8 +218,8 @@ jq: `.error` · string
 The reason that `sq` couldn't read the table. The table is still listed, but without its columns, and
 its [`row_count`](#table-row_count) is `-1`. Not present for a table that `sq` can read.
 
-At present, only a SQLite [virtual table](/docs/drivers/sqlite#unreadable-virtual-tables) can have an
-error. To list the tables that have one:
+At present, only a SQLite [virtual table or view](/docs/drivers/sqlite#unreadable-tables-and-views)
+can have an error. To list the tables that have one:
 
 ```shell
 $ sq inspect @docs --json | jq -r '.tables[] | select(.error) | "\(.name): \(.error)"'
@@ -245,7 +245,8 @@ The number of rows in the table or view. Always present.
 A count of `-1` means the number of rows is unknown, as for a view on
 [Databricks](/docs/drivers/databricks#row-counts) or [BigQuery](/docs/drivers/bigquery#inspect), most
 views and some tables on [ClickHouse](/docs/drivers/clickhouse#row-counts), a Postgres materialized
-view that [isn't filled](/docs/drivers/postgres#materialized-views), any
+view that [isn't filled](/docs/drivers/postgres#materialized-views) or a Postgres view or table that
+[can't be counted](/docs/drivers/postgres#unknown-row-counts), any
 [Cassandra](/docs/drivers/cassandra#inspect) table, a SQL Server view that can't be counted, such
 as most views that the login can't read, or a table with an [`error`](#table-error). Leave those out
 when you add up counts:

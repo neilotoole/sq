@@ -450,5 +450,8 @@ func getDiffRecordWriter(
 		return nil, errz.Errorf("no diff record writer impl for format: %s", f)
 	}
 
-	return diff.NewRecordHunkWriterAdapter(pr, recWriterFn, lines), nil
+	// JSONL and JSONA print one line per row and nothing else, so the line
+	// numbers in their hunk headers are already row numbers.
+	showRows := f != format.JSONL && f != format.JSONA
+	return diff.NewRecordHunkWriterAdapter(pr, recWriterFn, lines, showRows), nil
 }

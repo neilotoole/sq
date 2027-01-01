@@ -267,7 +267,7 @@ func FuzzExpand(f *testing.F) {
 			return
 		}
 
-		sentinel := fmt.Sprintf(userinfoSentinelFmt, 0)
+		const sentinel = userinfoSentinel
 		u, err := url.Parse(template[:phs[0].start] + sentinel + template[phs[0].end:])
 		if err != nil || u.User == nil {
 			return

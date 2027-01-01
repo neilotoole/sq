@@ -52,7 +52,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Site Publish (release)      | `site-publish-release.yml`  | stable release published                                                          | Auto-publish sq.io                                                                           | n/a                                                |
 | Site Publish to Netlify     | `site-publish-netlify.yml`  | `workflow_call`                                                                   | Shared build, upload, post-deploy smoke                                                      | n/a                                                |
 | Site data (nightly)         | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                                         | Refresh `site/data/github.toml`                                                              | n/a                                                |
-| Site GitHub cards (hourly)  | `site-gh-cards.yml`         | hourly at :17, dispatch                                                           | Publish `gh-cards.json` to the `site-gh-cards` branch, for the cards on sq.io's GitHub links | n/a                                                |
+| Site link cards (hourly)    | `site-link-cards.yml`       | hourly at :17, dispatch                                                           | Publish the card data to the `site-link-hovercard` branch, for cards on sq.io's GitHub links | n/a                                                |
 | Site Links (nightly)        | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                                         | External link crawl                                                                          | n/a                                                |
 
 "Gates" means a `needs:` edge that stops a later job on the release path. On a PR the only
@@ -120,7 +120,7 @@ All times UTC.
 
 | Time                      | Workflow                   | What                                                                                     |
 | ------------------------- | -------------------------- | ---------------------------------------------------------------------------------------- |
-| :17 every hour            | Site GitHub cards (hourly) | look up the GitHub issues and PRs that sq.io links to, and publish the card data         |
+| :17 every hour            | Site link cards (hourly)   | look up the GitHub issues and PRs that sq.io links to, and publish the card data         |
 | 02:41 Sunday              | Fuzz                       | each `libsq` fuzz target for five minutes                                                |
 | 04:00 daily except Monday | DB integration (scheduled) | full-suite coverage plus DB coverage at the version bookends                             |
 | 05:00 Monday              | DB integration (scheduled) | full-suite coverage plus DB coverage at every version, and Databricks and BigQuery tests |
@@ -171,18 +171,18 @@ flowchart LR
 
 ### Manual dispatch
 
-| Workflow                                 | Inputs                                                       | Use it to                                                                              |
-| ---------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Main Pipeline                            | none                                                         | run the full suite against a branch                                                    |
-| DB integration (scheduled)               | `mode: bookends \| all`                                      | run both coverage suites, with DB legs at bookends or every supported version          |
-| DB integration                           | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
-| CodeQL, Test Install                     | none                                                         | on demand                                                                              |
-| Test install.sh                          | none                                                         | test a branch's `install.sh`                                                           |
-| Docker Smoke                             | none                                                         | build and smoke-test a branch's Docker images                                          |
-| Repology check                           | none                                                         | check downstream packages, e.g. a few days after a release                             |
-| SLQ parse corpus                         | none                                                         | refresh the corpus from `master` on demand                                             |
-| Site Publish (dispatch)                  | `confirm: DEPLOY`, optional message                          | publish sq.io from `master` between releases                                           |
-| Site data, Site GitHub cards, Site Links | none                                                         | on demand                                                                              |
+| Workflow                               | Inputs                                                       | Use it to                                                                              |
+| -------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Main Pipeline                          | none                                                         | run the full suite against a branch                                                    |
+| DB integration (scheduled)             | `mode: bookends \| all`                                      | run both coverage suites, with DB legs at bookends or every supported version          |
+| DB integration                         | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
+| CodeQL, Test Install                   | none                                                         | on demand                                                                              |
+| Test install.sh                        | none                                                         | test a branch's `install.sh`                                                           |
+| Docker Smoke                           | none                                                         | build and smoke-test a branch's Docker images                                          |
+| Repology check                         | none                                                         | check downstream packages, e.g. a few days after a release                             |
+| SLQ parse corpus                       | none                                                         | refresh the corpus from `master` on demand                                             |
+| Site Publish (dispatch)                | `confirm: DEPLOY`, optional message                          | publish sq.io from `master` between releases                                           |
+| Site data, Site link cards, Site Links | none                                                         | on demand                                                                              |
 
 Dispatch from the Actions tab or `gh workflow run <file> --ref <branch> -f key=value`. Every job
 in `test-install.yml` requires a `refs/tags/v*` ref, so dispatch it against a release tag;
@@ -616,16 +616,17 @@ The binaries are signed as `Developer ID Application: Neil O'Toole (KY4LAGE98R)`
 `MACOS_*` secrets are in the [secrets inventory](#secrets-inventory). Without `MACOS_SIGN_P12`, as in
 a local build, GoReleaser skips signing.
 
-Notarization requires the hardened runtime, which restricts what a process can do. `sq` needs two
-exceptions, in [`packages/macos/sq.entitlements`](../packages/macos/sq.entitlements):
+Notarization requires the hardened runtime, which restricts what a process can do. `sq` needs an
+exception, in [`packages/macos/sq.entitlements`](../packages/macos/sq.entitlements):
 
-| Entitlement                        | Why `sq` needs it                                                                                                               |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `allow-unsigned-executable-memory` | `go-graphviz` uses `wazero`, which generates machine code when `sq` starts. Without this, macOS kills `sq` at startup on arm64. |
-| `disable-library-validation`       | DuckDB extensions aren't signed by our team. Without this, they fail to load.                                                   |
+| Entitlement                  | Why `sq` needs it                                                             |
+| ---------------------------- | ----------------------------------------------------------------------------- |
+| `disable-library-validation` | DuckDB extensions aren't signed by our team. Without this, they fail to load. |
 
-A new dependency that generates code or loads libraries may need another one. Keep comments out of
-the entitlements file, because it's embedded in the signature as is.
+A new dependency that generates code or loads libraries may need another one. For example,
+`wazero`, which `sq` no longer uses, needs `allow-unsigned-executable-memory`: without it, macOS
+kills `sq` on arm64. Keep comments out of the entitlements file, because it's embedded in the
+signature as is.
 
 GoReleaser fails if Apple rejects a binary or takes over 18 minutes, but not if a missing secret
 makes it skip signing or notarization. So
@@ -840,9 +841,9 @@ in containers, so a change is tested before it ships with a release
 leg per case, so adding a case to the script adds a leg.
 
 Each case starts from a fresh container and runs `install.sh` as a user would. The cases cover each
-package manager path except paru, an older or newer release already installed, our repo being
-unreachable, and a wrong signing key, and they check that `install.sh` never installs Sequoia, the
-distros' own `sq`, nor replaces it. With apt, yum, apk, pacman and xbps, if Sequoia is installed,
+package manager path except paru, an older or newer release already installed, our repo or GitHub
+being unreachable, and a wrong signing key, and they check that `install.sh` never installs Sequoia,
+the distros' own `sq`, nor replaces it. With apt, yum, apk, pacman and xbps, if Sequoia is installed,
 `install.sh` must stop before it changes anything. A case where `install.sh` must fail also checks
 for the expected error, so it can't pass by failing for another reason. See the script for the
 cases.
@@ -890,13 +891,11 @@ Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). T
   results with its base branch's, so both workflows run on every PR: with one missing, it can't
   tell which alerts are new. Both are advisory, so an alert, or a false positive, doesn't block a merge.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
-  dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
-- **OSV Scanner ignore files** (`osv-scanner.toml`, `site/osv-scanner.toml`): advisories that
-  don't affect `sq` or the site build, each with a reason. OSV Scanner, and OpenSSF Scorecard's
-  Vulnerabilities check, apply each file only to the manifests in its own directory. The root
-  file covers `go.mod` and matches the Dependency Review allowlist. The site file covers
-  `site/bun.lock`; its entries expire, so they come back for review (see
-  [`site/AGENTS.md`](../site/AGENTS.md)).
+  dependency changes on PRs. No advisories are allow-listed.
+- **OSV Scanner ignore file** (`site/osv-scanner.toml`): advisories that don't affect the site
+  build, each with a reason. OSV Scanner, and OpenSSF Scorecard's Vulnerabilities check, apply the
+  file only to the manifests in its own directory, so it covers `site/bun.lock` but not `go.mod`.
+  Its entries expire, so they come back for review (see [`site/AGENTS.md`](../site/AGENTS.md)).
 - **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the `sq` module and the
   `tools/*` modules), root Bun packages, `site/` Bun packages, Dockerfiles, and GitHub Actions
   pins. Triage with the [`sq-dependabot`](../.agents/skills/sq-dependabot/) maintainer skill.

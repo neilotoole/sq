@@ -282,6 +282,13 @@ func (t *Table) Append(row []string) {
 	t.lines = append(t.lines, line)
 }
 
+// RowHeight returns the number of lines that the row at index i, in the order
+// that the rows were appended, takes in the output. It's more than one if a
+// cell has several lines.
+func (t *Table) RowHeight(i int) int {
+	return t.rs[i]
+}
+
 // AppendBulk allows support for Bulk Append
 // Eliminates repeated for loops
 func (t *Table) AppendBulk(rows [][]string) {

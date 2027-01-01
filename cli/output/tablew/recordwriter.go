@@ -21,6 +21,10 @@ type recordWriter struct {
 
 // NewRecordWriter returns a RecordWriter for text table output.
 func NewRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
+	return newRecordWriter(out, pr)
+}
+
+func newRecordWriter(out io.Writer, pr *output.Printing) *recordWriter {
 	pr = pr.Scoped(theme.ScopeTable)
 	tbl := &table{out: out, pr: pr, header: pr.ShowHeader}
 	w := &recordWriter{tbl: tbl}

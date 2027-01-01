@@ -47,14 +47,23 @@ func TestDiff_NoRowCounts(t *testing.T) {
 	require.Equal(t, 1, errz.ExitCode(err), "%v", err)
 	require.Contains(t, out, "\n view_count: 1\n")
 
+	_, err = run("--counts", "@nocount_a", "@nocount_b")
+	require.Equal(t, 2, errz.ExitCode(err), "%v", err)
+	require.ErrorContains(t, err, "row count is unknown for 2 tables: @nocount_a.vw, @nocount_b.vw")
+
+	// The view has an error only if sq tried to count its rows. Compare it with a
+	// different table, so that the output shows the error.
+	const wantErr = "-error: integer overflow\n"
+	out, err = run("--schema", "@nocount_a.vw", "@nocount_b.tbl")
+	require.Equal(t, 1, errz.ExitCode(err), "%v", err)
+	require.NotContains(t, out, wantErr)
 	for _, args := range [][]string{
-		{"@nocount_a", "@nocount_b"},
-		{"--counts", "@nocount_a", "@nocount_b"},
-		{"--schema", "--counts", "@nocount_a.vw", "@nocount_b.vw"},
+		{"@nocount_a.vw", "@nocount_b.tbl"},
+		{"--schema", "--counts", "@nocount_a.vw", "@nocount_b.tbl"},
 	} {
-		_, err = run(args...)
-		require.Equal(t, 2, errz.ExitCode(err), args)
-		require.ErrorContains(t, err, "integer overflow", args)
+		out, err = run(args...)
+		require.Equal(t, 1, errz.ExitCode(err), "%v: %v", args, err)
+		require.Contains(t, out, wantErr, args)
 	}
 }
 

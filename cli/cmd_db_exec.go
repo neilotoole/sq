@@ -30,6 +30,9 @@ If --file is specified, the SQL is read from that file; otherwise if --command
 is specified, that command string is used; otherwise the SQL commands are
 read from stdin.
 
+Execution stops at the first error, and sq exits with a non-zero code. For a
+Postgres source, a script can continue after errors with "\set ON_ERROR_STOP off".
+
 If --print or --print-long are specified, the SQL is not executed, but instead
 the db-native command is printed to stdout. Note that the output will include DB
 credentials.`,
@@ -48,7 +51,7 @@ credentials.`,
 
   # Print the db-native command, but don't execute it
   $ sq db exec -f query.sql --print
-  psql -d 'postgres://alice:abc123@db.acme.com:5432/sales' -f query.sql
+  psql -q -v ON_ERROR_STOP=1 -d 'postgres://alice:abc123@db.acme.com:5432/sales' -f query.sql
 
   # Execute against an alternative catalog or schema
   $ sq db exec @sakila_pg --src.schema inventory.public -f query.sql`,

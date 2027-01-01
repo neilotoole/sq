@@ -703,7 +703,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 		return nil, false, err
 	}
 
-	cfg, err := mysql.ParseDSN(dsn)
+	cfg, err := parseDSN(dsn)
 	if err != nil {
 		return nil, false, locationError(src, err)
 	}
@@ -739,10 +739,10 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 
 	db = sql.OpenDB(&connector{
 		Connector: impl,
+		cfg:       cfg,
 		log:       d.log,
 		grace:     d.shutdown,
 		limit:     d.cancelLimit,
-		multi:     cfg.MultiStatements,
 	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, tinyInt1IsBool, nil
@@ -791,25 +791,38 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	var beforeCount int64
 	err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+stringz.BacktickQuote(tbl)).Scan(&beforeCount)
 	if err != nil {
-		return 0, errz.Append(errw(err), errw(tx.Rollback()))
+		return 0, errz.Append(errw(err), rollbackErr(tx))
 	}
 
 	affected, err = sqlz.ExecAffected(ctx, tx, "TRUNCATE TABLE "+stringz.BacktickQuote(tbl))
 	if err != nil {
-		return affected, errz.Append(errw(err), errw(tx.Rollback()))
+		return affected, errz.Append(errw(err), rollbackErr(tx))
 	}
+
+	// TRUNCATE has committed already, so this only ends the tx. It fails if ctx was canceled
+	// meanwhile, but the rows are gone all the same.
+	lg.WarnIfError(d.log, lgm.TxCommit, errw(tx.Commit()))
 
 	if affected != 0 {
 		// Note: At the time of writing, this doesn't happen:
 		// zero is always returned (which we don't like).
 		// If this changes (driver changes?) then we'll revisit.
 		d.log.Warn("Unexpectedly got non-zero rows affected from TRUNCATE", lga.Count, affected)
-		return affected, errw(tx.Commit())
+		return affected, nil
 	}
 
 	// TRUNCATE succeeded, therefore tbl is empty, therefore
 	// the count of truncated rows must be beforeCount?
-	return beforeCount, errw(tx.Commit())
+	return beforeCount, nil
+}
+
+// rollbackErr rolls back tx, and returns any error. If the context of tx was canceled,
+// database/sql has rolled it back already, and that's not an error.
+func rollbackErr(tx *sql.Tx) error {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return errw(err)
+	}
+	return nil
 }
 
 // dsnFromLocation builds the mysql driver DSN from src.Location.
@@ -838,12 +851,29 @@ func dsnFromText(loc string, parseTime bool) (string, error) {
 	// Convert the location to the desired driver DSN.
 	// Location: 	mysql://sakila:p_ssW0rd@localhost:3306/sqtest?allowOldPasswords=1
 	// Driver DSN:	sakila:p_ssW0rd@tcp(localhost:3306)/sqtest?allowOldPasswords=1
-	cfg, err := mysql.ParseDSN(u.DSN)
+	cfg, err := parseDSN(u.DSN)
 	if err != nil {
-		return "", errz.Err(err)
+		return "", err
 	}
 	cfg.ParseTime = parseTime
 	return cfg.FormatDSN(), nil
+}
+
+// parseDSN is mysql.ParseDSN, but it returns an error if the DSN has the param "strict", whatever
+// its value. The library removed that param, and panics if it's there.
+func parseDSN(dsn string) (cfg *mysql.Config, err error) {
+	defer func() {
+		switch r := recover().(type) {
+		case nil:
+		case string:
+			cfg, err = nil, errz.New(r)
+		default:
+			panic(r) // It's a bug, such as a runtime.Error.
+		}
+	}()
+
+	cfg, err = mysql.ParseDSN(dsn)
+	return cfg, errz.Err(err)
 }
 
 // locationError returns the error for src if its location can't be parsed. Arg err is the error
@@ -852,7 +882,7 @@ func locationError(src *source.Source, err error) error {
 	accepts := func(text string) bool {
 		dsn, parseErr := dsnFromText(text, true)
 		if parseErr == nil {
-			_, parseErr = mysql.ParseDSN(dsn)
+			_, parseErr = parseDSN(dsn)
 		}
 		return parseErr == nil
 	}

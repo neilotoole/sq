@@ -108,10 +108,10 @@ fi
 pass "/install.sh resolves to a shell script"
 
 # The data for the cards on GitHub links: the hourly file, which Netlify gets from
-# the site-gh-cards branch, and the copy that the build saves. The links work
+# the site-link-hovercard branch, and the copy that the build saves. The links work
 # without them, so only warn.
-for path in /gh-cards.json /gh-cards-saved.json; do
-	if curl -fsS --max-time 20 "${BASE_URL}${path}" | jq -e '.cards | length > 0' >/dev/null; then
+for path in /link-hovercard/cards.json /link-hovercard-saved/cards.json; do
+	if curl -fsS --max-time 20 "${BASE_URL}${path}" | jq -e '.version == 1 and any(.cards[]; . != null)' >/dev/null; then
 		pass "${path} has GitHub link cards"
 	else
 		warn "${path} has no GitHub link cards"

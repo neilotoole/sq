@@ -95,8 +95,10 @@ const (
 
 	// NoRowCounts doesn't count any rows. Each table's RowCount is -1, unknown,
 	// even if the database has the count at hand. All other metadata is the same
-	// as with WithRowCounts. A table or view that can't be counted can still have
-	// metadata, but one that doesn't exist is still a [NotExistError].
+	// as with WithRowCounts, with one exception: if a table or view can't be
+	// counted, WithRowCounts can return an error, or set [metadata.Table.Error] and
+	// leave out the columns, where NoRowCounts returns its metadata. One that
+	// doesn't exist is still a [NotExistError].
 	//
 	// Getting the other metadata can still run the query of a view. SQLite has to,
 	// to find the kind of a column that has no declared type, such as sum(x).

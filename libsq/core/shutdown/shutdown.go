@@ -3,6 +3,8 @@
 package shutdown
 
 import (
+	"context"
+	"errors"
 	"os"
 	"slices"
 	"sync"
@@ -45,8 +47,13 @@ type Grace struct {
 	// channel is closed when notify returns.
 	shown map[string]chan struct{}
 
+	// interrupted is closed when Wait is called.
+	interrupted chan struct{}
+
 	// holds are the current holds, oldest first.
 	holds []*hold
+
+	interruptOnce sync.Once
 
 	mu sync.Mutex
 
@@ -62,7 +69,9 @@ type hold struct {
 
 // New returns a new Grace.
 func New() *Grace {
-	return &Grace{changed: make(chan struct{}, 1), shown: map[string]chan struct{}{}}
+	return &Grace{
+		changed: make(chan struct{}, 1), shown: map[string]chan struct{}{}, interrupted: make(chan struct{}),
+	}
 }
 
 // Hold asks for up to HoldLimit, instead of BaseLimit, if sq is interrupted
@@ -96,6 +105,91 @@ func (g *Grace) Hold(msg string) (release func()) {
 	})
 }
 
+// Interrupted returns a channel that's closed when the user interrupts sq. It's for work whose
+// context isn't canceled, and that can be cut short, such as rolling back a transaction. The
+// channel of a nil *Grace is nil, so it blocks forever.
+func (g *Grace) Interrupted() <-chan struct{} {
+	if g == nil {
+		return nil
+	}
+	return g.interrupted
+}
+
+// OnInterrupt has fn called when the user interrupts sq, or at once if that has happened already.
+// It's for a call that has no context, such as the commit of a transaction. The caller must call
+// stop when that call has ended. If sq has been interrupted by then, fn has been called when stop
+// returns. After that, fn isn't called. The stop func can be called more than once.
+func (g *Grace) OnInterrupt(fn func()) (stop func()) {
+	if g == nil {
+		return func() {}
+	}
+	fn = sync.OnceFunc(fn)
+	fnIfInterrupted := func() {
+		select {
+		case <-g.interrupted:
+			fn()
+		default:
+		}
+	}
+	fnIfInterrupted()
+
+	stopped := make(chan struct{})
+	go func() {
+		select {
+		case <-stopped:
+		case <-g.interrupted:
+			select {
+			case <-stopped:
+			default:
+				fn()
+			}
+		}
+	}()
+	return sync.OnceFunc(func() {
+		close(stopped)
+		fnIfInterrupted() // The goroutine may not have got to it.
+	})
+}
+
+// Extend returns a context for a request that the server can't be asked to stop, such as a
+// write. If ctx is canceled, the returned context lives on for up to limit, so that the
+// caller can wait for the server's answer, and Extend holds with msg in the meantime: see
+// [Grace.Hold]. If ctx has a deadline, the returned context has the same one.
+//
+// The caller must call stop when the request has ended. After that, msg isn't shown. The stop
+// func can be called more than once.
+func (g *Grace) Extend(ctx context.Context, limit time.Duration, msg string) (
+	extended context.Context, stop func(),
+) {
+	extended, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	if deadline, ok := ctx.Deadline(); ok {
+		cancelParent := cancel
+		var cancelChild context.CancelFunc
+		extended, cancelChild = context.WithDeadline(extended, deadline)
+		cancel = func() { cancelChild(); cancelParent() }
+	}
+
+	handled := make(chan struct{})
+	unwatch := context.AfterFunc(ctx, func() {
+		defer close(handled)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			return // The deadline passed.
+		}
+		defer g.Hold(msg)()
+		select {
+		case <-extended.Done():
+		case <-time.After(limit):
+			cancel()
+		}
+	})
+	return extended, sync.OnceFunc(func() {
+		cancel()
+		if !unwatch() {
+			<-handled
+		}
+	})
+}
+
 // SetNotify sets the function that shows the message of a hold to the user. It's
 // called for one message at a time, but not by the goroutine that called Hold. The
 // release func of the hold doesn't return while its message is being shown, so the
@@ -115,6 +209,7 @@ func (g *Grace) SetNotify(fn func(msg string)) {
 // force got a value, because the user interrupted sq again. If the command
 // finishes first, sq exits while Wait is still waiting.
 func (g *Grace) Wait(force <-chan os.Signal) error {
+	g.interruptOnce.Do(func() { close(g.interrupted) })
 	start := time.Now()
 	for {
 		pause, ok := g.next(start)
