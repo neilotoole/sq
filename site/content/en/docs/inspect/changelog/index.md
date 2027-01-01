@@ -24,8 +24,9 @@ a change that can break a script.
 
 ## Unreleased {#unreleased}
 
-On Postgres, check any script that adds up row counts. On any database, check scripts that read the
-SVG diagrams.
+On Postgres and SQLite, check any script that adds up row counts. On SQLite, a source that has a view
+`sq` can't read no longer fails, so check any script that relies on that. On any database, check
+scripts that read the SVG diagrams.
 
 ### All commands
 
