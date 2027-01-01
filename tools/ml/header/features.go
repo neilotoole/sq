@@ -198,8 +198,8 @@ func scoresCmd(fs *flag.FlagSet, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return errz.Err(err)
 	}
-	if fs.NArg() != 2 || *path == "" {
-		return errz.New("scores: need -model, SAMPLES and OUT")
+	if fs.NArg() != 2 || *path == "" || *first < 1 {
+		return errz.New("scores: need -model, SAMPLES and OUT, and at least 1 for -first")
 	}
 	model, err := loadModel(*path)
 	if err != nil {

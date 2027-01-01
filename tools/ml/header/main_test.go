@@ -134,6 +134,7 @@ func TestScores_First(t *testing.T) {
 	all := scoresOf("600")
 	require.Contains(t, all, `"id":"a"`)
 	require.Contains(t, all, `"id":"b"`)
+	require.ErrorContains(t, run([]string{"scores", "-first", "0", "-model", model, set, "unused"}, nil), "at least 1")
 	one := scoresOf("1")
 	require.NotContains(t, one, `"id":"b"`)
 	require.True(t, one != "" && strings.HasPrefix(all, one))

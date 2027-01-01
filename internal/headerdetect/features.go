@@ -20,7 +20,7 @@ const (
 	numFit      = 14
 	numShape    = 2*numRowShape + numFit
 
-	// NumNameFeatures is how many numbers NameFeatures returns.
+	// NumNameFeatures is how many numbers NameFeatures returns for each list of names.
 	NumNameFeatures = 4
 )
 

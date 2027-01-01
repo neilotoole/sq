@@ -25,7 +25,9 @@ Run "go run ./header COMMAND -h" for the flags of a command.`
 func main() {
 	// The tables are small and many, so by default the garbage collector runs all the time, and the CPUs wait
 	// for each other. This takes about a fifth less time, and uses up to 1 GB more memory.
-	debug.SetGCPercent(400)
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(400)
+	}
 	if err := run(os.Args[1:], os.Stdout); err != nil {
 		logError(os.Stderr, err.Error())
 		os.Exit(1)

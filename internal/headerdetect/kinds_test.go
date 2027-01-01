@@ -52,6 +52,8 @@ func TestDetectHeaderKinds_Long(t *testing.T) {
 		{"float", "1." + zeros, kind.Float},
 		{"exponent", "1." + zeros + "e5", kind.Float},
 		{"formatted number", "$1,234." + zeros, kind.Float},
+		{"time with a long fraction", "2024-01-02T10:00:00." + zeros + "Z", kind.Datetime},
+		{"time with many spaces", "2024-01-02" + strings.Repeat(" ", 120) + "10:00:00", kind.Datetime},
 		{"number and spaces", "5" + strings.Repeat(" ", 120), kind.Float},
 	}
 	for _, tc := range testCases {

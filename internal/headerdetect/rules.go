@@ -54,14 +54,30 @@ func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
 // numberChars are the characters of a number, with its formatting.
 const numberChars = "0123456789+-.,$% \t\n\f\r"
 
-// isLongText reports whether s is text because it's too long to be anything else
-// but a number, and isn't one. The kind detector would try s as a date in every
-// layout that it knows, and each try copies s into an error. That's slow for a
-// value such as the outline of a map.
+// isLongText reports whether s is text because it's too long to be a number or a
+// time. The kind detector would try s as a time in every layout that it knows, and
+// each try copies s into an error. That's slow for a value such as the outline of
+// a map.
+//
+// A number only has numberChars and an exponent. A time can be this long only if
+// it has many digits in a fraction of a second, or many spaces.
 func isLongText(s string) bool {
-	return len(s) > 100 && strings.ContainsFunc(s, func(r rune) bool {
-		return r != 'e' && r != 'E' && !strings.ContainsRune(numberChars, r)
-	})
+	if len(s) <= 100 {
+		return false
+	}
+	var run int // How many digits and spaces there are in a row.
+	var isOther bool
+	for _, r := range s {
+		if r == ' ' || (r >= '0' && r <= '9') {
+			if run++; run > 20 {
+				return false
+			}
+			continue
+		}
+		run = 0
+		isOther = isOther || (r != 'e' && r != 'E' && !strings.ContainsRune(numberChars, r))
+	}
+	return isOther
 }
 
 // formattedNumberRegex matches a number that has separators between thousands,
