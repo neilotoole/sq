@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/markdownw"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/timez"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -142,6 +144,35 @@ func TestRecordWriter_EscapeInlineSyntax(t *testing.T) {
 			require.Equal(t, want, buf.String())
 		})
 	}
+}
+
+// TestRecordWriter_EscapeTimeFormat verifies that a formatted date or time is
+// escaped like other cell text, because a custom format can have any
+// characters in it.
+func TestRecordWriter_EscapeTimeFormat(t *testing.T) {
+	const want = `| a | b | c |
+| --- | --- | --- |
+| 2020 &amp; &lt;11&gt; &vert; x | 2020 &amp; &lt;12&gt; &vert; x | 13 &amp; &lt;14&gt; &vert; x |
+`
+
+	ctx := context.Background()
+	recMeta := testh.NewRecordMeta(
+		[]string{"a", "b", "c"},
+		[]kind.Kind{kind.Datetime, kind.Date, kind.Time},
+	)
+	tm := time.Date(2020, time.November, 12, 13, 14, 15, 0, time.UTC)
+
+	pr := output.NewPrinting()
+	pr.FormatDatetime = timez.FormatFunc("%Y & <%m> | x")
+	pr.FormatDate = timez.FormatFunc("%Y & <%d> | x")
+	pr.FormatTime = timez.FormatFunc("%H & <%M> | x")
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewRecordWriter(buf, pr)
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{tm, tm, tm}}))
+	require.NoError(t, w.Close(ctx))
+	require.Equal(t, want, buf.String())
 }
 
 // TestRecordWriter_NullAfterValue verifies that a NULL cell is rendered
