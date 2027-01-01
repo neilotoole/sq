@@ -26,9 +26,9 @@ import (
 )
 
 // sqliteServer is an HTTP server that runs the queries it gets, as an rqlite node
-// does, on a SQLite database. It's for tests of databases that have a
-// view or virtual table that can't be read: in the shared rqlite test database, one
-// of those would fail other tests.
+// does, on a SQLite database. With it, a test doesn't need an rqlite server, and can
+// have a view or virtual table that can't be read, which would fail other tests in the
+// shared rqlite test database.
 type sqliteServer struct {
 	// backend is the server's SQLite database, for changing it directly.
 	backend *sql.DB
@@ -340,7 +340,8 @@ func TestIsUnreadableErr(t *testing.T) {
 		{msg: "database disk image is malformed", codes: &codes{Code: 11, ExtendedCode: 11}},
 		{msg: "database is locked", codes: &codes{Code: 5, ExtendedCode: 5}},
 		{msg: "disk I/O error", codes: &codes{Code: 10, ExtendedCode: 10}},
-		{msg: "not authorized", codes: &codes{Code: 23, ExtendedCode: 23}},
+		// A view reads a pragma that the server refuses.
+		{msg: "not authorized", codes: &codes{Code: 23, ExtendedCode: 23}, want: true},
 		// Without codes, as from an old server, or for an error that isn't SQLite's.
 		{msg: "no such module: fts4", want: true},
 		{msg: "query timeout"},
@@ -348,6 +349,10 @@ func TestIsUnreadableErr(t *testing.T) {
 	for _, tc := range testCases {
 		err := errw(gorqlite.StatementErrors{&gorqlite.StatementError{Message: tc.msg, SQLite: tc.codes}})
 		require.Equal(t, tc.want, isUnreadableErr(err), "%s: %+v", tc.msg, tc.codes)
+		// When reading the columns of all tables, the plain code for a corrupt database
+		// can also be about one table.
+		wantMayBe := tc.want || (tc.codes != nil && tc.codes.Code == 11)
+		require.Equal(t, wantMayBe, mayBeUnopenable(err), "%s: %+v", tc.msg, tc.codes)
 	}
 	require.False(t, isUnreadableErr(nil))
 	require.False(t, mayBeUnopenable(nil))
@@ -483,35 +488,73 @@ func TestMetadata_Unreadable_ConcurrentDDL(t *testing.T) {
 	})
 }
 
-// TestMetadata_Unreadable_Requests verifies that views and virtual tables that can
-// be read don't add a request for each, and that one that can't doesn't add a
-// request for each of the others.
-func TestMetadata_Unreadable_Requests(t *testing.T) {
-	requests := func(counts driver.RowCounts, views int, stmts ...string) int64 {
-		s := newSQLiteServer(t, `CREATE TABLE actor (id)`)
-		for i := range views {
-			s.exec(t, fmt.Sprintf(`CREATE VIEW v%d AS SELECT * FROM actor`, i))
+// TestMetadata_Unreadable_NotAuthorized tests a view that reads a pragma that the
+// server refuses, as rqlite does from v10.11.2. If the server refuses a pragma that
+// the driver itself needs, that's still an error.
+func TestMetadata_Unreadable_NotAuthorized(t *testing.T) {
+	s := newSQLiteServer(t, `CREATE TABLE actor (id)`, `CREATE VIEW vw AS SELECT * FROM pragma_cache_size`)
+	refuse := func(substrs ...string) {
+		s.beforeQuery = func(query string) any {
+			for _, substr := range substrs {
+				if strings.Contains(query, substr) {
+					return codedErrResult("not authorized", 23, 23)
+				}
+			}
+			return nil
 		}
-		s.exec(t, stmts...)
+	}
+
+	refuse(`FROM "vw"`)
+	for _, counts := range []driver.RowCounts{driver.WithRowCounts, driver.NoRowCounts} {
 		all, err := getAllTableMetadata(t.Context(), s.db, "main", counts)
 		require.NoError(t, err)
-		require.Len(t, all, 1+views+len(stmts))
+		require.Equal(t, []string{"actor", "vw"}, tableNames(all))
+		require.Empty(t, all[0].Error)
+		requireUnreadable(t, all[1], "not authorized")
+		single, err := getTableMetadata(t.Context(), s.db, "vw", counts)
+		require.NoError(t, err)
+		requireUnreadable(t, single, "not authorized")
+	}
+
+	refuse("pragma_table_xinfo")
+	_, err := getAllTableMetadata(t.Context(), s.db, "main", driver.WithRowCounts)
+	require.ErrorContains(t, err, "not authorized")
+}
+
+// TestMetadata_Unreadable_Requests verifies that the number of requests doesn't
+// grow with the number of views, whether or not they can be read, and that the rows
+// of each table are counted only once.
+func TestMetadata_Unreadable_Requests(t *testing.T) {
+	requests := func(counts driver.RowCounts, views int, viewQuery string) int64 {
+		s := newSQLiteServer(t, `CREATE TABLE actor (id)`)
+		for i := range views {
+			s.exec(t, fmt.Sprintf(`CREATE VIEW v%d AS %s`, i, viewQuery))
+		}
+		counted := 0
+		s.beforeQuery = func(query string) any {
+			counted += strings.Count(query, "COUNT(*)")
+			return nil
+		}
+		all, err := getAllTableMetadata(t.Context(), s.db, "main", counts)
+		require.NoError(t, err)
+		require.Len(t, all, 1+views)
+		require.LessOrEqual(t, counted, 1+views)
 		return s.requests.Load()
 	}
 
-	none := requests(driver.WithRowCounts, 0)
-	require.Equal(t, none, requests(driver.WithRowCounts, 400))
+	const ok = `SELECT * FROM actor`
+	none := requests(driver.WithRowCounts, 0, ok)
+	require.Equal(t, none, requests(driver.WithRowCounts, 400, ok))
 
 	// Without counts, there's no request for those, but one to open the views.
-	require.Equal(t, none-1, requests(driver.NoRowCounts, 0))
-	require.Equal(t, none, requests(driver.NoRowCounts, 400))
+	require.Equal(t, none-1, requests(driver.NoRowCounts, 0, ok))
+	require.Equal(t, none, requests(driver.NoRowCounts, 400, ok))
 
-	for _, stmt := range []string{
-		`CREATE VIEW broken AS SELECT * FROM gone`,
-		`CREATE VIEW broken AS SELECT * FROM actor LIMIT 'x'`,
-	} {
-		require.Less(t, requests(driver.WithRowCounts, 400, stmt), none+30, stmt)
-	}
+	// There's one more request to check that the views still exist. If they can't be
+	// opened, there are three more: to list them, to open them, and to read the
+	// columns of the other tables.
+	require.Equal(t, none+1, requests(driver.WithRowCounts, 400, `SELECT * FROM actor LIMIT 'x'`))
+	require.Equal(t, none+4, requests(driver.WithRowCounts, 400, `SELECT * FROM gone`))
 }
 
 // TestMetadata_TriggerWithViewName verifies that a view that has the same name as a

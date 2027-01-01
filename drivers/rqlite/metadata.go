@@ -1106,15 +1106,13 @@ func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table
 // getTblRowCounts returns the row count of each of the named tables, or the reason
 // that it couldn't be counted, such as that the table was dropped.
 //
-// The query has a scalar subquery for each table:
-//
-//	SELECT (SELECT COUNT(*) FROM "actor"), (SELECT COUNT(*) FROM "address")
-//
 // It doesn't join a SELECT per table with UNION ALL, as the sqlite3 driver
 // does, because preparing about 200 of those crashes the rqlite server where
-// threads have small stacks, as in its Alpine image (gh2263).
+// threads have small stacks, as in its Alpine image (gh2263). Nor does it use
+// one SELECT with a subquery per table, because then a table that can't be
+// counted fails the whole query, and the others must be counted again.
 func getTblRowCounts(ctx context.Context, db sqlz.DB, names []string) ([]tblResult, error) {
-	return selectPerTable(ctx, db, names, "(SELECT COUNT(*) FROM %s)")
+	return selectPerTable(ctx, db, names, "COUNT(*) FROM %s")
 }
 
 // getSourceMetadata builds the Source-level metadata for grip.

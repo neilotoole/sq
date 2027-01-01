@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/rqlite/gorqlite"
@@ -12,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -22,7 +24,7 @@ import (
 // view of a table that was dropped. The error is confined to that table's
 // metadata, so that it doesn't fail inspection of the whole source. It matches
 // the sqlite3 driver, except that it looks for those tables only if there's a
-// sign of one, and tests many in one query, because each query is a request.
+// sign of one, and tests many in one request.
 // See: https://github.com/neilotoole/sq/issues/2482
 
 // getUnreadableTable returns metadata for tblName, with [metadata.Table.Error]
@@ -119,53 +121,96 @@ type tblResult struct {
 
 // selectPerTable returns the value of an integer expression for each of the named
 // tables, in the same order. Arg exprTpl is the expression, with a %s verb for the
-// quoted name of the table. It makes a single round-trip per batch, so that the
-// number of requests doesn't grow with each table.
+// quoted name of the table. If a table can't be read, or was dropped, the error is
+// in the result of that table. Any other error is returned.
 //
-// If a batch fails because one of its tables can't be read, or was dropped, each
-// half of the batch is queried separately, and so on, until the error can be set in
-// the result of that table. Any other error is returned.
+// It sends a query for each table, but many in one request, so that the number of
+// requests doesn't grow with each table. The server returns a result or an error for
+// each query, so one that fails doesn't affect the others.
 func selectPerTable(ctx context.Context, db sqlz.DB, names []string, exprTpl string) ([]tblResult, error) {
-	// SQLite allows 2000 result columns by default (SQLITE_MAX_COLUMN).
+	// This limits how much work is done in one request, which can time out.
 	const maxBatch = 500
 
-	results := make([]tblResult, len(names))
-	for start := 0; start < len(names); start += maxBatch {
-		end := min(start+maxBatch, len(names))
-		if err := selectBatch(ctx, db, names[start:end], exprTpl, results[start:end]); err != nil {
+	results := make([]tblResult, 0, len(names))
+	for batch := range slices.Chunk(names, maxBatch) {
+		stmts := make([]gorqlite.ParameterizedStatement, len(batch))
+		for i, name := range batch {
+			stmts[i].Query = "SELECT " + fmt.Sprintf(exprTpl, stringz.DoubleQuote(name))
+		}
+		qrs, err := queryBatch(ctx, db, stmts)
+		if err != nil {
 			return nil, err
+		}
+		for i := range qrs {
+			result, resultErr := newTblResult(&qrs[i])
+			if resultErr != nil {
+				return nil, resultErr
+			}
+			results = append(results, result)
 		}
 	}
 	return results, nil
 }
 
-// selectBatch implements [selectPerTable] for one batch of names, which must not be
-// empty. It sets the elements of results, which has the same length.
-func selectBatch(ctx context.Context, db sqlz.DB, names []string, exprTpl string, results []tblResult) error {
-	exprs := make([]string, len(names))
-	dests := make([]any, len(names))
-	for i, name := range names {
-		exprs[i] = fmt.Sprintf(exprTpl, stringz.DoubleQuote(name))
-		dests[i] = &results[i].val
+// newTblResult returns the result in qr, which is that of a query that returns an
+// integer. If qr has an error that isn't about one table, that's returned instead.
+func newTblResult(qr *gorqlite.QueryResult) (result tblResult, err error) {
+	if qr.Err != nil {
+		if err = errwStatement(qr.Err); !isUnreadableErr(err) {
+			return result, err
+		}
+		result.err = err
+		return result, nil
 	}
-
-	err := errw(db.QueryRowContext(ctx, "SELECT "+strings.Join(exprs, ", ")).Scan(dests...))
-	switch {
-	case err == nil:
-		return nil
-	case !isUnreadableErr(err):
-		return err
-	case len(names) == 1:
-		results[0].err = err
-		return nil
+	if !qr.Next() {
+		return result, errz.New("rqlite: query for a table returned no rows")
 	}
-
-	half := len(names) / 2
-	if err = selectBatch(ctx, db, names[:half], exprTpl, results[:half]); err != nil {
-		return err
-	}
-	return selectBatch(ctx, db, names[half:], exprTpl, results[half:])
+	return result, errz.Err(qr.Scan(&result.val))
 }
+
+// queryBatch runs stmts, which must be queries, in a single request, and returns
+// the result of each. If a query fails, its result has the error. The returned error
+// is for the request as a whole. Arg db must be a *sql.DB or *sql.Conn.
+func queryBatch(ctx context.Context, db sqlz.DB, stmts []gorqlite.ParameterizedStatement,
+) (results []gorqlite.QueryResult, err error) {
+	var conn *sql.Conn
+	switch db := db.(type) {
+	case *sql.DB:
+		if conn, err = db.Conn(ctx); err != nil {
+			return nil, errw(err)
+		}
+		defer lg.WarnIfFuncError(lg.FromContext(ctx), lgm.CloseConn, conn.Close)
+	case *sql.Conn:
+		conn = db
+	default:
+		return nil, errz.Errorf("rqlite: query batch: unsupported db type %T", db)
+	}
+
+	err = conn.Raw(func(raw any) error {
+		gc, ok := raw.(gorqliteQueryer)
+		if !ok {
+			return errz.Errorf("rqlite: driver conn is %T, expected gorqlite-backed", raw)
+		}
+		var queryErr error
+		results, queryErr = gc.QueryParameterizedContext(ctx, stmts)
+		return queryErr
+	})
+	if _, ok := errors.AsType[gorqlite.StatementErrors](err); err != nil && !ok {
+		return nil, errw(err)
+	}
+	if len(results) != len(stmts) {
+		return nil, errz.Errorf("rqlite: query batch: expected %d results but got %d", len(stmts), len(results))
+	}
+	return results, nil
+}
+
+// gorqliteQueryer is the method of gorqlite's connection that runs many queries in
+// one request. See gorqliteWriter for why it's an interface.
+type gorqliteQueryer interface {
+	QueryParameterizedContext(context.Context, []gorqlite.ParameterizedStatement) ([]gorqlite.QueryResult, error)
+}
+
+var _ gorqliteQueryer = (*gorqlite.Connection)(nil)
 
 // newUnreadableTable returns metadata for a virtual table or view that can't be
 // read because of cause. See [sl3shared.NewUnreadableTable].
@@ -216,11 +261,12 @@ func isUnreadableErr(err error) bool {
 		sqliteSchema      = 17 // The schema changed.
 		sqliteTooBig      = 18 // A string or blob is too long.
 		sqliteMismatch    = 20 // For example, a LIMIT that isn't an integer.
+		sqliteAuth        = 23 // For example, a view reads a pragma that the server refuses.
 		sqliteRange       = 25 // For example, an FTS5 column number that's out of range.
 		sqliteCorruptVTab = 267
 	)
 	switch stmtErr.SQLite.Code {
-	case sqliteError, sqliteTooBig, sqliteMismatch, sqliteRange:
+	case sqliteError, sqliteTooBig, sqliteMismatch, sqliteAuth, sqliteRange:
 		return true
 	case sqliteSchema:
 		// If the schema changed after the server prepared the query, SQLite prepares
