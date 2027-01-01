@@ -1216,17 +1216,11 @@ short_column_names: 1
 soft_heap_limit: 0
 synchronous: 1
 table_list:
-- name: nicer_but_slower_film_list
-  ncol: 8
+- name: actor
+  ncol: 4
   schema: main
   strict: 0
-  type: view
-  wr: 0
-- name: customer_list
-  ncol: 9
-  schema: main
-  strict: 0
-  type: view
+  type: table
   wr: 0
 - name: actor_info
   ncol: 4
@@ -1234,49 +1228,25 @@ table_list:
   strict: 0
   type: view
   wr: 0
-- name: rental
-  ncol: 7
+- name: address
+  ncol: 8
   schema: main
   strict: 0
   type: table
   wr: 0
-- name: store
-  ncol: 4
-  schema: main
-  strict: 0
-  type: table
-  wr: 0
-- name: sales_by_film_category
-  ncol: 2
-  schema: main
-  strict: 0
-  type: view
-  wr: 0
-- name: payment
-  ncol: 7
-  schema: main
-  strict: 0
-  type: table
-  wr: 0
-- name: staff
-  ncol: 11
-  schema: main
-  strict: 0
-  type: table
-  wr: 0
-- name: inventory
-  ncol: 4
-  schema: main
-  strict: 0
-  type: table
-  wr: 0
-- name: sales_by_store
+- name: category
   ncol: 3
   schema: main
   strict: 0
-  type: view
+  type: table
   wr: 0
-- name: film_actor
+- name: city
+  ncol: 4
+  schema: main
+  strict: 0
+  type: table
+  wr: 0
+- name: country
   ncol: 3
   schema: main
   strict: 0
@@ -1288,14 +1258,20 @@ table_list:
   strict: 0
   type: table
   wr: 0
-- name: category
-  ncol: 3
+- name: customer_list
+  ncol: 9
+  schema: main
+  strict: 0
+  type: view
+  wr: 0
+- name: film
+  ncol: 13
   schema: main
   strict: 0
   type: table
   wr: 0
-- name: address
-  ncol: 8
+- name: film_actor
+  ncol: 3
   schema: main
   strict: 0
   type: table
@@ -1306,32 +1282,20 @@ table_list:
   strict: 0
   type: table
   wr: 0
-- name: film
-  ncol: 13
-  schema: main
-  strict: 0
-  type: table
-  wr: 0
-- name: city
-  ncol: 4
-  schema: main
-  strict: 0
-  type: table
-  wr: 0
-- name: staff_list
-  ncol: 8
-  schema: main
-  strict: 0
-  type: view
-  wr: 0
 - name: film_list
   ncol: 8
   schema: main
   strict: 0
   type: view
   wr: 0
-- name: sqlite_schema
-  ncol: 5
+- name: film_text
+  ncol: 3
+  schema: main
+  strict: 0
+  type: table
+  wr: 0
+- name: inventory
+  ncol: 4
   schema: main
   strict: 0
   type: table
@@ -1342,26 +1306,62 @@ table_list:
   strict: 0
   type: table
   wr: 0
+- name: nicer_but_slower_film_list
+  ncol: 8
+  schema: main
+  strict: 0
+  type: view
+  wr: 0
+- name: payment
+  ncol: 7
+  schema: main
+  strict: 0
+  type: table
+  wr: 0
+- name: rental
+  ncol: 7
+  schema: main
+  strict: 0
+  type: table
+  wr: 0
+- name: sales_by_film_category
+  ncol: 2
+  schema: main
+  strict: 0
+  type: view
+  wr: 0
+- name: sales_by_store
+  ncol: 3
+  schema: main
+  strict: 0
+  type: view
+  wr: 0
+- name: sqlite_schema
+  ncol: 5
+  schema: main
+  strict: 0
+  type: table
+  wr: 0
 - name: sqlite_sequence
   ncol: 2
   schema: main
   strict: 0
   type: table
   wr: 0
-- name: film_text
-  ncol: 3
+- name: staff
+  ncol: 11
   schema: main
   strict: 0
   type: table
   wr: 0
-- name: actor
+- name: staff_list
+  ncol: 8
+  schema: main
+  strict: 0
+  type: view
+  wr: 0
+- name: store
   ncol: 4
-  schema: main
-  strict: 0
-  type: table
-  wr: 0
-- name: country
-  ncol: 3
   schema: main
   strict: 0
   type: table
