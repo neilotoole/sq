@@ -3,7 +3,9 @@ package driver
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -125,4 +127,48 @@ func DefaultStmtClass(stmt sqlsplit.Stmt, execModeFor func(string) (dialect.Exec
 		mode, err := execModeFor(stmt.Verb)
 		return StmtClass{Query: err == nil && mode == dialect.ExecModeQuery}
 	}
+}
+
+// MayWrite returns true if query, which has returned results from the database of drvr,
+// isn't known to only read. It can have more than one statement. It isn't run. MayWrite
+// doesn't know what a function does. See also QueryWriteDetector.
+func MayWrite(drvr SQLDriver, query string) bool {
+	if d, ok := drvr.(QueryWriteDetector); ok {
+		return d.QueryMayWrite(query, true)
+	}
+	scripter, ok := drvr.(Scripter)
+	if !ok {
+		return true
+	}
+	rules := scripter.ScriptSupport().Rules
+	splitter := sqlsplit.New(strings.NewReader(query), rules)
+	for {
+		stmt, err := splitter.Next()
+		if err != nil {
+			return !errors.Is(err, io.EOF)
+		}
+		if stmtMayWrite(stmt, rules) {
+			return true
+		}
+	}
+}
+
+// stmtMayWrite is MayWrite for one statement, if there's no QueryWriteDetector.
+func stmtMayWrite(stmt sqlsplit.Stmt, rules *sqlsplit.Rules) bool {
+	var word string
+	switch stmt.Verb {
+	case "SELECT", "VALUES", "TABLE", "FROM", "SHOW", "DESCRIBE", "DESC", "SUMMARIZE", "PIVOT", "UNPIVOT", "LIST", "SET":
+		return false
+	case "":
+		// If it's not a query in parentheses, it can be a block with a label.
+		return !strings.HasPrefix(stmt.Text, "(")
+	case "EXPLAIN":
+		word = "ANALYZE" // It runs the statement.
+	case "PRAGMA":
+		word = "=" // As in "PRAGMA journal_mode = WAL".
+	default:
+		return true
+	}
+	has, err := sqlsplit.HasWord(stmt, rules, word)
+	return has || err != nil
 }

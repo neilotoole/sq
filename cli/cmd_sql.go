@@ -274,8 +274,7 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	case err != nil:
 		return err
 	case res.Results > 0:
-		// It can have changed something too.
-		ru.DataWritten = arg.block || res.Affected > 0
+		setDataWritten(ru, grip, arg.stmt.Text)
 		return nil
 	default:
 		ru.DataWritten = true
@@ -293,9 +292,6 @@ type sqlArg struct {
 
 	// several is true if there's more than one statement.
 	several bool
-
-	// block is true if stmt has other statements in its body, such as a block in MariaDB.
-	block bool
 
 	// unsplit is true if it's not known what statements there are. There can be several
 	// even so, if it's only the later ones that aren't known.
@@ -323,7 +319,6 @@ func splitSQLArg(drvr driver.SQLDriver, input string) (arg sqlArg, err error) {
 			// Run it as one statement, with semicolons in its body. Don't trim it: in MySQL,
 			// a nonbreaking space can be part of a name.
 			arg.stmt.Lead, arg.stmt.Text = "", input
-			arg.block = true
 			return arg, nil
 		}
 		if stmt, err = splitter.Next(); err == nil {
@@ -383,11 +378,23 @@ func execSQLUnsplit(ctx context.Context, ru *run.Run, fromSrc *source.Source, gr
 	// It can have several results, for example if it has several statements.
 	start := time.Now()
 	results, err := libsq.QueryResults(ctx, grip, stmt, scriptRecordWriterFunc(ctx, ru))
-	if err = scriptDone(ctx, ru, err); err != nil || results > 0 {
+	if err = scriptDone(ctx, ru, err); err != nil {
 		return err
+	}
+	if results > 0 {
+		setDataWritten(ru, grip, stmt)
+		return nil
 	}
 	ru.DataWritten = true
 	return ru.Writers.StmtExec.StmtExecuted(ctx, fromSrc, dialect.RowsAffectedUnsupported, time.Since(start))
+}
+
+// setDataWritten sets ru.DataWritten for stmt, which has returned results, and can have
+// changed something too. The number of affected rows doesn't always say so: for a CALL,
+// it's not known.
+func setDataWritten(ru *run.Run, grip driver.Grip, stmt string) {
+	// Without an output file, nothing needs it, and stmt can be long.
+	ru.DataWritten = ru.OutputFile != nil && driver.MayWrite(grip.SQLDriver(), stmt)
 }
 
 // checkReadOnlyEscape returns an error if stmt could write to a database, although

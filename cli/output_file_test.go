@@ -302,7 +302,8 @@ func TestOutputFile_CanceledAfterWrite(t *testing.T) {
 		"INSERT INTO t VALUES (1) RETURNING a": "canceled: the write may have been saved",
 		"SELECT 1":                             "canceled",
 		// The comment isn't closed, so sq can't split it into statements.
-		"SELECT 1; CREATE TABLE a (b INT) /* c": "canceled: the write may have been saved",
+		"SELECT 1; CREATE TABLE a (b INT) /* c":                                    "canceled: the write may have been saved",
+		"WITH x AS (SELECT 1 AS a) INSERT INTO t SELECT a FROM x RETURNING a /* c": "canceled: the write may have been saved",
 	} {
 		t.Run(query, func(t *testing.T) {
 			t.Parallel()
@@ -316,15 +317,30 @@ func TestOutputFile_CanceledAfterWrite(t *testing.T) {
 	}
 }
 
-// TestOutputFile_CanceledAfterBlock is like TestOutputFile_CanceledAfterWrite, for a
-// block, which can both change something and return results.
-func TestOutputFile_CanceledAfterBlock(t *testing.T) {
+// TestOutputFile_CanceledAfterResults is like TestOutputFile_CanceledAfterWrite, for
+// statements that return results, and can change something without a count of it. These
+// don't change anything that lasts.
+func TestOutputFile_CanceledAfterResults(t *testing.T) {
 	t.Parallel()
-	src := testh.New(t).Source(sakila.Maria)
-	requireCanceledOutput(t, src,
-		"BEGIN NOT ATOMIC CREATE TEMPORARY TABLE tmp(a INT); INSERT INTO tmp VALUES (1); SELECT a FROM tmp; END",
-		"canceled: the write may have been saved")
-	requireCanceledOutput(t, src, "SELECT 1", "canceled")
+	for handle, queries := range map[string][]string{
+		sakila.Maria: {
+			"CALL film_in_stock(1, 1, @a)",
+			"BEGIN NOT ATOMIC CREATE TEMPORARY TABLE tmp(a INT); INSERT INTO tmp VALUES (1); SELECT a FROM tmp; END",
+		},
+		sakila.My:  {"CALL film_in_stock(1, 1, @a)"},
+		sakila.Pg:  {"WITH x AS (DELETE FROM actor WHERE false RETURNING actor_id) SELECT COUNT(*) FROM x"},
+		sakila.MS:  {"EXEC sp_executesql N'SELECT 1 AS a'"},
+		sakila.Ora: {"DECLARE c SYS_REFCURSOR; BEGIN OPEN c FOR SELECT 1 AS a FROM dual; DBMS_SQL.RETURN_RESULT(c); END;"},
+	} {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+			src := testh.New(t).Source(handle)
+			for _, query := range queries {
+				requireCanceledOutput(t, src, query, "canceled: the write may have been saved")
+			}
+			requireCanceledOutput(t, src, "SELECT actor_id FROM actor", "canceled")
+		})
+	}
 }
 
 // requireCanceledOutput requires that "sq sql query" fails with the wanted error if the
