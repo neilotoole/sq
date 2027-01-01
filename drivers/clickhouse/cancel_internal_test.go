@@ -5,6 +5,7 @@ import (
 	sqldriver "database/sql/driver"
 	"io"
 	"testing"
+	"time"
 
 	chv2 "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/stretchr/testify/require"
@@ -81,37 +82,52 @@ func (c stubConn) QueryContext(context.Context, string, []sqldriver.NamedValue) 
 	return nil, c.fn()
 }
 
+// TestConn_Timeout verifies that a write that timed out isn't reported as canceled.
+func TestConn_Timeout(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	c := &conn{stubConn{fn: ctx.Err}}
+
+	_, execErr := c.ExecContext(ctx, "INSERT INTO a SELECT 1", nil)
+	_, queryErr := c.QueryContext(ctx, "INSERT INTO a SELECT 1", nil)
+	for _, err := range []error{execErr, queryErr} {
+		require.Equal(t, context.DeadlineExceeded, err)
+	}
+}
+
 func TestMayWrite(t *testing.T) {
 	testCases := map[string]bool{
-		"":                                     false,
-		"SELECT 1":                             false,
-		"/* a */ select 1":                     false,
-		"(SELECT 1)":                           false,
-		"FROM a SELECT b":                      false,
-		"WITH 1 AS insert SELECT insert":       false,
-		"EXECUTE AS a SELECT 1":                false,
-		"SHOW TABLES":                          false,
-		"DESCRIBE TABLE a":                     false,
-		"DESC a":                               false,
-		"EXISTS TABLE a":                       false,
-		"EXPLAIN SELECT 1":                     false,
-		"CHECK TABLE a":                        false,
-		"USE a":                                false,
-		"SET a = 1":                            false,
-		"BEGIN TRANSACTION":                    false,
-		"ROLLBACK":                             false,
-		"COMMIT":                               true,
-		"INSERT INTO a SELECT 1":               true,
-		"-- a\ninsert into a select 1":         true,
-		"WITH 1 AS b INSERT INTO a SELECT b":   true,
-		"EXECUTE AS a INSERT INTO b SELECT 1":  true,
-		"CREATE TABLE a ENGINE = Memory AS b":  true,
-		"ALTER TABLE a UPDATE b = 1 WHERE 1":   true,
-		"DELETE FROM a WHERE 1":                true,
-		"TRUNCATE TABLE a":                     true,
-		"OPTIMIZE TABLE a FINAL":               true,
-		"RESTORE TABLE a FROM Disk('b', 'c')":  true,
-		"SELECT 1 /* a comment with no ending": true,
+		"":                               false,
+		"SELECT 1":                       false,
+		"/* a */ select 1":               false,
+		"(SELECT 1)":                     false,
+		"FROM a SELECT b":                false,
+		"WITH 1 AS insert SELECT insert": false,
+		"EXECUTE AS a SELECT 1":          false,
+		"SHOW TABLES":                    false,
+		"DESCRIBE TABLE a":               false,
+		"DESC a":                         false,
+		"EXISTS TABLE a":                 false,
+		"EXPLAIN SELECT 1":               false,
+		"CHECK TABLE a":                  false,
+		"BEGIN TRANSACTION":              false,
+		"ROLLBACK":                       false,
+		"COMMIT":                         true,
+		"SET DEFAULT ROLE a TO b":        true,
+		"SET a = 1 PARALLEL WITH INSERT INTO b SELECT 1": true,
+		"USE a PARALLEL WITH INSERT INTO b SELECT 1":     true,
+		"WITH a.select AS b INSERT INTO c SELECT b":      true,
+		"INSERT INTO a SELECT 1":                         true,
+		"-- a\ninsert into a select 1":                   true,
+		"WITH 1 AS b INSERT INTO a SELECT b":             true,
+		"EXECUTE AS a INSERT INTO b SELECT 1":            true,
+		"CREATE TABLE a ENGINE = Memory AS b":            true,
+		"ALTER TABLE a UPDATE b = 1 WHERE 1":             true,
+		"DELETE FROM a WHERE 1":                          true,
+		"TRUNCATE TABLE a":                               true,
+		"OPTIMIZE TABLE a FINAL":                         true,
+		"RESTORE TABLE a FROM Disk('b', 'c')":            true,
+		"SELECT 1 /* a comment with no ending":           true,
 	}
 	d := &driveri{}
 	for query, want := range testCases {

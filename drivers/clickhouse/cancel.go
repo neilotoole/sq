@@ -88,7 +88,8 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 // If ctx is canceled, clickhouse-go asks the server to stop the statement, and closes the
 // connection. It doesn't wait for the server's answer, which wouldn't help: the server reports
 // success, whether it stopped the statement or completed it. A statement that was stopped, or that
-// failed, can have saved some of its rows, because the server saves them in blocks.
+// failed, can have saved some of its rows, because the server saves them in blocks. Over HTTP,
+// clickhouse-go only closes the connection, and the server goes on with the statement.
 func canceledErr(ctx context.Context, query string, err error) error {
 	if err == nil || !errors.Is(ctx.Err(), context.Canceled) ||
 		errors.Is(err, sqldriver.ErrBadConn) || !mayWrite(query) {
@@ -109,10 +110,12 @@ func (d *driveri) QueryMayWrite(query string, started bool) bool {
 }
 
 // harmlessVerbs are the verbs of the statements that save nothing. The verb is empty for a query in
-// parentheses.
+// parentheses. SET and USE aren't here, because an INSERT can follow them in the same statement, as
+// in "SET a = 1 PARALLEL WITH INSERT INTO b SELECT 1", and "SET DEFAULT ROLE" saves something.
+// ClickHouse doesn't allow that after a statement that returns rows.
 var harmlessVerbs = []string{
 	"", "SELECT", "WITH", "FROM", "SHOW", "DESCRIBE", "DESC", "EXISTS", "EXPLAIN", "CHECK",
-	"USE", "SET", "BEGIN", "ROLLBACK",
+	"BEGIN", "ROLLBACK",
 }
 
 // mayWrite returns true if query isn't known to save nothing.

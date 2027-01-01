@@ -19,7 +19,8 @@ import (
 func TestCancel(t *testing.T) {
 	// slow returns a row every 0.1 seconds, in blocks of 3 rows, for longer than the test waits.
 	const slow = "SELECT number AS a FROM numbers(1000) WHERE sleepEachRow(0.1) = 0\n" +
-		"SETTINGS max_block_size = 3, max_threads = 1"
+		"SETTINGS max_block_size = 3, max_threads = 1, " +
+		"min_insert_block_size_rows = 1, min_insert_block_size_bytes = 1"
 
 	exec := func(ctx context.Context, st *scriptTest, query string) error {
 		_, err := libsq.ExecSQL(ctx, st.grip, nil, query)
@@ -30,19 +31,20 @@ func TestCancel(t *testing.T) {
 		name  string
 		query func(schema string) string
 
-		// wantRows is true if some of the rows are in table t afterwards.
+		// table is the table that the statement writes to, if any.
+		table string
+
+		// wantRows is true if some of the rows are in the table afterwards.
 		wantRows    bool
 		wantUnknown bool
 	}{
 		{
-			name: "insert", run: exec, wantRows: true, wantUnknown: true,
-			query: func(schema string) string {
-				return "INSERT INTO " + schema + ".t " + slow +
-					", min_insert_block_size_rows = 1, min_insert_block_size_bytes = 1"
-			},
+			name: "insert", run: exec, table: "t", wantRows: true, wantUnknown: true,
+			query: func(schema string) string { return "INSERT INTO " + schema + ".t " + slow },
 		},
 		{
-			name: "create_table_as", run: exec, wantUnknown: true,
+			// The table is left with some of its rows on ClickHouse 25.8, but not on 26.12.
+			name: "create_table_as", run: exec, table: "u", wantUnknown: true,
 			query: func(schema string) string {
 				return "CREATE TABLE " + schema + ".u ENGINE = MergeTree ORDER BY a AS " + slow
 			},
@@ -71,6 +73,13 @@ func TestCancel(t *testing.T) {
 					st.schema).Scan(&n))
 				return n > 0
 			}
+			// rowCount returns 0 if the table doesn't exist.
+			rowCount := func() (n uint64) {
+				require.NoError(t, db.QueryRowContext(st.th.Context,
+					"SELECT sum(rows) FROM system.parts WHERE active AND database = ? AND table = ?",
+					st.schema, tc.table).Scan(&n))
+				return n
+			}
 			waitFor := func(what string, cond func() bool) {
 				t.Helper()
 				for deadline := time.Now().Add(20 * time.Second); !cond(); {
@@ -84,7 +93,7 @@ func TestCancel(t *testing.T) {
 			errCh := make(chan error, 1)
 			go func() { errCh <- tc.run(ctx, st, tc.query(st.schema)) }()
 			waitFor("statement didn't start", func() bool {
-				return isRunning() && (!tc.wantRows || st.rowCount(t) > 0)
+				return isRunning() && (!tc.wantRows || rowCount() > 0)
 			})
 
 			cancel()
@@ -97,9 +106,11 @@ func TestCancel(t *testing.T) {
 			require.Equal(t, tc.wantUnknown, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
 			waitFor("statement didn't stop", func() bool { return !isRunning() })
 
-			rows := st.rowCount(t)
-			require.Equal(t, tc.wantRows, rows > 0)
+			rows := rowCount()
 			require.Less(t, rows, uint64(1000))
+			if tc.wantRows {
+				require.NotZero(t, rows)
+			}
 		})
 	}
 }

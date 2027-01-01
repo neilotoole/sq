@@ -109,13 +109,18 @@ $ sq sql --src @sakila/ch 'INSERT INTO events SELECT * FROM big_table'
 So check the table before you run the write again. The server can take a moment to stop, because it
 finishes the block that it's working on.
 
-- **A table that's being created** with `CREATE TABLE ... AS SELECT`, or copied with `sq tbl copy`, can
-  be left with some of its rows.
+- **For `sq tbl copy`,** the new table can be left with some of its rows.
+- **For `CREATE TABLE ... AS SELECT`,** it depends on the version of ClickHouse and the engine of the
+  database. For example, ClickHouse 25.8 leaves a table with some of the rows, but 26.12 usually
+  leaves no table.
+- **If the source's location starts with `http://` or `https://`,** the server isn't asked to stop, and
+  goes on with the statement in the background.
 - **`ALTER TABLE ... UPDATE` and `ALTER TABLE ... DELETE`** go on in the background, even if you stop
   them.
 - **For `--insert`,** `sq` prints how many rows were written. If ClickHouse hadn't confirmed the last
   batch, `sq` prints the number of rows in that too.
-- **For a script,** `sq` prints which statement was interrupted.
+- **For a script,** `sq` prints which statement was interrupted. That statement may also have saved some
+  rows.
 - **A query** prints only `canceled`.
 
 ## Notes
