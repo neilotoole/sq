@@ -10,7 +10,11 @@ upgrade.
 
 ### Changed
 
-- ☢️ [#2490], [#2582], [#2583], [#2595], [#2599], [#2604]:
+- ☢️ [#2613]: **[Release notices](https://sq.io/docs/cmd/version#notices)** are now off by default.
+  `sq` no longer looks up its latest release unless you ask it to. To turn notices on, use
+  `sq config set version.notify true`. To check just once, use `sq version --check`. The
+  `update.check` option and the `SQ_NO_UPDATE_CHECK` envar are gone.
+- ☢️ [#2490], [#2582], [#2583], [#2595], [#2599], [#2603], [#2604]:
   **[`sq inspect`](https://sq.io/docs/inspect) output**. On Postgres, SQLite and rqlite, some views
   and tables that `sq` can't read or count are now listed, with a row count of `-1`. Before, the
   command failed or left them out. SVG diagrams have also changed, as have some `--dbprops` values
@@ -36,18 +40,25 @@ upgrade.
     [Cassandra](https://sq.io/docs/drivers/cassandra#interrupted-writes), and to the commit of an
     [`--insert`](https://sq.io/docs/output#insert) on
     [Postgres](https://sq.io/docs/drivers/postgres#interrupted-writes).
+  - [#2607]: It also applies to a write that returns rows, such as `INSERT ... RETURNING`, on
+    SQLite, DuckDB, Oracle and Databricks, and to an `--insert` whose query also writes.
   - On MySQL and MariaDB, `sq` now also stops the statement on the server.
 - [#2571]: **[`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate)** of a SQL Server view deleted
   the rows of the view's table, and then failed. It now refuses a view.
 - [#2606]: **[`--xlsx`](https://sq.io/docs/output#xlsx)** cut off values that are too long for an
   Excel cell (32,767 characters), with no error. It now gives an error.
+- [#2601], [#2611]: **[Custom date and time formats](https://sq.io/docs/config#formatdatetime)**
+  with characters such as `"`, `&` or `|` could make JSON or XML output invalid, or break a Markdown
+  table. Those characters are now escaped, so markup such as `<b>%Y</b>` is printed as text. If you
+  escaped a JSON format by hand, as in `%Y \"%m\"`, remove the backslashes.
+  (🫡: [@Zhfrn88](https://github.com/Zhfrn88))
 - **[`sq diff`](https://sq.io/docs/diff)**:
   - [#2584], [#2586]: If a value had several lines, `--data` showed the wrong rows in the `text`
     format, and left out some `+` and `-` signs in `csv` and `tsv`.
   - [#2590], [#2592]: A large diff could be cut off with no error if the disk was full, or if
     [`tuning.buffer-spill-limit`](https://sq.io/docs/config#tuningbuffer-spill-limit) was `0`.
-  - [#2595], [#2599]: On SQLite, rqlite and files such as CSV, `--all` and `--dbprops` could show
-    differences that weren't real.
+  - [#2595], [#2599], [#2603]: On SQLite, rqlite and files such as CSV, `--all` and `--dbprops`
+    could show differences that weren't real.
 - **[Sources](https://sq.io/docs/source)**:
   - [#2594]: [`sq add`](https://sq.io/docs/cmd/add) of a large remote file could time out.
   - [#1813]: While another `sq` process downloaded a remote file, reading other sources could stall.
@@ -2718,10 +2729,15 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2595]: https://github.com/neilotoole/sq/pull/2595
 [#2599]: https://github.com/neilotoole/sq/pull/2599
 [#2600]: https://github.com/neilotoole/sq/pull/2600
+[#2601]: https://github.com/neilotoole/sq/pull/2601
 [#2602]: https://github.com/neilotoole/sq/pull/2602
+[#2603]: https://github.com/neilotoole/sq/pull/2603
 [#2604]: https://github.com/neilotoole/sq/pull/2604
 [#2606]: https://github.com/neilotoole/sq/pull/2606
+[#2607]: https://github.com/neilotoole/sq/pull/2607
 [#2609]: https://github.com/neilotoole/sq/pull/2609
+[#2611]: https://github.com/neilotoole/sq/pull/2611
+[#2613]: https://github.com/neilotoole/sq/pull/2613
 [#2515]: https://github.com/neilotoole/sq/pull/2515
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
