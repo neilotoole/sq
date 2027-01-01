@@ -1783,9 +1783,10 @@ func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
 
 // TestCompleteAddLocation_NoFileFallback verifies that the shell is told not
 // to complete filenames when sq has no candidates for a database location,
-// unless it's an absolute path. Bash splits words at ":", so for
-// "sqlite3://usr/", which is a relative path, it would offer the files in
-// "/usr/".
+// unless it's an absolute path without ":" or "=". Bash splits words at
+// those characters, so for "sqlite3://usr/", which is a relative path, it
+// would offer the files in "/usr/", and for "sqlite3:///dir/a:us", the files
+// in the current directory.
 func TestCompleteAddLocation_NoFileFallback(t *testing.T) {
 	tu.Chdir(t, tu.TempDir(t)) // An empty dir.
 
@@ -1795,6 +1796,9 @@ func TestCompleteAddLocation_NoFileFallback(t *testing.T) {
 		"sqlite3://usr/",
 		"duckdb://us",
 		"duckdb://usr/",
+		"sqlite3:///no_such_dir/a:us",
+		"sqlite3:///no_such_dir/dt=2024/us",
+		"duckdb:///no_such_dir/a:us",
 		"sqlite3://my.db?not_a_param",
 		"postgres://alice@localhost/sakila?not_a_param",
 		"bigquery://p?", // The dataset is missing.
@@ -1825,38 +1829,6 @@ func TestCompleteAddLocation_AbsPathFileFallback(t *testing.T) {
 			got := testComplete(t, nil, "add", arg)
 			require.Equal(t, stdDirective, got.result, got.directives)
 			require.Empty(t, got.values)
-		})
-	}
-}
-
-// TestCompleteAddLocation_HiddenFiles verifies that hidden files are offered
-// only if the filename being typed starts with a dot.
-func TestCompleteAddLocation_HiddenFiles(t *testing.T) {
-	dir := filepath.ToSlash(tu.Chdir(t, tu.TempDir(t)))
-	require.NoError(t, os.MkdirAll(filepath.Join("sub", ".hid_dir"), 0o750))
-	for _, name := range []string{"a.db", ".hid.db", "sub/b.db", "sub/.hid.db"} {
-		require.NoError(t, os.WriteFile(filepath.FromSlash(name), nil, 0o600))
-	}
-
-	testCases := []struct {
-		arg  string
-		want []string
-	}{
-		{"sqlite3://", []string{"sqlite3://a.db", "sqlite3://sub/"}},
-		{"sqlite3://.", []string{"sqlite3://.hid.db"}},
-		{"duckdb://.h", []string{"duckdb://.hid.db"}},
-		{"sqlite3://.hid.db", []string{"sqlite3://.hid.db?"}},
-		{"sqlite3://sub/", []string{"sqlite3://sub/b.db"}},
-		{"sqlite3://sub/.h", []string{"sqlite3://sub/.hid.db", "sqlite3://sub/.hid_dir/"}},
-		{"sqlite3://" + dir + "/", []string{"sqlite3://" + dir + "/a.db", "sqlite3://" + dir + "/sub/"}},
-		{"sqlite3://" + dir + "/.h", []string{"sqlite3://" + dir + "/.hid.db"}},
-	}
-
-	for i, tc := range testCases {
-		t.Run(tu.Name(i, tc.arg), func(t *testing.T) {
-			got := testComplete(t, nil, "add", tc.arg)
-			require.Equal(t, stdDirective, got.result, got.directives)
-			require.Equal(t, tc.want, got.values)
 		})
 	}
 }

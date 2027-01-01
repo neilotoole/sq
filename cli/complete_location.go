@@ -84,12 +84,17 @@ func completeAddLocation(cmd *cobra.Command, args []string, toComplete string) (
 		src := newLocSuggestions(ru.Config.Collection, shape.Type, lg.FromContext(ctx))
 		candidates := generateCandidates(ctx, shape, m, src, drvr)
 		// Without NoFileComp, the shell completes filenames if there are
-		// no candidates. Bash splits words at ":", so that's right only for
-		// an absolute path. There, it can match files that suggestPathFile
-		// doesn't list, such as with its completion-ignore-case setting.
-		// But for "sqlite3://usr/", which is a relative path, it offers the
-		// files in "/usr/", and for "bigquery://" the root directory.
-		isAbsFile := m.Current == driver.SegPathFile && strings.HasPrefix(m.PathFile, "/")
+		// no candidates. That helps for an absolute path: the shell can
+		// match files that suggestPathFile doesn't list, such as hidden
+		// files, or with bash's completion-ignore-case setting.
+		//
+		// But bash splits words at ":" and "=", and completes only the last
+		// part. For "sqlite3://usr/", which is a relative path, it offers
+		// the files in "/usr/", and for "bigquery://" the root directory.
+		// For "sqlite3:///dir/a:us", it offers the files in the current
+		// directory. A Windows path with a drive letter has a ":" too.
+		isAbsFile := m.Current == driver.SegPathFile &&
+			strings.HasPrefix(m.PathFile, "/") && !strings.ContainsAny(m.PathFile, ":=")
 		if len(candidates) == 0 && !isAbsFile {
 			return nil, locCompStdDirective | cobra.ShellCompDirectiveNoFileComp
 		}
@@ -204,9 +209,7 @@ func matchShape(toComplete string, shapes []driver.LocationShape) (
 // share that prefix: building them with filepath.Join would rewrite
 // "my/" as "my\" on Windows, and every candidate would be dropped.
 // Directories are marked with a trailing separator: the last one in
-// toComplete, or "/" if it has none. Hidden files are listed only if the
-// filename portion of toComplete starts with a dot. Errors are logged and
-// swallowed.
+// toComplete, or "/" if it has none. Errors are logged and swallowed.
 func locCompListFiles(ctx context.Context, toComplete string) []string {
 	dirPrefix, partial, sep := splitDirPrefix(toComplete)
 	dir := dirPrefix
@@ -223,8 +226,7 @@ func locCompListFiles(ctx context.Context, toComplete string) []string {
 		return []string{toComplete}
 	}
 
-	includeHidden := strings.HasPrefix(partial, ".")
-	names, err := ioz.ReadDir(dir, false, true, includeHidden)
+	names, err := ioz.ReadDir(dir, false, true, false)
 	if err != nil {
 		lg.FromContext(ctx).Warn("Read dir", lga.Path, dir, lga.Err, err)
 	}
