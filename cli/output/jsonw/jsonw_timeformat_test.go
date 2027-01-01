@@ -66,18 +66,13 @@ func TestRecordWriter_EscapeTimeFormat(t *testing.T) {
 				require.NoError(t, w.WriteRecords(ctx, []record.Record{{tm, tm, tm, tm}}))
 				require.NoError(t, w.Close(ctx))
 
-				if enableColor {
-					// The color codes mean that it can't be parsed as JSON.
-					require.Contains(t, buf.String(), `"2020 \"11\" \\ x"`)
-					require.Contains(t, buf.String(), `"2020 \"12\" \\ x"`)
-					require.Contains(t, buf.String(), `"13 \"14\" \\ x"`)
-					require.NotContains(t, buf.String(), wantDatetime)
-					return
-				}
+				// Without the color codes, the output must be valid JSON.
+				require.Equal(t, enableColor, reANSI.Match(buf.Bytes()))
+				data := reANSI.ReplaceAll(buf.Bytes(), nil)
 
 				if wr.isArray {
 					var got []string
-					require.NoError(t, json.Unmarshal(buf.Bytes(), &got), buf.String())
+					require.NoError(t, json.Unmarshal(data, &got), string(data))
 					require.Equal(t, []string{wantDatetime, wantDate, wantTime, wantDatetime}, got)
 					return
 				}
@@ -85,11 +80,11 @@ func TestRecordWriter_EscapeTimeFormat(t *testing.T) {
 				var got map[string]string
 				if wr.name == "json" {
 					var recs []map[string]string
-					require.NoError(t, json.Unmarshal(buf.Bytes(), &recs), buf.String())
+					require.NoError(t, json.Unmarshal(data, &recs), string(data))
 					require.Len(t, recs, 1)
 					got = recs[0]
 				} else {
-					require.NoError(t, json.Unmarshal(buf.Bytes(), &got), buf.String())
+					require.NoError(t, json.Unmarshal(data, &got), string(data))
 				}
 				require.Equal(t, map[string]string{
 					"datetime": wantDatetime,
