@@ -163,9 +163,13 @@ func TestCmdVersion_notify_default(t *testing.T) {
 		require.Equal(t, "sq v0.50.0\n", tr.Out.String())
 	}
 
-	tr := testrun.New(ctx, t, nil)
-	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
-	require.Contains(t, tr.OutString(), "Version notices:       off\n")
+	for _, version := range []string{"v0.50.0", "v0.50.0-7-gabc1234"} {
+		buildinfo.Version = version // setupVersionUpdateCheck restores it.
+		tr := testrun.New(ctx, t, nil)
+		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
+		require.Contains(t, tr.OutString(), "Latest version:        not checked\n")
+		require.Contains(t, tr.OutString(), "Version notices:       off\n")
+	}
 }
 
 // TestCmdVersion_notify_oldOption verifies that a saved update.check, from an
@@ -419,6 +423,13 @@ func TestCmdVersion_check_upToDate(t *testing.T) {
 	tr.Run.UpdateChecker.Fetch = fetch
 	require.NoError(t, tr.Exec("version", "--check", "--json"))
 	require.Equal(t, "v0.60.0", tr.JQ(".latest_version"))
+
+	// A development build that's ahead of the latest release isn't the latest.
+	buildinfo.Version = "v0.60.0-7-gabc1234" // setupVersionUpdateCheck restores it.
+	tr = testrun.New(ctx, t, nil)
+	tr.Run.UpdateChecker.Fetch = fetch
+	require.NoError(t, tr.Exec("version", "--check", "--text"))
+	require.Equal(t, "sq v0.60.0-7-gabc1234    Latest version: v0.60.0\n", tr.Out.String())
 }
 
 // TestCmdVersion_notify_failed verifies that a failed lookup isn't reported as

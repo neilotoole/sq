@@ -90,6 +90,10 @@ func TestUpdateNotice_script(t *testing.T) {
 	// The testrun's default fetch fails the test if it's called.
 	tr := testrun.New(context.Background(), t, nil)
 	turnOnNotices(t, tr)
+	require.NoError(t, tr.Exec("ls"))
+	require.Nil(t, tr.Run.UpdateSession)
+
+	tr.Reset()
 	cacheRelease(t, tr)
 	require.NoError(t, tr.Exec("ls"))
 	require.Nil(t, tr.Run.UpdateSession)
@@ -298,12 +302,20 @@ func TestUpdateNotice_oldEnvar(t *testing.T) {
 	tr.Run.UpdateChecker.Fetch = fetch
 	require.NoError(t, tr.Exec("version", "--text"))
 	require.Equal(t, 1, calls())
+	requireBackgroundLookup(t)
 }
 
 // TestUpdateNotice_stop verifies that a command makes its lookup in the
 // background, and that a command that fails during its lookup stops it.
 func TestUpdateNotice_stop(t *testing.T) {
 	setupUpdateNotice(t)
+	requireBackgroundLookup(t)
+}
+
+// requireBackgroundLookup runs a command that fails during its lookup, and
+// requires that the lookup was made, and then stopped.
+func requireBackgroundLookup(t *testing.T) {
+	t.Helper()
 
 	// The command reads its script from stdin, and the lookup writes the script,
 	// so the command can't fail until the lookup has started. If there's no

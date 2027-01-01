@@ -79,7 +79,8 @@ $ sq config set version.notify true
 ```
 
 `sq` then looks up the latest release at most once a day, and uses the result from that lookup until
-the next one. A failed lookup counts towards the limit, and an upgrade allows one more.
+the next one. A failed lookup counts towards the limit, and an upgrade allows one more. `sq` keeps
+track of this in its cache directory, so a container that starts with an empty cache checks each time.
 
 `sq version` and `sq --version` show a new release next to the version:
 
@@ -89,7 +90,7 @@ sq v0.57.0    Update available: v0.58.2
 ```
 
 Other commands make the lookup in the background while they run. If there's a new release, `sq`
-tells you on stderr after the command succeeds:
+tells you on `stderr` after the command succeeds:
 
 ```text
 sq v0.58.2 is available (you have v0.57.0). To upgrade: brew upgrade sq
@@ -105,14 +106,14 @@ Even with notices on, `sq` doesn't check:
 - in CI;
 - in a development build;
 - when the output is piped or redirected, as in `sq version | awk '{print $2}'`. For commands other
-  than `sq version`, that includes stderr and `--output`;
+  than `sq version`, that includes `stderr` and `--output`;
 - for `sq version` with `--json` or `--yaml`;
 - during shell completion;
 - for the `help`, `man`, `skill`, `explore`, `cache` and `config` commands.
 
 On macOS and Linux, commands in a shell script normally don't check either, apart from
-`sq version`. Nor does a command that another program starts, such as `xargs`, or that you pipe data
-into. `sq` can't always tell that it's in a script: for example, it checks if the script runs it with
+`sq version`. Nor, usually, does a command that another program starts, such as `xargs`, or that you
+pipe data into. `sq` can't always tell that it's in a script: for example, it checks if the script runs it with
 `exec`, or if you `source` the script. On Windows, a command in a script checks if its output goes
 to a terminal.
 
