@@ -165,3 +165,38 @@ func TestRecordWriter_TimeAsNumber(t *testing.T) {
 		}
 	}
 }
+
+// TestRecordWriter_TimeText verifies that a time that the driver returns as
+// text is formatted if [output.Printing.FormatTimeText] is set, with and
+// without color.
+func TestRecordWriter_TimeText(t *testing.T) {
+	ctx := context.Background()
+	// Only a column of kind.Time is affected.
+	recMeta := testh.NewRecordMeta([]string{"time", "text"}, []kind.Kind{kind.Time, kind.Text})
+	rec := record.Record{"13:14:15.5", "13:14:15.5"}
+
+	for _, enableColor := range []bool{false, true} {
+		for _, formatText := range []bool{false, true} {
+			t.Run(fmt.Sprintf("color=%v/formatText=%v", enableColor, formatText), func(t *testing.T) {
+				pr := output.NewPrinting()
+				pr.EnableColor(enableColor)
+				pr.FormatTime = timez.FormatFunc("%Hh%M")
+				pr.FormatTimeText = formatText
+
+				buf := &bytes.Buffer{}
+				w := jsonw.NewArrayRecordWriter(buf, pr)
+				require.NoError(t, w.Open(ctx, recMeta))
+				require.NoError(t, w.WriteRecords(ctx, []record.Record{rec}))
+				require.NoError(t, w.Close(ctx))
+
+				want := `["13:14:15.5", "13:14:15.5"]` + "\n"
+				if formatText {
+					want = `["13h14", "13:14:15.5"]` + "\n"
+				}
+				require.Equal(t, enableColor, reANSI.Match(buf.Bytes()))
+				require.Equal(t, want, reANSI.ReplaceAllString(buf.String(), ""))
+				require.Equal(t, record.Record{"13:14:15.5", "13:14:15.5"}, rec, "the input is not modified")
+			})
+		}
+	}
+}
