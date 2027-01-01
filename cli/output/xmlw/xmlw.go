@@ -267,14 +267,21 @@ func (w *recordWriter) writeRecord(ctx context.Context, rec record.Record) error
 		case decimal.Decimal:
 			printFn(w.outBuf, stringz.FormatDecimal(val))
 		case time.Time:
+			var formatted string
 			switch w.recMeta[i].Kind() { //nolint:exhaustive
 			default:
-				printFn(w.outBuf, w.pr.FormatDatetime(val))
+				formatted = w.pr.FormatDatetime(val)
 			case kind.Time:
-				printFn(w.outBuf, w.pr.FormatTime(val))
+				formatted = w.pr.FormatTime(val)
 			case kind.Date:
-				printFn(w.outBuf, w.pr.FormatDate(val))
+				formatted = w.pr.FormatDate(val)
 			}
+			err = xml.EscapeText(tmpBuf, []byte(formatted))
+			if err != nil {
+				return errz.Err(err)
+			}
+			printFn(w.outBuf, tmpBuf.String())
+			tmpBuf.Reset()
 		}
 
 		w.outBuf.WriteString(w.tplFieldEnd[i])
