@@ -29,17 +29,17 @@ type Cache struct {
 	dbProps  *oncecache.Cache[string, map[string]any]
 }
 
-// tableMetaKey is the cache key of a table's metadata. Metadata without row
-// counts is a separate entry, which is never used for a caller that wants them.
+// tableMetaKey is the cache key of a table's metadata. Metadata that leaves
+// something out is a separate entry, which is never used for a caller that wants it.
 type tableMetaKey struct {
-	tbl    source.Table
-	counts driver.RowCounts
+	tbl  source.Table
+	opts driver.MetadataOpts
 }
 
 // sourceMetaKey is the cache key of a source's metadata: see [tableMetaKey].
 type sourceMetaKey struct {
 	handle string
-	counts driver.RowCounts
+	opts   driver.MetadataOpts
 }
 
 // New returns a new [Cache]. The log parameter is currently unused but
@@ -107,21 +107,21 @@ type TableMetaResult struct {
 // [metadata.Table.Clone] if necessary. If tbl isn't found, no error is
 // returned: see [TableMetaResult].
 //
-// The counts arg says whether to get the row count: see [driver.RowCounts].
-// Metadata is cached separately for each value of counts, so a caller that
+// The opts arg says what to leave out: see [driver.MetadataOpts].
+// Metadata is cached separately for each value of opts, so a caller that
 // needs a table's metadata more than once should pass the same value.
-func (c *Cache) TableMeta(ctx context.Context, tbl source.Table, counts driver.RowCounts,
+func (c *Cache) TableMeta(ctx context.Context, tbl source.Table, opts driver.MetadataOpts,
 ) (TableMetaResult, error) {
-	return c.tblMeta.Get(ctx, tableMetaKey{tbl: tbl, counts: counts})
+	return c.tblMeta.Get(ctx, tableMetaKey{tbl: tbl, opts: opts})
 }
 
 // SourceMeta returns the metadata for the source. The returned value is the
 // internal cache entry, so the caller MUST NOT modify it. Use
-// [metadata.Source.Clone] if necessary. The counts arg is as for
+// [metadata.Source.Clone] if necessary. The opts arg is as for
 // [Cache.TableMeta].
-func (c *Cache) SourceMeta(ctx context.Context, handle string, counts driver.RowCounts,
+func (c *Cache) SourceMeta(ctx context.Context, handle string, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
-	return c.srcMeta.Get(ctx, sourceMetaKey{handle: handle, counts: counts})
+	return c.srcMeta.Get(ctx, sourceMetaKey{handle: handle, opts: opts})
 }
 
 // TableNames returns the table names for the source. The returned value is the
@@ -139,23 +139,23 @@ func (c *Cache) DBProperties(ctx context.Context, handle string) (map[string]any
 // TableMetaPair returns the metadata of tbl1 and tbl2. The returned values'
 // Meta fields are the internal cache entries, so the caller MUST NOT modify
 // them. Use [metadata.Table.Clone] if necessary. A table that isn't found isn't
-// an error: see [TableMetaResult]. The counts arg is as for [Cache.TableMeta].
-func (c *Cache) TableMetaPair(ctx context.Context, tbl1, tbl2 source.Table, counts driver.RowCounts,
+// an error: see [TableMetaResult]. The opts arg is as for [Cache.TableMeta].
+func (c *Cache) TableMetaPair(ctx context.Context, tbl1, tbl2 source.Table, opts driver.MetadataOpts,
 ) (r1, r2 TableMetaResult, err error) {
-	return getPair(ctx, c.tblMeta, tableMetaKey{tbl: tbl1, counts: counts}, tableMetaKey{tbl: tbl2, counts: counts})
+	return getPair(ctx, c.tblMeta, tableMetaKey{tbl: tbl1, opts: opts}, tableMetaKey{tbl: tbl2, opts: opts})
 }
 
 // SourceMetaPair returns the [metadata.Source] pair for src1 and src2. The
 // returned values are the internal cache entries, so the caller MUST NOT modify
-// them. Use [metadata.Source.Clone] if necessary. The counts arg is as for
+// them. Use [metadata.Source.Clone] if necessary. The opts arg is as for
 // [Cache.TableMeta].
-func (c *Cache) SourceMetaPair(ctx context.Context, src1, src2 *source.Source, counts driver.RowCounts,
+func (c *Cache) SourceMetaPair(ctx context.Context, src1, src2 *source.Source, opts driver.MetadataOpts,
 ) (md1, md2 *metadata.Source, err error) {
 	if src1 == nil || src2 == nil {
 		return nil, nil, errz.New("src1 and src2 must not be nil")
 	}
 	return getPair(ctx, c.srcMeta,
-		sourceMetaKey{handle: src1.Handle, counts: counts}, sourceMetaKey{handle: src2.Handle, counts: counts})
+		sourceMetaKey{handle: src1.Handle, opts: opts}, sourceMetaKey{handle: src2.Handle, opts: opts})
 }
 
 // TableNamesPair returns the table names for src1 and src2. The returned
@@ -236,7 +236,7 @@ func (c *Cache) fetchTableMeta(ctx context.Context, key tableMetaKey) (TableMeta
 		return TableMetaResult{}, err
 	}
 
-	md, err := grip.TableMetadata(ctx, key.tbl.Name, key.counts)
+	md, err := grip.TableMetadata(ctx, key.tbl.Name, key.opts)
 	if err != nil {
 		if nfe, ok := errz.As[*driver.NotExistError](err); ok {
 			return TableMetaResult{NotExist: nfe}, nil
@@ -256,7 +256,7 @@ func (c *Cache) fetchSourceMeta(ctx context.Context, key sourceMetaKey) (*metada
 	// metadata: the source exists, so the error is for something in it, such
 	// as a dropped table that a view reads. Nil metadata would present the
 	// source as empty.
-	return grip.SourceMetadata(ctx, false, key.counts)
+	return grip.SourceMetadata(ctx, false, key.opts)
 }
 
 func (c *Cache) gripForTable(ctx context.Context, tbl source.Table) (grip driver.Grip, err error) {

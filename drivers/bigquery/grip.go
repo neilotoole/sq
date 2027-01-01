@@ -53,33 +53,42 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, opts driver.MetadataOpts,
 ) (md *metadata.Source, err error) {
 	err = withConnector(ctx, g.db, func(c *connector) error {
 		md, err = sourceMetadata(ctx, c, g.src, noSchema)
 		return err
 	})
-	if md != nil && counts == driver.NoRowCounts {
-		// The counts came with the other metadata, but NoRowCounts means the
-		// same on every driver.
+	if md != nil {
 		for _, tbl := range md.Tables {
-			tbl.RowCount = -1
+			applyMetadataOpts(tbl, opts)
 		}
 	}
 	return md, err
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+func (g *grip) TableMetadata(ctx context.Context, tblName string, opts driver.MetadataOpts,
 ) (md *metadata.Table, err error) {
 	err = withConnector(ctx, g.db, func(c *connector) error {
 		md, err = tableMetadata(ctx, c, tblName)
 		return err
 	})
-	if md != nil && counts == driver.NoRowCounts {
-		md.RowCount = -1 // As in SourceMetadata.
+	if md != nil {
+		applyMetadataOpts(md, opts)
 	}
 	return md, err
+}
+
+// applyMetadataOpts removes what opts leaves out from md. BigQuery returns it with
+// the other metadata, but the options mean the same on every driver.
+func applyMetadataOpts(md *metadata.Table, opts driver.MetadataOpts) {
+	if opts.SkipRowCounts {
+		md.RowCount = -1
+	}
+	if opts.SkipForeignKeys {
+		md.FK = nil
+	}
 }
 
 // DBSemver implements driver.Grip. It always returns an error: see

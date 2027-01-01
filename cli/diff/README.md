@@ -25,9 +25,12 @@ returned after the other differs finish, so that it doesn't cancel them (see `un
 data differs, for example, can run at the same time, with `--counts --data`.
 
 Rows are counted only if the diff compares the counts, because counting can be slow, or fail. Every
-differ that reads a table's metadata asks for it with `Config.rowCounts`, even if it doesn't use the
-count, so that they share the cached metadata, and each table is counted once at most. The overview
-never needs the counts.
+differ that reads a table's metadata asks for it with `Config.metadataOpts`, even if it doesn't use
+the count, so that they share the cached metadata, and each table is counted once at most. The
+overview never needs the counts.
+
+No diff compares foreign keys, so the metadata is read without them. To find the keys that reference
+a table, SQLite has to search every table, which makes a diff of many tables slow.
 
 The metadata modes render each side to YAML (`render.go`) and diff the text. `--data` is
 different: it streams rows from both tables and compares them record by record. Most of the

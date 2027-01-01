@@ -144,9 +144,9 @@ func TestMetadata_UnreadableVTab_Canceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(th.Context)
 	cancel()
 
-	_, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
+	_, err := grip.SourceMetadata(ctx, false, driver.MetadataOpts{})
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = grip.TableMetadata(ctx, "no_module", driver.WithRowCounts)
+	_, err = grip.TableMetadata(ctx, "no_module", driver.MetadataOpts{})
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -250,11 +250,11 @@ func TestMetadata_UncountableTables(t *testing.T) {
 	}
 
 	testCases := []struct {
-		name   string
-		counts driver.RowCounts
+		name string
+		opts driver.MetadataOpts
 	}{
-		{"with_counts", driver.WithRowCounts},
-		{"no_counts", driver.NoRowCounts},
+		{"with_counts", driver.MetadataOpts{}},
+		{"no_counts", driver.MetadataOpts{SkipRowCounts: true}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -262,7 +262,7 @@ func TestMetadata_UncountableTables(t *testing.T) {
 			th.Add(src)
 			grip := th.Open(src)
 
-			srcMeta, err := grip.SourceMetadata(th.Context, false, tc.counts)
+			srcMeta, err := grip.SourceMetadata(th.Context, false, tc.opts)
 			require.NoError(t, err)
 			require.IsIncreasing(t, srcMeta.TableNames())
 
@@ -271,7 +271,7 @@ func TestMetadata_UncountableTables(t *testing.T) {
 				require.NotNil(t, got, tblName)
 				require.Equal(t, int64(-1), got.RowCount, tblName)
 
-				if want.typed && tc.counts == driver.NoRowCounts {
+				if want.typed && tc.opts.SkipRowCounts {
 					require.Empty(t, got.Error, tblName)
 					require.Len(t, got.Columns, 1, tblName)
 				} else {
@@ -287,7 +287,7 @@ func TestMetadata_UncountableTables(t *testing.T) {
 				}
 
 				for _, name := range []string{tblName, strings.ToUpper(tblName)} {
-					tblMeta, err := grip.TableMetadata(th.Context, name, tc.counts)
+					tblMeta, err := grip.TableMetadata(th.Context, name, tc.opts)
 					require.NoError(t, err, name)
 					require.Equal(t, got, tblMeta, name)
 				}
@@ -306,7 +306,7 @@ func TestMetadata_UncountableTables(t *testing.T) {
 
 			// The tables counted after a failure have their own counts.
 			for tblName, want := range map[string]int64{"child": 0, "num": 2, "plain": 2} {
-				if tc.counts == driver.NoRowCounts {
+				if tc.opts.SkipRowCounts {
 					want = -1
 				}
 				require.Empty(t, srcMeta.Table(tblName).Error)

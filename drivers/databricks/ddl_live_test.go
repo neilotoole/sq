@@ -91,7 +91,7 @@ func TestLive_CreateTable(t *testing.T) {
 		require.Equal(t, c.readKind, recMeta[i].Kind(), c.name)
 	}
 
-	md, err := grip.TableMetadata(ctx, tblDef.Name, driver.WithRowCounts)
+	md, err := grip.TableMetadata(ctx, tblDef.Name, driver.MetadataOpts{})
 	require.NoError(t, dbxfixture.Redact(err))
 	pk := md.PKCols()
 	require.Len(t, pk, 1)

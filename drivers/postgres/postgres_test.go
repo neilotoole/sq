@@ -190,11 +190,11 @@ func TestAlternateSchema(t *testing.T) {
 	src2.Handle += "2"
 	src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 	grip2 := th.Open(src2)
-	md2, err := grip2.SourceMetadata(ctx, false, driver.WithRowCounts)
+	md2, err := grip2.SourceMetadata(ctx, false, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, schemaName, md2.Schema)
 
-	tblMeta2, err := grip2.TableMetadata(ctx, tblName, driver.WithRowCounts)
+	tblMeta2, err := grip2.TableMetadata(ctx, tblName, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, int64(wantRowCount), tblMeta2.RowCount)
 }
@@ -293,13 +293,13 @@ func TestNumericSchema(t *testing.T) {
 			src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 
 			grip2 := th.Open(src2)
-			md2, err := grip2.SourceMetadata(ctx, false, driver.WithRowCounts)
+			md2, err := grip2.SourceMetadata(ctx, false, driver.MetadataOpts{})
 			require.NoError(t, err, "SourceMetadata should succeed for numeric schema")
 			require.Equal(t, schemaName, md2.Schema,
 				"SourceMetadata.Schema should be the numeric schema name")
 
 			// Verify we can access the table metadata.
-			tblMeta2, err := grip2.TableMetadata(ctx, tblName, driver.WithRowCounts)
+			tblMeta2, err := grip2.TableMetadata(ctx, tblName, driver.MetadataOpts{})
 			require.NoError(t, err, "TableMetadata should succeed for table in numeric schema")
 			require.Equal(t, int64(wantRowCount), tblMeta2.RowCount,
 				"TableMetadata.RowCount should match")
@@ -367,7 +367,7 @@ func TestNumericSchema_CatalogSchema(t *testing.T) {
 			src2.Location = src2.Location.WithText(src2.Location.Reveal() + "?search_path=" + schemaName)
 
 			grip2 := th.Open(src2)
-			md2, err := grip2.SourceMetadata(ctx, false, driver.WithRowCounts)
+			md2, err := grip2.SourceMetadata(ctx, false, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.Equal(t, schemaName, md2.Schema)
 
@@ -384,7 +384,7 @@ func BenchmarkDatabase_SourceMetadata(b *testing.B) {
 	grip := th.Open(th.Source(sakila.Pg))
 	b.ResetTimer()
 
-	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+	md, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{})
 	require.NoError(b, err)
 	require.Equal(b, "sakila", md.Name)
 }

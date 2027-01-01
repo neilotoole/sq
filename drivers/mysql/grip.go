@@ -68,24 +68,24 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+func (g *grip) TableMetadata(ctx context.Context, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+"."+tblName+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 	ctx = sourceOptionsContext(ctx, g.src)
 
-	return getTableMetadata(ctx, g.db, g.serverVersionForMetadata(ctx), g.tinyInt1Bool, tblName, counts)
+	return getTableMetadata(ctx, g.db, g.serverVersionForMetadata(ctx), g.tinyInt1Bool, tblName, opts)
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getSourceMetadata(ctx, g.src, g.db, g.serverVersionForMetadata(ctx), g.tinyInt1Bool, noSchema, counts)
+	return getSourceMetadata(ctx, g.src, g.db, g.serverVersionForMetadata(ctx), g.tinyInt1Bool, noSchema, opts)
 }
 
 // sourceOptionsContext returns ctx with the options in effect for src: its

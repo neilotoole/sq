@@ -1034,9 +1034,9 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
-	return getSourceMetadata(ctx, g.src, g.db, noSchema, counts)
+	return getSourceMetadata(ctx, g.src, g.db, noSchema, opts)
 }
 
 // DBSemver implements driver.Grip.
@@ -1045,7 +1045,7 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+func (g *grip) TableMetadata(ctx context.Context, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
 	catalog, err := g.drvr.CurrentCatalog(ctx, g.db)
 	if err != nil {
@@ -1068,7 +1068,7 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.
 		return nil, err
 	}
 	fqName := g.QualifyTable(tblName)
-	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, fqName.Render(g.drvr.Dialect().Enquote), counts)
+	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, fqName.Render(g.drvr.Dialect().Enquote), opts)
 	// The lookup searches only non-internal tables and views, so it misses
 	// an internal view such as duckdb_tables, which a query finds.
 	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, fqName, err)

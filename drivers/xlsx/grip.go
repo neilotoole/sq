@@ -50,9 +50,9 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
-	md, err := g.dbGrip.SourceMetadata(ctx, noSchema, counts)
+	md, err := g.dbGrip.SourceMetadata(ctx, noSchema, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -80,9 +80,9 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+func (g *grip) TableMetadata(ctx context.Context, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
-	return g.dbGrip.TableMetadata(ctx, tblName, counts)
+	return g.dbGrip.TableMetadata(ctx, tblName, opts)
 }
 
 // Close implements driver.Grip.

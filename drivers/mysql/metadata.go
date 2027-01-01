@@ -200,10 +200,10 @@ func prepareCount(ctx context.Context, db sqlz.DB, tblName string) error {
 // zero value if unknown. If tinyInt1Bool is true, a signed TINYINT(1) column
 // is kind bool (see OptTinyint1As).
 func getTableMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tinyInt1Bool bool, tblName string,
-	counts driver.RowCounts,
+	opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
 	countExpr := "(SELECT COUNT(*) FROM " + stringz.BacktickQuote(tblName) + ")"
-	if counts == driver.NoRowCounts {
+	if opts.SkipRowCounts {
 		if err := prepareCount(ctx, db, tblName); err != nil {
 			return nil, err
 		}
@@ -263,15 +263,17 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 		return tblMeta, nil
 	}
 
-	outgoing, err := getMySQLForeignKeys(ctx, db, tblName)
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		outgoing, fkErr := getMySQLForeignKeys(ctx, db, tblName)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		incoming, fkErr := getMySQLIncomingFKs(ctx, db, tblName)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 	}
-	incoming, err := getMySQLIncomingFKs(ctx, db, tblName)
-	if err != nil {
-		return nil, err
-	}
-	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
 	tblMeta.UniqueConstraints, err = getMySQLUniqueConstraints(ctx, db, tblName)
 	if err != nil {
@@ -759,7 +761,7 @@ ORDER BY cols.ordinal_position ASC`
 // srv is the server's version, or the zero value if unknown. If tinyInt1Bool
 // is true, a signed TINYINT(1) column is kind bool (see OptTinyint1As).
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv serverVersion,
-	tinyInt1Bool, noSchema bool, counts driver.RowCounts,
+	tinyInt1Bool, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	ctx = sourceOptionsContext(ctx, src)
 
@@ -788,7 +790,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv 
 					md.Tables, exactCols, err = getAllTblMetas(gCtx, db, srv, tinyInt1Bool)
 					return exactCols, err
 				},
-				func() error { return setTableRowCounts(gCtx, db, md.Tables, counts) },
+				func() error { return setTableRowCounts(gCtx, db, md.Tables, opts) },
 				func(tblName string) func(context.Context) (string, error) { return showCreateTable(db, tblName) })
 		})
 	}
@@ -802,11 +804,13 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv 
 	if !noSchema {
 		log := lg.FromContext(ctx)
 
-		allFKs, err := getMySQLForeignKeys(ctx, db, "")
-		if err != nil {
-			return nil, err
+		if !opts.SkipForeignKeys {
+			allFKs, err := getMySQLForeignKeys(ctx, db, "")
+			if err != nil {
+				return nil, err
+			}
+			metadata.AssignForeignKeys(log, md.Tables, allFKs)
 		}
-		metadata.AssignForeignKeys(log, md.Tables, allFKs)
 
 		allUCs, err := getMySQLUniqueConstraints(ctx, db, "")
 		if err != nil {
@@ -1139,11 +1143,11 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 	return tblMetas, exactCols, nil
 }
 
-// setTableRowCounts sets the RowCount of each table in tblMetas. If counts is
-// driver.NoRowCounts, it sets them to -1 without a query.
-func setTableRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, counts driver.RowCounts,
+// setTableRowCounts sets the RowCount of each table in tblMetas. If
+// opts.SkipRowCounts is true, it sets them to -1 without a query.
+func setTableRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, opts driver.MetadataOpts,
 ) error {
-	if counts == driver.NoRowCounts {
+	if opts.SkipRowCounts {
 		for _, tblMeta := range tblMetas {
 			tblMeta.RowCount = -1
 		}

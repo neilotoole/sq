@@ -247,7 +247,7 @@ func TestMetadata_SourceMetadata_SchemaOverride(t *testing.T) {
 
 	grip := th.Open(src)
 	for _, noSchema := range []bool{true, false} {
-		md, err := grip.SourceMetadata(th.Context, noSchema, driver.WithRowCounts)
+		md, err := grip.SourceMetadata(th.Context, noSchema, driver.MetadataOpts{})
 		require.NoError(t, err)
 		require.Equal(t, dbName, md.Schema)
 		require.Equal(t, dbName, md.Catalog)
@@ -613,13 +613,13 @@ func TestClickHouse_ViewDefinition(t *testing.T) {
 	})
 
 	// Per-table path.
-	md, err := th.Open(src).TableMetadata(th.Context, view, driver.WithRowCounts)
+	md, err := th.Open(src).TableMetadata(th.Context, view, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.NotEmpty(t, md.ViewDefinition, "ViewDefinition must be set for a view")
 	require.Contains(t, md.ViewDefinition, "SELECT")
 
 	// Source-wide path.
-	srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
+	srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.MetadataOpts{})
 	require.NoError(t, err)
 	var srcView *metadata.Table
 	for _, t2 := range srcMd.Tables {
@@ -652,7 +652,7 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tbl) })
 
 	// Per-table path.
-	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
+	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.NotEmpty(t, md.CheckConstraints, "expected at least one CHECK constraint")
 
@@ -669,7 +669,7 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 	require.Contains(t, found.Clause, "price")
 
 	// Source-wide path.
-	srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
+	srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.MetadataOpts{})
 	require.NoError(t, err)
 	var srcTbl *metadata.Table
 	for _, t2 := range srcMd.Tables {
@@ -742,12 +742,12 @@ func TestClickHouse_RowCount(t *testing.T) {
 	th.ExecSQL(src, "INSERT INTO "+base+" VALUES (1), (2)")
 	th.ExecSQL(src, "INSERT INTO "+tinyLog+" VALUES (1), (2)")
 
-	srcMeta, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
+	srcMeta, err := th.Open(src).SourceMetadata(th.Context, false, driver.MetadataOpts{})
 	require.NoError(t, err)
 
 	for _, tc := range tables {
 		t.Run(tc.name, func(t *testing.T) {
-			tblMeta, err := th.Open(src).TableMetadata(th.Context, tc.tbl, driver.WithRowCounts)
+			tblMeta, err := th.Open(src).TableMetadata(th.Context, tc.tbl, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.Equal(t, tc.want, tblMeta.RowCount)
 
@@ -932,12 +932,12 @@ func TestClickHouse_Layout(t *testing.T) {
 	}
 
 	grip := th.Open(src)
-	srcMd, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+	srcMd, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{})
 	require.NoError(t, err)
 
 	for tbl, wantLayout := range want {
 		// Per-table path.
-		md, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
+		md, err := grip.TableMetadata(th.Context, tbl, driver.MetadataOpts{})
 		require.NoError(t, err)
 		require.Equal(t, wantLayout, md.Layout, tbl)
 
@@ -948,7 +948,7 @@ func TestClickHouse_Layout(t *testing.T) {
 	}
 
 	// A sakila table, created with ORDER BY its id column.
-	md, err := grip.TableMetadata(th.Context, sakila.TblActor, driver.WithRowCounts)
+	md, err := grip.TableMetadata(th.Context, sakila.TblActor, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
 		{Column: "actor_id", Direction: metadata.SortAsc},

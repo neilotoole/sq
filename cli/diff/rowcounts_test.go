@@ -15,10 +15,10 @@ import (
 	"github.com/neilotoole/sq/testh/sakila"
 )
 
-// TestDiff_NoRowCounts verifies that a diff counts rows only if it compares the
+// TestDiff_SkipRowCounts verifies that a diff counts rows only if it compares the
 // counts. The sources have a view that can't be counted, because its query fails
 // when it's run.
-func TestDiff_NoRowCounts(t *testing.T) {
+func TestDiff_SkipRowCounts(t *testing.T) {
 	th := testh.New(t)
 	newSource := func(handle, tblCol string) source.Source {
 		return newSQLiteSource(t, th, handle,

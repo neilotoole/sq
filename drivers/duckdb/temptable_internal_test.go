@@ -41,12 +41,12 @@ INSERT INTO only_temp VALUES (1), (2)`)
 	// A query names the table without a schema, as TableMetadata passes it
 	// for a source without overrides.
 	for tbl, wantCount := range map[string]int64{"only_temp": 2, "shadowed": 3} {
-		md, err := getTableMetadata(ctx, conn, "main", tbl, `"`+tbl+`"`, driver.WithRowCounts)
+		md, err := getTableMetadata(ctx, conn, "main", tbl, `"`+tbl+`"`, driver.MetadataOpts{})
 		require.NoError(t, err, tbl)
 		require.Equal(t, wantCount, md.RowCount, tbl)
 	}
 
-	tables, err := getSchemaTableMetadata(ctx, conn, "main", driver.WithRowCounts)
+	tables, err := getSchemaTableMetadata(ctx, conn, "main", driver.MetadataOpts{})
 	require.NoError(t, err)
 	var found bool
 	for _, tbl := range tables {
@@ -76,7 +76,7 @@ CREATE TABLE other.main.attachcase (id INTEGER);
 CREATE VIEW main.attachcase AS SELECT 1 AS id`)
 	require.NoError(t, err)
 
-	md, err := getTableMetadata(ctx, conn, "main", "attachcase", `"attachcase"`, driver.WithRowCounts)
+	md, err := getTableMetadata(ctx, conn, "main", "attachcase", `"attachcase"`, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, "VIEW", md.DBTableType)
 	require.Equal(t, int64(1), md.RowCount)

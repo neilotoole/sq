@@ -331,7 +331,7 @@ func TestTableMetadata_DispatchByObjectType(t *testing.T) {
 	// Oracle stores unquoted identifiers as upper case and the driver
 	// returns them verbatim, with no case folding on output.
 	t.Run("table", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "actor", driver.WithRowCounts)
+		md, err := grip.TableMetadata(ctx, "actor", driver.MetadataOpts{})
 		require.NoError(t, err, "inspecting a base table must succeed")
 		require.NotNil(t, md)
 		assert.Equal(t, "ACTOR", md.Name)
@@ -348,7 +348,7 @@ func TestTableMetadata_DispatchByObjectType(t *testing.T) {
 	})
 
 	t.Run("view", func(t *testing.T) {
-		md, err := grip.TableMetadata(ctx, "customer_list", driver.WithRowCounts)
+		md, err := grip.TableMetadata(ctx, "customer_list", driver.MetadataOpts{})
 		require.NoError(t, err, "inspecting a view must succeed")
 		require.NotNil(t, md)
 		assert.Equal(t, "CUSTOMER_LIST", md.Name)
@@ -365,7 +365,7 @@ func TestTableMetadata_DispatchByObjectType(t *testing.T) {
 	})
 
 	t.Run("missing object yields clean error", func(t *testing.T) {
-		_, err := grip.TableMetadata(ctx, "this_object_does_not_exist", driver.WithRowCounts)
+		_, err := grip.TableMetadata(ctx, "this_object_does_not_exist", driver.MetadataOpts{})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "does not exist",
 			"missing-object error should be descriptive, got: %v", err)
@@ -378,7 +378,7 @@ func TestGetSourceMetadata_NoSchema(t *testing.T) {
 	tu.SkipShort(t, true)
 	th, src, _, _, db := testh.NewWith(t, sakila.Ora)
 
-	md, err := oracle.GetSourceMetadata(th.Context, src, db, true, driver.WithRowCounts)
+	md, err := oracle.GetSourceMetadata(th.Context, src, db, true, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.NotNil(t, md)
 	require.NotEmpty(t, md.Schema)

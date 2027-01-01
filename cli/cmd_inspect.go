@@ -307,7 +307,7 @@ func execInspect(cmd *cobra.Command, args []string) error {
 	switch req.mode {
 	case inspectTable:
 		var tblMeta *metadata.Table
-		tblMeta, err = grip.TableMetadata(ctx, req.table, driver.WithRowCounts)
+		tblMeta, err = grip.TableMetadata(ctx, req.table, driver.MetadataOpts{})
 		if err != nil {
 			return err
 		}
@@ -361,7 +361,7 @@ func execInspect(cmd *cobra.Command, args []string) error {
 			// CurrentSchema can return another schema. Use the schema that
 			// source inspect reports, which has the catalog's spelling.
 			var srcMeta *metadata.Source
-			if srcMeta, err = grip.SourceMetadata(ctx, true, driver.NoRowCounts); err == nil {
+			if srcMeta, err = grip.SourceMetadata(ctx, true, driver.MetadataOpts{SkipRowCounts: true}); err == nil {
 				currentSchema = srcMeta.Schema
 			}
 		}
@@ -405,7 +405,7 @@ func writeSourceMetadata(ctx context.Context, ru *run.Run, src *source.Source, g
 		}
 	}
 
-	srcMeta, err := grip.SourceMetadata(ctx, overviewOnly, driver.WithRowCounts)
+	srcMeta, err := grip.SourceMetadata(ctx, overviewOnly, driver.MetadataOpts{})
 	if err != nil {
 		return errz.Wrapf(err, "failed to read %s source metadata", src.Handle)
 	}

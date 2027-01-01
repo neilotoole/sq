@@ -27,7 +27,7 @@ import (
 // tables aren't loaded. Source inspect doesn't load CHECK constraints: they
 // cost a statement per table (see getTableMetadata).
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool,
-	counts driver.RowCounts,
+	opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	sess, err := getSession(ctx, db)
 	if err != nil {
@@ -56,7 +56,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		return md, nil
 	}
 
-	if md.Tables, err = loadTables(ctx, db, sess, "", counts); err != nil {
+	if md.Tables, err = loadTables(ctx, db, sess, "", opts); err != nil {
 		return nil, err
 	}
 
@@ -74,7 +74,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 // reads Unity Catalog's information_schema, which can miss a relation that a
 // query finds, such as a temporary view, so not found isn't authoritative for
 // the name.
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts driver.RowCounts,
+func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
 	sess, err := getSession(ctx, db)
 	if err != nil {
@@ -82,7 +82,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts dr
 	}
 	progress.Incr(ctx, 1)
 
-	tbls, err := loadTables(ctx, db, sess, strings.ToLower(tblName), counts)
+	tbls, err := loadTables(ctx, db, sess, strings.ToLower(tblName), opts)
 	if err != nil {
 		return nil, err
 	}
@@ -159,12 +159,12 @@ func (f tableFilter) where(col string) (clause string, args []any) {
 // loadTables returns the tables and views of the current schema, or just the
 // table tblName if it's non-empty, with their columns, keys and row counts.
 // The information_schema loaders run concurrently. Each table's row count is
-// set as by setRowCounts, or is -1 if counts is driver.NoRowCounts.
+// set as by setRowCounts, or is -1 if opts.SkipRowCounts is true.
 //
 // For source inspect (tblName empty), each table's outgoing foreign keys are
 // set, and the caller links them (see metadata.LinkForeignKeys). For a single
 // table, its incoming foreign keys and its CHECK constraints are set too.
-func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string, counts driver.RowCounts,
+func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string, opts driver.MetadataOpts,
 ) ([]*metadata.Table, error) {
 	filter := tableFilter{name: tblName}
 
@@ -191,7 +191,7 @@ func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string, 
 				return err
 			}
 		}
-		if counts == driver.NoRowCounts {
+		if opts.SkipRowCounts {
 			return nil // getTableRows set the counts to -1.
 		}
 		return setRowCounts(gCtx, db, countable)
@@ -208,12 +208,14 @@ func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string, 
 		progress.Incr(gCtx, 1)
 		return err
 	})
-	g.Go(func() error {
-		var err error
-		fks, err = getForeignKeys(gCtx, db, sess, filter)
-		progress.Incr(gCtx, 1)
-		return err
-	})
+	if !opts.SkipForeignKeys {
+		g.Go(func() error {
+			var err error
+			fks, err = getForeignKeys(gCtx, db, sess, filter)
+			progress.Incr(gCtx, 1)
+			return err
+		})
+	}
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}

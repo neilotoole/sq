@@ -67,13 +67,13 @@ type Grip interface {
 	// SourceMetadata returns metadata about the Grip.
 	// If noSchema is true, schema details are not populated
 	// on the returned metadata.Source. Read settings through SQLDriver.DBProperties.
-	// The counts arg says whether to get the row count of each table: see RowCounts.
-	// It has no effect if noSchema is true.
-	SourceMetadata(ctx context.Context, noSchema bool, counts RowCounts) (*metadata.Source, error)
+	// The opts arg says what to leave out of each table's metadata. It has no effect
+	// if noSchema is true.
+	SourceMetadata(ctx context.Context, noSchema bool, opts MetadataOpts) (*metadata.Source, error)
 
 	// TableMetadata returns metadata for the specified table in the Grip. The
-	// counts arg says whether to get the table's row count: see RowCounts.
-	TableMetadata(ctx context.Context, tblName string, counts RowCounts) (*metadata.Table, error)
+	// opts arg says what to leave out.
+	TableMetadata(ctx context.Context, tblName string, opts MetadataOpts) (*metadata.Table, error)
 
 	// DBSemver returns the version sq generates SQL for as a canonical semver
 	// string (e.g. "v8.0.36"). See SQLDriver.DBSemver.
@@ -83,27 +83,32 @@ type Grip interface {
 	Close() error
 }
 
-// RowCounts says whether [Grip.SourceMetadata] and [Grip.TableMetadata] get
-// row counts.
-type RowCounts bool
-
-const (
-	// WithRowCounts gets the row count of each table. Many databases have to
-	// read the whole table, or run the query of a view, to count its rows. A
-	// count that isn't known is -1: see [metadata.Table.RowCount].
-	WithRowCounts RowCounts = true
-
-	// NoRowCounts doesn't count any rows. Each table's RowCount is -1, unknown,
-	// even if the database has the count at hand. All other metadata is the same
-	// as with WithRowCounts, with one exception: if a table or view can't be
-	// counted, WithRowCounts can return an error, or set [metadata.Table.Error] and
-	// leave out the columns, where NoRowCounts returns its metadata. One that
-	// doesn't exist is still a [NotExistError].
+// MetadataOpts says what [Grip.SourceMetadata] and [Grip.TableMetadata] leave out
+// of a table's metadata, because the caller doesn't need it and it can be slow to
+// get. The zero value leaves out nothing.
+//
+// Each field means the same on every driver: what it leaves out is never returned,
+// even if the database has it at hand. MetadataOpts must stay comparable, because
+// it's used in the key of cached metadata.
+type MetadataOpts struct {
+	// SkipRowCounts leaves each table's [metadata.Table.RowCount] as -1, unknown.
+	// Many databases have to read the whole table, or run the query of a view, to
+	// count its rows.
+	//
+	// Other metadata is the same with or without it, with one exception: if a table
+	// or view can't be counted, counting it can return an error, or set
+	// [metadata.Table.Error] and leave out the columns, where SkipRowCounts returns
+	// its metadata. One that doesn't exist is still a [NotExistError].
 	//
 	// Getting the other metadata can still run the query of a view. SQLite has to,
 	// to find the kind of a column that has no declared type, such as sum(x).
-	NoRowCounts RowCounts = false
-)
+	SkipRowCounts bool
+
+	// SkipForeignKeys leaves each table's [metadata.Table.FK] nil. Some databases
+	// have to search every table for the foreign keys that reference one table, so
+	// reading the metadata of many tables one at a time is slow with them.
+	SkipForeignKeys bool
+}
 
 // DefaultQualifyTable implements [Grip.QualifyTable] for a source src whose
 // database has the dialect dia, and needs only the overrides in a name.

@@ -52,30 +52,30 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+func (g *grip) TableMetadata(ctx context.Context, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+"."+tblName+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	tblMeta, err := getTableMetadata(ctx, g.db, tblName, counts)
+	tblMeta, err := getTableMetadata(ctx, g.db, tblName, opts)
 	if err != nil {
 		return nil, err
 	}
-	if err = populateTableExtras(ctx, g.db, tblMeta); err != nil {
+	if err = populateTableExtras(ctx, g.db, tblMeta, opts); err != nil {
 		return nil, err
 	}
 	return tblMeta, nil
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getSourceMetadata(ctx, g.src, g.db, noSchema, counts)
+	return getSourceMetadata(ctx, g.src, g.db, noSchema, opts)
 }
 
 // DBSemver implements driver.Grip.

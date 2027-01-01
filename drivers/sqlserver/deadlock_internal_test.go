@@ -137,7 +137,7 @@ func TestGripTableMetadata_RetryDeadlock(t *testing.T) {
 				failErr: mssql.Error{Number: errCodeDeadlockVictim},
 			}
 			g := &grip{db: fake.open(t), src: &source.Source{Handle: "@ms"}, drvr: &driveri{}}
-			_, err := g.TableMetadata(context.Background(), "actor", sqdriver.WithRowCounts)
+			_, err := g.TableMetadata(context.Background(), "actor", sqdriver.MetadataOpts{})
 			require.Error(t, err)
 			require.False(t, isErrDeadlockVictim(err))
 			require.ErrorContains(t, err, "no rows for query: sp_spaceused")
@@ -161,7 +161,7 @@ func TestGripTableMetadata_NotFoundNotRetried(t *testing.T) {
 		failErr: mssql.Error{Number: errCodeBadObject},
 	}
 	g := &grip{db: fake.open(t), src: &source.Source{Handle: "@ms"}, drvr: &driveri{}}
-	_, err := g.TableMetadata(context.Background(), "actor", sqdriver.WithRowCounts)
+	_, err := g.TableMetadata(context.Background(), "actor", sqdriver.MetadataOpts{})
 	require.Error(t, err)
 	require.True(t, errz.Has[*sqdriver.NotExistError](err))
 	require.ErrorContains(t, err, "table {actor} not found", "the lookup's error, not the query's")
@@ -177,7 +177,7 @@ func TestGripTableMetadata_Schema(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeCatalogDB{}
 			g := &grip{db: fake.open(t), src: &source.Source{Handle: "@ms", Schema: tc.schema}, drvr: &driveri{}}
-			_, err := g.TableMetadata(t.Context(), "actor", sqdriver.WithRowCounts)
+			_, err := g.TableMetadata(t.Context(), "actor", sqdriver.MetadataOpts{})
 			// The fake stops at the first per-table query.
 			require.ErrorContains(t, err, "no rows for query: sp_spaceused")
 			require.Len(t, fake.log, 2)

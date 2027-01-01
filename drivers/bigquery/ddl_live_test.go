@@ -76,7 +76,7 @@ func (l *liveDB) count(query string) int64 {
 // metadata returns the metadata of tbl.
 func (l *liveDB) metadata(tbl string) *metadata.Table {
 	l.t.Helper()
-	md, err := l.grip.TableMetadata(l.ctx, tbl, driver.WithRowCounts)
+	md, err := l.grip.TableMetadata(l.ctx, tbl, driver.MetadataOpts{})
 	require.NoError(l.t, err)
 	return md
 }

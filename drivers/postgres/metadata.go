@@ -197,7 +197,7 @@ func loadWithRetry[T any](ctx context.Context, load func() (T, error)) (T, error
 	return result, err
 }
 
-func getSourceMetadata(ctx context.Context, src *source.Source, db txDB, noSchema bool, counts driver.RowCounts,
+func getSourceMetadata(ctx context.Context, src *source.Source, db txDB, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 	ctx = options.NewContext(ctx, src.Options)
@@ -261,7 +261,7 @@ current_setting('server_version'), version(), "current_user"()`
 			}
 
 			tblMeta, mdErr := loadWithRetry(gCtx, func() (*metadata.Table, error) {
-				return getTableMetadata(gCtx, db, tblNames[i], counts)
+				return getTableMetadata(gCtx, db, tblNames[i], opts)
 			})
 
 			if mdErr != nil {
@@ -306,13 +306,15 @@ current_setting('server_version'), version(), "current_user"()`
 	// loader is a single catalog query over every table in the schema; a table
 	// dropped mid-query by concurrent DDL is retried (loadWithRetry) so the
 	// scan doesn't fail on transient churn.
-	allFKs, err := loadWithRetry(ctx, func() ([]*metadata.ForeignKey, error) {
-		return getPgForeignKeys(ctx, db, "")
-	})
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		allFKs, fkErr := loadWithRetry(ctx, func() ([]*metadata.ForeignKey, error) {
+			return getPgForeignKeys(ctx, db, "")
+		})
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		metadata.AssignForeignKeys(log, md.Tables, allFKs)
 	}
-	metadata.AssignForeignKeys(log, md.Tables, allFKs)
 
 	allUCs, err := loadWithRetry(ctx, func() ([]*metadata.UniqueConstraint, error) {
 		return getPgUniqueConstraints(ctx, db, "")
@@ -492,7 +494,7 @@ ORDER BY table_name`
 // The rows are counted after the columns and constraints are read. Counting runs
 // a view's query, which can be slow or have side effects, so neither the second
 // read nor a retry of an earlier query (see loadWithRetry) should repeat it.
-func getTableMetadata(ctx context.Context, db txDB, tblName string, counts driver.RowCounts,
+func getTableMetadata(ctx context.Context, db txDB, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
 	tblMeta, rel, err := readTableMetadata(ctx, db, tblName)
 	if err == nil && len(tblMeta.Columns) == 0 {
@@ -502,7 +504,7 @@ func getTableMetadata(ctx context.Context, db txDB, tblName string, counts drive
 		return nil, err
 	}
 
-	if tblMeta.RowCount, err = getRowCount(ctx, db, rel, counts); err != nil {
+	if tblMeta.RowCount, err = getRowCount(ctx, db, rel, opts); err != nil {
 		return nil, err
 	}
 	progress.Incr(ctx, 1)
@@ -615,11 +617,11 @@ AND t.table_name = $1`
 // (#945). The name is qualified with the schema, because a same-named pg_temp
 // relation would shadow an unqualified one.
 //
-// If counts is driver.NoRowCounts, it returns -1 without a query. So a table
+// If opts.SkipRowCounts is true, it returns -1 without a query. So a table
 // that can't be counted, such as a foreign table whose server isn't available,
 // still has metadata.
-func getRowCount(ctx context.Context, db sqlz.DB, rel relation, counts driver.RowCounts) (int64, error) {
-	if counts == driver.NoRowCounts {
+func getRowCount(ctx context.Context, db sqlz.DB, rel relation, opts driver.MetadataOpts) (int64, error) {
+	if opts.SkipRowCounts {
 		return -1, nil
 	}
 
@@ -820,7 +822,7 @@ ORDER BY a.attnum`
 // For views, only ViewDefinition is fetched. For base tables, FKs, unique
 // constraints, check constraints, triggers, and indexes are loaded.
 // All other relation types are skipped.
-func populateTableExtras(ctx context.Context, db sqlz.DB, tblMeta *metadata.Table) error {
+func populateTableExtras(ctx context.Context, db sqlz.DB, tblMeta *metadata.Table, opts driver.MetadataOpts) error {
 	if tblMeta.TableType == sqlz.TableTypeView {
 		defs, err := getPgViewDefinitions(ctx, db, tblMeta.Name)
 		if err != nil {
@@ -843,21 +845,24 @@ func populateTableExtras(ctx context.Context, db sqlz.DB, tblMeta *metadata.Tabl
 		return nil
 	}
 
-	keys, err := getPgForeignKeys(ctx, db, tblMeta.Name)
-	if err != nil {
-		return err
-	}
-	var outgoing, incoming []*metadata.ForeignKey
-	for _, fk := range keys {
-		if fk.Table == tblMeta.Name {
-			outgoing = append(outgoing, fk)
+	if !opts.SkipForeignKeys {
+		keys, fkErr := getPgForeignKeys(ctx, db, tblMeta.Name)
+		if fkErr != nil {
+			return fkErr
 		}
-		if fk.RefSchema == "" && fk.RefTable == tblMeta.Name {
-			incoming = append(incoming, fk)
+		var outgoing, incoming []*metadata.ForeignKey
+		for _, fk := range keys {
+			if fk.Table == tblMeta.Name {
+				outgoing = append(outgoing, fk)
+			}
+			if fk.RefSchema == "" && fk.RefTable == tblMeta.Name {
+				incoming = append(incoming, fk)
+			}
 		}
+		tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 	}
-	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
+	var err error
 	tblMeta.UniqueConstraints, err = getPgUniqueConstraints(ctx, db, tblMeta.Name)
 	if err != nil {
 		return err

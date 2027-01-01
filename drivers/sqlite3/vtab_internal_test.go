@@ -185,7 +185,7 @@ func TestGetAllTableMetadata_ConcurrentDrop(t *testing.T) {
 			setup := append([]string{`CREATE TABLE keep (x INTEGER)`}, tc.setup...)
 			db := &ddlBeforeQueryDB{DB: openTestDB(t, setup...), match: tc.before, stmt: tc.drop}
 
-			tbls, err := getAllTableMetadata(t.Context(), db, "main", driver.WithRowCounts)
+			tbls, err := getAllTableMetadata(t.Context(), db, "main", driver.MetadataOpts{})
 			require.True(t, db.done)
 			require.NoError(t, db.err)
 			require.NoError(t, err)
@@ -209,7 +209,7 @@ func TestGetTableMetadata_ConcurrentDrop(t *testing.T) {
 		// This isn't the query that counts the rows.
 		match: "pragma_table_xinfo(?)", stmt: `DROP TABLE gone`,
 	}
-	tblMeta, err := getTableMetadata(t.Context(), db, "vw", driver.WithRowCounts)
+	tblMeta, err := getTableMetadata(t.Context(), db, "vw", driver.MetadataOpts{})
 	require.True(t, db.done)
 	require.NoError(t, db.err)
 	require.NoError(t, err)
@@ -226,7 +226,7 @@ func TestGetTableMetadata_Dropped(t *testing.T) {
 				DB:    openTestDB(t, `CREATE TABLE keep (x INTEGER)`, `CREATE VIEW "`+viewName+`" AS SELECT x + 0 AS y FROM keep`),
 				match: "SELECT typeof(", stmt: `DROP VIEW "` + viewName + `"`,
 			}
-			tblMeta, err := getTableMetadata(t.Context(), db, viewName, driver.WithRowCounts)
+			tblMeta, err := getTableMetadata(t.Context(), db, viewName, driver.MetadataOpts{})
 			require.True(t, db.done)
 			require.NoError(t, db.err)
 			require.True(t, errz.Has[*driver.NotExistError](err))
@@ -257,7 +257,7 @@ func TestGetAllTableMetadata_Batches(t *testing.T) {
 	}
 	require.NoError(t, tx.Commit())
 
-	tbls, err := getAllTableMetadata(t.Context(), db, "main", driver.WithRowCounts)
+	tbls, err := getAllTableMetadata(t.Context(), db, "main", driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Len(t, tbls, numTables+1)
 	for i, tbl := range tbls[1:] {
@@ -304,10 +304,59 @@ CREATE VIEW a_view AS SELECT n FROM tbl`)
 		require.ErrorAs(t, err, &sqliteErr)
 		require.Equal(t, sqlite3.ErrCorrupt, sqliteErr.Code)
 	}
-	_, err = getAllTableMetadata(t.Context(), db, "main", driver.WithRowCounts)
+	_, err = getAllTableMetadata(t.Context(), db, "main", driver.MetadataOpts{})
 	requireCorrupt(err)
-	_, err = getTableMetadata(t.Context(), db, "a_view", driver.WithRowCounts)
+	_, err = getTableMetadata(t.Context(), db, "a_view", driver.MetadataOpts{})
 	requireCorrupt(err)
+}
+
+// TestMetadata_SkipForeignKeys verifies that with SkipForeignKeys, no query looks for
+// foreign keys, whether or not the table can be read. SQLite has to search every table
+// for the keys that reference a table, which slows down reading many tables.
+func TestMetadata_SkipForeignKeys(t *testing.T) {
+	count := 0
+	db := countDB{substr: "pragma_foreign_key_list", count: &count, DB: openTestDB(t,
+		`CREATE TABLE actor (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE film (id INTEGER PRIMARY KEY, a REFERENCES actor, b REFERENCES broken (x))`,
+		`CREATE VIEW vw AS SELECT id FROM actor`,
+		`CREATE VIEW broken AS SELECT x FROM gone`,
+	)}
+
+	for _, name := range []string{"actor", "film", "vw", "broken"} {
+		with, err := getTableMetadata(t.Context(), db, name, driver.MetadataOpts{})
+		require.NoError(t, err)
+		require.Equal(t, name != "vw", with.FK != nil, name)
+		require.Equal(t, name == "broken", with.Error != "", name)
+
+		count = 0
+		without, err := getTableMetadata(t.Context(), db, name, driver.MetadataOpts{SkipForeignKeys: true})
+		require.NoError(t, err)
+		require.Nil(t, without.FK, name)
+		require.Zero(t, count, name)
+		with.FK = nil
+		require.Equal(t, with, without)
+	}
+
+	_, err := getAllTableMetadata(t.Context(), db, "main", driver.MetadataOpts{SkipForeignKeys: true})
+	require.NoError(t, err)
+	require.Zero(t, count)
+	_, err = getAllTableMetadata(t.Context(), db, "main", driver.MetadataOpts{})
+	require.NoError(t, err)
+	require.Positive(t, count)
+}
+
+// countDB counts the queries that contain substr.
+type countDB struct {
+	sqlz.DB
+	count  *int
+	substr string
+}
+
+func (db countDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if strings.Contains(query, db.substr) {
+		*db.count++
+	}
+	return db.DB.QueryContext(ctx, query, args...)
 }
 
 // TestIsUnreadableErr tests which errors mean that a virtual table or view
@@ -342,10 +391,10 @@ func TestIsUnreadableErr(t *testing.T) {
 			require.Equal(t, tc.want, canBeUnreadable(vtab, err))
 			require.False(t, canBeUnreadable(tbl, err))
 
-			got, gotErr := getUnreadableTable(t.Context(), db, "vw", err)
+			got, gotErr := getUnreadableTable(t.Context(), db, "vw", driver.MetadataOpts{}, err)
 			require.NoError(t, gotErr)
 			require.Equal(t, tc.want, got != nil)
-			got, gotErr = getUnreadableTable(t.Context(), db, "tbl", err)
+			got, gotErr = getUnreadableTable(t.Context(), db, "tbl", driver.MetadataOpts{}, err)
 			require.NoError(t, gotErr)
 			require.Nil(t, got)
 		})

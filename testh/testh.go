@@ -1383,7 +1383,7 @@ func (h *Helper) SourceMetadata(src *source.Source) (*metadata.Source, error) {
 		return nil, err
 	}
 
-	return grip.SourceMetadata(h.Context, false, driver.WithRowCounts)
+	return grip.SourceMetadata(h.Context, false, driver.MetadataOpts{})
 }
 
 // TableMetadata returns metadata for src's table.
@@ -1393,7 +1393,7 @@ func (h *Helper) TableMetadata(src *source.Source, tbl string) (*metadata.Table,
 		return nil, err
 	}
 
-	return grip.TableMetadata(h.Context, tbl, driver.WithRowCounts)
+	return grip.TableMetadata(h.Context, tbl, driver.MetadataOpts{})
 }
 
 // DiffDB fails the test if it leaves src's tables different from how it
@@ -1456,7 +1456,7 @@ func (h *Helper) diffDBSnapshot(ctx context.Context, src *source.Source) ([]diff
 	}
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
-	md, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
+	md, err := grip.SourceMetadata(ctx, false, driver.MetadataOpts{})
 	if err != nil {
 		return nil, err
 	}

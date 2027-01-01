@@ -45,7 +45,7 @@ func (b *syncBuffer) String() string {
 
 type emptyGrip struct{ driver.Grip }
 
-func (emptyGrip) SourceMetadata(context.Context, bool, driver.RowCounts) (*metadata.Source, error) {
+func (emptyGrip) SourceMetadata(context.Context, bool, driver.MetadataOpts) (*metadata.Source, error) {
 	return &metadata.Source{}, nil
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -34,7 +35,8 @@ import (
 // If cause says that there's no such table, it could mean that tblName was
 // dropped, or that a table it reads is missing, even if it names tblName: see
 // [sl3shared.OmitDroppedUnreadable]. If tblName is still in sqlite_master, it's the latter.
-func getUnreadableTable(ctx context.Context, db sqlz.DB, tblName string, cause error) (*metadata.Table, error) {
+func getUnreadableTable(ctx context.Context, db sqlz.DB, tblName string, opts driver.MetadataOpts, cause error,
+) (*metadata.Table, error) {
 	if !isUnreadableErr(cause) {
 		return nil, nil //nolint:nilnil // Documented: not an unreadable table or view.
 	}
@@ -55,11 +57,13 @@ FROM sqlite_master WHERE name = ? COLLATE NOCASE AND ` + sl3shared.IsUnreadableC
 	if tblMeta.Triggers, err = getTableTriggers(ctx, db, name); err != nil {
 		return nil, err
 	}
-	incoming, err := getTableIncomingFKs(ctx, db, name)
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		incoming, fkErr := getTableIncomingFKs(ctx, db, name)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		tblMeta.FK = metadata.NewFKGroup(nil, incoming)
 	}
-	tblMeta.FK = metadata.NewFKGroup(nil, incoming)
 	return tblMeta, nil
 }
 

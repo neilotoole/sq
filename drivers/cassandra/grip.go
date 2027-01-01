@@ -104,7 +104,7 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 
 // SourceMetadata implements driver.Grip. Row counts are always unknown: see
 // loadTables.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, _ driver.RowCounts,
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, _ driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+": read schema", "item")
 	defer bar.Stop()
@@ -113,7 +113,7 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, _ driver.RowCo
 
 // TableMetadata implements driver.Grip. The row count is always unknown: see
 // loadTables.
-func (g *grip) TableMetadata(ctx context.Context, tblName string, _ driver.RowCounts,
+func (g *grip) TableMetadata(ctx context.Context, tblName string, _ driver.MetadataOpts,
 ) (*metadata.Table, error) {
 	return getTableMetadata(ctx, g.db, tblName)
 }

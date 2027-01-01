@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/tu"
@@ -52,6 +53,15 @@ func Test_renderTableMeta2YAML(t *testing.T) {
 		require.NotContains(t, got, "triggers", "triggers key must be absent")
 		require.NotContains(t, got, "view_definition", "view_definition key must be absent")
 	})
+}
+
+// TestConfig_metadataOpts verifies that a diff reads the row counts only if it
+// compares them, and never the foreign keys, because no diff compares them.
+func TestConfig_metadataOpts(t *testing.T) {
+	for _, rowCount := range []bool{false, true} {
+		cfg := &Config{Modes: &Modes{Schema: true, RowCount: rowCount}}
+		require.Equal(t, driver.MetadataOpts{SkipRowCounts: !rowCount, SkipForeignKeys: true}, cfg.metadataOpts())
+	}
 }
 
 func Test_adjustHunkOffset(t *testing.T) {

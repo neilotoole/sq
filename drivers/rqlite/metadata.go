@@ -487,13 +487,13 @@ func noPKIndexExpr(tblExpr string) string {
 //
 // If tblName is a virtual table or view that can't be read, the returned metadata
 // has [metadata.Table.Error] set.
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts driver.RowCounts,
+func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
-	tblMeta, err := getReadableTableMetadata(ctx, db, tblName, counts)
+	tblMeta, err := getReadableTableMetadata(ctx, db, tblName, opts)
 	if err == nil {
 		return tblMeta, nil
 	}
-	unreadable, unreadableErr := getUnreadableTable(ctx, db, tblName, err)
+	unreadable, unreadableErr := getUnreadableTable(ctx, db, tblName, opts, err)
 	if unreadableErr != nil || unreadable != nil {
 		return unreadable, unreadableErr
 	}
@@ -502,7 +502,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts dr
 
 // getReadableTableMetadata implements [getTableMetadata] for a table that can be
 // read. If a query of the table fails, it returns the error.
-func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts driver.RowCounts,
+func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 	tblMeta := &metadata.Table{Name: tblName}
@@ -528,7 +528,7 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
  AND type = 'table' AND substr("sql",0,21) == 'CREATE VIRTUAL TABLE') AS is_virtual`
 
 	countExpr := "(SELECT COUNT(*) FROM " + stringz.DoubleQuote(tblMeta.Name) + ")"
-	if counts == driver.NoRowCounts {
+	if opts.SkipRowCounts {
 		// The count is never run, but SQLite still looks up the table, so the
 		// query fails in the same way if the table doesn't exist, or if it's a
 		// view of a table that doesn't.
@@ -638,15 +638,17 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 
 	applyTableDDLMetadata(ctx, ddl, tblMeta)
 
-	outgoing, fkErr := getTableForeignKeys(ctx, db, tblMeta.Name)
-	if fkErr != nil {
-		return nil, errz.Wrapf(fkErr, "rqlite: failed to read foreign keys for {%s}", tblMeta.Name)
+	if !opts.SkipForeignKeys {
+		outgoing, fkErr := getTableForeignKeys(ctx, db, tblMeta.Name)
+		if fkErr != nil {
+			return nil, errz.Wrapf(fkErr, "rqlite: failed to read foreign keys for {%s}", tblMeta.Name)
+		}
+		incoming, fkErr := getTableIncomingFKs(ctx, db, tblMeta.Name)
+		if fkErr != nil {
+			return nil, errz.Wrapf(fkErr, "rqlite: failed to read incoming foreign keys for {%s}", tblMeta.Name)
+		}
+		tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 	}
-	incoming, fkErr := getTableIncomingFKs(ctx, db, tblMeta.Name)
-	if fkErr != nil {
-		return nil, errz.Wrapf(fkErr, "rqlite: failed to read incoming foreign keys for {%s}", tblMeta.Name)
-	}
-	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
 	idxs, err := getIndexes(ctx, db, tblMeta.Name)
 	if err != nil {
@@ -855,7 +857,7 @@ WHERE ` + keyTablesCond
 //
 // A virtual table or view that can't be read is included, with
 // [metadata.Table.Error] set.
-func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, counts driver.RowCounts,
+func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, opts driver.MetadataOpts,
 ) ([]*metadata.Table, error) {
 	var unopenable []*metadata.Table
 	tblMetas, tblDDLs, err := readTableColumns(ctx, db, schemaName, nil)
@@ -875,7 +877,7 @@ func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, cou
 		return nil, err
 	}
 
-	if tblMetas, err = setTblRowCounts(ctx, db, tblMetas, tblDDLs, counts); err != nil {
+	if tblMetas, err = setTblRowCounts(ctx, db, tblMetas, tblDDLs, opts); err != nil {
 		return nil, err
 	}
 
@@ -893,9 +895,11 @@ func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, cou
 	if err != nil {
 		return nil, err
 	}
-	allFKs, err := getAllForeignKeys(ctx, db)
-	if err != nil {
-		return nil, errz.Wrap(err, "rqlite: failed to read foreign keys")
+	var allFKs map[string][]*metadata.ForeignKey
+	if !opts.SkipForeignKeys {
+		if allFKs, err = getAllForeignKeys(ctx, db); err != nil {
+			return nil, errz.Wrap(err, "rqlite: failed to read foreign keys")
+		}
 	}
 	allIndexes, err := getIndexes(ctx, db, "")
 	if err != nil {
@@ -1054,14 +1058,14 @@ ORDER BY m.name, p.cid
 // that can't be read is replaced by the metadata of an unreadable table. Arg ddls
 // has the declaration of each table, by name.
 //
-// If counts is driver.NoRowCounts, it sets each count to -1, and tests only
+// If opts.SkipRowCounts is true, it sets each count to -1, and tests only
 // whether the virtual tables and views can be opened, if there are any. Another
 // table that vanished isn't noticed then, and is returned as it was read.
 func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, ddls map[string]string,
-	counts driver.RowCounts,
+	opts driver.MetadataOpts,
 ) ([]*metadata.Table, error) {
 	query, tested := getTblRowCounts, tblMetas
-	if counts == driver.NoRowCounts {
+	if opts.SkipRowCounts {
 		query, tested = openTables, nil
 		for _, tblMeta := range tblMetas {
 			tblMeta.RowCount = -1
@@ -1119,7 +1123,7 @@ func getTblRowCounts(ctx context.Context, db sqlz.DB, names []string) ([]tblResu
 // The schema is always [defaultSchema]; tables come from
 // getAllTableMetadata (or are skipped when noSchema is true).
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool,
-	counts driver.RowCounts,
+	opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	md := &metadata.Source{
 		Handle:   src.Handle,
@@ -1150,7 +1154,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		return md, nil
 	}
 
-	md.Tables, err = getAllTableMetadata(ctx, db, md.Schema, counts)
+	md.Tables, err = getAllTableMetadata(ctx, db, md.Schema, opts)
 	if err != nil {
 		return nil, err
 	}

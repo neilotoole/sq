@@ -75,16 +75,16 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+func (g *grip) TableMetadata(ctx context.Context, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
-	md, err := getTableMetadata(ctx, g.db, tblName, counts)
+	md, err := getTableMetadata(ctx, g.db, tblName, opts)
 	return md, enrichConnError(err, g.src)
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
-	md, err := getSourceMetadata(ctx, g.src, g.db, noSchema, counts)
+	md, err := getSourceMetadata(ctx, g.src, g.db, noSchema, opts)
 	return md, enrichConnError(err, g.src)
 }
 

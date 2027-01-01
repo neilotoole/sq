@@ -85,7 +85,7 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			// no-op after the "tbl drop" command drops the table.
 			destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
-			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
+			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName, driver.MetadataOpts{})
 			require.NoError(t, err) // verify that the table exists
 			// Oracle returns identifiers in their stored case (upper for
 			// unquoted), so compare table names case-insensitively.
@@ -100,7 +100,7 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			err = testrun.New(th.Context, t, nil).Add(*src).Exec("tbl", "drop", src.Handle+"."+destTblName)
 			require.NoError(t, err)
 
-			tblMeta, err = th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
+			tblMeta, err = th.Open(src).TableMetadata(th.Context, destTblName, driver.MetadataOpts{})
 			require.Error(t, err, "should get an error because the table was dropped")
 			require.Nil(t, tblMeta)
 		})
@@ -129,7 +129,7 @@ func TestCmdTblTruncate_Placeholder(t *testing.T) {
 	err := tr.Exec("tbl", "truncate", handle+"."+destTblName)
 	require.NoError(t, err)
 
-	tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
+	tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, int64(0), tblMeta.RowCount)
 }
@@ -155,14 +155,14 @@ func TestCmdTblTruncate(t *testing.T) {
 
 			destTblName := th.CopyTable(true, src, tablefq.New(sakila.TblActor), tablefq.T{}, true)
 
-			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
+			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName, driver.MetadataOpts{})
 			require.NoError(t, err) // verify that the table exists
 			require.Equal(t, destTblName, tblMeta.Name)
 			require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
 
 			err = testrun.New(th.Context, t, nil).Add(*src).Exec("tbl", "truncate", src.Handle+"."+destTblName)
 			require.NoError(t, err)
-			tblMeta, err = th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
+			tblMeta, err = th.Open(src).TableMetadata(th.Context, destTblName, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.Equal(t, int64(0), tblMeta.RowCount)
 		})

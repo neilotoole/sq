@@ -326,7 +326,8 @@ func TestExecTableDiff_CountsUnknown_Data(t *testing.T) {
 
 			tdA := source.Table{Handle: srcA.Handle, Name: "t"}
 			tdB := source.Table{Handle: srcB.Handle, Name: "t"}
-			mdA, _, err := ru.MDCache.TableMetaPair(th.Context, tdA, tdB, driver.WithRowCounts)
+			modes := &diff.Modes{RowCount: true, Data: true}
+			mdA, _, err := ru.MDCache.TableMetaPair(th.Context, tdA, tdB, diff.MetadataOpts(modes))
 			require.NoError(t, err)
 			mdA.Meta.RowCount = -1
 
@@ -334,7 +335,7 @@ func TestExecTableDiff_CountsUnknown_Data(t *testing.T) {
 			pr.EnableColor(false)
 			hasDiffs, err := diff.ExecTableDiff(th.Context, &diff.Config{
 				Run:              ru,
-				Modes:            &diff.Modes{RowCount: true, Data: true},
+				Modes:            modes,
 				Lines:            3,
 				HunkMaxSize:      100,
 				Printing:         pr,
@@ -348,6 +349,42 @@ func TestExecTableDiff_CountsUnknown_Data(t *testing.T) {
 			require.NotContains(t, out.String(), "row_count")
 		})
 	}
+}
+
+// TestExecSourceDiff_Overview_MetadataOpts verifies that the overview doesn't read
+// row counts or foreign keys, which it doesn't show. The test changes the cached
+// metadata that was read without them, and the overview has to show that change.
+func TestExecSourceDiff_Overview_MetadataOpts(t *testing.T) {
+	th := testh.New(t)
+	srcA := newSQLiteSource(t, th, "@overview_a", "CREATE TABLE t (v INTEGER)")
+	srcB := newSQLiteSource(t, th, "@overview_b", "CREATE TABLE t (v INTEGER)")
+
+	ru := th.Run()
+	require.NoError(t, cli.FinishRunInit(th.Context, ru))
+	require.NoError(t, ru.Config.Collection.Add(&srcA))
+	require.NoError(t, ru.Config.Collection.Add(&srcB))
+	out := &bytes.Buffer{}
+	ru.Out = out
+
+	mdA, _, err := ru.MDCache.SourceMetaPair(th.Context, &srcA, &srcB,
+		driver.MetadataOpts{SkipRowCounts: true, SkipForeignKeys: true})
+	require.NoError(t, err)
+	mdA.Name = "from_cache"
+
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	_, err = diff.ExecSourceDiff(th.Context, &diff.Config{
+		Run:              ru,
+		Modes:            &diff.Modes{Overview: true, RowCount: true},
+		Lines:            3,
+		HunkMaxSize:      100,
+		Printing:         pr,
+		Colors:           pr.Diff.Clone(),
+		Concurrency:      2,
+		RecordHunkWriter: tablew.NewDiffWriter(pr),
+	}, &srcA, &srcB)
+	require.NoError(t, err)
+	require.Contains(t, out.String(), "\n-name: from_cache\n")
 }
 
 // TestDiff_ModeFlags_Invalid verifies that a diff fails, rather than pass as

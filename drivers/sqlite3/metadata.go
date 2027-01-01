@@ -321,13 +321,13 @@ func noPKIndexExpr(tblExpr string) string {
 
 // getTableMetadata returns metadata for tblName in db. If tblName is a virtual
 // table or view that can't be read, [metadata.Table.Error] is set.
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts driver.RowCounts,
+func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
-	tblMeta, err := getReadableTableMetadata(ctx, db, tblName, counts)
+	tblMeta, err := getReadableTableMetadata(ctx, db, tblName, opts)
 	if err == nil {
 		return tblMeta, nil
 	}
-	unreadable, unreadableErr := getUnreadableTable(ctx, db, tblName, err)
+	unreadable, unreadableErr := getUnreadableTable(ctx, db, tblName, opts, err)
 	if unreadableErr != nil || unreadable != nil {
 		return unreadable, unreadableErr
 	}
@@ -336,7 +336,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts dr
 
 // getReadableTableMetadata implements [getTableMetadata] for a table that can be
 // read. If a query of the table fails, it returns the error.
-func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts driver.RowCounts,
+func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 	tblMeta := &metadata.Table{Name: tblName}
@@ -366,7 +366,7 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 (SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)`
 
 	countExpr := "(SELECT COUNT(*) FROM " + stringz.DoubleQuote(tblMeta.Name) + ")"
-	if counts == driver.NoRowCounts {
+	if opts.SkipRowCounts {
 		// The count is never run, but SQLite still looks up the table, so the
 		// query fails in the same way if the table doesn't exist, if it's a view
 		// of a table that doesn't, or if it's a virtual table that can't be
@@ -502,15 +502,17 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 
 	applyTableDDLMetadata(ctx, ddl, tblMeta)
 
-	outgoing, err := getTableForeignKeys(ctx, db, tblMeta.Name)
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		outgoing, fkErr := getTableForeignKeys(ctx, db, tblMeta.Name)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		incoming, fkErr := getTableIncomingFKs(ctx, db, tblMeta.Name)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 	}
-	incoming, err := getTableIncomingFKs(ctx, db, tblMeta.Name)
-	if err != nil {
-		return nil, err
-	}
-	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
 	tblMeta.UniqueConstraints, tblMeta.Indexes, err = getTableIndexes(ctx, db, tblMeta.Name)
 	if err != nil {
@@ -782,7 +784,7 @@ ORDER BY m.name, fkl.id, fkl.seq`
 //
 // A virtual table or view that can't be read is included, with
 // [metadata.Table.Error] set.
-func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, counts driver.RowCounts,
+func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, opts driver.MetadataOpts,
 ) ([]*metadata.Table, error) {
 	unopenable, tblMetas, tblDDLs, err := scanTables(ctx, db, schemaName)
 	if err != nil && isUnreadableErr(err) {
@@ -795,7 +797,7 @@ func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, cou
 		return nil, err
 	}
 
-	if tblMetas, err = completeTableMetadata(ctx, db, tblMetas, tblDDLs, counts); err != nil {
+	if tblMetas, err = completeTableMetadata(ctx, db, tblMetas, tblDDLs, opts); err != nil {
 		return nil, err
 	}
 
@@ -991,10 +993,10 @@ ORDER BY m.name, p.cid
 // dropped since its columns were read. Arg tblDDLs has the declaration of each
 // table, by name.
 func completeTableMetadata(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, tblDDLs map[string]string,
-	counts driver.RowCounts,
+	opts driver.MetadataOpts,
 ) ([]*metadata.Table, error) {
 	var err error
-	if tblMetas, err = setTblRowCounts(ctx, db, tblMetas, tblDDLs, counts); err != nil {
+	if tblMetas, err = setTblRowCounts(ctx, db, tblMetas, tblDDLs, opts); err != nil {
 		return nil, err
 	}
 
@@ -1040,11 +1042,13 @@ func completeTableMetadata(ctx context.Context, db sqlz.DB, tblMetas []*metadata
 
 		applyTableDDLMetadata(ctx, ddl, tblMeta)
 
-		outgoing, err := getTableForeignKeys(ctx, db, tblMeta.Name)
-		if err != nil {
-			return nil, err
+		if !opts.SkipForeignKeys {
+			outgoing, fkErr := getTableForeignKeys(ctx, db, tblMeta.Name)
+			if fkErr != nil {
+				return nil, fkErr
+			}
+			tblMeta.FK = metadata.NewFKGroup(outgoing, nil)
 		}
-		tblMeta.FK = metadata.NewFKGroup(outgoing, nil)
 
 		tblMeta.UniqueConstraints, tblMeta.Indexes, err = getTableIndexes(ctx, db, tblMeta.Name)
 		if err != nil {
@@ -1070,12 +1074,12 @@ func isVanished(tblMeta *metadata.Table, err error) bool {
 // A virtual table or view that can't be counted is replaced by the metadata of
 // an unreadable table. Arg ddls has the declaration of each table, by name.
 //
-// If counts is driver.NoRowCounts, it sets each count to -1 without a query. A
+// If opts.SkipRowCounts is true, it sets each count to -1 without a query. A
 // table that vanished isn't noticed then, and is returned as it was read.
 func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, ddls map[string]string,
-	counts driver.RowCounts,
+	opts driver.MetadataOpts,
 ) ([]*metadata.Table, error) {
-	if counts == driver.NoRowCounts {
+	if opts.SkipRowCounts {
 		for _, tblMeta := range tblMetas {
 			tblMeta.RowCount = -1
 		}

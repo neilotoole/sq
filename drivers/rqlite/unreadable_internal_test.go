@@ -250,10 +250,10 @@ func tableNames(tblMetas []*metadata.Table) []string {
 // TestMetadata_Unreadable verifies that a view or virtual table that can't be read
 // has the reason in its metadata, and that the other tables are complete.
 func TestMetadata_Unreadable(t *testing.T) {
-	for _, counts := range []driver.RowCounts{driver.WithRowCounts, driver.NoRowCounts} {
-		t.Run(fmt.Sprint("counts=", counts), func(t *testing.T) {
+	for _, opts := range []driver.MetadataOpts{{}, {SkipRowCounts: true}} {
+		t.Run(fmt.Sprintf("%+v", opts), func(t *testing.T) {
 			s := newSQLiteServer(t, unreadableStmts...)
-			all, err := getAllTableMetadata(t.Context(), s.db, "main", counts)
+			all, err := getAllTableMetadata(t.Context(), s.db, "main", opts)
 			require.NoError(t, err)
 
 			names := tableNames(all)
@@ -263,11 +263,11 @@ func TestMetadata_Unreadable(t *testing.T) {
 			}
 
 			for _, tblMeta := range all {
-				single, err := getTableMetadata(t.Context(), s.db, tblMeta.Name, counts)
+				single, err := getTableMetadata(t.Context(), s.db, tblMeta.Name, opts)
 				require.NoError(t, err, tblMeta.Name)
 
 				wantErr, unreadable := wantUnreadable[tblMeta.Name]
-				if tblMeta.Name == "f_limit" && counts == driver.NoRowCounts {
+				if tblMeta.Name == "f_limit" && opts.SkipRowCounts {
 					// It fails only when its rows are read.
 					unreadable = false
 				}
@@ -288,7 +288,7 @@ func TestMetadata_Unreadable(t *testing.T) {
 					require.Len(t, tblMeta.FK.Outgoing, 1)
 				case tblMeta.Name == "i_child":
 					require.Len(t, tblMeta.FK.Outgoing, 2)
-				case tblMeta.Name == "z_ok" && counts == driver.WithRowCounts:
+				case tblMeta.Name == "z_ok" && !opts.SkipRowCounts:
 					require.Equal(t, int64(3), tblMeta.RowCount)
 					require.Len(t, tblMeta.Columns, 2)
 				}
@@ -310,12 +310,12 @@ func TestMetadata_Unreadable_Damaged(t *testing.T) {
 		`CREATE VIEW bad_vw AS SELECT * FROM bad`,
 		`DELETE FROM bad_node`,
 	)
-	for _, counts := range []driver.RowCounts{driver.WithRowCounts, driver.NoRowCounts} {
-		all, err := getAllTableMetadata(t.Context(), s.db, "main", counts)
+	for _, opts := range []driver.MetadataOpts{{}, {SkipRowCounts: true}} {
+		all, err := getAllTableMetadata(t.Context(), s.db, "main", opts)
 		require.NoError(t, err)
 		require.Equal(t, []string{"actor", "bad", "bad_node", "bad_parent", "bad_rowid", "bad_vw"}, tableNames(all))
 		for _, tblMeta := range all {
-			single, err := getTableMetadata(t.Context(), s.db, tblMeta.Name, counts)
+			single, err := getTableMetadata(t.Context(), s.db, tblMeta.Name, opts)
 			require.NoError(t, err)
 			// SQLite's message for the same table can differ from one query to the next.
 			if tblMeta.Name == "bad" || tblMeta.Name == "bad_vw" {
@@ -373,7 +373,7 @@ func TestIsUnreadableErr(t *testing.T) {
 func TestMetadata_Unreadable_NoCodes(t *testing.T) {
 	s := newSQLiteServer(t, `CREATE TABLE actor (id)`, `CREATE VIEW vw AS SELECT * FROM gone`)
 	s.noCodes = true
-	all, err := getAllTableMetadata(t.Context(), s.db, "main", driver.WithRowCounts)
+	all, err := getAllTableMetadata(t.Context(), s.db, "main", driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, []string{"actor", "vw"}, tableNames(all))
 	requireUnreadable(t, all[1], "no such table: main.gone")
@@ -384,7 +384,7 @@ func TestMetadata_Unreadable_NoCodes(t *testing.T) {
 // case.
 func TestMetadata_Unreadable_ForeignKey(t *testing.T) {
 	s := newSQLiteServer(t, `CREATE TABLE child (a REFERENCES vw)`, `CREATE VIEW vw AS SELECT * FROM gone`)
-	tblMeta, err := getTableMetadata(t.Context(), s.db, "VW", driver.WithRowCounts)
+	tblMeta, err := getTableMetadata(t.Context(), s.db, "VW", driver.MetadataOpts{})
 	require.NoError(t, err)
 	requireUnreadable(t, tblMeta, "no such table: main.gone")
 	require.NotNil(t, tblMeta.FK)
@@ -397,7 +397,7 @@ func TestMetadata_Unreadable_ForeignKey(t *testing.T) {
 // another case.
 func TestMetadata_Unreadable_ForeignKeyCase(t *testing.T) {
 	s := newSQLiteServer(t, `CREATE TABLE child (a REFERENCES vw)`, `CREATE VIEW Vw AS SELECT * FROM gone`)
-	md, err := getSourceMetadata(t.Context(), &source.Source{Handle: "@rq"}, s.db, false, driver.WithRowCounts)
+	md, err := getSourceMetadata(t.Context(), &source.Source{Handle: "@rq"}, s.db, false, driver.MetadataOpts{})
 	require.NoError(t, err)
 	view := md.Table("Vw")
 	require.NotNil(t, view)
@@ -430,10 +430,10 @@ func TestMetadata_Unreadable_OtherErrors(t *testing.T) {
 					}
 					return nil
 				}
-				_, err := getAllTableMetadata(t.Context(), s.db, "main", driver.WithRowCounts)
+				_, err := getAllTableMetadata(t.Context(), s.db, "main", driver.MetadataOpts{})
 				require.ErrorContains(t, err, msg)
 				if substr == "COUNT(*)" {
-					_, err = getTableMetadata(t.Context(), s.db, "a_ok", driver.WithRowCounts)
+					_, err = getTableMetadata(t.Context(), s.db, "a_ok", driver.MetadataOpts{})
 					require.ErrorContains(t, err, msg)
 				}
 			})
@@ -451,9 +451,9 @@ func TestMetadata_Unreadable_OrdinaryTable(t *testing.T) {
 		}
 		return nil
 	}
-	_, err := getAllTableMetadata(t.Context(), s.db, "main", driver.WithRowCounts)
+	_, err := getAllTableMetadata(t.Context(), s.db, "main", driver.MetadataOpts{})
 	require.ErrorContains(t, err, "SQL logic error")
-	_, err = getTableMetadata(t.Context(), s.db, "actor", driver.WithRowCounts)
+	_, err = getTableMetadata(t.Context(), s.db, "actor", driver.MetadataOpts{})
 	require.ErrorContains(t, err, "SQL logic error")
 }
 
@@ -478,8 +478,8 @@ func TestGetTblRowCounts_WrongResultCount(t *testing.T) {
 // table that doesn't exist.
 func TestMetadata_Unreadable_MissingTable(t *testing.T) {
 	s := newSQLiteServer(t, unreadableStmts...)
-	for _, counts := range []driver.RowCounts{driver.WithRowCounts, driver.NoRowCounts} {
-		_, err := getTableMetadata(t.Context(), s.db, "gone", counts)
+	for _, opts := range []driver.MetadataOpts{{}, {SkipRowCounts: true}} {
+		_, err := getTableMetadata(t.Context(), s.db, "gone", opts)
 		require.True(t, errz.Has[*driver.NotExistError](err), err)
 	}
 }
@@ -516,7 +516,7 @@ func TestMetadata_Unreadable_ConcurrentDDL(t *testing.T) {
 				}
 				return nil
 			}
-			all, err := getAllTableMetadata(t.Context(), s.db, "main", driver.WithRowCounts)
+			all, err := getAllTableMetadata(t.Context(), s.db, "main", driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.True(t, done)
 			got := map[string]string{}
@@ -539,7 +539,7 @@ func TestMetadata_Unreadable_ConcurrentDDL(t *testing.T) {
 			}
 			return nil
 		}
-		all, err := getAllTableMetadata(t.Context(), s.db, "main", driver.WithRowCounts)
+		all, err := getAllTableMetadata(t.Context(), s.db, "main", driver.MetadataOpts{})
 		require.NoError(t, err)
 		require.Equal(t, []string{"broken", "other", "vw"}, tableNames(all))
 		require.Equal(t, "no such table: main.actor", all[2].Error)
@@ -563,19 +563,19 @@ func TestMetadata_Unreadable_NotAuthorized(t *testing.T) {
 	}
 
 	refuse(`FROM "vw"`)
-	for _, counts := range []driver.RowCounts{driver.WithRowCounts, driver.NoRowCounts} {
-		all, err := getAllTableMetadata(t.Context(), s.db, "main", counts)
+	for _, opts := range []driver.MetadataOpts{{}, {SkipRowCounts: true}} {
+		all, err := getAllTableMetadata(t.Context(), s.db, "main", opts)
 		require.NoError(t, err)
 		require.Equal(t, []string{"actor", "vw"}, tableNames(all))
 		require.Empty(t, all[0].Error)
 		requireUnreadable(t, all[1], "not authorized")
-		single, err := getTableMetadata(t.Context(), s.db, "vw", counts)
+		single, err := getTableMetadata(t.Context(), s.db, "vw", opts)
 		require.NoError(t, err)
 		requireUnreadable(t, single, "not authorized")
 	}
 
 	refuse("pragma_table_xinfo")
-	_, err := getAllTableMetadata(t.Context(), s.db, "main", driver.WithRowCounts)
+	_, err := getAllTableMetadata(t.Context(), s.db, "main", driver.MetadataOpts{})
 	require.ErrorContains(t, err, "not authorized")
 }
 
@@ -583,7 +583,7 @@ func TestMetadata_Unreadable_NotAuthorized(t *testing.T) {
 // grow with the number of views, whether or not they can be read, and that the rows
 // of each table are counted only once.
 func TestMetadata_Unreadable_Requests(t *testing.T) {
-	requests := func(counts driver.RowCounts, views int, viewQuery string) int64 {
+	requests := func(opts driver.MetadataOpts, views int, viewQuery string) int64 {
 		s := newSQLiteServer(t, `CREATE TABLE actor (id)`)
 		for i := range views {
 			s.exec(t, fmt.Sprintf(`CREATE VIEW v%d AS %s`, i, viewQuery))
@@ -593,7 +593,7 @@ func TestMetadata_Unreadable_Requests(t *testing.T) {
 			counted += strings.Count(query, "COUNT(*)")
 			return nil
 		}
-		all, err := getAllTableMetadata(t.Context(), s.db, "main", counts)
+		all, err := getAllTableMetadata(t.Context(), s.db, "main", opts)
 		require.NoError(t, err)
 		require.Len(t, all, 1+views)
 		require.LessOrEqual(t, counted, 1+views)
@@ -601,18 +601,18 @@ func TestMetadata_Unreadable_Requests(t *testing.T) {
 	}
 
 	const ok = `SELECT * FROM actor`
-	none := requests(driver.WithRowCounts, 0, ok)
-	require.Equal(t, none, requests(driver.WithRowCounts, 400, ok))
+	none := requests(driver.MetadataOpts{}, 0, ok)
+	require.Equal(t, none, requests(driver.MetadataOpts{}, 400, ok))
 
 	// Without counts, there's no request for those, but one to open the views.
-	require.Equal(t, none-1, requests(driver.NoRowCounts, 0, ok))
-	require.Equal(t, none, requests(driver.NoRowCounts, 400, ok))
+	require.Equal(t, none-1, requests(driver.MetadataOpts{SkipRowCounts: true}, 0, ok))
+	require.Equal(t, none, requests(driver.MetadataOpts{SkipRowCounts: true}, 400, ok))
 
 	// There's one more request to check that the views still exist. If they can't be
 	// opened, there are three more: to list them, to open them, and to read the
 	// columns of the other tables.
-	require.Equal(t, none+1, requests(driver.WithRowCounts, 400, `SELECT * FROM actor LIMIT 'x'`))
-	require.Equal(t, none+4, requests(driver.WithRowCounts, 400, `SELECT * FROM gone`))
+	require.Equal(t, none+1, requests(driver.MetadataOpts{}, 400, `SELECT * FROM actor LIMIT 'x'`))
+	require.Equal(t, none+4, requests(driver.MetadataOpts{}, 400, `SELECT * FROM gone`))
 }
 
 // TestMetadata_Unreadable_OneConnection verifies that reading the metadata needs
@@ -623,14 +623,55 @@ func TestMetadata_Unreadable_OneConnection(t *testing.T) {
 	// Without a timeout, waiting for a second connection would never end.
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	for _, counts := range []driver.RowCounts{driver.WithRowCounts, driver.NoRowCounts} {
-		_, err := getAllTableMetadata(ctx, s.db, "main", counts)
+	for _, opts := range []driver.MetadataOpts{{}, {SkipRowCounts: true}} {
+		_, err := getAllTableMetadata(ctx, s.db, "main", opts)
 		require.NoError(t, err)
 		require.Zero(t, s.db.Stats().InUse)
-		_, err = getTableMetadata(ctx, s.db, "b_missing", counts)
+		_, err = getTableMetadata(ctx, s.db, "b_missing", opts)
 		require.NoError(t, err)
 		require.Zero(t, s.db.Stats().InUse)
 	}
+}
+
+// TestMetadata_SkipForeignKeys verifies that with SkipForeignKeys, no query looks for
+// foreign keys, whether or not the table can be read. SQLite has to search every table
+// for the keys that reference a table, which slows down reading many tables.
+func TestMetadata_SkipForeignKeys(t *testing.T) {
+	s := newSQLiteServer(t,
+		`CREATE TABLE actor (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE film (id INTEGER PRIMARY KEY, a REFERENCES actor, b REFERENCES broken (x))`,
+		`CREATE VIEW vw AS SELECT id FROM actor`,
+		`CREATE VIEW broken AS SELECT x FROM gone`,
+	)
+	count := 0
+	s.beforeQuery = func(query string) any {
+		if strings.Contains(query, "pragma_foreign_key_list") {
+			count++
+		}
+		return nil
+	}
+
+	for _, name := range []string{"actor", "film", "vw", "broken"} {
+		with, err := getTableMetadata(t.Context(), s.db, name, driver.MetadataOpts{})
+		require.NoError(t, err)
+		require.Equal(t, name != "vw", with.FK != nil, name)
+		require.Equal(t, name == "broken", with.Error != "", name)
+
+		count = 0
+		without, err := getTableMetadata(t.Context(), s.db, name, driver.MetadataOpts{SkipForeignKeys: true})
+		require.NoError(t, err)
+		require.Nil(t, without.FK, name)
+		require.Zero(t, count, name)
+		with.FK = nil
+		require.Equal(t, with, without)
+	}
+
+	_, err := getAllTableMetadata(t.Context(), s.db, "main", driver.MetadataOpts{SkipForeignKeys: true})
+	require.NoError(t, err)
+	require.Zero(t, count)
+	_, err = getAllTableMetadata(t.Context(), s.db, "main", driver.MetadataOpts{})
+	require.NoError(t, err)
+	require.Positive(t, count)
 }
 
 // TestMetadata_TriggerWithViewName verifies that a view that has the same name as a
@@ -639,7 +680,7 @@ func TestMetadata_TriggerWithViewName(t *testing.T) {
 	s := newSQLiteServer(t, `CREATE TABLE actor (id)`,
 		`CREATE TRIGGER vw AFTER INSERT ON actor BEGIN DELETE FROM actor; END`,
 		`CREATE VIEW vw AS SELECT id FROM actor`)
-	all, err := getAllTableMetadata(t.Context(), s.db, "main", driver.WithRowCounts)
+	all, err := getAllTableMetadata(t.Context(), s.db, "main", driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, []string{"actor", "vw"}, tableNames(all))
 	require.Equal(t, sqlz.TableTypeView, all[1].TableType)
