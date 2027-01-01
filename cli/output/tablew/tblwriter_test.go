@@ -2,12 +2,14 @@ package tablew_test
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 func TestTblWriter(t *testing.T) {
@@ -67,16 +69,38 @@ func TestTblWriter(t *testing.T) {
 		seven := int64(7)
 		buf := &bytes.Buffer{}
 		w := tablew.NewTblWriter(buf, output.NewPrinting())
-		err := w.Truncated([]output.TblTruncateResult{
-			{Target: "@demo", Table: "t1", RowsAffected: &one},
-			{Target: "@demo", Table: "t2", RowsAffected: &seven},
-			{Target: "@demo", Table: "t3"},
-		})
-		require.NoError(t, err)
-		require.Equal(t,
-			"Truncated 1 row from @demo.t1\n"+
-				"Truncated 7 rows from @demo.t2\n"+
-				"Truncated @demo.t3\n",
-			buf.String())
+
+		// Each result is written at once, before TruncateDone.
+		require.NoError(t, w.Truncated(output.TblTruncateResult{Target: "@demo", Table: "t1", RowsAffected: &one}))
+		require.Equal(t, "Truncated 1 row from @demo.t1\n", buf.String())
+		buf.Reset()
+		require.NoError(t, w.Truncated(output.TblTruncateResult{Target: "@demo", Table: "t2", RowsAffected: &seven}))
+		require.Equal(t, "Truncated 7 rows from @demo.t2\n", buf.String())
+		buf.Reset()
+		require.NoError(t, w.Truncated(output.TblTruncateResult{Target: "@demo", Table: "t3"}))
+		require.Equal(t, "Truncated @demo.t3\n", buf.String())
+		buf.Reset()
+		require.NoError(t, w.TruncateDone())
+		require.Empty(t, buf.String())
+	})
+
+	t.Run("write error", func(t *testing.T) {
+		t.Parallel()
+
+		wantErr := errors.New("disk full")
+		w := tablew.NewTblWriter(errWriter{wantErr}, output.NewPrinting())
+		for _, err := range []error{
+			w.Copied(output.TblCopyResult{Target: "@demo", FromTable: "t", ToTable: "t_copy"}),
+			w.Truncated(output.TblTruncateResult{Target: "@demo", Table: "t"}),
+		} {
+			require.ErrorIs(t, err, wantErr)
+			require.EqualError(t, err, "write output: disk full")
+			require.NotEmpty(t, errz.Stacks(err))
+		}
 	})
 }
+
+// errWriter is an io.Writer that always fails with err.
+type errWriter struct{ err error }
+
+func (w errWriter) Write([]byte) (int, error) { return 0, w.err }

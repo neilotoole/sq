@@ -154,7 +154,7 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 	}
 
 	return ru.Writers.Tbl.Copied(newTblCopyResult(
-		tblHandles[0].handle,
+		tblHandles[0].src.Handle, // Not tblHandle.handle, which can be "@active".
 		tblHandles[0].tbl,
 		tblHandles[1].tbl,
 		copyData,
@@ -184,6 +184,7 @@ only applies to SQL sources.`,
 
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
+	addOptionFlag(cmd.Flags(), OptCompact)
 
 	return cmd
 }
@@ -204,40 +205,46 @@ func execTblTruncate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	results, err := truncateTables(ctx, ru, tblHandles)
-	if len(results) == 0 {
-		return err
-	}
-
-	// If a table failed, still report those already truncated.
-	return errz.Append(err, ru.Writers.Tbl.Truncated(results))
+	return truncateTables(ctx, ru.SecretRegistry, ru.Writers.Tbl, tblHandles)
 }
 
 // truncateTables truncates each of tblHandles in turn, stopping at the first
-// error. The returned results describe the tables that were truncated, and are
-// valid even if err is non-nil.
-func truncateTables(ctx context.Context, ru *run.Run, tblHandles []tblHandle) (
-	results []output.TblTruncateResult, err error,
-) {
-	results = make([]output.TblTruncateResult, 0, len(tblHandles))
+// that fails. It reports each truncated table to w, including those truncated
+// before a failure. A failed write doesn't stop it: that error is returned
+// only if every table was truncated.
+func truncateTables(ctx context.Context, reg *secret.Registry, w output.TblWriter, tblHandles []tblHandle) error {
+	var err, writeErr error
 	for _, tblH := range tblHandles {
-		var affected int64
 		if !tblH.drvr.DriverMetadata().IsSQL {
-			return results, errz.Errorf("driver {%s} for source %s doesn't support truncate",
+			err = errz.Errorf("driver {%s} for source %s doesn't support truncate",
 				tblH.drvr.DriverMetadata().Type, tblH.src.Handle)
+			break
 		}
 
+		var affected int64
 		bar := progress.FromContext(ctx).NewWaiter("Truncate table")
-		affected, err = truncateTable(ctx, ru.SecretRegistry, tblH.drvr.(driver.SQLDriver), tblH.src, tblH.tbl)
+		affected, err = truncateTable(ctx, reg, tblH.drvr.(driver.SQLDriver), tblH.src, tblH.tbl)
 		bar.Stop()
 		if err != nil {
-			return results, err
+			break
 		}
 
-		results = append(results, newTblTruncateResult(tblH.src.Handle, tblH.tbl, affected))
+		wErr := w.Truncated(newTblTruncateResult(tblH.src.Handle, tblH.tbl, affected))
+		if writeErr == nil {
+			writeErr = wErr
+		}
 	}
 
-	return results, nil
+	if wErr := w.TruncateDone(); writeErr == nil {
+		writeErr = wErr
+	}
+
+	// Don't combine the errors. If writeErr is a closed stdout, PrintError
+	// would then print neither.
+	if err != nil {
+		return err
+	}
+	return writeErr
 }
 
 // truncateTable truncates table tbl of src, using drvr. A driver's Truncate

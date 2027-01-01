@@ -270,11 +270,13 @@ type TblTruncateResult struct {
 type TblWriter interface {
 	// Copied outputs the result of "sq tbl copy".
 	Copied(result TblCopyResult) error
-	// Truncated outputs the results of "sq tbl truncate". A single call
-	// may include multiple tables so that JSON output is one document. If
-	// the command failed partway, results has the tables truncated before
-	// the failure.
-	Truncated(results []TblTruncateResult) error
+	// Truncated reports that "sq tbl truncate" truncated a table. It's called
+	// after each one. The implementation can write the result immediately, or
+	// hold it until TruncateDone.
+	Truncated(result TblTruncateResult) error
+	// TruncateDone is called once after the last call to Truncated, even if
+	// the command failed partway. It writes nothing if there were no results.
+	TruncateDone() error
 }
 
 // Writers is a container for the various output Writers.

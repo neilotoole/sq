@@ -1,11 +1,20 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/jsonw"
+	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/env"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -97,3 +106,84 @@ func TestNewTblTruncateResult(t *testing.T) {
 		require.Nil(t, got.RowsAffected)
 	})
 }
+
+// fakeTblDriver is an SQL driver whose Truncate calls truncate. Its other
+// methods, except DriverMetadata, panic via the embedded nil interface.
+type fakeTblDriver struct {
+	driver.SQLDriver
+	truncate func(tbl string) (int64, error)
+}
+
+func (d *fakeTblDriver) DriverMetadata() driver.Metadata {
+	return driver.Metadata{Type: drivertype.SQLite, IsSQL: true}
+}
+
+func (d *fakeTblDriver) Truncate(_ context.Context, _ *source.Source, tbl string, _ bool) (int64, error) {
+	return d.truncate(tbl)
+}
+
+func fakeTblHandles(drvr driver.Driver, tbls ...string) []tblHandle {
+	src := &source.Source{Handle: "@s", Location: location.Parse(drivertype.SQLite, "sqlite3:///s.db")}
+	handles := make([]tblHandle, len(tbls))
+	for i, tbl := range tbls {
+		handles[i] = tblHandle{drvr: drvr, src: src, handle: src.Handle, tbl: tbl}
+	}
+	return handles
+}
+
+// TestTruncateTables_TextImmediate tests that text output reports each table
+// before the next is truncated. Otherwise, killing sq while it waits on a
+// later table would lose the report of those already truncated.
+func TestTruncateTables_TextImmediate(t *testing.T) {
+	buf := &bytes.Buffer{}
+	var outputAtCall []string
+	drvr := &fakeTblDriver{truncate: func(string) (int64, error) {
+		outputAtCall = append(outputAtCall, buf.String())
+		return 2, nil
+	}}
+
+	w := tablew.NewTblWriter(buf, output.NewPrinting())
+	err := truncateTables(t.Context(), secret.NewRegistry(), w, fakeTblHandles(drvr, "a", "b"))
+	require.NoError(t, err)
+	require.Equal(t, []string{"", "Truncated 2 rows from @s.a\n"}, outputAtCall)
+	require.Equal(t, "Truncated 2 rows from @s.a\nTruncated 2 rows from @s.b\n", buf.String())
+}
+
+// TestTruncateTables_WriteError tests that a failed write, such as to a closed
+// stdout, neither stops the command nor hides an error from truncating.
+func TestTruncateTables_WriteError(t *testing.T) {
+	errTruncate := errors.New("no such table")
+	stdoutClosed := &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.EPIPE}
+
+	writers := map[string]func(io.Writer, *output.Printing) output.TblWriter{
+		"text": tablew.NewTblWriter,
+		"json": jsonw.NewTblWriter,
+	}
+	for name, newWriter := range writers {
+		t.Run(name, func(t *testing.T) {
+			var truncated []string
+			drvr := &fakeTblDriver{truncate: func(tbl string) (int64, error) {
+				if tbl == "missing" {
+					return 0, errTruncate
+				}
+				truncated = append(truncated, tbl)
+				return 2, nil
+			}}
+
+			w := newWriter(failWriter{stdoutClosed}, output.NewPrinting())
+			err := truncateTables(t.Context(), secret.NewRegistry(), w, fakeTblHandles(drvr, "a", "b"))
+			require.True(t, IsStdoutBrokenPipe(err))
+			require.Equal(t, []string{"a", "b"}, truncated)
+
+			w = newWriter(failWriter{stdoutClosed}, output.NewPrinting())
+			err = truncateTables(t.Context(), secret.NewRegistry(), w, fakeTblHandles(drvr, "a", "missing"))
+			require.ErrorIs(t, err, errTruncate)
+			require.False(t, IsStdoutBrokenPipe(err), "PrintError would print nothing")
+		})
+	}
+}
+
+// failWriter is an io.Writer that always fails with err.
+type failWriter struct{ err error }
+
+func (w failWriter) Write([]byte) (int, error) { return 0, w.err }

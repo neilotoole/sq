@@ -19,6 +19,7 @@ Output flags:
   -h, --header     Print header row (default true)
   -H, --no-header  Don't print header row
   -j, --json       Output JSON
+  -c, --compact    Compact instead of pretty-printed output
 
 Global flags:
       --help                 Show help

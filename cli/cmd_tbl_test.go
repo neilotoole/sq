@@ -648,3 +648,37 @@ func TestCmdTblTruncate_PartialFailure(t *testing.T) {
 		require.Empty(t, tr.Out.String())
 	})
 }
+
+// TestCmdTbl_ActiveHandle tests that if the table is given as "@active.tbl",
+// the output has the source's actual handle. The alias would refer to another
+// source after the active source changes.
+func TestCmdTbl_ActiveHandle(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	exec := func(args ...string) string {
+		tr := testrun.New(th.Context, t, nil).Add(*src) // Add makes src active.
+		require.NoError(t, tr.Exec(args...))
+		return tr.Out.String()
+	}
+	newTbl := func() string {
+		tbl := stringz.UniqTableName(sakila.TblActor)
+		t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
+		return tbl
+	}
+
+	tbl1, tbl2 := newTbl(), newTbl()
+	got := exec("tbl", "copy", "--text", source.ActiveHandle+"."+sakila.TblActor, "."+tbl1)
+	require.Equal(t, fmt.Sprintf("Copied table: %[1]s.%[2]s --> %[1]s.%[3]s (%[4]d rows copied)\n",
+		src.Handle, sakila.TblActor, tbl1, sakila.TblActorCount), got)
+
+	got = exec("tbl", "copy", "--json", "--compact", source.ActiveHandle+"."+sakila.TblActor, "."+tbl2)
+	require.Equal(t, fmt.Sprintf(
+		`{"target":%q,"from_table":%q,"to_table":%q,"data_copied":true,"rows_affected":%d}`+"\n",
+		src.Handle, sakila.TblActor, tbl2, sakila.TblActorCount,
+	), got)
+
+	// This also tests that truncate has the --compact flag.
+	got = exec("tbl", "truncate", "--json", "--compact", source.ActiveHandle+"."+tbl2)
+	require.Equal(t, fmt.Sprintf(`[{"target":%q,"table":%q,"rows_affected":%d}]`+"\n",
+		src.Handle, tbl2, sakila.TblActorCount), got)
+}

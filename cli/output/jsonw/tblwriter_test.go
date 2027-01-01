@@ -70,10 +70,15 @@ func TestTblWriter(t *testing.T) {
 		{
 			name: "truncated multiple is one document",
 			write: func(w output.TblWriter) error {
-				return w.Truncated([]output.TblTruncateResult{
-					{Target: "@demo", Table: "t1", RowsAffected: rows(1)},
-					{Target: "@demo", Table: "t2"},
-				})
+				if err := w.Truncated(output.TblTruncateResult{
+					Target: "@demo", Table: "t1", RowsAffected: rows(1),
+				}); err != nil {
+					return err
+				}
+				if err := w.Truncated(output.TblTruncateResult{Target: "@demo", Table: "t2"}); err != nil {
+					return err
+				}
+				return w.TruncateDone()
 			},
 			want: `[
   {
@@ -88,6 +93,11 @@ func TestTblWriter(t *testing.T) {
   }
 ]
 `,
+		},
+		{
+			name:  "truncated none",
+			write: func(w output.TblWriter) error { return w.TruncateDone() },
+			want:  "",
 		},
 	}
 
