@@ -55,6 +55,9 @@ upgrade.
   - [#2561], [#2600], [#2602]: [Location completion](https://sq.io/docs/cmd/add#location-completion)
     suggested `localhost` for BigQuery and Databricks, and in Bash, could offer files from the wrong
     directory. (🫡: [@KRISHNA-MANOHAR123](https://github.com/KRISHNA-MANOHAR123))
+  - [#2609]: In Bash, completing a connection parameter in a location repeated part of the location.
+    If you saved the output of [`sq completion bash`](https://sq.io/docs/cmd/completion-bash) to a
+    file, generate it again.
   - [#2089]: [Placeholders](https://sq.io/docs/secrets#url-encoding) outside the username and
     password, such as `${keyring:db}`, were sometimes URL-encoded by mistake.
     (🫡: [@1RB](https://github.com/1RB))
@@ -2718,6 +2721,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2602]: https://github.com/neilotoole/sq/pull/2602
 [#2604]: https://github.com/neilotoole/sq/pull/2604
 [#2606]: https://github.com/neilotoole/sq/pull/2606
+[#2609]: https://github.com/neilotoole/sq/pull/2609
 [#2515]: https://github.com/neilotoole/sq/pull/2515
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
