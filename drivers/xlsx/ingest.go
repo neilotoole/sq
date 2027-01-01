@@ -186,17 +186,17 @@ func ingestSheetToTable(ctx context.Context, destGrip driver.Grip, sheetTbl *she
 		tblDef    = sheetTbl.def
 	)
 
-	rows, err := sheet.file.Rows(sheet.name)
+	iter, err := sheet.file.Rows(sheet.name)
 	if err != nil {
 		return errw(err)
 	}
-	defer lg.WarnIfCloseError(log, msgCloseRowIter, rows)
+	defer lg.WarnIfCloseError(log, msgCloseRowIter, iter)
 
 	w := libsq.NewIngestWriter(fmt.Sprintf("Ingest {%s}", sheet.name), destGrip, tblDef, libsq.IngestOptions{
 		Detectors:  sheetTbl.colDetectors,
 		MungeFuncs: sheetTbl.colIngestMungeFns,
 	})
-	inserted, err := insertSheetRows(ctx, w, cellIter{rows}, sheetTbl)
+	inserted, err := insertSheetRows(ctx, w, iter, sheetTbl)
 	if err != nil {
 		return err
 	}
@@ -323,8 +323,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet,
 		return nil, errw(openErr)
 	}
 	defer lg.WarnIfCloseError(log, msgCloseRowIter, rows)
-	iter := cellIter{rows}
-	if err := sheet.loadSampleRows(iter, sampleSize); err != nil {
+	if err := sheet.loadSampleRows(rows, sampleSize); err != nil {
 		return nil, err
 	}
 
@@ -385,7 +384,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet,
 		var err error
 		var rest rowIter
 		if !dl.CanWidenIngest {
-			rest = iter
+			rest = rows
 		}
 		colKinds, colIngestMungeFns, colDetectors, err = detectSheetColumnKinds(
 			ctx, sheet, firstDataRow, rest, dl.IngestDecimal,

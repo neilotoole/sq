@@ -42,16 +42,6 @@ func (it *fakeRowIter) Columns(...excelize.Options) ([]string, error) {
 
 func (it *fakeRowIter) Error() error { return it.iterErr }
 
-// TestCellIter verifies that no cell has the time marker, even if the file has a
-// number that isn't valid in XLSX, such as Inf.
-func TestCellIter(t *testing.T) {
-	iter := cellIter{&fakeRowIter{rows: [][]string{{"0.5" + timeMarker, "  +Inf" + timeMarker, "NaN" + timeMarker, "a"}}}}
-	require.True(t, iter.Next())
-	cells, err := iter.Columns()
-	require.NoError(t, err)
-	require.Equal(t, []string{"12:00:00", "+Inf", "NaN", "a"}, cells)
-}
-
 // fakeWriter records whether the sender canceled the write before closing
 // the channel, and waited for the writer before returning.
 type fakeWriter struct {

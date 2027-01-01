@@ -91,22 +91,13 @@ func validateDatetimeFormatString(s string) error {
 // fraction of a day since midnight. This is needed because Excel really prefers
 // that time values are represented as a float.
 //
-// It drops digits finer than microseconds. Excel shows only milliseconds. The
-// last half millisecond of a day is written as 23:59:59.999, because it would
-// otherwise be read as midnight.
-//
 // See: https://xuri.me/excelize/en/cell.html#SetCellStyle
 func timeOnlyToExcelFloat(t time.Time) float64 {
-	const day = 24 * time.Hour
 	sinceMidnight := time.Duration(t.Hour())*time.Hour +
 		time.Duration(t.Minute())*time.Minute +
 		time.Duration(t.Second())*time.Second +
 		time.Duration(t.Nanosecond())
-	sinceMidnight = sinceMidnight.Truncate(time.Microsecond)
-	if sinceMidnight.Round(time.Millisecond) == day {
-		sinceMidnight = day - time.Millisecond
-	}
-	return float64(sinceMidnight) / float64(day)
+	return float64(sinceMidnight) / float64(24*time.Hour)
 }
 
 // timeOnlyStringToExcelFloat is a convenience wrapper

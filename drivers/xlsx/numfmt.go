@@ -2,12 +2,9 @@ package xlsx
 
 import (
 	"context"
-	"math"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	excelize "github.com/xuri/excelize/v2"
 
@@ -22,71 +19,14 @@ import (
 // more than 11 digits to 10 digits for that format.
 const numFmtNone = 1 << 30
 
-// Number formats that show the whole value of a date or time cell. The formats
-// with a date have a layout that kind.Detector recognizes. Excel's own short
-// date format, by contrast, has a two-digit year.
-//
-// The format for a time shows the cell's number, which [cellIter] converts.
-// Excelize has a format for milliseconds, but it cuts the other digits, and a
-// time that Excel computes can be slightly less than a whole second. The second
-// section is for a negative number, which has no time: excelize then returns
-// the number as it is in the file.
+// Number formats that show the whole value of a date or time cell, in a layout
+// that kind.Detector recognizes. Excel's own short date format, by contrast,
+// has a two-digit year.
 const (
 	isoDateFmt     = "yyyy-mm-dd"
-	isoTimeFmt     = `0.00000000000000000"` + timeMarker + `";hh:mm:ss`
+	isoTimeFmt     = "hh:mm:ss"
 	isoDatetimeFmt = "yyyy-mm-dd hh:mm:ss"
 )
-
-// timeMarker ends the text of each cell that has isoTimeFmt and a number that
-// isn't negative. Excelize doesn't add it to a text cell. The private-use
-// characters are so that no text has it by chance.
-const timeMarker = "\ue000sq-time\ue000"
-
-// cellIter is a rowIter for a file that was changed by useCellValues. It
-// converts the number in each time cell to text.
-type cellIter struct{ rowIter }
-
-// Columns implements rowIter.
-func (it cellIter) Columns(opts ...excelize.Options) ([]string, error) {
-	cells, err := it.rowIter.Columns(opts...)
-	for i, cell := range cells {
-		s, ok := strings.CutSuffix(cell, timeMarker)
-		if !ok {
-			continue
-		}
-		cells[i] = strings.TrimSpace(s)
-		serial, parseErr := strconv.ParseFloat(cells[i], 64)
-		// Inf and NaN aren't valid in XLSX, but a file can have them.
-		if parseErr == nil && !math.IsInf(serial, 0) && !math.IsNaN(serial) {
-			cells[i] = timeOfSerial(serial)
-		}
-	}
-	return cells, err
-}
-
-// timeOfSerial returns the time of day of serial, a number of days that isn't
-// negative, as text.
-//
-// A time without a date is rounded to milliseconds, and Excel shows no more
-// digits than that. A date and time is rounded to seconds, as it is if the
-// cell's format shows the date too. Its number has fewer digits for the time, so
-// adding a step to it many times, as a schedule does, can give an error of more
-// than a millisecond.
-func timeOfSerial(serial float64) string {
-	if serial >= 1 {
-		// Excelize rounds all but the numbers of the first days of 1900 itself. The
-		// date system doesn't change the time of day.
-		if t, err := excelize.ExcelDateToTime(serial, false); err == nil {
-			return t.Round(time.Second).Format(time.TimeOnly)
-		}
-	}
-
-	const day = 24 * time.Hour
-	_, frac := math.Modf(serial)
-	// A time that rounds to 24:00:00 is midnight.
-	t := time.Duration(math.Round(frac*float64(day/time.Millisecond))) * time.Millisecond % day
-	return time.Time{}.Add(t).Format("15:04:05.999")
-}
 
 // excelBuiltinDateFmts holds the built-in number formats that show a date or a
 // time, by format ID. The workbook doesn't store their format codes. IDs 27 to
