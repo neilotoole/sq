@@ -1107,9 +1107,9 @@ func rewriteLocation(text, catalog string,
 // it, as in "postgres://alice:12?x=y@h/d". It can be a host with params only if the text
 // before the "?" is a valid list of hosts, and there's a param that sq knows.
 //
-// It's an error if the URL can be read both ways, but adding the "/" doesn't give a valid
-// URL: the "@" isn't in the value of a param, or the params or hosts aren't valid. Reading it
-// as pgx does could look up the end of a password as a host, as in
+// It's an error if the URL can be read both ways, and sq can't rely on the "/": the "@" isn't
+// in the value of a param, a param isn't valid, net/url rejects the hosts, or there's a control
+// character. Reading it as pgx does could look up the end of a password as a host, as in
 // "postgres://localhost?user=alice&password=abc=@ss". Reading it as a host with params could
 // send part of a password there, as in "postgres://alice:12,x?password=s3cret@h/d".
 func clarifyURL(text string) (string, error) {
@@ -1140,9 +1140,11 @@ func clarifyURL(text string) (string, error) {
 		// login, as in "alice:12?x=y@h/d?sslmode=disable&user=u".
 		if valid && slices.ContainsFunc(params, isKnownParam) || slices.ContainsFunc(before, isKnownParam) {
 			// net/url is stricter about hosts, and takes "#" for the end of them. What it
-			// rejects is more likely to be a login, as in "alice:12,x" or "alice#1:12".
+			// rejects is more likely to be a login, as in "alice:12,x" or "alice#1:12". The
+			// same goes for a control character, as in "alice:12?password=a\tb@h/d".
 			_, err := url.Parse(text[:start] + host)
-			if !valid || err != nil || strings.Contains(host, "#") {
+			isControl := func(r rune) bool { return r < ' ' || r == 0x7f }
+			if !valid || err != nil || strings.Contains(host, "#") || strings.ContainsFunc(text, isControl) {
 				return "", errz.New("invalid PostgreSQL connection string: can't tell login from host before '?'")
 			}
 			return withSlash, nil

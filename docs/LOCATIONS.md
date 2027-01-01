@@ -122,9 +122,9 @@ location had a placeholder, the error has no offset, because it would be one in 
   `@` is in the value of a param, and `sq` knows one of the params. So `sq` takes it for a host with
   params, and adds a `/` before the `?` so that pgx does too. If `sq` knows none of the params, type
   the `/`, as in `postgres://localhost:5432/?app.tag=p@ss`.
-- If the text before the `?` can be a login or a host, and `sq` can't tell which, changing the location
-  is an error. In `postgres://localhost?user=alice&password=abc=@ss`, the second `=` isn't valid in a
-  param, and pgx reads the end of the password, `ss`, as the host. In
+- If the text before the `?` can be a login or a host, and `sq` can't tell which, changing the
+  location is an error. In `postgres://localhost?user=alice&password=abc=@ss`, the second `=` isn't
+  valid in a param, and pgx reads the end of the password, `ss`, as the host. In
   `postgres://alice:12,x?password=s3cret@h/d`, the password is `12,x?password=s3cret` to pgx, but
   `alice:12,x` is also a list of two hosts. A wrong guess could send part of the password to another
   host. To avoid the error, encode the `?` in a password as `%3F`, or type the `/` and encode the

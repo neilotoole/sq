@@ -57,6 +57,8 @@ func FuzzOverride_Reading(f *testing.F) {
 		"postgres://alice:12,x?password=s3cret@h/d",
 		"postgres://alice:%2C?port=5432&user=y@h/d",
 		"postgres://alice#1:12?user=y@h/d",
+		"postgres://alice:2024?password=ab\tc@h/d",
+		"postgres://alice:12?password=a#b\tc@h/d",
 		"postgres://alice:pw@h/d?sslmode=verify-full&require_auth=scram-sha-256&channel_binding=disable",
 		"postgres://h/d?host=a@b",
 		"postgres:// alice:p%40ss@h/ d ?search_path=a&dbname=x",
@@ -161,7 +163,9 @@ func wantReading(text string) (string, bool) {
 		switch {
 		case valid && slices.ContainsFunc(params, isListedParam):
 			_, err := url.Parse(m[1] + m[2])
-			return m[1] + m[2] + "/?" + strings.Join(params, "&"), err == nil && !strings.Contains(m[2], "#")
+			isControl := func(r rune) bool { return r < ' ' || r == 0x7f }
+			return m[1] + m[2] + "/?" + strings.Join(params, "&"),
+				err == nil && !strings.Contains(m[2], "#") && !strings.ContainsFunc(text, isControl)
 		case slices.ContainsFunc(before, isListedParam):
 			return "", false
 		}
@@ -209,7 +213,7 @@ type tlsSettings struct {
 	enabled, skipVerify, verifiesPeer, verifiesConn bool
 	serverName, rootCAs                             string
 	minVersion                                      uint16
-	certs                                           int
+	clientCert                                      bool
 	nextProtos                                      string
 }
 
@@ -225,6 +229,8 @@ func securityOf(cfg *pgconn.Config) security {
 		spn:             cfg.KerberosSpn,
 		validateConnect: reflect.ValueOf(cfg.ValidateConnect).Pointer(),
 	}
+	// pgx loads a client certificate when it connects, so it isn't in tls.Config.
+	clientCerts := reflect.ValueOf(cfg).Elem().FieldByName("clientCertificateLoaders")
 	configs := []*tls.Config{cfg.TLSConfig}
 	for _, fallback := range cfg.Fallbacks {
 		configs = append(configs, fallback.TLSConfig)
@@ -246,7 +252,7 @@ func securityOf(cfg *pgconn.Config) security {
 			serverName:   c.ServerName,
 			rootCAs:      rootCAs,
 			minVersion:   c.MinVersion,
-			certs:        len(c.Certificates),
+			clientCert:   clientCerts.MapIndex(reflect.ValueOf(c)).IsValid(),
 			nextProtos:   strings.Join(c.NextProtos, ","),
 		})
 	}

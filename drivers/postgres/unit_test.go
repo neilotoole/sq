@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"cmp"
+	"crypto/x509"
 	"encoding/pem"
 	"net/http/httptest"
 	"os"
@@ -502,8 +503,6 @@ func TestGetPoolConfig_RewriteMatchesPgx(t *testing.T) {
 	}
 }
 
-// TestGetPoolConfig_RewriteKeepsMaskedParam checks that a URL is still changed as pgx
-// reads it if a param is masked because it has a "=" in it.
 // TestGetPoolConfig_RewriteAmbiguousHost tests URLs in which the text before the "?" can be
 // a login or a host. If sq guessed, it could send part of the password to the wrong host, or
 // look it up as the name of one.
@@ -518,6 +517,13 @@ func TestGetPoolConfig_RewriteAmbiguousHost(t *testing.T) {
 		"postgres://[u,v],w:1?port=5432&user=y@h/d",
 		"postgres://h1:1,h2?user=alice&password=p@ss",
 		"postgres://%2Ftmp?user=alice&password=p@ss",
+
+		// There's a control character, which net/url rejects if it isn't after a "#".
+		"postgres://alice:2024?password=ab\tc@h/d",
+		"postgres://alice:12?user=x\n@h/d",
+		"postgres://alice:12?user=x@h/d\t",
+		"postgres://h:1?user=alice&password=p\x7f@ss",
+		"postgres://alice:12?password=a#b\tc@h/d",
 
 		// net/url takes the "#" for the end of the host.
 		"postgres://alice#1:12?password=s3cret@h/d",
@@ -574,12 +580,19 @@ func TestGetPoolConfig_RewriteKeepsHosts(t *testing.T) {
 // TestGetPoolConfig_RewriteKeepsSecurity tests that changing the URL doesn't weaken how sq
 // checks the server, or logs in to it.
 func TestGetPoolConfig_RewriteKeepsSecurity(t *testing.T) {
+	tu.IsolatePostgres(t)
 	srvr := httptest.NewTLSServer(nil)
 	t.Cleanup(srvr.Close)
 	dir := tu.TempDir(t)
-	ca := filepath.ToSlash(filepath.Join(dir, "ca.pem"))
-	require.NoError(t, os.WriteFile(ca,
-		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srvr.Certificate().Raw}), 0o600))
+	writePEM := func(name, typ string, data []byte) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: data}), 0o600))
+		return filepath.ToSlash(path)
+	}
+	ca := writePEM("ca.pem", "CERTIFICATE", srvr.Certificate().Raw)
+	keyData, err := x509.MarshalPKCS8PrivateKey(srvr.TLS.Certificates[0].PrivateKey)
+	require.NoError(t, err)
+	clientCert := "sslcert=" + ca + "&sslkey=" + writePEM("key.pem", "PRIVATE KEY", keyData)
 	service := filepath.Join(dir, "service.conf")
 	require.NoError(t, os.WriteFile(service, []byte("[strict]\nsslmode=verify-full\nrequire_auth=scram-sha-256\n"), 0o600))
 	t.Setenv("PGSERVICEFILE", service)
@@ -592,6 +605,10 @@ func TestGetPoolConfig_RewriteKeepsSecurity(t *testing.T) {
 		"sslmode=verify-full&sslrootcert=system",
 		"sslmode=require&sslnegotiation=direct",
 		"sslmode=require&sslcertmode=disable",
+		"sslmode=require&sslsni=0",
+		"sslmode=require&passfile=" + filepath.ToSlash(filepath.Join(dir, "pgpass")),
+		clientCert,
+		clientCert + "&sslpassword=hunter2",
 		"sslmode=require&channel_binding=require",
 		"require_auth=scram-sha-256",
 		"target_session_attrs=read-write",
@@ -620,6 +637,8 @@ func TestGetPoolConfig_RewriteKeepsSecurity(t *testing.T) {
 					cfg, err := getPoolConfig(src, true)
 					require.NoError(t, err)
 					require.Equal(t, securityOf(want), securityOf(&cfg.ConnConfig.Config))
+					// securityOf can't see some of them, such as the path of a certificate.
+					require.Contains(t, cfg.ConnString(), params)
 
 					cmd, err := DumpCatalogCmd(src, &ToolParams{})
 					require.NoError(t, err)
@@ -632,6 +651,8 @@ func TestGetPoolConfig_RewriteKeepsSecurity(t *testing.T) {
 	}
 }
 
+// TestGetPoolConfig_RewriteKeepsMaskedParam checks that a URL is still changed as pgx
+// reads it if a param is masked because it has a "=" in it.
 func TestGetPoolConfig_RewriteKeepsMaskedParam(t *testing.T) {
 	const loc = "postgres://alice:p?ss@h/d?application_name=a%3Db"
 	for _, tc := range []struct {
