@@ -65,7 +65,8 @@ This change affects `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbpr
 - ☢️ SQLite and rqlite: `module_list` no longer includes the built-in modules for pragma and JSON
   functions, such as `pragma_cache_size` and `json_each`. Before, it listed the ones that `sq`
   had already used. If your script looks for a pragma there, get the full list with
-  `sq sql --src @sales 'SELECT name FROM pragma_pragma_list'`. ([#2595])
+  `sq sql --src @sales 'SELECT name FROM pragma_pragma_list'`. The names there don't have the
+  `pragma_` prefix. ([#2595])
 
 ## v0.61.0 {#v0-61-0}
 
