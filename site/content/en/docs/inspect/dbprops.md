@@ -45,8 +45,10 @@ Full output: [`dbprops-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/ma
 ### SQLite
 
 SQLite reports its pragmas. `compile_options` and `module_list` are lists, even when they have
-one value. rqlite reads its pragmas through its query API. The `table_list` pragma lists tables
-and views, even in `--overview -v` output.
+one value. `module_list` leaves out SQLite's built-in modules for pragma and JSON functions, such as
+`pragma_table_list` and `json_each`, because SQLite only lists the ones that a connection has used.
+rqlite reads its pragmas through its query API. The `table_list` pragma lists tables and views, even
+in `--overview -v` output.
 
 On SQLite and rqlite, a table or view named after a pragma function, such as
 `pragma_table_list`, can hide that function. In that case, reading database properties fails.
