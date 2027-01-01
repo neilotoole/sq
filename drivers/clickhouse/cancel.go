@@ -120,7 +120,7 @@ var harmlessVerbs = []string{
 // mayWrite returns true if query isn't known to save nothing.
 func mayWrite(query string) bool {
 	// An INSERT can have a lot of data, and sq is about to exit, so this mustn't read it.
-	verb, err := sqlsplit.Verb(query, sqlsplit.ClickHouse())
+	verb, err := sqlsplit.ClickHouseVerb(query)
 	if err != nil {
 		return !errors.Is(err, io.EOF) // EOF means that there's no statement.
 	}
