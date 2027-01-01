@@ -82,7 +82,15 @@ func completeAddLocation(cmd *cobra.Command, args []string, toComplete string) (
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		src := newLocSuggestions(ru.Config.Collection, shape.Type, lg.FromContext(ctx))
-		return generateCandidates(ctx, shape, m, src, drvr), locCompStdDirective
+		candidates := generateCandidates(ctx, shape, m, src, drvr)
+		if len(candidates) == 0 && m.Current == driver.SegAuthority {
+			// There may be no host to suggest, if the segment has
+			// NoLocalhost. Without NoFileComp, the shell would complete
+			// filenames instead: for "bigquery://", bash lists the root
+			// directory.
+			return nil, locCompStdDirective | cobra.ShellCompDirectiveNoFileComp
+		}
+		return candidates, locCompStdDirective
 	}
 
 	partial := stringz.FilterPrefix(toComplete, schemeURIs...)

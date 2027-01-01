@@ -391,8 +391,13 @@ func TestCompleteAddLocation_Databricks(t *testing.T) {
 		wantResult cobra.ShellCompDirective
 	}{
 		{arg: "databricks:", want: []string{"databricks://"}, wantResult: stdDirective},
-		// Databricks is a hosted service, so localhost isn't offered (gh2451).
-		{arg: "databricks://token@", want: nil, wantResult: stdDirective},
+		{
+			// Databricks is a hosted service, so localhost isn't offered, and
+			// the shell mustn't complete filenames instead (gh2451).
+			arg:        "databricks://token@",
+			want:       nil,
+			wantResult: stdDirective | cobra.ShellCompDirectiveNoFileComp,
+		},
 		{
 			arg:        "databricks://token@l",
 			want:       []string{"databricks://token@l/", "databricks://token@l:443/"},
