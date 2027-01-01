@@ -1174,7 +1174,13 @@ func (v *verbScanner) token(kind tokenKind, tok string) (isVerb bool) {
 		v.depth++
 	case tok == ")":
 		v.depth--
-	case kind != tokWord || v.depth > 0:
+	case v.depth > 0:
+	case v.maybeName && v.verb == "INSERT" && strings.EqualFold(v.prev, "OUTFILE") &&
+		strings.EqualFold(v.prev2, "INTO") && IsClickHouseString(tok):
+		// As in "WITH 1 AS a SELECT a insert INTO OUTFILE 'b'". Without a string, OUTFILE is
+		// the name of a table.
+		v.verb = "SELECT"
+	case kind != tokWord:
 	case !v.started:
 		v.verb = strings.ToUpper(tok)
 		return true
@@ -1183,12 +1189,6 @@ func (v *verbScanner) token(kind tokenKind, tok string) (isVerb bool) {
 		// If there was a SELECT before, it was a name, as in "WITH 1 AS select, 1 + select
 		// AS a INSERT INTO t SELECT a".
 		v.verb = "INSERT"
-	case v.maybeName && v.verb == "INSERT" && strings.EqualFold(v.prev, "INTO"):
-		v.maybeName = false
-		if strings.EqualFold(tok, "OUTFILE") {
-			// As in "WITH 1 AS a SELECT a insert INTO OUTFILE 'b'".
-			v.verb = "SELECT"
-		}
 	case v.verb == "WITH" && v.rules.OnlyQueryAfterWith:
 		if strings.EqualFold(tok, "SELECT") && !isAnyOf(v.prev, "WITH", "RECURSIVE", ",", "AS") {
 			v.verb, v.maybeName = "SELECT", true

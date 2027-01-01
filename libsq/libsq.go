@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 
 	"github.com/samber/lo"
@@ -851,7 +852,13 @@ func PreferWriterErr(err, waitErr error) error {
 // a destination's statement timeout, or DBWriter's PartialWriteError on a
 // destination without transactions, which reports the rows written even when
 // the cause is a cancellation, and so is worth reporting.
+//
+// An error that combines several is bare if each of them is. The output adapter
+// returns two, if the output's Close also reports that ctx is done.
 func isBareCtxErr(err error) bool {
+	if errs := errz.Errors(err); len(errs) > 1 {
+		return !slices.ContainsFunc(errs, func(err error) bool { return !isBareCtxErr(err) })
+	}
 	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, ctxErr) && err.Error() == ctxErr.Error() {
 			return true

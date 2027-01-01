@@ -173,6 +173,8 @@ func TestPreferWriterErr(t *testing.T) {
 	bareCanceled := errz.Err(context.Canceled)
 	writerTimeout := errz.Wrap(context.DeadlineExceeded, "statement timeout")
 	writerRollback := errz.Wrap(context.Canceled, "rollback failed")
+	writerTwice := errz.Combine(context.Canceled, context.Canceled)
+	writerMixed := errz.Combine(context.Canceled, writerErr)
 	writerUnknown := driver.NewCanceledWriteError(context.Canceled)
 
 	testCases := []struct {
@@ -192,6 +194,8 @@ func TestPreferWriterErr(t *testing.T) {
 			name: "writer_bare_deadline",
 			err:  wrappedCanceled, waitErr: context.DeadlineExceeded, want: wrappedCanceled,
 		},
+		{name: "writer_canceled_twice", err: wrappedCanceled, waitErr: writerTwice, want: wrappedCanceled},
+		{name: "writer_canceled_and_err", err: wrappedCanceled, waitErr: writerMixed, want: writerMixed},
 		// A writer error that wraps a context error with more is a real error.
 		{name: "writer_timeout", err: wrappedCanceled, waitErr: writerTimeout, want: writerTimeout},
 		{name: "writer_rollback", err: wrappedCanceled, waitErr: writerRollback, want: writerRollback},
