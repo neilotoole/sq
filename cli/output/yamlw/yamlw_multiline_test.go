@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"strconv"
+	"strings"
 	"testing"
 
 	goccy "github.com/goccy/go-yaml"
@@ -63,6 +64,41 @@ func TestRecordWriter_ExplicitKey(t *testing.T) {
 	var recs []map[string]string
 	require.NoError(t, yamlv3.Unmarshal([]byte(got), &recs))
 	require.Equal(t, []map[string]string{{"? a": "x", "?": "y", "?b": "z"}}, recs)
+}
+
+// TestRecordWriter_LongKey verifies that a column name whose YAML is longer than
+// 1024 characters, the limit for an ordinary key, is written as an explicit key.
+func TestRecordWriter_LongKey(t *testing.T) {
+	for _, name := range []string{
+		"1e" + strings.Repeat("9", 1020), // 1024 characters with quotes.
+		"1e" + strings.Repeat("9", 1021),
+		strings.Repeat("a", 1024),
+		strings.Repeat("a", 1025),
+		strings.Repeat("é", 1025),
+	} {
+		for _, val := range []string{"x", "a\nb\n", "1e3"} {
+			t.Run(name[:2]+strconv.Itoa(len(name))+val[:1], func(t *testing.T) {
+				want := []map[string]string{{"first": val, name: val, "z": "end"}}
+				got := renderTextRecordYAML(t, false, []string{"first", name, "z"}, val, val, "end")
+				for _, decode := range yamlDecoders {
+					var recs []map[string]string
+					require.NoError(t, decode([]byte(got), &recs))
+					require.Equal(t, want, recs)
+				}
+
+				// The long name can also be the first key of the record.
+				want = []map[string]string{{name: val, "z": "end"}}
+				got = renderTextRecordYAML(t, false, []string{name, "z"}, val, "end")
+				colored := renderTextRecordYAML(t, true, []string{name, "z"}, val, "end")
+				require.Equal(t, got, string(colorz.Strip([]byte(colored))))
+				for _, decode := range yamlDecoders {
+					var recs []map[string]string
+					require.NoError(t, decode([]byte(got), &recs))
+					require.Equal(t, want, recs)
+				}
+			})
+		}
+	}
 }
 
 // TestRecordWriter_StringRoundTrip verifies that strings containing line breaks
@@ -136,7 +172,7 @@ func TestRecordWriter_NumberLikeText(t *testing.T) {
 	}
 	// This text isn't ambiguous, so it isn't quoted.
 	plain := []string{
-		"1e", "e3", "1e3x", "0854a", "_8", "0xg", "1-2", "1.2.3", "2020-1", "2020-1-1a", "2020-1-1 a",
+		"1e", "e3", "1e3x", "0854a", "_8", "0xg", "1-2", "1.2.3", "2020-1", "2020-11-09 13:14:15,", "2020-1-1a", "2020-1-1 a",
 		"20200-1-1", "v2020-1-1", "192.168.0.1",
 	}
 

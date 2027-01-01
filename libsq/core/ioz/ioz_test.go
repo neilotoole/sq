@@ -344,6 +344,27 @@ func TestMarshalYAML_StringRoundTrip(t *testing.T) {
 	}
 }
 
+// TestMarshalYAML_NumberLikeText verifies that text that a YAML parser could read
+// as a number or a date has quotes, and that a number or a time doesn't.
+func TestMarshalYAML_NumberLikeText(t *testing.T) {
+	b, err := ioz.MarshalYAML(map[string]any{
+		"date": "2020-1-1",
+		"exp":  "1e3",
+		"num":  1000,
+		"text": "2020-01-02T03:04:05Z",
+		"time": time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC),
+		"zip":  "08540",
+	})
+	require.NoError(t, err)
+	require.Equal(t, `date: "2020-1-1"
+exp: "1e3"
+num: 1000
+text: "2020-01-02T03:04:05Z"
+time: 2020-01-02T03:04:05Z
+zip: "08540"
+`, string(b))
+}
+
 func TestMarshalYAML_error(t *testing.T) {
 	// A channel cannot be marshaled to YAML.
 	_, err := ioz.MarshalYAML(make(chan int))

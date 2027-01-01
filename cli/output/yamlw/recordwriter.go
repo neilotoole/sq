@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	goccy "github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
@@ -46,8 +47,11 @@ type recordWriter struct {
 	fieldNames []string
 	clrs       []*colorz.Style
 	byValue    []bool
-	keys       []string
-	mu         sync.Mutex
+	// keys has the YAML of each column's key. explicitKey has whether that key is
+	// an explicit key, which is a key that starts with "? ".
+	keys        []string
+	explicitKey []bool
+	mu          sync.Mutex
 }
 
 // recordIndent is the indentation of a record's keys, which follow the "- "
@@ -61,6 +65,12 @@ func recordKeyString(node ast.Node) string {
 		quoteScalar(n, strings.ContainsRune(n.Value, '\n'))
 	}
 	return node.String()
+}
+
+// isMultiline returns true if node is a string that has a line break.
+func isMultiline(node ast.Node) bool {
+	n, ok := node.(*ast.StringNode)
+	return ok && strings.ContainsRune(n.Value, '\n')
 }
 
 // recordValueString renders node as a value of a record. The encoder produces
@@ -83,6 +93,7 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 	w.clrs = make([]*colorz.Style, len(w.recMeta))
 	w.byValue = make([]bool, len(w.recMeta))
 	w.keys = make([]string, len(w.recMeta))
+	w.explicitKey = make([]bool, len(w.recMeta))
 	w.null = w.pr.Null.Sprint("null")
 
 	var (
@@ -102,7 +113,12 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 			return errz.Errorf("yaml: failed to encode field name: %s: encoded to nil", w.recMeta[i].MungedName())
 		}
 
-		w.keys[i] = w.pr.Key.Sprint(recordKeyString(node))
+		key := recordKeyString(node)
+		w.keys[i] = w.pr.Key.Sprint(key)
+		if utf8.RuneCountInString(key) > maxImplicitKeyRunes {
+			w.keys[i] = "? " + w.keys[i] + "\n" + recordIndent
+			w.explicitKey[i] = true
+		}
 
 		// Set up the colors: the column's kind picks the style.
 		if w.recMeta[i].Kind() == kind.Unknown {
@@ -218,7 +234,9 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 					// may have been transformed above (e.g. []byte to base64).
 					clr = colorForValue(w.pr, rec[j])
 				}
-				buf.WriteString(clr.Sprint(recordValueString(node, false)))
+				// goccy can't read a literal block after an explicit key that has quotes.
+				forceQuote := w.explicitKey[j] && isMultiline(node)
+				buf.WriteString(clr.Sprint(recordValueString(node, forceQuote)))
 			}
 		}
 

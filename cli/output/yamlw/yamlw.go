@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	goccy "github.com/goccy/go-yaml"
@@ -111,6 +110,9 @@ type scalarQuoter struct {
 	err error
 }
 
+// maxImplicitKeyRunes is the length limit of an ordinary key, with its quotes. A
+// longer key must be explicit: it starts with "? ", and the ":" is on its own
+// line.
 const maxImplicitKeyRunes = 1024
 
 func (q *scalarQuoter) Visit(node ast.Node) ast.Visitor {
@@ -180,22 +182,14 @@ func normalizeUTF8(s string) string {
 }
 
 func quoteScalar(n *ast.StringNode, forceQuote bool) {
-	value, prequoted := scalarText(n)
-	if !prequoted && isTime(value) {
+	if ioz.IsYAMLTimeNode(n) {
 		return
 	}
+	value, prequoted := scalarText(n)
 	n.Value = normalizeUTF8(value)
 	if prequoted || forceQuote || ioz.YAMLNeedsQuotes(n.Value) {
 		n.Token.Type = token.DoubleQuoteType
 	}
-}
-
-// isTime returns true if value, which the encoder didn't quote, is a
-// [time.Time]. The encoder writes it in this format, and always quotes text in
-// this format.
-func isTime(value string) bool {
-	_, err := time.Parse(time.RFC3339Nano, value)
-	return err == nil
 }
 
 // explicitKey moves the delimiter that goccy appends onto its own line.

@@ -3,6 +3,7 @@ package ioz
 import (
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/goccy/go-yaml/ast"
@@ -56,13 +57,21 @@ func isYAMLNumber(s string) bool {
 // because text with a tab always needs quotes.
 var yamlTimestampRegex = regexp.MustCompile(
 	`^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}` +
-		`(([Tt]| +)[0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}([.,][0-9]*)?( *(Z|[-+][0-9]{1,2}(:?[0-9]{2})?))?)?$`,
+		`(([Tt]| +)[0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}(\.[0-9]*|,[0-9]+)?( *(Z|[-+][0-9]{1,2}(:?[0-9]{2})?))?)?$`,
 )
 
 // IsYAMLTimestamp returns true if a YAML parser could read s as a date, or a
 // date and time, and s is valid YAML without quotes.
 func IsYAMLTimestamp(s string) bool {
 	return yamlTimestampRegex.MatchString(s)
+}
+
+// IsYAMLTimeNode returns true if n, from the goccy encoder, is a [time.Time] and
+// not text. The encoder writes a time in this format without quotes, and always
+// quotes text in this format.
+func IsYAMLTimeNode(n *ast.StringNode) bool {
+	_, err := time.Parse(time.RFC3339Nano, n.Value)
+	return err == nil
 }
 
 // isLiteralUnsafe returns true if s is a multiline string that goccy's literal
@@ -107,7 +116,7 @@ func (q yamlQuoter) Visit(node ast.Node) ast.Visitor {
 	case *ast.StringNode:
 		// A string that the encoder has quoted starts with a quote, and has no
 		// characters that need to be escaped.
-		if YAMLNeedsQuotes(n.Value) {
+		if !IsYAMLTimeNode(n) && YAMLNeedsQuotes(n.Value) {
 			quoteYAMLNode(n)
 		}
 	}
