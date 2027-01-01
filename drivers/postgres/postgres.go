@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -989,7 +990,7 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 		return nil, err
 	}
 	// Check only the config that will be used. If parsePoolConfig changes the
-	// location, clarifyURL encodes each '@' in the password first.
+	// database or timeout, clarifyURL encodes each '@' in the password first.
 	if err = checkHosts(poolCfg.ConnConfig); err != nil {
 		return nil, err
 	}
@@ -1016,7 +1017,11 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		return poolCfg, nil
 	}
 	if setCatalog || setTimeout {
-		if clarified := clarifyURL(text); clarified != text {
+		var clarified string
+		if clarified, err = clarifyURL(text); err != nil {
+			return nil, err
+		}
+		if clarified != text {
 			// pgx can read another database or timeout from it, so set both.
 			text, setCatalog, setTimeout = clarified, src.Catalog != "", includeConnTimeout
 		}
@@ -1099,32 +1104,49 @@ func rewriteLocation(text, catalog string,
 // "x@h2" as the second host.
 //
 // Any other location is returned as it is. That includes a URL whose password has a "?" in
-// it, as in "postgres://alice:12?x=y@h/d". It's taken for a host with params only if the
-// text before the "?" is a valid list of hosts, the "@" is in the value of a param, and
-// there's a param that pgx knows.
-func clarifyURL(text string) string {
+// it, as in "postgres://alice:12?x=y@h/d". It can be a host with params only if the text
+// before the "?" is a valid list of hosts, and there's a param that sq knows.
+//
+// It's an error if the URL can be read both ways, but adding the "/" doesn't give a valid
+// URL: the "@" isn't in the value of a param, or the params or hosts aren't valid. Reading it
+// as pgx does could look up the end of a password as a host, as in
+// "postgres://localhost?user=alice&password=abc=@ss". Reading it as a host with params could
+// send part of a password there, as in "postgres://alice:12,x?password=s3cret@h/d".
+func clarifyURL(text string) (string, error) {
 	if !location.IsPostgresURL(text) {
-		return text
+		return text, nil
 	}
 	start := strings.Index(text, "://") + len("://")
 	rest := text[start:]
 	at := strings.IndexAny(rest, "@/")
 	if at < 0 || rest[at] == '/' {
-		return text
+		return text, nil
 	}
 
-	if host, query, ok := strings.Cut(rest[:at], "?"); ok {
-		// In "alice:12?x@h/d?a=b&user=u", the "@" isn't in a value: the param would
-		// be "x@h/d?a".
-		inValue := strings.Contains(query[strings.LastIndexByte(query, '&')+1:], "=")
+	// Check the hosts on their own, because a "port" param replaces a port that isn't
+	// valid, such as the "pw" in "alice:pw?port=5&x=y@h/d".
+	host, query, ok := strings.Cut(rest[:at], "?")
+	if ok && location.ParseLiteral(drivertype.Pg, text[:start]+host).Err() == nil {
 		// pgx rejects an empty param, as in "a=b&&c=d", so drop it.
 		params := slices.DeleteFunc(strings.Split(rest[len(host)+1:], "&"), func(s string) bool { return s == "" })
 		withSlash := text[:start] + host + "/?" + strings.Join(params, "&")
-		// Check the hosts on their own, because a "port" param replaces a port that isn't
-		// valid, such as the "pw" in "alice:pw?port=5&x=y@h/d".
-		validHosts := location.ParseLiteral(drivertype.Pg, text[:start]+host).Err() == nil
-		if inValue && validHosts && hasKnownParam(withSlash) {
-			return withSlash
+		// In "alice:12?x@h/d?a=b&user=u", the "@" isn't in a value: the param would
+		// be "x@h/d?a".
+		before := strings.Split(query, "&")
+		valid := strings.Contains(before[len(before)-1], "=") &&
+			location.ParseLiteral(drivertype.Pg, withSlash).Err() == nil
+
+		// If the params aren't valid, those after the "@" can be the params of a URL with a
+		// login, as in "alice:12?x=y@h/d?sslmode=disable&user=u".
+		if valid && slices.ContainsFunc(params, isKnownParam) || slices.ContainsFunc(before, isKnownParam) {
+			// net/url is stricter about hosts, and takes "#" for the end of them. What it
+			// rejects is more likely to be a login, as in "alice:12,x" or "alice#1:12".
+			_, err := url.Parse(text[:start] + host)
+			if !valid || err != nil || strings.Contains(host, "#") {
+				return "", errz.New("invalid PostgreSQL connection string: " +
+					"text before the '?' can be a login or a host")
+			}
+			return withSlash, nil
 		}
 	}
 
@@ -1133,18 +1155,25 @@ func clarifyURL(text string) string {
 		end = at + i
 	}
 	last := strings.LastIndexByte(rest[:end], '@')
-	return text[:start] + strings.ReplaceAll(rest[:last], "@", "%40") + rest[last:]
+	return text[:start] + strings.ReplaceAll(rest[:last], "@", "%40") + rest[last:], nil
 }
 
-// hasKnownParam returns true if text is a valid Postgres URL that has a param
-// that pgx knows. To pgx, "USER" isn't "user".
-func hasKnownParam(text string) bool {
+// isKnownParam returns true if param, such as "user=alice", has a name that sq knows as a
+// param of a Postgres URL. Its value isn't checked. To pgx, "USER" isn't "user".
+func isKnownParam(param string) bool {
+	name, _, ok := strings.Cut(param, "=")
+	if !ok {
+		return false
+	}
 	var known bool
-	_, err := location.ParseLiteral(drivertype.Pg, text).EditParams(func(key, value string) (string, bool) {
-		known = known || key == "options" ||
-			key == strings.ToLower(key) && location.ClassifyParam(drivertype.Pg, key) != location.ParamUnlisted
-		return value, true
-	})
+	// An error means that the name isn't valid.
+	_, err := location.ParseLiteral(drivertype.Pg, "postgres:///?"+name+"=").EditParams(
+		func(key, value string) (string, bool) {
+			known = key == "options" ||
+				key == strings.ToLower(key) && location.ClassifyParam(drivertype.Pg, key) != location.ParamUnlisted
+			return value, true
+		},
+	)
 	return err == nil && known
 }
 

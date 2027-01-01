@@ -1,7 +1,10 @@
 package postgres
 
 import (
+	"crypto/tls"
+	"fmt"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -50,6 +53,11 @@ func FuzzOverride_Reading(f *testing.F) {
 		"postgres://h?connect_timeout=3 @x",
 		"postgres://h:5432?search_path=%2F @x/d",
 		"postgres://h:5432?dbname=a=b&password=p@ss",
+		"postgres://h:5432?user=alice&password=ab&c@ss",
+		"postgres://alice:12,x?password=s3cret@h/d",
+		"postgres://alice:%2C?port=5432&user=y@h/d",
+		"postgres://alice#1:12?user=y@h/d",
+		"postgres://alice:pw@h/d?sslmode=verify-full&require_auth=scram-sha-256&channel_binding=disable",
 		"postgres://h/d?host=a@b",
 		"postgres:// alice:p%40ss@h/ d ?search_path=a&dbname=x",
 	} {
@@ -62,7 +70,8 @@ func FuzzOverride_Reading(f *testing.F) {
 		if err != nil || !location.IsPostgresURL(text) {
 			return
 		}
-		clarified, clarifiedErr := pgconn.ParseConfig(wantReading(text))
+		reading, ok := wantReading(text)
+		clarified, clarifiedErr := pgconn.ParseConfig(reading)
 
 		const db = "new db"
 		if plain.Database == db {
@@ -81,7 +90,8 @@ func FuzzOverride_Reading(f *testing.F) {
 			{catalog: plain.Database}, // At most, this removes the search_path.
 		} {
 			want, wantErr := clarified, clarifiedErr
-			if tc.catalog == plain.Database && !tc.setTimeout {
+			changed := tc.catalog != plain.Database || tc.setTimeout
+			if !changed {
 				want, wantErr = plain, nil
 			}
 			cfg, err := getPoolConfig(&source.Source{
@@ -90,6 +100,10 @@ func FuzzOverride_Reading(f *testing.F) {
 				Schema:   tc.schema,
 				Options:  options.Options{driver.OptConnOpenTimeout.Key(): tc.timeout},
 			}, tc.setTimeout)
+			if changed && !ok {
+				require.ErrorContains(t, err, "can be a login or a host")
+				continue
+			}
 			if wantErr != nil && tc.setTimeout && err == nil {
 				// sq replaces a timeout that isn't valid.
 				require.ErrorContains(t, wantErr, "invalid connect_timeout")
@@ -105,6 +119,7 @@ func FuzzOverride_Reading(f *testing.F) {
 			require.Equal(t, want.User, got.User)
 			require.Equal(t, want.Password, got.Password)
 			require.Equal(t, hostsOf(want), hostsOf(got))
+			require.Equal(t, securityOf(want), securityOf(got))
 			if tc.catalog == "" {
 				require.Equal(t, want.Database, got.Database)
 			} else {
@@ -122,41 +137,53 @@ func FuzzOverride_Reading(f *testing.F) {
 	})
 }
 
-// paramsURL matches a URL with no login, in which the first "@" is in the value of a
-// param. The groups are the scheme, the hosts, and the params.
-var paramsURL = regexp.MustCompile(`(?s)^(postgres(?:ql)?://)([^/?@]*)\?((?:[^/@&]*&)*[^/@&=]*=[^/@&]*@.*)$`)
+// paramsURL matches a URL that has no login if the text before the first "?" is a list of
+// hosts. The groups are the scheme, that text, the params before the one that has the
+// first "@", and the rest.
+var paramsURL = regexp.MustCompile(`(?s)^(postgres(?:ql)?://)([^/?@]*)\?((?:[^/@&]*&)*)([^/@&]*@.*)$`)
 
 // rawAtURL matches a URL with an "@" in its hosts, as pgx reads them. The groups are the
 // text before the last such "@", and the rest.
 var rawAtURL = regexp.MustCompile(`(?s)^(postgres(?:ql)?://[^/@]*@[^/?]*)(@[^/?@]*(?:[/?].*)?)$`)
 
 // wantReading returns a URL that pgx reads as sq should read text if it changes it. It's
-// the same as text, except for the two kinds of URL that clarifyURL describes. It's
-// written in another way than clarifyURL, and asks pgx what's valid.
-func wantReading(text string) string {
-	if m := paramsURL.FindStringSubmatch(text); m != nil {
-		var params []string
-		known := false
-		for param := range strings.SplitSeq(m[3], "&") {
-			if param == "" {
-				continue
-			}
-			params = append(params, param)
-			name, _, _ := strings.Cut(param, "=")
-			name, _ = url.PathUnescape(strings.Trim(name, " "))
-			known = known || name == "options" || name == strings.ToLower(name) &&
-				location.ClassifyParam(drivertype.Pg, name) != location.ParamUnlisted
-		}
-		withSlash := m[1] + m[2] + "/?" + strings.Join(params, "&")
-		_, hostsErr := pgconn.ParseConfig(m[1] + m[2])
-		if known && hostsErr == nil && !slices.ContainsFunc(params, isInvalidParam) {
-			return withSlash
+// the same as text, except for the two kinds of URL that clarifyURL describes. It returns
+// false if sq should return an error instead. It's written in another way than clarifyURL,
+// and asks pgx what's valid.
+func wantReading(text string) (string, bool) {
+	if m := paramsURL.FindStringSubmatch(text); m != nil && isHostList(m[1]+m[2]) {
+		before := strings.Split(m[3], "&")
+		segment, _, _ := strings.Cut(m[4], "@")
+		before = append(before, segment)
+		params := slices.DeleteFunc(strings.Split(m[3]+m[4], "&"), func(s string) bool { return s == "" })
+
+		valid := strings.Contains(segment, "=") && !slices.ContainsFunc(params, isInvalidParam)
+		switch {
+		case valid && slices.ContainsFunc(params, isListedParam):
+			_, err := url.Parse(m[1] + m[2])
+			return m[1] + m[2] + "/?" + strings.Join(params, "&"), err == nil && !strings.Contains(m[2], "#")
+		case slices.ContainsFunc(before, isListedParam):
+			return "", false
 		}
 	}
 	if m := rawAtURL.FindStringSubmatch(text); m != nil {
-		return strings.ReplaceAll(m[1], "@", "%40") + m[2]
+		return strings.ReplaceAll(m[1], "@", "%40") + m[2], true
 	}
-	return text
+	return text, true
+}
+
+// isHostList returns true if text, a URL with only hosts, is valid. That's so if it has an
+// encoded comma, although pgx splits only some of those, and then counts the ports.
+func isHostList(text string) bool {
+	_, err := pgconn.ParseConfig(text)
+	return err == nil || strings.Contains(err.Error(), "port numbers to")
+}
+
+func isListedParam(param string) bool {
+	name, _, ok := strings.Cut(param, "=")
+	name, err := url.PathUnescape(strings.Trim(name, " "))
+	return ok && err == nil && (name == "options" || name == strings.ToLower(name) &&
+		location.ClassifyParam(drivertype.Pg, name) != location.ParamUnlisted)
 }
 
 // isInvalidParam returns true if pgx rejects param because of its form, such as a space or
@@ -167,6 +194,63 @@ func isInvalidParam(param string) bool {
 		_, err := pgconn.ParseConfig("postgres://h/d?application_name=" + s)
 		return err != nil
 	})
+}
+
+// security has the settings that say how pgx checks the server and logs in to it, for each
+// host. They aren't in pgconn.Config.RuntimeParams.
+type security struct {
+	tls                                                    []tlsSettings
+	sslNegotiation, sslCertMode, channelBinding            string
+	requireAuth, minProtocol, maxProtocol, krbSrvName, spn string
+	validateConnect                                        uintptr // from target_session_attrs
+}
+
+type tlsSettings struct {
+	enabled, skipVerify, verifiesPeer, verifiesConn bool
+	serverName, rootCAs                             string
+	minVersion                                      uint16
+	certs                                           int
+	nextProtos                                      string
+}
+
+func securityOf(cfg *pgconn.Config) security {
+	sec := security{
+		sslNegotiation:  cfg.SSLNegotiation,
+		sslCertMode:     cfg.SSLCertMode,
+		channelBinding:  cfg.ChannelBinding,
+		requireAuth:     cfg.RequireAuth,
+		minProtocol:     cfg.MinProtocolVersion,
+		maxProtocol:     cfg.MaxProtocolVersion,
+		krbSrvName:      cfg.KerberosSrvName,
+		spn:             cfg.KerberosSpn,
+		validateConnect: reflect.ValueOf(cfg.ValidateConnect).Pointer(),
+	}
+	configs := []*tls.Config{cfg.TLSConfig}
+	for _, fallback := range cfg.Fallbacks {
+		configs = append(configs, fallback.TLSConfig)
+	}
+	for _, c := range configs {
+		if c == nil {
+			sec.tls = append(sec.tls, tlsSettings{})
+			continue
+		}
+		var rootCAs string
+		if c.RootCAs != nil {
+			rootCAs = fmt.Sprintf("%q", c.RootCAs.Subjects()) //nolint:staticcheck // It's only for comparison.
+		}
+		sec.tls = append(sec.tls, tlsSettings{
+			enabled:      true,
+			skipVerify:   c.InsecureSkipVerify,
+			verifiesPeer: c.VerifyPeerCertificate != nil,
+			verifiesConn: c.VerifyConnection != nil,
+			serverName:   c.ServerName,
+			rootCAs:      rootCAs,
+			minVersion:   c.MinVersion,
+			certs:        len(c.Certificates),
+			nextProtos:   strings.Join(c.NextProtos, ","),
+		})
+	}
+	return sec
 }
 
 type hostPort struct {

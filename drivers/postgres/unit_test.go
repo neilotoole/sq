@@ -2,6 +2,9 @@ package postgres
 
 import (
 	"cmp"
+	"encoding/pem"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -441,6 +444,11 @@ func TestGetPoolConfig_RewriteMatchesPgx(t *testing.T) {
 		"postgres://alice?x=y@h/d",
 		"postgres://alice:12?USER=s3cret@h/d", // pgx knows "user", but not "USER".
 
+		// Only a param after the "@" has a name that sq knows, and "x=y@h/d?sslmode=disable"
+		// isn't a valid param.
+		"postgres://alice:12?x=s3cret@h/d?sslmode=disable&application_name=a",
+		"postgres://alice:12,x?x=s3cret@h/d?sslmode=disable&application_name=a",
+
 		// The "@" isn't in the value of a param, so the params after it don't count.
 		"postgres://alice:2024?Winter@h/d?sslmode=disable&application_name=a",
 		"postgres://alice:2024?Winter@h:1,h2:2/d?sslmode=disable&application_name=a",
@@ -465,13 +473,8 @@ func TestGetPoolConfig_RewriteMatchesPgx(t *testing.T) {
 				t.Helper()
 				require.Equal(t, want.User, got.User)
 				require.Equal(t, want.Password, got.Password)
-				require.Equal(t, want.Host, got.Host)
-				require.Equal(t, want.Port, got.Port)
-				require.Len(t, got.Fallbacks, len(want.Fallbacks))
-				for i := range want.Fallbacks {
-					require.Equal(t, want.Fallbacks[i].Host, got.Fallbacks[i].Host)
-					require.Equal(t, want.Fallbacks[i].Port, got.Fallbacks[i].Port)
-				}
+				require.Equal(t, hostsOf(want), hostsOf(got))
+				require.Equal(t, securityOf(want), securityOf(got))
 				require.Equal(t, want.RuntimeParams, got.RuntimeParams)
 				require.Equal(t, cmp.Or(catalog, "d"), got.Database)
 			}
@@ -501,6 +504,134 @@ func TestGetPoolConfig_RewriteMatchesPgx(t *testing.T) {
 
 // TestGetPoolConfig_RewriteKeepsMaskedParam checks that a URL is still changed as pgx
 // reads it if a param is masked because it has a "=" in it.
+// TestGetPoolConfig_RewriteAmbiguousHost tests URLs in which the text before the "?" can be
+// a login or a host. If sq guessed, it could send part of the password to the wrong host, or
+// look it up as the name of one.
+func TestGetPoolConfig_RewriteAmbiguousHost(t *testing.T) {
+	for _, loc := range []string{
+		// net/url rejects the text before the "?".
+		"postgres://alice:12,x?user=y@h/d",
+		"postgres://alice:12,x?password=s3cret@h/d",
+		"postgres://alice:12%2C13?port=5432&user=y@h/d",
+		"postgres://alice:%2C?port=5432&user=y@h/d",
+		"postgres://a%2Cb:12?user=y@h/d",
+		"postgres://[u,v],w:1?port=5432&user=y@h/d",
+		"postgres://h1:1,h2?user=alice&password=p@ss",
+		"postgres://%2Ftmp?user=alice&password=p@ss",
+
+		// net/url takes the "#" for the end of the host.
+		"postgres://alice#1:12?password=s3cret@h/d",
+
+		// The params aren't valid.
+		"postgres://h:1?user=alice&password=abc=@ss",
+		"postgres://h:1?user=alice&password=a=b@ss",
+		"postgres://h:1?user=alice&password=ab&c@ss",
+		"postgres://h:1?user=alice&password=ab&&c@ss",
+		"postgres://h:1?user=alice&password=p @ss",
+		"postgres://h:1?dbname=a=b&password=p@ss",
+		"postgres://h:1?password=p@ss&x",
+		"postgres://h1,h2:2?password=abc=@ss",
+		"postgres://?password=abc=@ss",
+		"postgres://h:1?options=-cb%3D1=@ss",
+		"postgres://alice:12?user=x&Winter@h/d",
+	} {
+		t.Run(loc, func(t *testing.T) {
+			_, err := pgconn.ParseConfig(loc)
+			require.NoError(t, err)
+
+			src := &source.Source{Location: location.ParseLiteral(drivertype.Pg, loc)}
+			_, err = getPoolConfig(src, false)
+			require.NoError(t, err, "no override")
+
+			const want = "invalid PostgreSQL connection string: text before the '?' can be a login or a host"
+			_, err = getPoolConfig(src, true)
+			require.EqualError(t, err, want)
+			_, err = ExecCmd(src, &ExecToolParams{})
+			require.EqualError(t, err, want)
+			src.Catalog = "x"
+			_, err = getPoolConfig(src, false)
+			require.EqualError(t, err, want)
+		})
+	}
+}
+
+func TestGetPoolConfig_RewriteKeepsHosts(t *testing.T) {
+	for loc, want := range map[string][]hostPort{
+		"postgres://h1:1,h2:2?user=alice&password=p@ss": {{"h1", 1}, {"h2", 2}},
+		"postgres://h1,h2:2?user=alice&password=p@ss":   {{"h1", 5432}, {"h2", 2}},
+		"postgres://h1,h2?user=alice&password=p@ss":     {{"h1", 5432}, {"h2", 5432}},
+	} {
+		cfg, err := getPoolConfig(&source.Source{
+			Location: location.ParseLiteral(drivertype.Pg, loc+"&sslmode=disable"), Catalog: "x",
+		}, true)
+		require.NoError(t, err)
+		require.Equal(t, want, hostsOf(&cfg.ConnConfig.Config))
+		require.Equal(t, "alice", cfg.ConnConfig.User)
+		require.Equal(t, "p@ss", cfg.ConnConfig.Password)
+	}
+}
+
+// TestGetPoolConfig_RewriteKeepsSecurity tests that changing the URL doesn't weaken how sq
+// checks the server, or logs in to it.
+func TestGetPoolConfig_RewriteKeepsSecurity(t *testing.T) {
+	srvr := httptest.NewTLSServer(nil)
+	t.Cleanup(srvr.Close)
+	dir := tu.TempDir(t)
+	ca := filepath.ToSlash(filepath.Join(dir, "ca.pem"))
+	require.NoError(t, os.WriteFile(ca,
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srvr.Certificate().Raw}), 0o600))
+	service := filepath.Join(dir, "service.conf")
+	require.NoError(t, os.WriteFile(service, []byte("[strict]\nsslmode=verify-full\nrequire_auth=scram-sha-256\n"), 0o600))
+	t.Setenv("PGSERVICEFILE", service)
+
+	for _, params := range []string{
+		"sslmode=disable",
+		"sslmode=require",
+		"sslmode=verify-ca&sslrootcert=" + ca,
+		"sslmode=verify-full&sslrootcert=" + ca,
+		"sslmode=verify-full&sslrootcert=system",
+		"sslmode=require&sslnegotiation=direct",
+		"sslmode=require&sslcertmode=disable",
+		"sslmode=require&channel_binding=require",
+		"require_auth=scram-sha-256",
+		"target_session_attrs=read-write",
+		"min_protocol_version=3.2",
+		"max_protocol_version=3.2",
+		"krbsrvname=x&krbspn=y",
+		"service=strict",
+	} {
+		t.Run(params, func(t *testing.T) {
+			plain, err := pgconn.ParseConfig("postgres://alice:pw@h1,h2/d")
+			require.NoError(t, err)
+			for _, loc := range []string{
+				"postgres://alice:pw@h1,h2/d?" + params,
+				"postgres://alice:12?x=y@h1,h2/d?" + params,
+				"postgres://h1,h2/d?user=alice&password=pw&" + params,
+			} {
+				want, err := pgconn.ParseConfig(loc)
+				require.NoError(t, err)
+				require.NotEqual(t, securityOf(plain), securityOf(want), "the param has no effect")
+
+				for _, catalog := range []string{"", "x"} {
+					src := &source.Source{
+						Location: location.ParseLiteral(drivertype.Pg, loc), Catalog: catalog,
+						Options: options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+					}
+					cfg, err := getPoolConfig(src, true)
+					require.NoError(t, err)
+					require.Equal(t, securityOf(want), securityOf(&cfg.ConnConfig.Config))
+
+					cmd, err := DumpCatalogCmd(src, &ToolParams{})
+					require.NoError(t, err)
+					got, err := pgconn.ParseConfig(cmd.Args[slices.Index(cmd.Args, "-d")+1])
+					require.NoError(t, err)
+					require.Equal(t, securityOf(want), securityOf(got))
+				}
+			}
+		})
+	}
+}
+
 func TestGetPoolConfig_RewriteKeepsMaskedParam(t *testing.T) {
 	const loc = "postgres://alice:p?ss@h/d?application_name=a%3Db"
 	for _, tc := range []struct {
