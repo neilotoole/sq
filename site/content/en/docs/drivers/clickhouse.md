@@ -95,6 +95,29 @@ id  name
 - An `ALTER TABLE ... UPDATE` or `ALTER TABLE ... DELETE` can finish after the script has moved on.
   Add `SETTINGS mutations_sync = 1` to a statement to wait for its changes.
 
+## Interrupted writes
+
+If you stop a write with `Ctrl-C`, `sq` asks ClickHouse to stop the statement, and exits at once.
+ClickHouse doesn't say whether the statement was stopped or had just finished. It also saves rows in
+blocks, so a statement that was stopped can have saved some of its rows:
+
+```shell
+$ sq sql --src @sakila/ch 'INSERT INTO events SELECT * FROM big_table'
+^Csq: canceled: the write may have been saved
+```
+
+So check the table before you run the write again. The server can take a moment to stop, because it
+finishes the block that it's working on.
+
+- **A table that's being created** with `CREATE TABLE ... AS SELECT`, or copied with `sq tbl copy`, can
+  be left with some of its rows.
+- **`ALTER TABLE ... UPDATE` and `ALTER TABLE ... DELETE`** go on in the background, even if you stop
+  them.
+- **For `--insert`,** `sq` prints how many rows were written. If ClickHouse hadn't confirmed the last
+  batch, `sq` prints the number of rows in that too.
+- **For a script,** `sq` prints which statement was interrupted.
+- **A query** prints only `canceled`.
+
 ## Notes
 
 ### Active schema & catalog

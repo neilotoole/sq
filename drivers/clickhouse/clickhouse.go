@@ -59,7 +59,7 @@ import (
 	"strconv"
 	"strings"
 
-	chv2 "github.com/ClickHouse/clickhouse-go/v2" // Also registers the "clickhouse" database/sql driver.
+	chv2 "github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/neilotoole/sq/drivers/internal/dbprops"
 	"github.com/neilotoole/sq/libsq/ast"
@@ -213,8 +213,9 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 }
 
 var (
-	_ driver.Provider  = (*Provider)(nil)
-	_ driver.SQLDriver = (*driveri)(nil)
+	_ driver.Provider           = (*Provider)(nil)
+	_ driver.SQLDriver          = (*driveri)(nil)
+	_ driver.QueryWriteDetector = (*driveri)(nil)
 )
 
 // driveri is the ClickHouse implementation of driver.SQLDriver.
@@ -759,11 +760,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	}
 	d.registerPasswords(src, opts)
 
-	db, err := sql.Open("clickhouse", loc)
-	if err != nil {
-		return nil, errw(err)
-	}
-
+	db := sql.OpenDB(newConnector(loc))
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
