@@ -79,12 +79,14 @@ make header-eval                          # the working model.json against the o
 make header-eval MODEL_BASE=origin/master # or against the one at another commit
 ```
 
-It prints a table per test set, with the errors on whole files, on files cut to a few rows,
-on only the text columns, and with every word replaced by a made-up one in Latin letters, Arabic
-letters and Chinese characters. Put these tables in the description of any pull request that changes
-header detection or the model. Some words stay as they are: those that mean something to `sq`, such as
-`true` and `Jan`, those with a letter outside A to Z, and URLs and email addresses. To get the tables in Markdown, pipe the output: `make header-eval | pbcopy`
-copies nothing else. They also say how many files each number is out of.
+It prints a table per test set, with the errors on whole files, on files cut to a few rows, on only
+the text columns, and with every word replaced by a made-up one in Latin letters, Arabic letters and
+Chinese characters. Some words aren't replaced: those that mean something to `sq`, such as `true` and
+`Jan`, those with a letter outside A to Z, URLs and email addresses.
+
+Put these tables in the description of any pull request that changes header detection or the model. To
+get them in Markdown, pipe the output: `make header-eval | pbcopy` copies only the tables. They also say
+how many files each number is out of.
 
 Both models run with the rules of your checkout. To measure a change to the rules or the features,
 save the counts before the change and add them after it:
