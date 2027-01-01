@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	goccy "github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/timez"
 	"github.com/neilotoole/sq/testh"
 )
 
@@ -69,32 +71,62 @@ func TestRecordWriter_ExplicitKey(t *testing.T) {
 // TestRecordWriter_LongKey verifies that a column name whose YAML is longer than
 // 1024 characters, the limit for an ordinary key, is written as an explicit key.
 func TestRecordWriter_LongKey(t *testing.T) {
-	for _, name := range []string{
-		"1e" + strings.Repeat("9", 1020), // 1024 characters with quotes.
-		"1e" + strings.Repeat("9", 1021),
-		strings.Repeat("a", 1024),
-		strings.Repeat("a", 1025),
-		strings.Repeat("é", 1025),
+	for name, isLong := range map[string]bool{
+		"1e" + strings.Repeat("9", 1020): false, // 1024 characters with quotes.
+		"1e" + strings.Repeat("9", 1021): true,
+		strings.Repeat("a", 1024):        false,
+		strings.Repeat("a", 1025):        true,
+		strings.Repeat("é", 1024):        false,
+		strings.Repeat("é", 1025):        true,
 	} {
 		for _, val := range []string{"x", "a\nb\n", "1e3"} {
 			t.Run(name[:2]+strconv.Itoa(len(name))+val[:1], func(t *testing.T) {
-				want := []map[string]string{{"first": val, name: val, "z": "end"}}
+				want := []map[string]any{{"first": val, name: val, "z": "end"}}
 				got := renderTextRecordYAML(t, false, []string{"first", name, "z"}, val, val, "end")
+				require.Equal(t, isLong, strings.Contains(got, "\n  ? "), "explicit key")
 				for _, decode := range yamlDecoders {
-					var recs []map[string]string
+					var recs []map[string]any
 					require.NoError(t, decode([]byte(got), &recs))
 					require.Equal(t, want, recs)
 				}
 
 				// The long name can also be the first key of the record.
-				want = []map[string]string{{name: val, "z": "end"}}
+				want = []map[string]any{{name: val, "z": "end"}}
 				got = renderTextRecordYAML(t, false, []string{name, "z"}, val, "end")
 				colored := renderTextRecordYAML(t, true, []string{name, "z"}, val, "end")
 				require.Equal(t, got, string(colorz.Strip([]byte(colored))))
 				for _, decode := range yamlDecoders {
-					var recs []map[string]string
+					var recs []map[string]any
 					require.NoError(t, decode([]byte(got), &recs))
 					require.Equal(t, want, recs)
+				}
+			})
+		}
+	}
+}
+
+// TestRecordWriter_LongKey_Time verifies that a formatted date or time that has
+// a line break can be read back if its column name is an explicit key.
+func TestRecordWriter_LongKey_Time(t *testing.T) {
+	ctx := context.Background()
+	tm := time.Date(2020, time.November, 9, 13, 14, 15, 0, time.UTC)
+	for _, name := range []string{"ts", "1e" + strings.Repeat("9", 1021), strings.Repeat("a", 1025)} {
+		for _, layout := range []string{"%Y%n%m", "%H%n%M%n", "%d/%m"} {
+			t.Run(strconv.Itoa(len(name))+layout, func(t *testing.T) {
+				pr := output.NewPrinting()
+				pr.EnableColor(false)
+				pr.FormatDatetime = timez.FormatFunc(layout)
+				buf := &bytes.Buffer{}
+				w := yamlw.NewRecordWriter(buf, pr)
+				recMeta := testh.NewRecordMeta([]string{name, "z"}, []kind.Kind{kind.Datetime, kind.Text})
+				require.NoError(t, w.Open(ctx, recMeta))
+				require.NoError(t, w.WriteRecords(ctx, []record.Record{{tm, "end"}}))
+				require.NoError(t, w.Close(ctx))
+
+				for _, decode := range yamlDecoders {
+					var recs []map[string]any
+					require.NoError(t, decode(buf.Bytes(), &recs))
+					require.Equal(t, []map[string]any{{name: pr.FormatDatetime(tm), "z": "end"}}, recs)
 				}
 			})
 		}

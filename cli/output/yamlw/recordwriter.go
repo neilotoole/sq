@@ -67,10 +67,12 @@ func recordKeyString(node ast.Node) string {
 	return node.String()
 }
 
-// isMultiline returns true if node is a string that has a line break.
-func isMultiline(node ast.Node) bool {
+// needsQuotes returns true if node, a value in the zero-indexed col, must have
+// quotes because of its key. goccy can't read a literal block, which the writer
+// uses for a multiline string, after an explicit key that has quotes.
+func (w *recordWriter) needsQuotes(col int, node ast.Node) bool {
 	n, ok := node.(*ast.StringNode)
-	return ok && strings.ContainsRune(n.Value, '\n')
+	return ok && w.explicitKey[col] && strings.ContainsRune(n.Value, '\n')
 }
 
 // recordValueString renders node as a value of a record. The encoder produces
@@ -186,7 +188,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 
 			if tm, ok := val.(time.Time); ok {
 				var s string
-				s, err = w.renderTime(w.recMeta[j], tm)
+				s, err = w.renderTime(j, tm)
 				if err != nil {
 					return err
 				}
@@ -234,9 +236,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 					// may have been transformed above (e.g. []byte to base64).
 					clr = colorForValue(w.pr, rec[j])
 				}
-				// goccy can't read a literal block after an explicit key that has quotes.
-				forceQuote := w.explicitKey[j] && isMultiline(node)
-				buf.WriteString(clr.Sprint(recordValueString(node, forceQuote)))
+				buf.WriteString(clr.Sprint(recordValueString(node, w.needsQuotes(j, node))))
 			}
 		}
 
@@ -259,9 +259,10 @@ func (w *recordWriter) Close(ctx context.Context) error {
 	return w.Flush(ctx)
 }
 
-// renderTime renders the *time.Time val into a fully-rendered string
-// ready for writing out.
-func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string, error) {
+// renderTime renders val, a time.Time in the zero-indexed col, into a
+// fully-rendered string ready for writing out.
+func (w *recordWriter) renderTime(col int, val any) (string, error) {
+	fieldMeta := w.recMeta[col]
 	style := w.pr.ForKind(fieldMeta.Kind())
 	if val == nil {
 		return w.null, nil
@@ -315,7 +316,7 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 
 	// Quote text that YAML would read as a number. The encoder doesn't quote all of
 	// it: for example, "09". If asNumber is true, a number was returned above.
-	forceQuote := isNumber || hourMinuteRegex.MatchString(v)
+	forceQuote := isNumber || hourMinuteRegex.MatchString(v) || w.needsQuotes(col, node)
 	return style.Sprint(recordValueString(node, forceQuote)), nil
 }
 

@@ -43,10 +43,9 @@ YAML output now has quotes around more text that looks like a number or a date.
 
 ### All commands
 
-- ☢️ **`--yaml`: a name or other text that looks like a number or a date now has quotes**, such as
-  `"1e3"`, `"08540"` or `"2020-1-1"`. Before, some parsers read it as a number or a date. Nested values
-  in the `--dbprops` text output change too. If your script matches the text, allow for the quotes.
-  ([#2624])
+- ☢️ **`--yaml`, and nested values in `--dbprops` text output: a name or other text that looks like a
+  number or a date now has quotes**, such as `"1e3"`, `"08540"` or `"2020-1-1"`. Before, some parsers
+  read it as a number or a date. If your script matches the text, allow for the quotes. ([#2624])
 
 </details>
 
