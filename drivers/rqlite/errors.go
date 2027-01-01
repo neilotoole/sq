@@ -86,17 +86,31 @@ func isNotAuthorized(err error) bool {
 	return ok && stmtErr.SQLite != nil && stmtErr.SQLite.Code == sqliteAuth
 }
 
-// isUnreadable reports whether err, from a query of the columns of a view or
-// virtual table, means that SQLite can't read it, as for a view on a missing
-// table. It's false for an error about the state of the database, or the
-// connection to the server.
+// isColumnCountErr reports whether err, from a query that counts the columns of one
+// view or virtual table, means that they can't be counted. It's the isColumnCountErr
+// argument of [pragma.Properties], and the equivalent of the SQLite driver's function.
 //
-// Servers older than v10.6.0 don't report SQLite's code. For them, it's true for
-// any error that the server returned for the statement.
-func isUnreadable(err error) bool {
-	const sqliteError = 1 // SQLITE_ERROR
-	stmtErr, ok := errors.AsType[*gorqlite.StatementError](err)
-	return ok && (stmtErr.SQLite == nil || stmtErr.SQLite.Code == sqliteError)
+// An error from the server without SQLite's code counts too. Servers older than
+// v10.6.0 never return the code, and newer ones leave it out if the error isn't
+// from SQLite.
+func isColumnCountErr(err error) bool {
+	const sqliteBusy, sqliteNoMem, sqliteInterrupt = 5, 7, 9
+
+	if stmtErr, ok := errors.AsType[*gorqlite.StatementError](err); ok {
+		if stmtErr.SQLite == nil {
+			return true
+		}
+		switch stmtErr.SQLite.Code {
+		case sqliteBusy, sqliteNoMem, sqliteInterrupt:
+			return false
+		default:
+			return true
+		}
+	}
+
+	// For SQLITE_CORRUPT, which SQLite returns for a damaged virtual table too, the
+	// server can fail the whole request, without a code for the statement.
+	return err != nil && strings.Contains(err.Error(), "database disk image is malformed")
 }
 
 // noSuchTable reports whether err, a statement error, is SQLite's error for

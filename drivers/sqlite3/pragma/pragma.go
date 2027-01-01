@@ -8,6 +8,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/debugz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -42,10 +43,13 @@ const notOnDemandModule = `lower(name) NOT LIKE 'pragma\_%' ESCAPE '\'` +
 
 // Properties reads the available settings. The optional skipQueryError
 // function recognizes driver-specific denials of an individual pragma. The
-// optional isUnreadable function recognizes an error that means that SQLite
-// can't read a view or virtual table, such as a view on a missing table.
+// optional isColumnCountErr function recognizes an error, from a query that
+// counts the columns of one view or virtual table, that means that they can't be
+// counted. Then the table's ncol in table_list stays as SQLite gave it. The
+// function should return false for an error that isn't about the table, such as a
+// canceled context, a lost connection or a locked database.
 func Properties(ctx context.Context, db sqlz.DB, errw func(error) error,
-	skipQueryError, isUnreadable func(error) bool,
+	skipQueryError, isColumnCountErr func(error) bool,
 ) (map[string]any, error) {
 	names, err := listNames(ctx, db, errw)
 	if err != nil {
@@ -62,7 +66,7 @@ func Properties(ctx context.Context, db sqlz.DB, errw func(error) error,
 			return nil, errz.Wrapf(readErr, "read pragma: %s", name)
 		}
 		if name == "table_list" {
-			if err = setMissingNCols(ctx, db, value, errw, skipQueryError, isUnreadable); err != nil {
+			if err = setMissingNCols(ctx, db, value, errw, isColumnCountErr); err != nil {
 				return nil, errz.Wrapf(err, "read pragma: %s", name)
 			}
 		}
@@ -84,10 +88,15 @@ func Properties(ctx context.Context, db sqlz.DB, errw func(error) error,
 // on a missing table, then the pragma never gets to the ones after it, and gives
 // 0 for them too. That order depends on the order in which they were created.
 //
-// The value stays 0 for a broken view or virtual table, or if the query for its
-// columns is denied. See [Properties] for skipQueryError and isUnreadable.
+// The value stays 0 if the columns can't be counted, as for a broken view. That's
+// what SQLite gives too: table_list ignores an error from reading a definition.
+// See [Properties] for isColumnCountErr.
+//
+// Not every broken view or virtual table has 0. SQLite knows the number of columns
+// of a view that's declared with a list of them, and a virtual table can fail only
+// some of the time.
 func setMissingNCols(ctx context.Context, db sqlz.DB, tableList any, errw func(error) error,
-	skipQueryError, isUnreadable func(error) bool,
+	isColumnCountErr func(error) bool,
 ) error {
 	rows, _ := tableList.([]any)
 	for _, item := range rows {
@@ -100,8 +109,9 @@ func setMissingNCols(ctx context.Context, db sqlz.DB, tableList any, errw func(e
 		switch {
 		case err == nil:
 			row["ncol"] = ncol
-		case isUnreadable != nil && isUnreadable(err):
-		case skipQueryError != nil && skipQueryError(err):
+		case isColumnCountErr != nil && isColumnCountErr(err):
+			lg.FromContext(ctx).Debug("Can't count the columns of table",
+				lga.Schema, row["schema"], lga.Table, row["name"], lga.Err, err)
 		default:
 			return errw(err)
 		}

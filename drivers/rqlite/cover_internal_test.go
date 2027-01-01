@@ -578,10 +578,10 @@ func TestDBProperties_NotAuthorized(t *testing.T) {
 }
 
 // TestDBProperties_TableListNCol verifies that DBProperties counts the columns of a
-// view for which table_list has an ncol of 0, that it ignores the error for a
-// broken view or a denied query, and that it returns any other error.
+// view for which table_list has an ncol of 0, that it ignores an error that means
+// that they can't be counted, and that it returns any other error.
 func TestDBProperties_TableListNCol(t *testing.T) {
-	var columns string
+	var columns, requestErr string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		q := r.URL.RawQuery + string(body)
@@ -593,6 +593,10 @@ func TestDBProperties_TableListNCol(t *testing.T) {
 			result = `{"columns":["schema","name","ncol"],"types":["text","text","integer"],` +
 				`"values":[["main","t",2],["main","v",0]]}`
 		case strings.Contains(q, "pragma_table_xinfo"):
+			if requestErr != "" {
+				_, _ = w.Write([]byte(`{"results":[],"error":"` + requestErr + `"}`))
+				return
+			}
 			result = columns
 		}
 		_, _ = w.Write([]byte(`{"results":[` + result + `]}`))
@@ -603,8 +607,8 @@ func TestDBProperties_TableListNCol(t *testing.T) {
 	d := &driveri{}
 
 	for _, tc := range []struct {
-		name, columns, wantErr string
-		want                   int64
+		name, columns, requestErr, wantErr string
+		want                               int64
 	}{
 		{name: "valid", columns: `{"columns":["count(*)"],"types":["integer"],"values":[[3]]}`, want: 3},
 		{name: "broken", columns: `{"error":"no such table: main.x","error_v2":{"message":"no such table: main.x",` +
@@ -612,13 +616,20 @@ func TestDBProperties_TableListNCol(t *testing.T) {
 		{name: "denied", columns: `{"error":"not authorized","error_v2":{"message":"not authorized",` +
 			`"sqlite":{"code":23,"extended_code":23}}}`},
 		{name: "broken_old_server", columns: `{"error":"no such table: main.x"}`},
-		{name: "io_error", columns: `{"error":"disk I/O error","error_v2":{"message":"disk I/O error",` +
-			`"sqlite":{"code":10,"extended_code":10}}}`, wantErr: "read pragma: table_list"},
+		{name: "damaged", columns: `{"error":"undersize RTree blobs","error_v2":{"message":"undersize RTree blobs",` +
+			`"sqlite":{"code":11,"extended_code":11}}}`},
+		{name: "damaged_request_error", requestErr: "database disk image is malformed"},
+		{name: "recursive", columns: `{"error":"vtable constructor called recursively: f","error_v2":{"message":` +
+			`"vtable constructor called recursively: f","sqlite":{"code":6,"extended_code":6}}}`},
+		{name: "busy", columns: `{"error":"database is locked","error_v2":{"message":"database is locked",` +
+			`"sqlite":{"code":5,"extended_code":5}}}`, wantErr: "database is locked"},
+		{name: "request_error", requestErr: "leader not found", wantErr: "leader not found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			columns = tc.columns
+			columns, requestErr = tc.columns, tc.requestErr
 			props, err := d.DBProperties(t.Context(), db)
 			if tc.wantErr != "" {
+				require.ErrorContains(t, err, "read pragma: table_list")
 				require.ErrorContains(t, err, tc.wantErr)
 				return
 			}

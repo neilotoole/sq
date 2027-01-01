@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestProperties(t *testing.T) {
@@ -126,26 +128,37 @@ func TestProperties_TableListNCol(t *testing.T) {
 		"CREATE VIRTUAL TABLE vt USING fts3 (x, y)",
 	}
 	want := map[string]any{
-		"t": int64(2), "v1": int64(2), "v2": int64(3), "bad": int64(0), "bad2": int64(0), `it's "v"`: int64(1),
+		"main.t": int64(2), "main.v1": int64(2), "main.v2": int64(3), "main.bad": int64(0), "main.bad2": int64(0),
+		`main.it's "v"`: int64(1),
 		// FTS3 adds hidden columns for the table's name, docid and langid.
-		"vt": int64(5),
+		"main.vt": int64(5),
+		// The view has the same name as one in the main database.
+		"other.v1": int64(4), "other.bad": int64(0),
 	}
 
 	for i := range stmts {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
-			db := openMemory(t, ddlTable)
-			for _, stmt := range slices.Concat(stmts[i:], stmts[:i]) {
-				_, err := db.ExecContext(t.Context(), stmt)
-				require.NoError(t, err)
-			}
+			dir := tu.TempDir(t)
+			mainPath, otherPath := filepath.Join(dir, "main.db"), filepath.Join(dir, "other.db")
+			db := openDB(t, mainPath, append([]string{ddlTable}, slices.Concat(stmts[i:], stmts[:i])...)...)
+			require.NoError(t, db.Close())
+			db = openDB(t, otherPath, "CREATE VIEW v1 AS SELECT 1, 2, 3, 4", "CREATE VIEW bad AS SELECT * FROM missing")
+			require.NoError(t, db.Close())
+
+			// Open the files again, because a connection knows the columns of a virtual
+			// table that it created.
+			db = openDB(t, mainPath)
+			_, err := db.ExecContext(t.Context(), "ATTACH DATABASE ? AS other", otherPath)
+			require.NoError(t, err)
 
 			props, err := pragma.Properties(t.Context(), db, sqliteErrw(t), nil, isSQLiteError)
 			require.NoError(t, err)
 			got := map[string]any{}
 			for _, item := range props["table_list"].([]any) {
 				row := item.(map[string]any)
-				if _, ok := want[row["name"].(string)]; ok {
-					got[row["name"].(string)] = row["ncol"]
+				name := row["schema"].(string) + "." + row["name"].(string)
+				if _, ok := want[name]; ok {
+					got[name] = row["ncol"]
 				}
 			}
 			require.Equal(t, want, got)
@@ -156,7 +169,7 @@ func TestProperties_TableListNCol(t *testing.T) {
 // TestProperties_TableListNCol_Error verifies that an error that isn't about
 // the view itself is returned, and isn't taken for a broken view.
 func TestProperties_TableListNCol_Error(t *testing.T) {
-	db := openMemory(t, "CREATE VIEW bad AS SELECT * FROM missing")
+	db := openDB(t, ":memory:", "CREATE VIEW bad AS SELECT * FROM missing")
 	wantErr := errors.New("connection lost")
 	failDB := failQueryDB{DB: db, substr: "pragma_table_xinfo", err: wantErr}
 
@@ -263,10 +276,11 @@ func (db failQueryDB) QueryContext(ctx context.Context, query string, args ...an
 	return db.DB.QueryContext(ctx, query, args...)
 }
 
-// openMemory returns a new in-memory database, after executing stmts.
-func openMemory(t *testing.T, stmts ...string) *sql.DB {
+// openDB opens the SQLite database at path, with a single connection, and executes
+// stmts.
+func openDB(t *testing.T, path string, stmts ...string) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
+	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	db.SetMaxOpenConns(1)
