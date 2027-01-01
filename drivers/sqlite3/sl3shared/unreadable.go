@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -46,6 +47,28 @@ const FKTargetColExpr = `COALESCE(fkl."to",
     WHERE name = fkl."table" COLLATE NOCASE AND type = 'table' AND NOT (` + IsVTabClause + `)
   )) AS ti WHERE ti.pk = fkl.seq + 1),
   '')`
+
+// MaybeFKParentExpr is a SQL expression that's 0 if no foreign key references the
+// table whose name is its one parameter, a value from [FKParentParam]. If it's 1,
+// there could be one: it only looks for the name in the SQL of the tables that have
+// foreign keys.
+//
+// It's for a view or virtual table. SQLite lets a foreign key reference one, even
+// though it can't enforce it, but that's rare. With this expression in a query that's
+// needed anyway, there's no need for another query of each view, which makes
+// "sq diff" noticeably slower for a source with many of them.
+const MaybeFKParentExpr = `EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table'
+ AND instr(lower("sql"), 'references') > 0 AND instr(lower("sql"), lower(?)) > 0)`
+
+// FKParentParam returns the parameter of [MaybeFKParentExpr] for tblName. If the name
+// has a quote character, which SQL can escape in more than one way, it returns an
+// empty string, which matches any SQL.
+func FKParentParam(tblName string) string {
+	if strings.ContainsAny(tblName, "\"'`") {
+		return ""
+	}
+	return tblName
+}
 
 // NewUnreadableTable returns metadata for a virtual table or view that can't be
 // read. Arg dbType is its sqlite_master type, ddl its declaration, and reason
