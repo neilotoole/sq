@@ -20,11 +20,16 @@ func TestQueryMayWrite(t *testing.T) {
 		"PRAGMA table_info(t)":                      false,
 		"pragma main.index_list('t')":               false,
 
-		"PRAGMA table_info = t": false,
-		"PRAGMA":                false,
+		"PRAGMA user_version":         false,
+		"PRAGMA busy_timeout = 5000":  false,
+		"PRAGMA database_list = main": false,
+		"PRAGMA foreign_keys(ON)":     false,
+		"PRAGMA table_info = t":       false,
+		"PRAGMA":                      false,
 
 		"PRAGMA optimize":                      true,
 		"PRAGMA main.\"optimize\";":            true,
+		"PRAGMA application_id = 1":            true,
 		"PRAGMA wal_checkpoint":                true,
 		"PRAGMA journal_mode = WAL":            true,
 		"PRAGMA journal_mode(WAL)":             true,

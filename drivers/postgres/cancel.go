@@ -369,8 +369,8 @@ func (d *driveri) QueryMayWrite(query string, started bool) bool {
 var readVerbs = []string{"SELECT", "WITH", "TABLE", "VALUES", "(", "SHOW", "EXPLAIN"}
 
 // writeWords are the tokens that a statement such as WITH, "SELECT INTO" or EXPLAIN
-// ANALYZE has if it writes.
-var writeWords = []string{"INSERT", "UPDATE", "DELETE", "MERGE", "INTO", "CREATE", "REFRESH", "EXECUTE"}
+// ANALYZE has if it writes. INSERT and MERGE always have an INTO.
+var writeWords = []string{"UPDATE", "DELETE", "INTO", "CREATE", "REFRESH", "EXECUTE"}
 
 // mayWrite returns true if the statement with toks isn't known to only read. It doesn't
 // know what a function does.
@@ -382,23 +382,69 @@ func mayWrite(toks []string) bool {
 	if !slices.Contains(readVerbs, verb) {
 		return true
 	}
-	if verb == "EXPLAIN" && !slices.ContainsFunc(toks, func(tok string) bool {
-		tok = strings.Trim(tok, `"`) // As in `EXPLAIN ("analyze") DELETE FROM t`.
-		return strings.EqualFold(tok, "ANALYZE") || strings.EqualFold(tok, "ANALYSE")
-	}) {
-		return false // It doesn't run the statement.
+	if verb == "EXPLAIN" && !explainRuns(toks) {
+		return false
 	}
 	for i, tok := range toks {
 		if !slices.Contains(writeWords, strings.ToUpper(tok)) {
 			continue
 		}
-		// The UPDATE of "SELECT ... FOR UPDATE" and "FOR NO KEY UPDATE" only locks.
-		prev := strings.ToUpper(toks[max(i-1, 0)])
-		if !strings.EqualFold(tok, "UPDATE") || (prev != "FOR" && prev != "KEY") {
-			return true
+		var prev, next string
+		if i > 0 {
+			prev = strings.ToUpper(toks[i-1])
 		}
+		if i < len(toks)-1 {
+			next = strings.ToUpper(toks[i+1])
+		}
+		if slices.Contains([]string{"AS", ",", "DISTINCT"}, prev) || isField(toks, i) ||
+			(prev == "SELECT" && !strings.EqualFold(tok, "INTO")) {
+			continue // It's the name of a column, as in "SELECT 1 AS delete".
+		}
+		switch strings.ToUpper(tok) {
+		case "DELETE":
+			if next != "FROM" {
+				continue
+			}
+		case "UPDATE":
+			// The one of "SELECT ... FOR UPDATE" and "FOR NO KEY UPDATE" only locks.
+			if prev == "FOR" || prev == "KEY" || !canStartName(next) {
+				continue
+			}
+		default:
+		}
+		return true
 	}
 	return false
+}
+
+// explainRuns returns true if the EXPLAIN statement with toks runs its statement: it has
+// the option ANALYZE, as in "EXPLAIN ANALYZE a" or "EXPLAIN (COSTS off, ANALYZE) a".
+func explainRuns(toks []string) bool {
+	opts := toks[1:min(2, len(toks))]
+	if len(opts) != 0 && opts[0] == "(" {
+		opts = toks[1:]
+		if end := slices.Index(opts, ")"); end >= 0 {
+			opts = opts[:end]
+		}
+	}
+	return slices.ContainsFunc(opts, func(tok string) bool {
+		tok = strings.Trim(tok, `"`) // As in `EXPLAIN ("analyze") a`.
+		return strings.EqualFold(tok, "ANALYZE") || strings.EqualFold(tok, "ANALYSE")
+	})
+}
+
+// canStartName returns true if tok, in uppercase, can be the start of the name of a
+// table, or the ONLY before it. It's for what follows UPDATE, which can also be the name
+// of a column, as in "WHERE (update IS NULL)".
+func canStartName(tok string) bool {
+	return tok != "" && (tok[0] == '"' || tok[0] == '_' || tok[0] >= 0x80 || (tok[0] >= 'A' && tok[0] <= 'Z')) &&
+		!slices.Contains([]string{"AND", "AS", "ASC", "DESC", "FROM", "IN", "IS", "LIKE", "NOT", "OR", "THEN"}, tok)
+}
+
+// isField returns true if the token at i is the name of a column after a dot, as in
+// "a.delete". The dot of "SELECT 1. INTO a" is that of a number.
+func isField(toks []string, i int) bool {
+	return i > 1 && toks[i-1] == "." && (toks[i-2][0] < '0' || toks[i-2][0] > '9')
 }
 
 // commitsPartway returns true if the statement with toks can keep some of its changes

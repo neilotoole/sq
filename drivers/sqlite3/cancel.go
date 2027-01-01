@@ -21,15 +21,16 @@ func (d *driveri) QueryMayWrite(query string, started bool) bool {
 	return started && mayWrite(query)
 }
 
-// readPragmas are the pragmas that only read, although they can have an argument. Any
-// other one can set something then. "PRAGMA a(b)" is the same as "PRAGMA a = b".
-var readPragmas = []string{
-	"FOREIGN_KEY_CHECK", "FOREIGN_KEY_LIST", "INDEX_INFO", "INDEX_LIST", "INDEX_XINFO", "INTEGRITY_CHECK",
-	"QUICK_CHECK", "TABLE_INFO", "TABLE_LIST", "TABLE_XINFO",
+// writePragmas are the pragmas that can change the database file. Some do so without an
+// argument. The others only read, or set something until the connection is closed, and
+// SQLite ignores a pragma that it doesn't know.
+var writePragmas = []string{
+	"APPLICATION_ID", "AUTO_VACUUM", "DEFAULT_CACHE_SIZE", "INCREMENTAL_VACUUM", "JOURNAL_MODE", "OPTIMIZE",
+	"SCHEMA_VERSION", "USER_VERSION", "WAL_CHECKPOINT",
 }
 
-// writePragmas are the pragmas that can write without an argument.
-var writePragmas = []string{"INCREMENTAL_VACUUM", "OPTIMIZE", "WAL_CHECKPOINT"}
+// bareWritePragmas are those of writePragmas that can write without an argument.
+var bareWritePragmas = []string{"INCREMENTAL_VACUUM", "OPTIMIZE", "WAL_CHECKPOINT"}
 
 // mayWrite returns true if any statement in query isn't known to only read. It doesn't
 // know what a function does.
@@ -57,7 +58,7 @@ func verbMayWrite(verb string) bool {
 	return !slices.Contains([]string{"SELECT", "VALUES", "EXPLAIN", "PRAGMA"}, verb)
 }
 
-// pragmaMayWrite returns true if stmt, a PRAGMA, may change something. For example,
+// pragmaMayWrite returns true if stmt, a PRAGMA, may change the database. For example,
 // "PRAGMA journal_mode = WAL" changes the database file.
 func pragmaMayWrite(stmt sqlsplit.Stmt) bool {
 	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.SQLite())
@@ -72,9 +73,8 @@ func pragmaMayWrite(stmt sqlsplit.Stmt) bool {
 		return false
 	}
 	name := strings.ToUpper(strings.Trim(toks[0], "\"'`[]"))
-	hasArg := len(toks) > 1 && (toks[1] == "=" || toks[1] == "(")
-	if hasArg {
-		return !slices.Contains(readPragmas, name)
+	if len(toks) > 1 && (toks[1] == "=" || toks[1] == "(") {
+		return slices.Contains(writePragmas, name) // "PRAGMA a(b)" is the same as "PRAGMA a = b".
 	}
-	return slices.Contains(writePragmas, name)
+	return slices.Contains(bareWritePragmas, name)
 }

@@ -69,22 +69,22 @@ func stmtMayWrite(toks []sqlToken) bool {
 }
 
 // queryWrites returns true if toks, which starts like a query, has a statement that
-// writes. That can be after a WITH clause or in it, as in "WITH x AS (DELETE FROM t
-// RETURNING a) SELECT a FROM x". The words can also be the names of columns.
+// writes. That can be in a WITH clause or after it, as in "WITH x AS (DELETE FROM t
+// RETURNING a) SELECT a FROM x". Anywhere else, the verb is the name of a column.
 func queryWrites(toks []sqlToken) bool {
-	for i := 1; i < len(toks)-1; i++ {
-		if !toks[i-1].isSymbol("(") && !toks[i-1].isSymbol(")") {
-			continue // A statement doesn't start here.
+	verbs := []string{"INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "COPY"}
+	var inWith []bool // For each open parenthesis, whether its statement is that of a WITH clause.
+	for i, tok := range toks[:len(toks)-1] {
+		starts := false // True if a statement can start after tok.
+		switch {
+		case tok.isSymbol("("):
+			starts = i > 0 && (toks[i-1].isWord("AS") || toks[i-1].isWord("MATERIALIZED"))
+			inWith = append(inWith, starts)
+		case tok.isSymbol(")") && len(inWith) != 0:
+			starts = inWith[len(inWith)-1]
+			inWith = inWith[:len(inWith)-1]
 		}
-		next := toks[i+1]
-		isName := next.kind == tokWord || next.kind == tokName
-		switch tok := toks[i]; {
-		case tok.isWord("INSERT") && (next.isWord("INTO") || next.isWord("OR")),
-			tok.isWord("DELETE") && next.isWord("FROM"),
-			tok.isWord("MERGE") && next.isWord("INTO"),
-			tok.isWord("UPDATE") && isName,
-			tok.isWord("TRUNCATE") && isName,
-			tok.isWord("COPY") && (isName || next.isSymbol("(")):
+		if starts && slices.ContainsFunc(verbs, toks[i+1].isWord) {
 			return true
 		}
 	}

@@ -594,6 +594,8 @@ func TestStmtEffect(t *testing.T) {
 		{sql: "DESC a"},
 		{sql: "DO SLEEP(1)"},
 		{sql: "SELECT a FROM t FOR UPDATE"},
+		{sql: "SELECT a.delete, a.into FROM a"},
+		{sql: "SELECT 1. INTO OUTFILE 'a'", mayWrite: true},
 		{sql: "WITH t AS (SELECT 1) SELECT * FROM t"},
 		{sql: "EXPLAIN SELECT 1"},
 		{sql: "EXPLAIN UPDATE a SET b = 1"},

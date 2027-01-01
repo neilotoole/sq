@@ -308,7 +308,7 @@ func TestOutputFile_CanceledAfterWrite(t *testing.T) {
 		{drivertype.SQLite, "SELECT 1", canceled},
 		{drivertype.SQLite, "CREATE TABLE a (b INT)", maybeSaved},
 		{drivertype.SQLite, "INSERT INTO t VALUES (1) RETURNING a", maybeSaved},
-		{drivertype.SQLite, "PRAGMA table_info = t", canceled},
+		{drivertype.SQLite, "PRAGMA busy_timeout = 5000", canceled},
 		{drivertype.SQLite, "PRAGMA journal_mode(WAL)", maybeSaved},
 		{drivertype.SQLite, `PRAGMA main."optimize"`, maybeSaved},
 		// The comment isn't closed, so sq can't split it into statements.
@@ -316,7 +316,7 @@ func TestOutputFile_CanceledAfterWrite(t *testing.T) {
 		{drivertype.SQLite, "WITH x AS (SELECT 1 AS a) INSERT INTO t SELECT a FROM x RETURNING a /* c", maybeSaved},
 
 		{drivertype.DuckDB, "EXPLAIN ANALYZE SELECT 1", canceled},
-		{drivertype.DuckDB, "SELECT delete FROM (SELECT 1 AS delete)", canceled},
+		{drivertype.DuckDB, "SELECT CAST(copy AS VARCHAR) FROM (SELECT 1 AS copy)", canceled},
 		{drivertype.DuckDB, "EXPLAIN ANALYSE INSERT INTO t VALUES (1)", maybeSaved},
 		{drivertype.DuckDB, "WITH x AS (INSERT INTO t VALUES (1) RETURNING a) SELECT a FROM x", maybeSaved},
 	} {
@@ -375,17 +375,23 @@ func TestCmdSQL_Insert_CanceledAfterWrite(t *testing.T) {
 				_, err := exec(ctx, "sql", "--src", "@src", "--insert", "@dest.t", query)
 				errCh <- err
 			}()
+			srcPath := strings.TrimPrefix(src.Location.Reveal(), "sqlite3://")
+			destPath := strings.TrimPrefix(dest.Location.Reveal(), "sqlite3://")
+			require.Eventually(t, func() bool {
+				_, err := os.Stat(destPath + "-journal") // It exists while rows are inserted.
+				return err == nil
+			}, time.Minute, 5*time.Millisecond)
 			if strings.HasPrefix(query, "DELETE") {
 				// SQLite commits the DELETE once sq has read all of its rows.
-				db, err := sql.Open("sqlite3", "file:"+strings.TrimPrefix(src.Location.Reveal(), "sqlite3://")+"?mode=ro")
+				db, err := sql.Open("sqlite3", "file:"+srcPath+"?mode=ro")
 				require.NoError(t, err)
 				defer func() { require.NoError(t, db.Close()) }()
 				require.Eventually(t, func() bool {
 					n := -1
 					return db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM t").Scan(&n) == nil && n == 0
 				}, time.Minute, 20*time.Millisecond)
+				time.Sleep(100 * time.Millisecond) // Let sq notice that the query has completed.
 			}
-			time.Sleep(100 * time.Millisecond)
 			cancel()
 			err := <-errCh
 			require.ErrorIs(t, err, context.Canceled)
@@ -405,8 +411,11 @@ func TestOutputFile_CanceledAfterResults(t *testing.T) {
 	t.Parallel()
 	// These look like writes, but aren't.
 	reads := map[string][]string{
-		sakila.My:  {"EXPLAIN FORMAT=JSON UPDATE actor SET first_name = 'a' WHERE actor_id = 1"},
-		sakila.Pg:  {"EXPLAIN UPDATE actor SET first_name = 'a' WHERE actor_id = 1"},
+		sakila.My: {"EXPLAIN FORMAT=JSON UPDATE actor SET first_name = 'a' WHERE actor_id = 1"},
+		sakila.Pg: {
+			"EXPLAIN UPDATE actor SET first_name = 'a' WHERE actor_id = 1",
+			"SELECT x.update AS delete FROM (SELECT 1 AS update) x",
+		},
 		sakila.Ora: {"WITH FUNCTION f(a INT) RETURN INT IS BEGIN RETURN a; END; SELECT f(1) AS a FROM dual"},
 	}
 	for handle, queries := range map[string][]string{

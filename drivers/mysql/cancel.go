@@ -742,6 +742,9 @@ func mayWrite(toks []string) bool {
 		return false // It doesn't run the statement.
 	}
 	for i, tok := range toks {
+		if isField(toks, i) {
+			continue
+		}
 		switch strings.ToUpper(tok) {
 		case "INTO", "DELETE":
 			return true
@@ -754,6 +757,12 @@ func mayWrite(toks []string) bool {
 		}
 	}
 	return false
+}
+
+// isField returns true if the token at i is the name of a column after a dot, as in
+// "a.delete". The dot of "SELECT 1. INTO a" is that of a number.
+func isField(toks []string, i int) bool {
+	return i > 1 && toks[i-1] == "." && (toks[i-2][0] < '0' || toks[i-2][0] > '9')
 }
 
 // commitsPartway returns true if the statement with toks can keep some of its changes
