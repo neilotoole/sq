@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -421,4 +422,36 @@ func TestDiff_DBProps_SQLiteModuleList(t *testing.T) {
 			require.NotRegexp(t, `(?m)^[-+]- (pragma|json)_`, out)
 		})
 	}
+}
+
+// TestDiff_DBProps_IngestCache verifies that the dbprops of a document source
+// don't depend on whether it was already in the ingest cache.
+func TestDiff_DBProps_IngestCache(t *testing.T) {
+	th := testh.New(t)
+	base := testrun.New(th.Context, t, nil).Hush()
+	for _, name := range []string{"left", "right"} {
+		fpath := filepath.Join(tu.TempDir(t), name+".csv")
+		require.NoError(t, os.WriteFile(fpath, []byte("id,v\n1,a\n"), 0o600))
+		base.Add(source.Source{Handle: "@" + name, Location: location.Parse(drivertype.CSV, fpath)})
+	}
+
+	// Ingest only the left source before the diff.
+	require.NoError(t, testrun.New(th.Context, t, base).Hush().Exec("inspect", "@left"))
+
+	tr := testrun.New(th.Context, t, base).Hush()
+	// The cache databases have different file paths, so there's always a difference.
+	err := tr.Exec("diff", "@left", "@right", "--dbprops")
+	require.Equal(t, 1, errz.ExitCode(err))
+	var changed []string
+	for line := range strings.Lines(tr.Out.String()) {
+		if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ") {
+			continue
+		}
+		if line[0] == '-' || line[0] == '+' {
+			changed = append(changed, line)
+		}
+	}
+	require.Len(t, changed, 2, "only the file in database_list should differ")
+	require.Contains(t, changed[0], "-- file: ")
+	require.Contains(t, changed[1], "+- file: ")
 }

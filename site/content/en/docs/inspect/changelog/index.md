@@ -26,7 +26,8 @@ a change that can break a script.
 
 On Postgres and SQLite, check any script that adds up row counts. On SQLite, a source that has a view
 `sq` can't read no longer fails, so check any script that relies on that. On SQLite and rqlite, check
-scripts that read `module_list`. On any database, check scripts that read the SVG diagrams.
+scripts that read `module_list` or `table_list`. On CSV, Excel and other document sources, check
+scripts that read `synchronous`. On any database, check scripts that read the SVG diagrams.
 
 ### All commands
 
@@ -62,8 +63,8 @@ These changes affect `sq inspect @sales.orders` and the `tables` array of `sq in
 
 ### DB props output
 
-This change affects `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbprops)) and
-`db_properties` in verbose source and overview output. It also applies to
+These changes affect `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbprops)) and
+`db_properties` in verbose source and overview output. They also apply to
 [document sources](/docs/concepts#document-source) backed by SQLite.
 
 - ☢️ SQLite and rqlite: `module_list` no longer includes the built-in modules for pragma and JSON
@@ -71,6 +72,11 @@ This change affects `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbpr
   had already used. If your script looks for a pragma there, get the full list with
   `sq sql --src @sales 'SELECT name FROM pragma_pragma_list'`. The names there don't have the
   `pragma_` prefix. ([#2595])
+- ☢️ SQLite and rqlite: `table_list` is now sorted by `schema`, then `name`. Before, its order could
+  depend on the order in which the tables were created. If your script gets an entry by its
+  position, use its `schema` and `name` instead. ([#2599])
+- ☢️ CSV, Excel and other document sources: `synchronous` is now always `1`. Before, it was `0`
+  unless the file was already in the cache. ([#2599])
 
 ## v0.61.0 {#v0-61-0}
 
@@ -508,3 +514,4 @@ each revision.
 [#2582]: https://github.com/neilotoole/sq/pull/2582
 [#2583]: https://github.com/neilotoole/sq/pull/2583
 [#2595]: https://github.com/neilotoole/sq/pull/2595
+[#2599]: https://github.com/neilotoole/sq/pull/2599
