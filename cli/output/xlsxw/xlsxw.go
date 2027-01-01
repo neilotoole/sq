@@ -71,6 +71,7 @@ func (b *Workbook) Write() error {
 	xfile := b.xfile
 	b.xfile = nil
 	defer func() { _ = xfile.Close() }()
+	escapeSharedStrings(xfile)
 	if err := xfile.Write(b.out); err != nil {
 		return errz.Wrap(err, "excel: unable to write XLSX")
 	}
@@ -246,7 +247,8 @@ func (w *recordWriter) initSheet() error {
 		w.nextRow++
 		for i, colName := range w.recMeta.MungedNames() {
 			cell := cellName(i, 0)
-			text, err := cellText(colName)
+			// If sq ingests the file, SQLite can't have a column with a NUL in its name.
+			text, err := cellText(strings.ReplaceAll(colName, "\x00", "\ufffd"))
 			if err != nil {
 				return errz.Wrapf(err, "excel: cell %s: column name", cell)
 			}
@@ -485,19 +487,18 @@ func (w *recordWriter) setText(col int, cell, text string) error {
 	return errw(w.book.xfile.SetCellStr(w.sheet, cell, text))
 }
 
-// cellText returns text as it must be passed to excelize: see escapeText. It returns
-// an error if the text is too long for a cell. Without that check, excelize would cut
-// the text, and not return an error.
+// cellText returns text as it must be passed to excelize: see hideEscapes. It returns
+// an error if the text is too long for a cell, including its escapes in the file.
+// Without that check, excelize would cut the text, and not return an error.
 func cellText(text string) (string, error) {
 	const maxLen = excelize.TotalCellChars
 	if n := utf16Len(text); n > maxLen {
 		return "", errz.Errorf("text has %d characters, but Excel allows %d", n, maxLen)
 	}
-	escaped := escapeText(text)
-	if n := utf16Len(escaped); n > maxLen {
+	if n := utf16Len(escapeText(text)); n > maxLen {
 		return "", errz.Errorf("text has %d characters when escaped, but Excel allows %d", n, maxLen)
 	}
-	return escaped, nil
+	return hideEscapes(text), nil
 }
 
 // utf16Len returns the number of UTF-16 code units in s, which is how Excel counts

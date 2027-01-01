@@ -4,24 +4,57 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	excelize "github.com/xuri/excelize/v2"
 )
 
-// escapeText returns s as it must be stored in an XLSX file. In the file's text,
-// _xHHHH_ stands for the character with that hex code: it's how a file has a
-// character that XML can't. So such characters are escaped, and so is text that
-// already looks like an escape, such as "_x0041_", which Excel would show as "A".
+// In an XLSX file's text, _xHHHH_ stands for the character with that hex code: it's
+// how a file has a character that XML can't. So such characters are escaped, and so is
+// the underscore of text that already looks like an escape: "_x0041_", which would be
+// read as "A", is stored as "_x005F_x0041_".
 //
-// excelize escapes the latter itself when it writes a cell, but as of v2.11.1 it
-// then stores the text that isn't escaped. It uses the escaped text only as the key
-// to find an equal string, so that's stored once. Its escape for "_x0041_" is
-// "_x005F_x0041_", which escapes the underscore. escapeText escapes the x instead,
-// as in "__x0078_0041_". If both used the same escape, the key for one string could
-// be another's escaped text, and a cell would get the wrong string.
+// As of v2.11.1, excelize's SetCellStr doesn't do that correctly. It works out the
+// escaped text, but stores the original, and replaces control characters with U+FFFD.
+// The escaped text is only its key to find an equal string, so that it's stored once.
+// Another cell with that very text, "_x005F_x0041_", would get the first one's string.
+//
+// So excelize gets text from hideEscapes, which has nothing to escape, and
+// escapeSharedStrings puts the escaped text in the file before it's written.
+
+// hiddenX stands for an x after an underscore in text from hideEscapes. It isn't valid
+// UTF-8, so the text can't already have it.
+const hiddenX = "\xff"
+
+// hideEscapes returns s without anything that looks like an escape. Two strings have
+// the same result only if they're equal, apart from bytes that aren't valid UTF-8.
+// Those become U+FFFD, because XML can't have them. The result isn't longer than s, as
+// Excel counts characters.
+func hideEscapes(s string) string {
+	if !utf8.ValidString(s) {
+		s = string([]rune(s))
+	}
+	return strings.ReplaceAll(s, "_x", "_"+hiddenX)
+}
+
+// escapeSharedStrings escapes the text of all cells of xfile, which must be from
+// hideEscapes. It must be called once, when no more cells will be set.
+func escapeSharedStrings(xfile *excelize.File) {
+	if xfile.SharedStrings == nil {
+		return // No cell has text.
+	}
+	for _, item := range xfile.SharedStrings.SI {
+		if item.T != nil {
+			item.T.Val = escapeText(strings.ReplaceAll(item.T.Val, hiddenX, "x"))
+		}
+	}
+}
+
+// escapeText returns s as it must be stored in the file.
 func escapeText(s string) string {
 	var sb strings.Builder
 	var done int // s[:done] is in sb.
 	for i, r := range s {
-		if !isNotXML(r) && (r != 'x' || !isEscapeAt(s, i)) {
+		if !isNotXML(r) && (r != '_' || !isEscape(s[i:])) {
 			continue
 		}
 		sb.WriteString(s[done:i])
@@ -35,15 +68,12 @@ func escapeText(s string) string {
 	return sb.String()
 }
 
-// isEscapeAt returns true if the x at s[i] would be read as part of an escape once s
-// is escaped.
-func isEscapeAt(s string, i int) bool {
-	const numDigits = 4
-	if i == 0 || s[i-1] != '_' {
-		return false
-	}
-	s = s[i+1:]
-	if len(s) <= numDigits {
+// isEscape returns true if s, which starts with an underscore, would be read as
+// starting with an escape, once the rest of it is escaped.
+func isEscape(s string) bool {
+	const prefix, numDigits = "_x", 4
+	s, ok := strings.CutPrefix(s, prefix)
+	if !ok || len(s) <= numDigits {
 		return false
 	}
 	for _, c := range []byte(s[:numDigits]) {

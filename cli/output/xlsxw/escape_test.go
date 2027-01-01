@@ -81,19 +81,19 @@ func TestRecordWriter_Escape(t *testing.T) {
 		{"nul", "a\x00", "a_x0000_"},
 		{"only_control", "\x1f", "_x001F_"},
 		{"not_xml", "a\ufffe\uffff", "a_xFFFE__xFFFF_"},
-		{"like_escape", "_x0041_", "__x0078_0041_"},
-		{"like_escape_lowercase", "a_x00e9_b", "a__x0078_00e9_b"},
-		{"like_escape_of_underscore", "_x005F_", "__x0078_005F_"},
-		{"like_escaped_escape", "_x005F_x0041_", "__x0078_005F__x0078_0041_"},
-		{"like_our_escape", "__x0078_0041_", "___x0078_0078_0041_"},
+		{"like_escape", "_x0041_", "_x005F_x0041_"},
+		{"like_escape_lowercase", "a_x00e9_b", "a_x005F_x00e9_b"},
+		{"like_escape_of_underscore", "_x005F_", "_x005F_x005F_"},
+		{"like_escaped_escape", "_x005F_x0041_", "_x005F_x005F_x005F_x0041_"},
+		{"two_underscores", "__x0041_", "__x005F_x0041_"},
 		// The underscore in the middle belongs to both.
-		{"like_escapes_overlap", "_x0041_x0042_", "__x0078_0041__x0078_0042_"},
+		{"like_escapes_overlap", "_x0041_x0042_", "_x005F_x0041_x005F_x0042_"},
 		// The escape's underscore would complete the text before it.
-		{"like_escape_then_control", "_x0041\x01", "__x0078_0041_x0001_"},
+		{"like_escape_then_control", "_x0041\x01", "_x005F_x0041_x0001_"},
 		{"control_then_like_escape", "\x01x0041_", "_x0001_x0041_"},
 		{"not_like_escape", "my_xface _x004 _x00410_ x0041_ _X0041_", "my_xface _x004 _x00410_ x0041_ _X0041_"},
 		{"ends_early", "_x0041", "_x0041"},
-		{"non_ascii", "é_x0041_😀\x02", "é__x0078_0041_😀_x0002_"},
+		{"non_ascii", "é_x0041_😀\x02", "é_x005F_x0041_😀_x0002_"},
 	}
 
 	for _, tc := range testCases {
@@ -112,7 +112,7 @@ func TestRecordWriter_Escape(t *testing.T) {
 		})
 	}
 
-	// excelize stores equal strings once. Its key for one string must not be
+	// Equal strings are stored once. excelize's key for one string must not be
 	// another's text, or the other's cell would have the wrong text.
 	t.Run("together", func(t *testing.T) {
 		var texts []string
@@ -122,13 +122,38 @@ func TestRecordWriter_Escape(t *testing.T) {
 			}
 			texts = append(texts, "_x005F_x005F_x005F_x0041_")
 		}
-		require.Equal(t, texts, readTexts(t, writeTexts(t, texts...), len(texts)))
+		data := writeTexts(t, texts...)
+		require.Equal(t, texts, readTexts(t, data, len(texts)))
+		require.Len(t, storedTexts(t, data), len(texts)/2)
 	})
 }
 
-// TestRecordWriter_Escape_ColumnName verifies that a column name is escaped too.
+// TestRecordWriter_Escape_InvalidUTF8 verifies that each byte that isn't valid UTF-8,
+// which XML can't have, becomes U+FFFD, including the one that stands for an x while
+// the file is in memory.
+func TestRecordWriter_Escape_InvalidUTF8(t *testing.T) {
+	texts := []string{"a\xff\xfeb", "_\xff0041_", "_x0041_"}
+	require.Equal(t, []string{"a\ufffd\ufffdb", "_\ufffd0041_", "_x0041_"},
+		readTexts(t, writeTexts(t, texts...), len(texts)))
+}
+
+// TestRecordWriter_Escape_NoText verifies that a file without any text can be written.
+func TestRecordWriter_Escape_NoText(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.ShowHeader = false
+	buf := &bytes.Buffer{}
+	w := xlsxw.NewRecordWriter(buf, pr)
+	require.NoError(t, w.Open(t.Context(), newWorkbookMeta(kind.Int)))
+	require.NoError(t, w.WriteRecords(t.Context(), []record.Record{{int64(7)}}))
+	require.NoError(t, w.Close(t.Context()))
+	require.Equal(t, []string{"7"}, readTexts(t, buf.Bytes(), 1))
+}
+
+// TestRecordWriter_Escape_ColumnName verifies that a column name is escaped too. But
+// a NUL is replaced, because sq couldn't read the file: SQLite, which it's ingested
+// into, can't have a column with a NUL in its name.
 func TestRecordWriter_Escape_ColumnName(t *testing.T) {
-	const name = "a\x01_x0041_"
+	const name = "a\x01_x0041_\x00b"
 	pr := output.NewPrinting()
 	pr.ShowHeader = true
 	buf := &bytes.Buffer{}
@@ -136,7 +161,7 @@ func TestRecordWriter_Escape_ColumnName(t *testing.T) {
 	recMeta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{Name: name, Kind: kind.Text}, name)}
 	require.NoError(t, w.Open(t.Context(), recMeta))
 	require.NoError(t, w.Close(t.Context()))
-	require.Equal(t, []string{name}, readTexts(t, buf.Bytes(), 1))
+	require.Equal(t, []string{"a\x01_x0041_\ufffdb"}, readTexts(t, buf.Bytes(), 1))
 }
 
 // TestRecordWriter_Escape_LongText verifies that text that's too long only once it's
