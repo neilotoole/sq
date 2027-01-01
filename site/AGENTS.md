@@ -86,7 +86,7 @@ skips `examples/`, so the files stay byte-for-byte `sq` output.
 
 Keep historical excerpts and generated comparisons in
 [`inspect/changelog/`](content/en/docs/inspect/changelog/index.md) separate from the current
-examples. Follow the [release guide](../docs/RELEASING.md#updating-the-inspect-output-changelog)
+examples. Follow the [release guide](../docs/RELEASING.md#updating-the-inspect-changelog)
 when adding a release.
 
 ## Architecture

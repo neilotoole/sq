@@ -301,8 +301,8 @@ temporary DuckDB file, then removes both.
 Regenerate them in the same PR as any change to what `sq inspect` outputs, then update any page
 snippet that no longer matches its file.
 
-The [inspect output changelog](content/en/docs/inspect/changelog/index.md) has its own
-[paired captures](../docs/RELEASING.md#updating-the-inspect-output-changelog). Its historical
+The [inspect changelog](content/en/docs/inspect/changelog/index.md) has its own
+[paired captures](../docs/RELEASING.md#updating-the-inspect-changelog). Its historical
 excerpts and comparison tables stay unchanged when you regenerate current examples.
 
 For the pre-release checks, see

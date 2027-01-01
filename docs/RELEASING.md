@@ -143,7 +143,7 @@ Missing history blocks preparation. These commands leave tagging and publication
 2. Review the comparison printed during preparation. It compares the candidate with
    the previous published release. The full report is in `dist-jsonschema/comparison.md`.
    Use `dist-jsonschema/comparison-inspect.md` for the structural changes in the
-   [`sq inspect` changelog](#updating-the-inspect-output-changelog).
+   [`sq inspect` changelog](#updating-the-inspect-changelog).
    Both reports link to permanent revision URLs. Links for a new revision work after
    publication. Preparation replaces the reports on each run. Leave both files out of
    Git and the release assets.
@@ -163,10 +163,10 @@ A report with no structural changes can still accompany a new revision. Preparat
 compares the schema and catalog files byte for byte, including descriptions and examples,
 when deciding whether to reuse the previous revision.
 
-### Updating the inspect output changelog
+### Updating the inspect changelog
 
 For each release that changes `sq inspect`, add an entry at the top of the
-[output changelog](../site/content/en/docs/inspect/changelog/index.md). Give it a permanent
+[inspect changelog](../site/content/en/docs/inspect/changelog/index.md). Give it a permanent
 anchor such as `## v0.58.0 {#v0-58-0}`. If PRs have already added changes under
 `## Unreleased {#unreleased}`, change that heading and anchor to the version's instead.
 Each release is a collapsible box, and only the latest starts open: add `open` to the new entry's
@@ -203,12 +203,14 @@ background and changes that users won't notice.
 
 - **Gist.** Say in one or two sentences what changed and on which databases. It's all that readers
   see of a closed box. Leave out links and what to do.
-- **Upgrade line.** At release, start the body with the version that readers are upgrading from,
-  whether the structure of the JSON changed, and the links to the JSON Schemas.
-- **Sections.** Group the changes by the command they affect, in this order: "All commands", "Source
+- **Sections.** Group the changes by the command they affect, in this order: "General", "Source
   output", "Table output", "DB props output", "Catalogs output", "Schemata output", "Text output" and
-  "Diagrams". Leave out empty sections. If "Table output" is long, split off "Table output: columns" and group
-  that by database. Only the version headings need permanent anchors.
+  "Diagrams". Leave out empty sections. If "Table output" is long, split off "Table output: columns"
+  and group that by database.
+- **JSON Schema.** At release, end the entry with a "JSON Schema" section, with an anchor such as
+  `{#v0-58-0-json-schema}`. Say whether people who validate the output or generate code need to
+  update, and link to the new and previous revisions. Only this heading and the version's need
+  permanent anchors.
 - **Opening line.** The table at the top of the page says which commands each section affects, so
   don't repeat it. Explain a field here if several bullets depend on it.
 - **Bullets.** Write one bullet per change. Start with the change in bold: the database, then the
@@ -220,6 +222,9 @@ background and changes that users won't notice.
   them, even if it came from several PRs.
 - **Breaking changes.** Put ☢️ at the start of a bullet if the change can break a script, and list
   those bullets first in each group.
+- **Before and after.** If a change is hard to describe, show what readers got before and what they
+  get now, in a sentence or a small table. Describe the output, not what `sq` does to produce it.
+  Take the values from real runs of both versions.
 - **Tables.** Use a table for several changes that only replace one value with another, as for the
   Postgres type names in `v0.58.1`.
 - **Examples.** Add a code example only if a sentence can't explain the change.
@@ -255,9 +260,8 @@ background and changes that users won't notice.
      bun site/scripts/inspect-changelog.js --preview rev2 > "$page/v0.58.0.diff.md"
    ```
 
-   If the file says "No structural changes", delete it, and say in the entry's summary that the
-   structure is the same. Otherwise, include it at the end of the entry, under a "JSON Schema
-   comparison" heading, with `{{< readfile file="v0.58.0.diff.md" required="true" >}}`.
+   If the file says "No structural changes", delete it, and say in the entry's "JSON Schema"
+   section that nothing needs to change. Otherwise, include it at the end of that section, with `{{< readfile file="v0.58.0.diff.md" required="true" >}}`.
    Use a new filename for each release. Keep past fragments and excerpts unchanged.
    Set `preview_revision: rev2` in the page's front matter and use the planned permanent
    URLs in the Markdown. On a `dev` checkout Hugo links that revision to the development

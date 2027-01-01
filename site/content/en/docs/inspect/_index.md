@@ -28,7 +28,7 @@ actor  table  200   actor_id, first_name, last_name, last_update
 - **What does a field mean?** See the reference for the output of a [source](/docs/inspect/source),
   a [table](/docs/inspect/table), [database properties](/docs/inspect/dbprops),
   [catalogs](/docs/inspect/catalogs) or [schemata](/docs/inspect/schemata).
-- **Upgrading `sq`?** The [output changelog](/docs/inspect/changelog) says what changed in each
+- **Upgrading `sq`?** The [inspect changelog](/docs/inspect/changelog) says what changed in each
   release, and how to update your scripts.
 
 Most of the examples on this page use
