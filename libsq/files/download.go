@@ -173,8 +173,7 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 		}
 	}
 
-	// Cancel the request itself to unblock a read of the response body,
-	// even if the download started during type detection.
+	// Cancel the request itself to unblock a read of the response body.
 	downloadCtx, cancel := context.WithCancel(ctx)
 	dlFile, dlStream, err = dldr.Get(downloadCtx)
 	if err == nil {

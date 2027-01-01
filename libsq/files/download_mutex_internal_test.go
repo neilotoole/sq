@@ -483,3 +483,57 @@ func TestFiles_downloadLockWait_cancelLeavesMutexFree(t *testing.T) {
 
 	readAllNewReader(t, ctx, fs, srcY)
 }
+
+// TestFiles_downloadLockWait_retiredDuringWait verifies that a reader that
+// waits for the download lock, while another reader downloads the source, and
+// seals and ends its stream, retires that stream, and then checks the download
+// on disk with the server.
+func TestFiles_downloadLockWait_retiredDuringWait(t *testing.T) {
+	const body1, body2 = "a,b\n1,2\n", "a,b\n3,4\n5,6\n"
+	var gets atomic.Int32
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		w.Header().Set("Cache-Control", "no-cache")
+		if gets.Add(1) == 1 {
+			_, _ = w.Write([]byte(body1))
+			return
+		}
+		_, _ = w.Write([]byte(body2))
+	}))
+	t.Cleanup(srvr.Close)
+
+	ctx := downloadLockTestCtx(t)
+	src := &source.Source{Handle: "@x", Location: location.Parse(drivertype.CSV, srvr.URL+"/x.csv")}
+	fs := newInternalFiles(t)
+
+	read := func() (string, error) {
+		r, err := fs.NewReader(ctx, src, true)
+		if err != nil {
+			return "", err
+		}
+		got, err := io.ReadAll(r)
+		if closeErr := r.Close(); err == nil {
+			err = closeErr
+		}
+		return string(got), err
+	}
+
+	// The hook runs as the outer read goes to wait for the lock, with fs.mu
+	// free. The inner read calls it too.
+	var inner bool
+	downloadLockHook = func() {
+		if inner {
+			return
+		}
+		inner = true
+		got, err := read()
+		require.NoError(t, err)
+		require.Equal(t, body1, got)
+	}
+	t.Cleanup(func() { downloadLockHook = nil })
+
+	got, err := read()
+	require.NoError(t, err)
+	require.Equal(t, body2, got)
+	require.Equal(t, int32(2), gets.Load())
+}

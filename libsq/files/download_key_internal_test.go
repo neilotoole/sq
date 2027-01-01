@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -345,4 +346,97 @@ func TestDownloadState_remoteStdinHandle(t *testing.T) {
 	size, err := fs.Filesize(ctx, src)
 	require.NoError(t, err)
 	require.Equal(t, int64(len(streamBody)), size)
+}
+
+// TestDownloadState_retiredSizesIsolated verifies that the sizes kept for the
+// retired downloads of two remote sources that share a handle aren't mixed up,
+// while a download of each is pending (#1783).
+func TestDownloadState_retiredSizesIsolated(t *testing.T) {
+	bodies := map[string]string{"/a": "a,b\n1,2\n", "/b": "a,b\n1,2\n3,4\n5,6\n"}
+	var fail atomic.Bool
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "temporary error", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(bodies[r.URL.Path]))
+	}))
+	t.Cleanup(srvr.Close)
+
+	fs := newInternalFiles(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	srcs := map[string]*source.Source{}
+	for path, body := range bodies {
+		srcs[path] = &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL+path)}
+		r, err := fs.NewReader(ctx, srcs[path], true)
+		require.NoError(t, err)
+		got, err := io.ReadAll(r)
+		require.NoError(t, err)
+		require.NoError(t, r.Close())
+		require.Equal(t, body, string(got))
+	}
+
+	// The next read of each source retires its stream, and then fails, so that
+	// its next download stays pending.
+	fail.Store(true)
+	for _, src := range srcs {
+		_, err := fs.NewReader(ctx, src, true)
+		require.Error(t, err)
+	}
+
+	for path, body := range bodies {
+		size, err := fs.Filesize(ctx, srcs[path])
+		require.NoError(t, err)
+		require.Equal(t, int64(len(body)), size, path)
+	}
+}
+
+// TestDownloadState_interruptIsolated verifies that interrupting a read of one
+// remote source doesn't cancel the download of another that shares its handle
+// (#1783).
+func TestDownloadState_interruptIsolated(t *testing.T) {
+	// Each response sends its first line, and then waits for release.
+	release := make(chan struct{})
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("a,b\n"))
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-release:
+			_, _ = w.Write([]byte("1,2\n"))
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			// Fail, rather than hang, if the wrong download is canceled.
+		}
+	}))
+	t.Cleanup(srvr.Close)
+
+	fs := newInternalFiles(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	srcA := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL+"/a")}
+	srcB := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL+"/b")}
+
+	// A reader gets the func that interrupts its download as it's created, so
+	// create the second reader of srcA after the download of srcB starts.
+	rA1, err := fs.NewReader(ctx, srcA, false)
+	require.NoError(t, err)
+	rB, err := fs.NewReader(ctx, srcB, true)
+	require.NoError(t, err)
+	rA2, err := fs.NewReader(ctx, srcA, true)
+	require.NoError(t, err)
+
+	interruptA, closeA2 := IngestReaderCleanup(ctx, rA2)
+	interruptA()
+	_, err = io.ReadAll(rA2)
+	require.ErrorIs(t, err, context.Canceled)
+	closeA2()
+	_ = rA1.Close()
+
+	close(release)
+	got, err := io.ReadAll(rB)
+	require.NoError(t, err)
+	require.NoError(t, rB.Close())
+	require.Equal(t, "a,b\n1,2\n", string(got))
 }

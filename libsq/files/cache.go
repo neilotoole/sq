@@ -95,13 +95,12 @@ func (fs *Files) sourceHandleDir(handle string) string {
 //
 // For a remote source, the checksum is that of the download that the ingest
 // read (see Files.downloadReads), which may no longer be the download on
-// disk: another download of the source, outside an ingest, such as for
-// format detection, holds only the download lock, and can replace the
-// download once the ingest's download completes. If the ingest didn't read a
-// single download that's on disk, as the source's download file, no
-// checksum is written, and the ingest DB isn't reused: the response may not
-// have been stored, as with "Cache-Control: no-store", or the download read
-// may have changed during the ingest.
+// disk: another download of the source, outside an ingest, holds only the
+// download lock, and can replace the download once the ingest's download
+// completes. If the ingest didn't read a single download that's on disk, as
+// the source's download file, no checksum is written, and the ingest DB isn't
+// reused: the response may not have been stored, as with "Cache-Control:
+// no-store", or the download read may have changed during the ingest.
 func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *source.Source) (err error) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()

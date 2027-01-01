@@ -43,7 +43,10 @@ func (fs *Files) AddDriverDetectors(detectFns ...TypeDetectFunc) {
 }
 
 // DetectType returns the driver type of loc.
-// This may result in loading files into the cache.
+// This may result in loading files into the cache. A remote file is downloaded
+// only as far as the detectors read it, and the download ends when DetectType
+// returns: reading the source, or detecting its type again, can make another
+// request.
 func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype.Type, error) {
 	// Both loc and a handle inferred from it may contain credentials.
 	log := lg.FromContext(ctx).With(lga.Scheme, location.Scheme(loc))
@@ -142,6 +145,12 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 			err = errz.Wrap(dlErr, "detect")
 			log.Error("Failed to detect driver type", lga.Err, err)
 			return drivertype.None, false, err
+		}
+		if stream != nil {
+			// The detectors may read only a sample. No ingest reads the rest:
+			// the source with a type has its own download. So end this one,
+			// rather than hold its request and download lock until Close.
+			defer fs.sealStream(ctx, stream)
 		}
 		newRdrFn = func(ctx context.Context) (io.ReadCloser, error) {
 			if stream != nil {

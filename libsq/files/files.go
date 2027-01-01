@@ -223,6 +223,9 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 // Filesize returns the file size of src.Location. If the source is being
 // ingested asynchronously, this function may block until loading completes.
 // An error is returned if src is not a document/file source.
+//
+// If src is a remote source, it must be the source that was read, with the same
+// type and options: another source with the same handle has its own download.
 func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, err error) {
 	switch src.Location.Kind() {
 	case location.KindFile:
@@ -683,10 +686,18 @@ func (fs *Files) EndIngest(ctx context.Context, src *source.Source) {
 	}
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
-	stream, ok := fs.streams[dlDir]
-	if !ok {
-		return
+	if stream, ok := fs.streams[dlDir]; ok {
+		fs.sealStream(ctx, stream)
 	}
+}
+
+// sealStream seals stream, a download stream registered in Files.streams, if
+// it isn't already sealed. If it has no open readers, its source is closed
+// too, which ends the download. The stream is retired when its source is next
+// read (see retireSealedStream).
+//
+// The caller must hold fs.mu.
+func (fs *Files) sealStream(ctx context.Context, stream *streamcache.Stream) {
 	if _, sealed := fs.sealedStreams[stream]; sealed {
 		return
 	}
@@ -698,7 +709,7 @@ func (fs *Files) EndIngest(ctx context.Context, src *source.Source) {
 // closeDoneStreamSource closes the source of stream, such as a download's
 // response body, if the stream is done: sealed, with all its readers closed.
 // The last reader to close closes the source, but a stream sealed when it
-// has no readers open, as by Files.EndIngest, isn't closed by any. The
+// has no readers open, as by Files.sealStream, isn't closed by any. The
 // source of a download that was read only partway then stays open, and so
 // does the download's staging file in the download cache. With no readers,
 // nothing reads the source, so it's safe to close; closing it again does no

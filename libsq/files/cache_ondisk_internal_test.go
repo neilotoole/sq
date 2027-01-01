@@ -1366,3 +1366,22 @@ func TestUnlockWhenFilled_closesSourceFirst(t *testing.T) {
 		t.Fatal("not unlocked once the source was closed")
 	}
 }
+
+// TestStreamOnDisk_otherFile verifies that the stream of a completed download
+// that's on disk counts only for the file that it was written to.
+func TestStreamOnDisk_otherFile(t *testing.T) {
+	srvr, _ := newDownloadCSVServer(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	fs := newInternalFiles(t)
+	src := &source.Source{Handle: "@remote", Location: location.Parse(drivertype.CSV, srvr.URL)}
+	readAllNewReader(t, ctx, fs, src)
+
+	dlDir, dlFile, err := fs.downloadPaths(src)
+	require.NoError(t, err)
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	stream := fs.streams[dlDir]
+	require.NotNil(t, stream)
+	require.True(t, streamOnDisk(stream, dlFile))
+	require.False(t, streamOnDisk(stream, dlFile+".other"))
+}
