@@ -215,6 +215,10 @@ func TestRecordWriterAdapter_Canceled(t *testing.T) {
 			wantQueryErr: true,
 		},
 		{
+			name: "same_with_type", closeErr: driver.NewCanceledWriteError(context.Canceled),
+			want: "context canceled", wantQueryErr: true,
+		},
+		{
 			name: "wrapped", closeErr: errz.Wrap(context.Canceled, "close failed"),
 			want: "context canceled; close failed: context canceled",
 		},
@@ -234,6 +238,9 @@ func TestRecordWriterAdapter_Canceled(t *testing.T) {
 
 			_, err = recw.Wait()
 			require.EqualError(t, err, tc.want)
+			if tc.closeErr != nil {
+				require.ErrorIs(t, err, tc.closeErr)
+			}
 			queryErr := driver.NewCanceledWriteError(context.Canceled)
 			got := libsq.PreferWriterErr(queryErr, err)
 			require.Equal(t, tc.wantQueryErr, errz.Has[*driver.CanceledWriteError](got), "%+v", got)

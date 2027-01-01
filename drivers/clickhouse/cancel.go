@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"slices"
-	"strings"
 
 	chv2 "github.com/ClickHouse/clickhouse-go/v2"
 
@@ -120,9 +119,10 @@ var harmlessVerbs = []string{
 
 // mayWrite returns true if query isn't known to save nothing.
 func mayWrite(query string) bool {
-	stmt, err := sqlsplit.New(strings.NewReader(query), sqlsplit.ClickHouse()).Next()
+	// An INSERT can have a lot of data, and sq is about to exit, so this mustn't read it.
+	verb, err := sqlsplit.Verb(query, sqlsplit.ClickHouse())
 	if err != nil {
 		return !errors.Is(err, io.EOF) // EOF means that there's no statement.
 	}
-	return !slices.Contains(harmlessVerbs, stmt.Verb)
+	return !slices.Contains(harmlessVerbs, verb)
 }

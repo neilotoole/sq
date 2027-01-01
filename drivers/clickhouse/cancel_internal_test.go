@@ -128,7 +128,10 @@ func TestMayWrite(t *testing.T) {
 		"TRUNCATE TABLE a":                               true,
 		"OPTIMIZE TABLE a FINAL":                         true,
 		"RESTORE TABLE a FROM Disk('b', 'c')":            true,
-		"SELECT 1 /* a comment with no ending":           true,
+		"/* a comment with no ending":                    true,
+		"INSERT INTO a FORMAT CSV 'no ending":            true,
+		// What follows the verb isn't read.
+		"SELECT 1 /* a comment with no ending": false,
 	}
 	d := &driveri{}
 	for query, want := range testCases {

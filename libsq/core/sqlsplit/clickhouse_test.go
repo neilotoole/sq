@@ -1,6 +1,7 @@
 package sqlsplit_test
 
 import (
+	"io"
 	"strings"
 	"testing"
 
@@ -210,5 +211,40 @@ func TestSplitter_ClickHouse_Verb(t *testing.T) {
 		require.NoError(t, err, stmt)
 		require.Len(t, stmts, 1, stmt)
 		require.Equal(t, want, stmts[0].Verb, stmt)
+		got, err := sqlsplit.Verb(stmt, sqlsplit.ClickHouse())
+		require.NoError(t, err, stmt)
+		require.Equal(t, want, got, stmt)
 	}
+}
+
+// TestVerb verifies that Verb finds the first statement, and doesn't read what comes
+// after the verb. Here, that would be an error.
+func TestVerb(t *testing.T) {
+	const noEnd = " 'no ending"
+	for stmt, want := range map[string]string{
+		"INSERT INTO t FORMAT CSV" + noEnd:                                "INSERT",
+		"insert into t format csv" + noEnd:                                "INSERT",
+		"SELECT" + noEnd:                                                  "SELECT",
+		"/* a */ ;; -- b\n SELECT" + noEnd:                                "SELECT",
+		"(SELECT 1)" + noEnd:                                              "",
+		"EXECUTE AS a INSERT INTO t FORMAT CSV" + noEnd:                   "INSERT",
+		"WITH 1 AS a INSERT INTO t FORMAT CSV" + noEnd:                    "INSERT",
+		"WITH a.select AS b INSERT INTO t FORMAT CSV" + noEnd:             "INSERT",
+		"WITH 1 AS select, 1 + select AS b INSERT INTO t x" + noEnd:       "INSERT",
+		"WITH 1 AS select, 1 + select AS b INSERT INTO outfile x" + noEnd: "INSERT",
+		"WITH 1 AS a; INSERT INTO t":                                      "WITH",
+		"SELECT 1; INSERT INTO t":                                         "SELECT",
+	} {
+		got, err := sqlsplit.Verb(stmt, sqlsplit.ClickHouse())
+		require.NoError(t, err, stmt)
+		require.Equal(t, want, got, stmt)
+	}
+
+	for _, stmt := range []string{"", " ", ";", "/* a */ ; -- b"} {
+		_, err := sqlsplit.Verb(stmt, sqlsplit.ClickHouse())
+		require.ErrorIs(t, err, io.EOF, stmt)
+	}
+	_, err := sqlsplit.Verb("/* no ending", sqlsplit.ClickHouse())
+	require.Error(t, err)
+	require.NotErrorIs(t, err, io.EOF)
 }
