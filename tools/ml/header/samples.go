@@ -278,7 +278,7 @@ func forEachSample[T any](msg, path string, do func(*sample) (T, error), collect
 		}
 	}
 	if errors.Is(firstErr, errStop) {
-		return nil
+		firstErr = nil // But still return an error from reading.
 	}
 	return errz.Combine(firstErr, readErr)
 }
