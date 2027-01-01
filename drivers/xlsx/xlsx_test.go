@@ -1044,11 +1044,22 @@ func TestIngestCellValues(t *testing.T) {
 		// is 2024-04-04 01:42:13 minus 2024-04-03 19:07:34.
 		{name: "time_computed", numFmt: 21, value: 0.2740624999933061, want: "06:34:39", kind: kind.Time},
 		{name: "time_round", numFmt: 21, value: 15.9996 / 86400, want: "00:00:16", kind: kind.Time},
-		{name: "time_almost_day", numFmt: 21, value: 0.9999999999999999, want: "00:00:00", kind: kind.Time},
-		{name: "time_last_micro", numFmt: 21, value: 86399.999999 / 86400, want: "23:59:59.999", kind: kind.Time},
-		// Only the time of day is used if a format without a date shows a date and time.
-		{name: "time_of_datetime", numFmt: 21, value: 45385 + 86399.9/86400, want: "23:59:59.9", kind: kind.Time},
+		{name: "time_round_once", numFmt: 21, value: 15.9994999 / 86400, want: "00:00:15.999", kind: kind.Time},
+		// This is 24 hours, as the difference of two datetimes.
+		{name: "time_computed_day", numFmt: 21, value: 0.999999999992724, want: "00:00:00", kind: kind.Time},
+		{name: "time_last_milli", numFmt: 21, value: 86399.9994 / 86400, want: "23:59:59.999", kind: kind.Time},
+		// A date and time is rounded to seconds, even if its format shows only the
+		// time. Adding 5 minutes to a date many times gives these numbers for
+		// midnight, and for 10:00 on the eighth day.
+		{name: "datetime_midnight", numFmt: 21, value: 45385.99999999907, want: "00:00:00", kind: kind.Time},
+		{name: "datetime_step", numFmt: 21, value: 45392.41666665976, want: "10:00:00", kind: kind.Time},
+		{name: "datetime_half", numFmt: 21, value: 45385.5 + 0.7/86400, want: "12:00:01", kind: kind.Time},
+		{name: "datetime_second_day", numFmt: 21, value: 1.5 + 0.7/86400, want: "12:00:01", kind: kind.Time},
 		{name: "time_negative", numFmt: 21, value: -0.25, want: "-0.25", kind: kind.Decimal},
+		{
+			name: "time_negative_tiny", numFmt: 21, value: -7.275957614183426e-12,
+			want: "-7.27595761418342e-12", kind: kind.Float,
+		},
 		{name: "time_text", numFmt: 49, value: "14:30:15.5", want: "14:30:15.5", kind: kind.Time},
 		{name: "datetime", numFmt: 22, value: moment, want: "2024-04-03T14:30:15Z", kind: kind.Datetime},
 		{
@@ -1116,7 +1127,7 @@ func TestIngestCellValues_MixedTime(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
 	style, err := xf.NewStyle(&excelize.Style{NumFmt: 21})
 	require.NoError(t, err)
-	for i, val := range []any{"val", 0.5, 0.5 + 0.5/86400, "12:00:00.000", "1.50", "12:00:00.000\ue000", true} {
+	for i, val := range []any{"val", 0.5, 0.5 + 0.5/86400, "12:00:00.000", "1.50", "0.5\ue000", true} {
 		cell := fmt.Sprintf("A%d", i+1)
 		require.NoError(t, xf.SetCellValue(sheet, cell, val))
 		require.NoError(t, xf.SetCellStyle(sheet, cell, cell, style))
@@ -1128,7 +1139,7 @@ func TestIngestCellValues_MixedTime(t *testing.T) {
 	require.NoError(t, tr.Exec("add", "--handle", "@mixed", "--ingest.header=true", fp))
 	tr = testrun.New(t.Context(), t, tr).Hush()
 	require.NoError(t, tr.Exec("--csv", "@mixed."+sheet))
-	want := [][]string{{"val"}, {"12:00:00"}, {"12:00:00.5"}, {"12:00:00.000"}, {"1.50"}, {"12:00:00.000\ue000"}, {"TRUE"}}
+	want := [][]string{{"val"}, {"12:00:00"}, {"12:00:00.5"}, {"12:00:00.000"}, {"1.50"}, {"0.5\ue000"}, {"TRUE"}}
 	require.Equal(t, want, tr.BindCSV())
 }
 
