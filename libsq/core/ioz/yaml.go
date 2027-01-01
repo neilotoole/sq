@@ -51,14 +51,16 @@ func isYAMLNumber(s string) bool {
 }
 
 // yamlTimestampRegex matches the formats at http://yaml.org/type/timestamp.html,
-// and the same formats without leading zeros, which yaml.v3 accepts.
+// and the variants that yaml.v3 accepts: no leading zeros, and a comma before
+// the fraction. It doesn't match a tab, which the YAML type allows as a space,
+// because text with a tab always needs quotes.
 var yamlTimestampRegex = regexp.MustCompile(
 	`^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}` +
-		`(([Tt]|[ \t]+)[0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}(\.[0-9]*)?([ \t]*(Z|[-+][0-9]{1,2}(:?[0-9]{2})?))?)?$`,
+		`(([Tt]| +)[0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}([.,][0-9]*)?( *(Z|[-+][0-9]{1,2}(:?[0-9]{2})?))?)?$`,
 )
 
 // IsYAMLTimestamp returns true if a YAML parser could read s as a date, or a
-// date and time.
+// date and time, and s is valid YAML without quotes.
 func IsYAMLTimestamp(s string) bool {
 	return yamlTimestampRegex.MatchString(s)
 }

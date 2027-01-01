@@ -32,11 +32,14 @@ diagrams.
 
 ### All commands
 
-This change affects `sq inspect @sales` and `sq inspect @sales.orders` with `--format svg-erd`
-([Diagrams](/docs/inspect/diagrams)).
+These changes affect every `sq inspect` command with `--yaml`, and `sq inspect @sales` and
+`sq inspect @sales.orders` with `--format svg-erd` ([Diagrams](/docs/inspect/diagrams)).
 
 - ☢️ The SVG has a new structure. For example, it no longer has a `<g class="node">` element for each
   table. If your script gets table or column names from the SVG, use `--json` instead. ([#2582])
+- YAML: a name or other text that some parsers read as a number or a date, such as `1e3`, `08540` or
+  `2020-1-1`, now has quotes. Before, a parser could return it as a number or a date. If your script
+  matches the text of the YAML, allow for the quotes. ([#2624])
 
 ### Table output
 
@@ -526,3 +529,4 @@ each revision.
 [#2599]: https://github.com/neilotoole/sq/pull/2599
 [#2603]: https://github.com/neilotoole/sq/pull/2603
 [#2604]: https://github.com/neilotoole/sq/pull/2604
+[#2624]: https://github.com/neilotoole/sq/pull/2624
