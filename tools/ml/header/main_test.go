@@ -57,7 +57,7 @@ func TestReport(t *testing.T) {
 	counts := map[string]map[string]*count{
 		"Whole files": {
 			"old": {Headers: 2007, Missed: 39, Data: 2935, Read: 1041},
-			"new": {Headers: 2007, Missed: 30, Data: 2935, Read: 1041},
+			"new": {Headers: 2007, Missed: 30, Data: 2935, Read: 2500},
 		},
 		"Cut to 2 rows": {
 			"old": {Headers: 1989, Missed: 1, Data: 2915, Read: 2},
@@ -73,13 +73,13 @@ set
 
                   Errors                   Headers missed      Data read as header
 Test                old    new  change     old  new     of       old    new     of
-Whole files       1,080  1,071      -9      39   30  2,007     1,041  1,041  2,935
+Whole files       1,080  2,530  +1,450      39   30  2,007     1,041  2,500  2,935
 Cut to 2 rows         3      3    same       1    1  1,989         2      2  2,915
 `, out.String())
 
 	out.Reset()
 	writeTable(out, "set", columns, true)
-	require.Contains(t, out.String(), "\x1b[32m    -9\x1b[0m")
+	require.Contains(t, out.String(), "\x1b[31m+1,450\x1b[0m")
 
 	out.Reset()
 	report(out, results{"set": counts}, []string{"set"}, []string{"old", "new"})

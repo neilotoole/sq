@@ -9,6 +9,8 @@ features and model are in [`internal/headerdetect`](../../internal/headerdetect)
 through `driver.DetectHeaderRow`. The tools call the same package, so they can't differ from what
 `sq` does.
 
+To train the model for the first time, follow the [tutorial](TUTORIAL.md).
+
 ## What you need
 
 - Go, as for `sq` itself.

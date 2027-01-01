@@ -87,10 +87,14 @@ func columnsOf(byGroup map[string]map[string]*count, names []string) []column {
 				if counts[last] == nil || counts[names[0]] == nil {
 					return ""
 				}
-				if d := kind.get(counts[last]) - kind.get(counts[names[0]]); d != 0 {
-					return fmt.Sprintf("%+d", d)
+				switch d := kind.get(counts[last]) - kind.get(counts[names[0]]); {
+				case d > 0:
+					return "+" + thousands(d)
+				case d < 0:
+					return "-" + thousands(-d)
+				default:
+					return "same"
 				}
-				return "same"
 			})
 		}
 	}
@@ -216,7 +220,7 @@ func pad(s string, n int, right bool) string {
 	return s + space
 }
 
-// thousands formats n such as 42,472.
+// thousands formats n, which is at least 0, such as 42,472.
 func thousands(n int) string {
 	s := strconv.Itoa(n)
 	for i := len(s) - 3; i > 0; i -= 3 {

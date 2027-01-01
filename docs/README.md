@@ -25,6 +25,8 @@ See the [`sq` user documentation](https://sq.io).
 - **[SLQ grammar](./GRAMMAR.md)** explains the query language, the parser and how to edit the grammar.
 - **[Themes](./THEMES.md)** covers the theme element reference and adding a built-in theme or a
   new themeable element.
+- **[Model training tutorial](../tools/ml/TUTORIAL.md)** walks through training and measuring the
+  model that detects header rows.
 - **[Website](../site/README.md)** covers developing, testing and publishing sq.io.
 
 ## Testing, CI and releases
