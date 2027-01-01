@@ -1,8 +1,6 @@
 package sqlsplit
 
 import (
-	"errors"
-	"io"
 	"strings"
 )
 
@@ -28,40 +26,9 @@ func ClickHouse() *Rules {
 	}
 }
 
-// ClickHouseVerb returns the [Stmt.Verb] of the first statement of sql, or [io.EOF] if
-// there's none. It reads no further than it needs to, and so it's fast even if the
-// statement has a lot of data, as an INSERT can. It also doesn't see an error in what
-// follows. It's only for ClickHouse: other databases have statements with semicolons
-// in them, for example, which it doesn't handle.
+// ClickHouseVerb is [FirstVerb] for ClickHouse.
 func ClickHouseVerb(sql string) (string, error) {
-	rules := ClickHouse()
-	s := New(strings.NewReader(sql), rules)
-	scan := verbScanner{rules: rules}
-	for started := false; ; {
-		start := len(s.buf)
-		kind, err := s.token(started)
-		if errors.Is(err, io.EOF) && started {
-			return scan.verb, nil
-		}
-		if err != nil {
-			return "", err
-		}
-		tok := string(s.buf[start:])
-		switch {
-		case kind == tokSpace:
-			continue
-		case tok == ";":
-			if started {
-				return scan.verb, nil
-			}
-			continue // It ends an empty statement.
-		}
-		started = true
-		scan.token(kind, tok)
-		if scan.done() {
-			return scan.verb, nil
-		}
-	}
+	return FirstVerb(sql, ClickHouse())
 }
 
 // IsClickHouseString returns true if tok, from Tokens, is a string, and not a quoted

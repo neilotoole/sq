@@ -275,8 +275,11 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	case err != nil:
 		return err
 	case res.Results > 0:
-		// It can have changed something too.
-		ru.DataWritten = arg.block || res.Affected > 0
+		if res.Affected > 0 {
+			ru.DataWritten = true
+			return nil
+		}
+		setDataWritten(ru, grip, arg.stmt.Text)
 		return nil
 	default:
 		ru.DataWritten = true
@@ -294,9 +297,6 @@ type sqlArg struct {
 
 	// several is true if there's more than one statement.
 	several bool
-
-	// block is true if stmt has other statements in its body, such as a block in MariaDB.
-	block bool
 
 	// unsplit is true if it's not known what statements there are. There can be several
 	// even so, if it's only the later ones that aren't known.
@@ -324,7 +324,6 @@ func splitSQLArg(drvr driver.SQLDriver, input string) (arg sqlArg, err error) {
 			// Run it as one statement, with semicolons in its body. Don't trim it: in MySQL,
 			// a nonbreaking space can be part of a name.
 			arg.stmt.Lead, arg.stmt.Text = "", input
-			arg.block = true
 			return arg, nil
 		}
 		if stmt, err = splitter.Next(); err == nil {
@@ -384,11 +383,29 @@ func execSQLUnsplit(ctx context.Context, ru *run.Run, fromSrc *source.Source, gr
 	// It can have several results, for example if it has several statements.
 	start := time.Now()
 	results, err := libsq.QueryResults(ctx, grip, stmt, scriptRecordWriterFunc(ctx, ru))
-	if err = scriptDone(ctx, ru, err); err != nil || results > 0 {
+	if err = scriptDone(ctx, ru, err); err != nil {
 		return err
+	}
+	if results > 0 {
+		setDataWritten(ru, grip, stmt)
+		return nil
 	}
 	ru.DataWritten = true
 	return ru.Writers.StmtExec.StmtExecuted(ctx, fromSrc, dialect.RowsAffectedUnsupported, time.Since(start))
+}
+
+// setDataWritten sets ru.DataWritten for stmt, which has returned results, and can have
+// changed something too. The number of affected rows doesn't always say so: for a CALL,
+// it's not known.
+func setDataWritten(ru *run.Run, grip driver.Grip, stmt string) {
+	// Without an output file, nothing needs it, and stmt can be long.
+	ru.DataWritten = ru.OutputFile != nil && stmtMayWrite(grip, stmt)
+}
+
+// stmtMayWrite returns true if stmt, which has returned results, isn't known to only read.
+func stmtMayWrite(grip driver.Grip, stmt string) bool {
+	d, ok := grip.SQLDriver().(driver.QueryWriteDetector)
+	return !ok || d.QueryMayWrite(stmt, true)
 }
 
 // checkReadOnlyEscape returns an error if stmt could write to a database, although
@@ -578,6 +595,9 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	affected, waitErr := inserter.Wait() // Stop for the writer to finish processing
 	elapsed := time.Since(start)
 	if err := joinWriterErr(queryErr, waitErr); err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			err = canceledInsertErr(fromGrip, args[0], queryErr, err)
+		}
 		return errz.Wrapf(err, "insert %s.%s failed", destSrc.Handle, destTbl)
 	}
 
@@ -586,4 +606,22 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 
 	ru.DataWritten = true
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
+}
+
+// canceledInsertErr returns the error to report for an --insert that ended with err after
+// the user interrupted sq. That's err, unless query may have changed its source. For
+// example, if it's a DELETE ... RETURNING, its rows can be gone from the source, although
+// they weren't inserted. Arg queryErr is the error of query itself, and grip is that of
+// its source.
+func canceledInsertErr(grip driver.Grip, query string, queryErr, err error) error {
+	if !errors.Is(err, context.Canceled) || !stmtMayWrite(grip, query) {
+		return err
+	}
+	if queryErr != nil && !errz.Has[*driver.CanceledWriteError](queryErr) {
+		return err // The query didn't save anything.
+	}
+	if pwe, ok := errors.AsType[*libsq.PartialWriteError](err); ok {
+		pwe.SourceMayHaveChanged = true
+	}
+	return driver.NewCanceledWriteError(err)
 }

@@ -803,6 +803,10 @@ type PartialWriteError struct {
 	// MayHaveCreated is true if a pre-write hook created, or may have
 	// created, the destination table.
 	MayHaveCreated bool
+
+	// SourceMayHaveChanged is true if the query that the rows are from may have
+	// changed its source, as a DELETE ... RETURNING does. DBWriter doesn't set it.
+	SourceMayHaveChanged bool
 }
 
 // Error implements error. It's the Report, followed by the Cause.
@@ -814,8 +818,8 @@ func (e *PartialWriteError) Error() string {
 }
 
 // Report returns what the write did, without its cause: "insert into
-// <table>: N rows written", and the unconfirmed batch and the table's
-// possible creation, when there are any.
+// <table>: N rows written", and the unconfirmed batch, the table's possible
+// creation, and the source's possible change, when there are any.
 func (e *PartialWriteError) Report() string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "insert into %s: %s written", e.Table, rowsPhrase(e.Written))
@@ -824,6 +828,9 @@ func (e *PartialWriteError) Report() string {
 	}
 	if e.MayHaveCreated {
 		sb.WriteString("; the table may have been created by this command")
+	}
+	if e.SourceMayHaveChanged {
+		sb.WriteString("; the source may have changed too")
 	}
 	return sb.String()
 }

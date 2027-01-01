@@ -439,16 +439,17 @@ type ReadOnlyEscapeDetector interface {
 
 // QueryWriteDetector is an optional interface implemented by a driver that runs some
 // SQL as a query, although it can write, and that can't tell whether the write was
-// saved if the query is canceled. For example, that's so for BigQuery's CALL, and for
-// Postgres's INSERT ... RETURNING. If such a query is canceled, its error is a
-// CanceledWriteError.
+// saved if the query is canceled, or if sq is interrupted after the query. For example,
+// that's so for BigQuery's CALL, and for an INSERT ... RETURNING in Postgres. If such a
+// query is canceled, its error is a CanceledWriteError.
 type QueryWriteDetector interface {
-	// QueryMayWrite is called for a query that was canceled. It returns true if query,
-	// which can have more than one statement, isn't known to only read. It isn't run.
+	// QueryMayWrite is called for a query that was canceled, or one that has completed. It
+	// returns true if query, which can have more than one statement, isn't known to only
+	// read. It isn't run.
 	//
-	// Arg started is true if the query had started to return its result. If it's
-	// false, the driver returned an error for the query. If that error always says
-	// whether the write was saved, QueryMayWrite can return false.
+	// Arg started is true if the query had started to return its result, which is also so
+	// if it has completed. If it's false, the driver returned an error for the query. If
+	// that error always says whether the write was saved, QueryMayWrite can return false.
 	QueryMayWrite(query string, started bool) bool
 }
 
