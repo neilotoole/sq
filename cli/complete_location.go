@@ -83,12 +83,14 @@ func completeAddLocation(cmd *cobra.Command, args []string, toComplete string) (
 		}
 		src := newLocSuggestions(ru.Config.Collection, shape.Type, lg.FromContext(ctx))
 		candidates := generateCandidates(ctx, shape, m, src, drvr)
-		if len(candidates) == 0 {
-			// Without NoFileComp, the shell would complete filenames
-			// instead, and they'd be wrong. Bash splits words at ":", so
-			// for "sqlite3://usr/", which is a relative path, it offers the
-			// files in "/usr/", and for "bigquery://" the root directory.
-			// suggestPathFile has already listed any files that do match.
+		// Without NoFileComp, the shell completes filenames if there are
+		// no candidates. Bash splits words at ":", so that's right only for
+		// an absolute path. There, it can match files that suggestPathFile
+		// doesn't list, such as with its completion-ignore-case setting.
+		// But for "sqlite3://usr/", which is a relative path, it offers the
+		// files in "/usr/", and for "bigquery://" the root directory.
+		isAbsFile := m.Current == driver.SegPathFile && strings.HasPrefix(m.PathFile, "/")
+		if len(candidates) == 0 && !isAbsFile {
 			return nil, locCompStdDirective | cobra.ShellCompDirectiveNoFileComp
 		}
 		return candidates, locCompStdDirective

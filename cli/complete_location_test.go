@@ -1720,7 +1720,7 @@ func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
 		{
 			args:       []string{"sqlite3:///zz_dir1/sqtest/sq/not_a_dir"},
 			want:       []string{},
-			wantResult: stdDirective | cobra.ShellCompDirectiveNoFileComp,
+			wantResult: stdDirective,
 		},
 		{
 			args: []string{"sqlite3:///zz_dir1/sqtest/sq/src"},
@@ -1733,7 +1733,7 @@ func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
 		{
 			args:       []string{"sqlite3:///zz_dir1/sqtest/sq/src1.db"},
 			want:       []string{}, // Empty because file doesn't actually exist
-			wantResult: stdDirective | cobra.ShellCompDirectiveNoFileComp,
+			wantResult: stdDirective,
 		},
 		{
 			args:       []string{src3Loc},
@@ -1782,9 +1782,10 @@ func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
 }
 
 // TestCompleteAddLocation_NoFileFallback verifies that the shell is told not
-// to complete filenames when sq has no candidates for a database location.
-// Bash splits words at ":", so for "sqlite3://usr/", which is a relative
-// path, it would offer the files in "/usr/".
+// to complete filenames when sq has no candidates for a database location,
+// unless it's an absolute path. Bash splits words at ":", so for
+// "sqlite3://usr/", which is a relative path, it would offer the files in
+// "/usr/".
 func TestCompleteAddLocation_NoFileFallback(t *testing.T) {
 	tu.Chdir(t, tu.TempDir(t)) // An empty dir.
 
@@ -1801,6 +1802,28 @@ func TestCompleteAddLocation_NoFileFallback(t *testing.T) {
 		t.Run(tu.Name(i, arg), func(t *testing.T) {
 			got := testComplete(t, nil, "add", arg)
 			require.Equal(t, stdDirective|cobra.ShellCompDirectiveNoFileComp, got.result, got.directives)
+			require.Empty(t, got.values)
+		})
+	}
+}
+
+// TestCompleteAddLocation_AbsPathFileFallback verifies that the shell may
+// still complete filenames when sq has no candidates for an absolute path.
+// Bash then completes the right path, and can match files that sq doesn't
+// list, such as with its completion-ignore-case setting.
+func TestCompleteAddLocation_AbsPathFileFallback(t *testing.T) {
+	dir := filepath.ToSlash(tu.Chdir(t, tu.TempDir(t)))
+	dir = strings.TrimPrefix(dir, filepath.VolumeName(dir)) // For Windows.
+	require.NoError(t, os.WriteFile("Foo.db", nil, 0o600))
+
+	for i, arg := range []string{
+		"sqlite3://" + dir + "/f", // Differs in case.
+		"sqlite3://" + dir + "/..",
+		"duckdb://" + dir + "/f",
+	} {
+		t.Run(tu.Name(i, arg), func(t *testing.T) {
+			got := testComplete(t, nil, "add", arg)
+			require.Equal(t, stdDirective, got.result, got.directives)
 			require.Empty(t, got.values)
 		})
 	}
