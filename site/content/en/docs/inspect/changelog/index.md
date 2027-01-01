@@ -26,7 +26,8 @@ a change that can break a script.
 
 On Postgres and SQLite, check any script that adds up row counts. On SQLite, a source that has a view
 `sq` can't read no longer fails, so check any script that relies on that. On SQLite and rqlite, check
-scripts that read `module_list`. On any database, check scripts that read the SVG diagrams.
+scripts that read `module_list` or `table_list`. On CSV, Excel and other document sources, check
+scripts that read `synchronous`. On any database, check scripts that read the SVG diagrams.
 
 ### All commands
 
@@ -67,11 +68,11 @@ These changes affect `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbp
   had already used. If your script looks for a pragma there, get the full list with
   `sq sql --src @sales 'SELECT name FROM pragma_pragma_list'`. The names there don't have the
   `pragma_` prefix. ([#2595])
-- SQLite and rqlite: `table_list` is now sorted by `schema`, then `name`. Before, its order could
+- ☢️ SQLite and rqlite: `table_list` is now sorted by `schema`, then `name`. Before, its order could
   depend on the order in which the tables were created. If your script gets an entry by its
   position, use its `schema` and `name` instead. ([#2599])
-- Document sources: `synchronous` is now always `1`. Before, it was `0` the first time `sq` read the
-  file, and `1` once the file was in the cache. ([#2599])
+- ☢️ CSV, Excel and other document sources: `synchronous` is now always `1`. Before, it was `0`
+  unless the file was already in the cache. ([#2599])
 
 ## v0.61.0 {#v0-61-0}
 
