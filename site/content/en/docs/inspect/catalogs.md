@@ -50,7 +50,8 @@ jq: `.[].catalog` · string
 The catalog's name, such as `sakila`. Always present. On MySQL, the only catalog is `def`. On
 Oracle, the only catalog is the database name, such as `SAKILA`. On BigQuery, a catalog is a
 project, and only the current one is listed. SQLite, rqlite and
-[document sources](/docs/concepts#document-source) have no catalogs, so `sq` lists only `default`.
+[document sources](/docs/concepts#document-source) have no catalogs, so `sq` lists only `default`,
+or `memory` for [Parquet](/docs/drivers/parquet).
 
 ### `active` {#catalog-active}
 

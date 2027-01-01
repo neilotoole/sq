@@ -20,6 +20,11 @@ first time it's used (see [Remote files](#remote-files)).
 A Parquet source is read-only; you can't [insert](/docs/output#insert) values into it.
 {{< /alert >}}
 
+Unlike for other [document sources](/docs/source#document-source), `sq` doesn't
+[ingest](/docs/source#ingest), [download](/docs/source#download) or [cache](/docs/source#cache) the
+file. DuckDB reads what it needs from it for each query. So the `ingest.*` and `download.*`
+[options](/docs/config) have no effect on a Parquet source.
+
 ## Add source
 
 When adding a Parquet source via [`sq add`](/docs/cmd/add), the location string is the filepath:
@@ -61,6 +66,18 @@ actor_id  first_name  last_name  last_update
 2         NICK        WAHLBERG   2006-02-15T04:34:33Z
 3         ED          CHASE      2006-02-15T04:34:33Z
 ```
+
+## SQL
+
+With [`sq sql`](/docs/cmd/sql), you can query a Parquet source using DuckDB's SQL dialect:
+
+```shell
+$ sq sql --src @actor 'SUMMARIZE data'
+```
+
+`sq` accepts only queries, because other statements could write files. For example, it rejects
+`COPY` and `ATTACH`. To use them, query the file from a [DuckDB](/docs/drivers/duckdb) source
+instead.
 
 ## Remote files
 
@@ -120,6 +137,7 @@ Explicit per-source S3 options are planned for a future release.
   `sq` rejects a local directory.
 - DuckDB treats some characters in a location as wildcards, so it could read a different file, or
   several. `sq` rejects a location that contains them:
-  - A local file path can't contain `*`, `?` or `[`.
+  - A local file path can't contain `*`, `?` or `[`. So you also can't add DuckDB options to the
+    path, such as `?threads=1`.
   - An object-store URL, such as `s3://`, can't contain `*`, `[` or `\` after the bucket name.
   - An HTTP or HTTPS URL can't contain `*`. Encode it as `%2A` instead.

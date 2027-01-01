@@ -27,6 +27,12 @@ Parquet isn't streamable.
 
 Data is accessed via the synthetic **`.data`** table, e.g. `@handle.data`.
 
+Unlike other document sources, Parquet isn't ingested, downloaded or cached, so the `ingest.*` and
+`download.*` options have no effect.
+
+`sq sql` takes DuckDB SQL, but only queries. Statements such as `COPY`, `ATTACH`, `CREATE` and `SET`
+are rejected.
+
 ## Remote files
 
 HTTP/HTTPS URLs are handled by DuckDB's `httpfs` extension. S3 presigned URLs work too (quote

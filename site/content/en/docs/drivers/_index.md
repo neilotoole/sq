@@ -53,8 +53,9 @@ For SQLite and DuckDB, the version shown is the engine that ships with the curre
 ## Document formats
 
 Document drivers let you query data files, such as CSV, JSON, or Excel, as if they were database
-tables. A document's location can be a local file path or an HTTP URL. See
-[document source](/docs/source#document-source) for how `sq` ingests and caches documents.
+tables. A document's location can be a local file path or an HTTP URL, or, for Parquet, an
+object-store URL such as `s3://`. See [document source](/docs/source#document-source) for how `sq`
+ingests and caches documents.
 
 | Driver                           | File types                                  |
 | -------------------------------- | ------------------------------------------- |
@@ -89,11 +90,12 @@ See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In th
 | [SQLite](/docs/drivers/sqlite)                                                    | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
 | [rqlite](/docs/drivers/rqlite)                                                    | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
 | [CSV](/docs/drivers/csv), [JSON](/docs/drivers/json), [Excel](/docs/drivers/xlsx) | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
-| [Parquet](/docs/drivers/parquet)                                                  | `main`                                                                          | Always `memory`                                                                                                               | N/A             |
+| [Parquet](/docs/drivers/parquet)                                                  | `main`                                                                          | None: always `memory`                                                                                                         | N/A             |
 
 The SLQ functions [`schema()`](/docs/query/functions#schema) and [`catalog()`](/docs/query/functions#catalog) return
 the schema and catalog of the source the query runs against.
 
-A document source is ingested into an internal SQLite database (or, for Parquet, read by an internal
-DuckDB database), so `schema()` and `catalog()` report that database's values, as in the table above. A document source has no schemas of its own,
-so `--src.schema` is rejected for it.
+A document source is ingested into an internal SQLite database, or, for Parquet, read by an
+internal DuckDB database, so `schema()` and `catalog()` report that database's values, as in the
+table above. If a query uses no table, such as `sq 'catalog()'`, `sq` runs it in SQLite for every
+document source. A document source has no schemas of its own, so `--src.schema` is rejected for it.
