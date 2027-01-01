@@ -44,9 +44,11 @@ func TestProperties(t *testing.T) {
 
 // TestProperties_ModuleList verifies that module_list doesn't depend on what the
 // connection was used for before. SQLite adds the modules for the pragma and
-// JSON functions to a connection when it first uses them.
+// JSON functions to a connection when it first uses them. A pragma's module gets
+// the name as it's written in the query, so the connection has case-sensitive
+// LIKE, to check that the case of the name doesn't matter.
 func TestProperties_ModuleList(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
+	db, err := sql.Open("sqlite3", ":memory:?_case_sensitive_like=true")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	db.SetMaxOpenConns(1)
@@ -57,7 +59,7 @@ func TestProperties_ModuleList(t *testing.T) {
 	require.Contains(t, want, "rtree")
 
 	for _, fn := range []string{
-		"pragma_table_list()", "pragma_cache_size()",
+		"pragma_table_list()", "PRAGMA_Cache_Size()",
 		"json_each('[1]')", "json_tree('[1]')", "jsonb_each('[1]')", "jsonb_tree('[1]')",
 	} {
 		_, err = db.ExecContext(t.Context(), "SELECT * FROM "+fn)

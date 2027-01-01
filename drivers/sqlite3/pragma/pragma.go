@@ -34,8 +34,11 @@ var skip = map[string]bool{
 // each of them to a connection's list when the connection first uses it, so
 // they tell which queries the connection has run, and not what the database or
 // the SQLite build has.
-const notOnDemandModule = `name NOT LIKE 'pragma\_%' ESCAPE '\'` +
-	` AND name NOT IN ('json_each', 'json_tree', 'jsonb_each', 'jsonb_tree')`
+//
+// The name of a pragma's module is as written in the query that first used it,
+// such as PRAGMA_Table_Info, and LIKE can be case-sensitive.
+const notOnDemandModule = `lower(name) NOT LIKE 'pragma\_%' ESCAPE '\'` +
+	` AND lower(name) NOT IN ('json_each', 'json_tree', 'jsonb_each', 'jsonb_tree')`
 
 // Properties reads the available settings. The optional skipQueryError
 // function recognizes driver-specific denials of an individual pragma.
