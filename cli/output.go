@@ -702,6 +702,9 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 	pr.FormatDatetimeAsNumber = OptDatetimeFormatAsNumber.Get(o)
 	pr.FormatTime = timez.FormatFunc(OptTimeFormat.Get(o))
 	pr.FormatTimeAsNumber = OptTimeFormatAsNumber.Get(o)
+	// If format.time isn't set, a time that the driver returns as text is printed
+	// as it is, because the default format would drop its fractional seconds.
+	pr.FormatTimeText = o.IsSet(OptTimeFormat)
 	pr.FormatDate = timez.FormatFunc(OptDateFormat.Get(o))
 	pr.FormatDateAsNumber = OptDateFormatAsNumber.Get(o)
 	pr.DecimalAsNumber = OptFormatDecimal.Get(o) == "number"

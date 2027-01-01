@@ -374,3 +374,42 @@ func FuzzParseTime(f *testing.F) {
 		require.True(t, want.Equal(got), "want %s, got %s", want, got)
 	})
 }
+
+func TestParseTimeOfDay(t *testing.T) {
+	plus2 := time.FixedZone("", 2*60*60)
+
+	testCases := []struct {
+		in     string
+		want   time.Time
+		wantOK bool
+	}{
+		{in: "13:14:15", want: time.Date(1, 1, 1, 13, 14, 15, 0, time.UTC), wantOK: true},
+		{in: "00:00:00", want: time.Time{}, wantOK: true},
+		{in: "13:14:15.123456", want: time.Date(1, 1, 1, 13, 14, 15, 123456000, time.UTC), wantOK: true},
+		{in: "13:14", want: time.Date(1, 1, 1, 13, 14, 0, 0, time.UTC), wantOK: true},
+		{in: "13:14:15Z", want: time.Date(1, 1, 1, 13, 14, 15, 0, time.UTC), wantOK: true},
+		// Postgres prints the offset of a timetz in these forms.
+		{in: "13:14:15+02", want: time.Date(1, 1, 1, 13, 14, 15, 0, plus2), wantOK: true},
+		{in: "13:14:15.5+02:00", want: time.Date(1, 1, 1, 13, 14, 15, 500000000, plus2), wantOK: true},
+		{in: "13:14:15+02:00:00", want: time.Date(1, 1, 1, 13, 14, 15, 0, plus2), wantOK: true},
+		// These are valid in MySQL or Postgres, but aren't a time of day.
+		{in: "24:00:00"},
+		{in: "100:00:00"},
+		{in: "-01:00:00"},
+		{in: ""},
+		{in: "2020-11-12T13:14:15Z"},
+		{in: "2020-11-12 13:14:15"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.in), func(t *testing.T) {
+			got, ok := timez.ParseTimeOfDay(tc.in)
+			require.Equal(t, tc.wantOK, ok)
+			require.Truef(t, tc.want.Equal(got), "want %v, got %v", tc.want, got)
+			_, wantOffset := tc.want.Zone()
+			_, gotOffset := got.Zone()
+			require.Equal(t, wantOffset, gotOffset)
+			require.Equal(t, tc.want.Format(time.TimeOnly), got.Format(time.TimeOnly))
+		})
+	}
+}

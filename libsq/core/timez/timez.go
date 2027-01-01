@@ -136,6 +136,30 @@ func ParseDateOrTimestampUTC(s string) (time.Time, error) {
 	return t.UTC(), err
 }
 
+// timeOfDayLayouts are the layouts accepted by ParseTimeOfDay. Each also
+// accepts fractional seconds, if it has seconds.
+var timeOfDayLayouts = []string{
+	time.TimeOnly,
+	"15:04",
+	"15:04:05Z07:00",
+	"15:04:05Z07",
+	"15:04:05Z07:00:00",
+}
+
+// ParseTimeOfDay parses s as a time of day, such as "13:14:15.5", with an
+// optional UTC offset, as in "13:14:15+02". It returns false if s isn't one.
+// The returned time is on 0001-01-01, the date that drivers such as DuckDB use
+// for a time of day, and is in UTC if s has no offset.
+func ParseTimeOfDay(s string) (time.Time, bool) {
+	for _, layout := range timeOfDayLayouts {
+		// A layout without a date gives a date of 0000-01-01.
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.AddDate(1, 0, 0), true
+		}
+	}
+	return time.Time{}, false
+}
+
 // MustParse is like time.Parse, but panics on error.
 func MustParse(layout, value string) time.Time {
 	t, err := time.Parse(layout, value)

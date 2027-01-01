@@ -61,10 +61,10 @@ func recordKeyString(node ast.Node) string {
 
 // recordValueString renders node as a value of a record. The encoder produces
 // each value as a standalone document, so a multiline string must be shifted
-// to nest under its key.
-func recordValueString(node ast.Node) string {
+// to nest under its key. If forceQuote is true, a string is always quoted.
+func recordValueString(node ast.Node, forceQuote bool) string {
 	if n, ok := node.(*ast.StringNode); ok {
-		quoteScalar(n, false)
+		quoteScalar(n, forceQuote)
 		n.AddColumn(len(recordIndent))
 	}
 	return node.String()
@@ -157,7 +157,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 			}
 			buf.WriteString(keys[j])
 			buf.WriteString(": ")
-			val := rec[j]
+			val := w.pr.TimeValue(w.recMeta[j].Kind(), rec[j])
 
 			if val == nil {
 				buf.WriteString(w.null)
@@ -203,7 +203,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 					// may have been transformed above (e.g. []byte to base64).
 					clr = colorForValue(w.pr, rec[j])
 				}
-				buf.WriteString(clr.Sprint(recordValueString(node)))
+				buf.WriteString(clr.Sprint(recordValueString(node, false)))
 			}
 		}
 
@@ -268,25 +268,7 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 		isNumber = true
 	}
 
-	switch {
-	case isNumber && asNumber:
-		return style.Sprint(v), nil
-	case isNumber:
-		// If the value is a number, but asNumber is false, we want to render it
-		// as a string? Not sure about the desired behavior.
-
-		// We could surround the number in quotes, e.g.
-		//
-		//  return w.pr.Datetime.Sprintf("%q", v), nil
-		//
-		// But is that what we want?
-		// We'll just leave it naked for now, and await user feedback.
-		return style.Sprint(v), nil
-	default:
-		// It's not a number, it's some kind of non-numeric date/time value.
-	}
-
-	if isGoccyTimestamp(v) {
+	if (isNumber && asNumber) || isGoccyTimestamp(v) {
 		return style.Sprint(v), nil
 	}
 
@@ -296,7 +278,9 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 		return "", errz.Err(err)
 	}
 
-	return style.Sprint(recordValueString(node)), nil
+	// If asNumber is false, a number must be quoted, or YAML reads it as a number.
+	// The encoder doesn't quote all of them: for example, "09".
+	return style.Sprint(recordValueString(node, isNumber)), nil
 }
 
 // isGoccyTimestamp returns true if one of the timestamp values that goccy has

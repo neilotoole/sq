@@ -321,7 +321,9 @@ func getFieldEncoders(recMeta record.Meta, pr *output.Printing) []func(b []byte,
 		for i := range recMeta {
 			switch recMeta[i].Kind() { //nolint:exhaustive
 			case kind.Time:
-				encodeFns[i] = enc.encodeTime
+				encodeFns[i] = func(b []byte, v any) ([]byte, error) {
+					return enc.encodeTime(b, pr.TimeValue(kind.Time, v))
+				}
 			case kind.Date:
 				encodeFns[i] = enc.encodeDate
 			case kind.Datetime:
@@ -354,7 +356,9 @@ func getFieldEncoders(recMeta record.Meta, pr *output.Printing) []func(b []byte,
 		colEnc.kindClr = kindColor(clrs, recMeta[i].Kind())
 		switch recMeta[i].Kind() { //nolint:exhaustive
 		case kind.Time:
-			encodeFns[i] = colEnc.encodeTime
+			encodeFns[i] = func(b []byte, v any) ([]byte, error) {
+				return colEnc.encodeTime(b, pr.TimeValue(kind.Time, v))
+			}
 		case kind.Date:
 			encodeFns[i] = colEnc.encodeDate
 		case kind.Datetime:

@@ -240,7 +240,7 @@ func (w *recordWriter) writeRecord(ctx context.Context, rec record.Record) error
 			printFn = w.pr.ForValue(val).FprintFunc()
 		}
 
-		switch val := val.(type) {
+		switch val := w.pr.TimeValue(w.recMeta[i].Kind(), val).(type) {
 		default:
 			// should never happen
 			err = xml.EscapeText(tmpBuf, fmt.Appendf(nil, "%v", val))

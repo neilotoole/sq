@@ -63,7 +63,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 		}
 		for i, val := range rec {
 			var err error
-			switch val := val.(type) {
+			switch val := w.pr.TimeValue(w.recMeta[i].Kind(), val).(type) {
 			case nil:
 			case []byte:
 				_, err = w.out.Write(val)

@@ -276,6 +276,10 @@ type Printing struct {
 	// See cli.OptTimeFormatAsNumber.
 	FormatTimeAsNumber bool
 
+	// FormatTimeText indicates that FormatTime also applies to a time value
+	// that the driver returns as text. See TimeValue.
+	FormatTimeText bool
+
 	// FormatDateAsNumber indicates that date values should be
 	// rendered as naked numbers (instead of as a string) if possible.
 	// See cli.OptDateFormatAsNumber.
@@ -566,6 +570,7 @@ func (pr *Printing) Clone() *Printing {
 		FormatDatetimeAsNumber: pr.FormatDatetimeAsNumber,
 		FormatTime:             pr.FormatTime,
 		FormatTimeAsNumber:     pr.FormatTimeAsNumber,
+		FormatTimeText:         pr.FormatTimeText,
 		FormatDate:             pr.FormatDate,
 		FormatDateAsNumber:     pr.FormatDateAsNumber,
 		DecimalAsNumber:        pr.DecimalAsNumber,
@@ -586,6 +591,24 @@ func (pr *Printing) Clone() *Printing {
 	}
 
 	return pr2
+}
+
+// TimeValue returns the value that a record writer should print for val, from a
+// column of kind knd. Some drivers, such as SQLite, MySQL and Postgres, return
+// the values of a kind.Time column as text. If FormatTimeText is true, such a
+// value is returned as a [time.Time], so that the writer formats it. Any other
+// val is returned unchanged, as is text that isn't a time of day, such as
+// MySQL's "100:00:00".
+func (pr *Printing) TimeValue(knd kind.Kind, val any) any {
+	if !pr.FormatTimeText || knd != kind.Time {
+		return val
+	}
+	if s, ok := val.(string); ok {
+		if t, ok := timez.ParseTimeOfDay(s); ok {
+			return t
+		}
+	}
+	return val
 }
 
 // ErrText returns err's message, scrubbed, or "" if err is nil.
