@@ -152,8 +152,8 @@ func TestTruncateTables_TextImmediate(t *testing.T) {
 // TestTruncateTables_WriteError tests that after a failed write, such as to a
 // closed stdout, truncateTables still truncates the remaining tables, and
 // returns an error from truncating in preference to the write error. On
-// Windows, that's the error the user sees. Elsewhere, the CLI reports a closed
-// stdout in its place: see brokenPipeEndsProcess.
+// Windows, that's the error the user sees. Elsewhere, a closed stdout ends the
+// process as SIGPIPE would, with nothing printed: see brokenPipeEndsProcess.
 func TestTruncateTables_WriteError(t *testing.T) {
 	errTruncate := errors.New("no such table")
 	stdoutClosed := &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.EPIPE}

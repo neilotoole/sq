@@ -587,7 +587,8 @@ func TestCmdTblTruncateJSON(t *testing.T) {
 }
 
 // TestCmdTblTruncate_PartialFailure tests that if a table can't be truncated,
-// the command still reports the tables that it truncated before that one.
+// the command still reports the tables that it truncated before that one on
+// stdout, and prints the error to stderr.
 func TestCmdTblTruncate_PartialFailure(t *testing.T) {
 	const missingTbl = "no_such_table"
 
@@ -634,6 +635,7 @@ func TestCmdTblTruncate_PartialFailure(t *testing.T) {
 			err := tr.Exec(args...)
 			require.ErrorContains(t, err, missingTbl)
 			require.Equal(t, tc.want(src.Handle, tbl1), tr.Out.String())
+			require.Contains(t, tr.ErrOut.String(), "sq: no such table: "+missingTbl)
 			require.Equal(t, int64(0), th.RowCount(src, tbl1))
 			require.Equal(t, int64(sakila.TblActorCount), th.RowCount(src, tbl3))
 		})
@@ -646,6 +648,7 @@ func TestCmdTblTruncate_PartialFailure(t *testing.T) {
 		err := tr.Exec("tbl", "truncate", "--json", src.Handle+"."+missingTbl)
 		require.ErrorContains(t, err, missingTbl)
 		require.Empty(t, tr.Out.String())
+		require.Contains(t, tr.ErrOut.String(), "sq: no such table: "+missingTbl)
 	})
 }
 
@@ -684,22 +687,29 @@ func TestCmdTbl_ActiveHandle(t *testing.T) {
 }
 
 // TestCmdTblTruncate_JSONMultipleSources tests that truncating tables in
-// different sources outputs one array, with each table's own source handle.
+// different sources outputs one array, with each table's own source handle. The
+// sources are separate databases that have a table of the same name, but with
+// different row counts, so that truncating via the wrong source is detected.
 func TestCmdTblTruncate_JSONMultipleSources(t *testing.T) {
 	th := testh.New(t)
-	src1 := th.Source(sakila.SL3)
-	src2 := src1.Clone()
-	src2.Handle = "@sl3_other"
-	tbl1 := th.CopyTable(true, src1, tablefq.New(sakila.TblActor), tablefq.T{}, true)
-	tbl2 := th.CopyTable(true, src1, tablefq.New(sakila.TblActor), tablefq.T{}, false)
+	newSrc := func(handle, values string) *source.Source {
+		loc := "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "test.db"))
+		src := &source.Source{Handle: handle, Location: location.Parse(drivertype.SQLite, loc)}
+		th.ExecSQL(src, "CREATE TABLE t (id INTEGER)")
+		th.ExecSQL(src, "INSERT INTO t VALUES "+values)
+		return src
+	}
+	src1, src2 := newSrc("@db1", "(1), (2)"), newSrc("@db2", "(1), (2), (3)")
+	untouched := newSrc("@db3", "(1)")
 
-	tr := testrun.New(th.Context, t, nil).Add(*src1, *src2)
-	err := tr.Exec("tbl", "truncate", "--json", "--compact", src2.Handle+"."+tbl1, src1.Handle+"."+tbl2)
+	tr := testrun.New(th.Context, t, nil).Add(*untouched, *src1, *src2)
+	err := tr.Exec("tbl", "truncate", "--json", "--compact", "@db2.t", "@db1.t")
 	require.NoError(t, err)
-	require.Equal(t, fmt.Sprintf(
-		`[{"target":%q,"table":%q,"rows_affected":%d},{"target":%q,"table":%q,"rows_affected":0}]`+"\n",
-		src2.Handle, tbl1, sakila.TblActorCount, src1.Handle, tbl2,
-	), tr.Out.String())
+	require.Equal(t, `[{"target":"@db2","table":"t","rows_affected":3},`+
+		`{"target":"@db1","table":"t","rows_affected":2}]`+"\n", tr.Out.String())
+	require.Equal(t, int64(0), th.RowCount(src1, "t"))
+	require.Equal(t, int64(0), th.RowCount(src2, "t"))
+	require.Equal(t, int64(1), th.RowCount(untouched, "t"))
 }
 
 // TestCmdTbl_ConfigFormat tests that the "format" config option selects JSON
