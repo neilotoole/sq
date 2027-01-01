@@ -130,3 +130,46 @@ func TestFormatTime_Text_Diff(t *testing.T) {
 		})
 	}
 }
+
+// TestIngestTime_Fraction verifies that a time in a CSV, JSON or JSONL file
+// keeps its fractional seconds.
+func TestIngestTime_Fraction(t *testing.T) {
+	const want = `{"id": 1, "t": "13:14:15.5"}` + "\n" +
+		`{"id": 2, "t": "13:14:15.123456789"}` + "\n" +
+		`{"id": 3, "t": "13:14:15"}` + "\n"
+
+	for _, tc := range []struct{ name, data string }{
+		{"t.csv", "id,t\n1,13:14:15.5\n2,13:14:15.123456789\n3,13:14:15\n"},
+		{"t.jsonl", `{"id":1,"t":"13:14:15.5"}` + "\n" + `{"id":2,"t":"13:14:15.123456789"}` + "\n" +
+			`{"id":3,"t":"13:14:15"}` + "\n"},
+		{"t.json", `[{"id":1,"t":"13:14:15.5"},{"id":2,"t":"13:14:15.123456789"},{"id":3,"t":"13:14:15"}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(tu.TempDir(t), tc.name)
+			require.NoError(t, os.WriteFile(path, []byte(tc.data), 0o600))
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			require.NoError(t, tr.Exec("add", path, "--handle=@times"))
+
+			tr = testrun.New(t.Context(), t, tr).Hush()
+			require.NoError(t, tr.Exec("@times.data", "--jsonl"))
+			require.Equal(t, want, tr.Out.String())
+		})
+	}
+}
+
+// TestIngestTime_Fraction_Diff verifies that sq diff --data finds a change in
+// only the fractional seconds of a time in a CSV.
+func TestIngestTime_Fraction_Diff(t *testing.T) {
+	dir := tu.TempDir(t)
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	for handle, data := range map[string]string{"left": "id,t\n1,13:14:15.5\n", "right": "id,t\n1,13:14:15.6\n"} {
+		path := filepath.Join(dir, handle+".csv")
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+		require.NoError(t, tr.Exec("add", path, "--handle=@"+handle))
+		tr = testrun.New(t.Context(), t, tr).Hush()
+	}
+
+	err := tr.Exec("diff", "@left.data", "@right.data", "--data", "--format=csv")
+	require.Equal(t, 1, errz.ExitCode(err))
+	require.Contains(t, tr.Out.String(), "-1,13:14:15.5\n+1,13:14:15.6\n")
+}

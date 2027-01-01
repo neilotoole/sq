@@ -404,8 +404,9 @@ func newTimeMungeFunc(k Kind, layout string) MungeFunc {
 
 		switch k { //nolint:exhaustive
 		case Time:
-			// REVISIT: Should time always return the canonical format?
-			return t.Format(time.TimeOnly), nil
+			// Return the time in the canonical format. It has fractional
+			// seconds only if they aren't zero.
+			return t.Format("15:04:05.999999999"), nil
 		case Date:
 			// Always return the date in the canonical format.
 			return t.Format(time.DateOnly), nil
