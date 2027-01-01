@@ -62,13 +62,13 @@ func (cfg *Config) tableNames(ctx context.Context, handle string, allowPeer func
 	return cfg.Run.MDCache.TableNames(ctx, handle)
 }
 
-// metadataOpts returns what to leave out of a table's metadata. Row counts are
-// needed only if the diff compares them, and they can be slow to get. Every
-// differ passes this for a table, even if it doesn't use the count itself, so
-// that they share one entry in the metadata cache, and a diff that compares the
-// counts gets each one only once.
+// metadataOpts returns what to leave out of a table's metadata, because it can be
+// slow to get. No diff compares foreign keys, and row counts are needed only if the
+// diff compares them. Every differ passes this for a table, even if it doesn't use
+// the count itself, so that they share one entry in the metadata cache, and a diff
+// that compares the counts gets each one only once.
 func (cfg *Config) metadataOpts() driver.MetadataOpts {
-	return driver.MetadataOpts{SkipRowCounts: !cfg.Modes.RowCount}
+	return driver.MetadataOpts{SkipRowCounts: !cfg.Modes.RowCount, SkipForeignKeys: true}
 }
 
 // Modes determines what diff modes to execute.

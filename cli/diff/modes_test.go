@@ -18,7 +18,6 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
-	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -326,7 +325,8 @@ func TestExecTableDiff_CountsUnknown_Data(t *testing.T) {
 
 			tdA := source.Table{Handle: srcA.Handle, Name: "t"}
 			tdB := source.Table{Handle: srcB.Handle, Name: "t"}
-			mdA, _, err := ru.MDCache.TableMetaPair(th.Context, tdA, tdB, driver.MetadataOpts{})
+			modes := &diff.Modes{RowCount: true, Data: true}
+			mdA, _, err := ru.MDCache.TableMetaPair(th.Context, tdA, tdB, diff.MetadataOpts(modes))
 			require.NoError(t, err)
 			mdA.Meta.RowCount = -1
 
@@ -334,7 +334,7 @@ func TestExecTableDiff_CountsUnknown_Data(t *testing.T) {
 			pr.EnableColor(false)
 			hasDiffs, err := diff.ExecTableDiff(th.Context, &diff.Config{
 				Run:              ru,
-				Modes:            &diff.Modes{RowCount: true, Data: true},
+				Modes:            modes,
 				Lines:            3,
 				HunkMaxSize:      100,
 				Printing:         pr,

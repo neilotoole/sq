@@ -144,11 +144,13 @@ FROM DUAL`
 	// Load constraints, indexes and triggers in bulk for the selected schema.
 	// The Assign* helpers route each result to its owning table, and
 	// LinkForeignKeys derives FK.Incoming across the whole source.
-	allFKs, err := getOracleForeignKeys(ctx, db, schema, "")
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		allFKs, fkErr := getOracleForeignKeys(ctx, db, schema, "")
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		metadata.AssignForeignKeys(log, md.Tables, allFKs)
 	}
-	metadata.AssignForeignKeys(log, md.Tables, allFKs)
 
 	allUCs, err := getOracleUniqueConstraints(ctx, db, schema, "")
 	if err != nil {
@@ -393,15 +395,17 @@ WHERE t.owner = :1 AND t.table_name = :2`
 		return tblMeta, nil
 	}
 
-	outgoing, err := getOracleForeignKeys(ctx, db, owner, tblName)
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		outgoing, fkErr := getOracleForeignKeys(ctx, db, owner, tblName)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		incoming, fkErr := getOracleIncomingFKs(ctx, db, owner, tblName)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 	}
-	incoming, err := getOracleIncomingFKs(ctx, db, owner, tblName)
-	if err != nil {
-		return nil, err
-	}
-	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
 	tblMeta.UniqueConstraints, err = getOracleUniqueConstraints(ctx, db, owner, tblName)
 	if err != nil {

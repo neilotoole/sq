@@ -59,11 +59,9 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, opts driver.Me
 		md, err = sourceMetadata(ctx, c, g.src, noSchema)
 		return err
 	})
-	if md != nil && opts.SkipRowCounts {
-		// The counts came with the other metadata, but SkipRowCounts means the
-		// same on every driver.
+	if md != nil {
 		for _, tbl := range md.Tables {
-			tbl.RowCount = -1
+			applyMetadataOpts(tbl, opts)
 		}
 	}
 	return md, err
@@ -76,10 +74,21 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string, opts driver.Me
 		md, err = tableMetadata(ctx, c, tblName)
 		return err
 	})
-	if md != nil && opts.SkipRowCounts {
-		md.RowCount = -1 // As in SourceMetadata.
+	if md != nil {
+		applyMetadataOpts(md, opts)
 	}
 	return md, err
+}
+
+// applyMetadataOpts removes what opts leaves out from md. BigQuery returns it with
+// the other metadata, but the options mean the same on every driver.
+func applyMetadataOpts(md *metadata.Table, opts driver.MetadataOpts) {
+	if opts.SkipRowCounts {
+		md.RowCount = -1
+	}
+	if opts.SkipForeignKeys {
+		md.FK = nil
+	}
 }
 
 // DBSemver implements driver.Grip. It always returns an error: see

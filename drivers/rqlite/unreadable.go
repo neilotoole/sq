@@ -36,7 +36,8 @@ import (
 // If cause says that there's no such table, it could mean that tblName was
 // dropped, or that a table it reads is missing. If tblName is still in
 // sqlite_master, it's the latter.
-func getUnreadableTable(ctx context.Context, db sqlz.DB, tblName string, cause error) (*metadata.Table, error) {
+func getUnreadableTable(ctx context.Context, db sqlz.DB, tblName string, opts driver.MetadataOpts, cause error,
+) (*metadata.Table, error) {
 	if !isUnreadableErr(cause) {
 		return nil, nil //nolint:nilnil // Documented: not an unreadable table or view.
 	}
@@ -56,11 +57,13 @@ func getUnreadableTable(ctx context.Context, db sqlz.DB, tblName string, cause e
 	if tblMeta.Triggers, err = getTableTriggers(ctx, db, name); err != nil {
 		return nil, err
 	}
-	incoming, err := getTableIncomingFKs(ctx, db, name)
-	if err != nil {
-		return nil, errz.Wrapf(err, "rqlite: failed to read incoming foreign keys for {%s}", name)
+	if !opts.SkipForeignKeys {
+		incoming, fkErr := getTableIncomingFKs(ctx, db, name)
+		if fkErr != nil {
+			return nil, errz.Wrapf(fkErr, "rqlite: failed to read incoming foreign keys for {%s}", name)
+		}
+		tblMeta.FK = metadata.NewFKGroup(nil, incoming)
 	}
-	tblMeta.FK = metadata.NewFKGroup(nil, incoming)
 	return tblMeta, nil
 }
 

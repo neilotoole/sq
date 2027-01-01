@@ -208,12 +208,14 @@ func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string, 
 		progress.Incr(gCtx, 1)
 		return err
 	})
-	g.Go(func() error {
-		var err error
-		fks, err = getForeignKeys(gCtx, db, sess, filter)
-		progress.Incr(gCtx, 1)
-		return err
-	})
+	if !opts.SkipForeignKeys {
+		g.Go(func() error {
+			var err error
+			fks, err = getForeignKeys(gCtx, db, sess, filter)
+			progress.Incr(gCtx, 1)
+			return err
+		})
+	}
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}

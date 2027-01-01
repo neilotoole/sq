@@ -200,13 +200,16 @@ func TestCache_MetadataOpts(t *testing.T) {
 		opts driver.MetadataOpts
 		want int64
 	}{
+		{opts: driver.MetadataOpts{SkipRowCounts: true, SkipForeignKeys: true}, want: -1},
 		{opts: driver.MetadataOpts{SkipRowCounts: true}, want: -1},
+		{opts: driver.MetadataOpts{SkipForeignKeys: true}, want: sakila.TblActorCount},
 		{opts: driver.MetadataOpts{}, want: sakila.TblActorCount},
-		{opts: driver.MetadataOpts{SkipRowCounts: true}, want: -1},
+		{opts: driver.MetadataOpts{SkipRowCounts: true, SkipForeignKeys: true}, want: -1},
 	} {
 		r, err := c.TableMeta(ctx, tbl, tc.opts)
 		require.NoError(t, err)
 		require.Equal(t, tc.want, r.Meta.RowCount)
+		require.Equal(t, tc.opts.SkipForeignKeys, r.Meta.FK == nil)
 
 		r1, r2, err := c.TableMetaPair(ctx, tbl, tbl, tc.opts)
 		require.NoError(t, err)
@@ -216,6 +219,7 @@ func TestCache_MetadataOpts(t *testing.T) {
 		md, err := c.SourceMeta(ctx, src.Handle, tc.opts)
 		require.NoError(t, err)
 		require.Equal(t, tc.want, md.Table(sakila.TblActor).RowCount)
+		require.Equal(t, tc.opts.SkipForeignKeys, md.Table(sakila.TblActor).FK == nil)
 
 		md1, md2, err := c.SourceMetaPair(ctx, src, src, tc.opts)
 		require.NoError(t, err)

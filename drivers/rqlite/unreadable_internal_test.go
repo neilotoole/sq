@@ -633,6 +633,47 @@ func TestMetadata_Unreadable_OneConnection(t *testing.T) {
 	}
 }
 
+// TestMetadata_SkipForeignKeys verifies that with SkipForeignKeys, no query looks for
+// foreign keys, whether or not the table can be read. SQLite has to search every table
+// for the keys that reference a table, which slows down reading many tables.
+func TestMetadata_SkipForeignKeys(t *testing.T) {
+	s := newSQLiteServer(t,
+		`CREATE TABLE actor (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE film (id INTEGER PRIMARY KEY, a REFERENCES actor, b REFERENCES broken (x))`,
+		`CREATE VIEW vw AS SELECT id FROM actor`,
+		`CREATE VIEW broken AS SELECT x FROM gone`,
+	)
+	count := 0
+	s.beforeQuery = func(query string) any {
+		if strings.Contains(query, "pragma_foreign_key_list") {
+			count++
+		}
+		return nil
+	}
+
+	for _, name := range []string{"actor", "film", "vw", "broken"} {
+		with, err := getTableMetadata(t.Context(), s.db, name, driver.MetadataOpts{})
+		require.NoError(t, err)
+		require.Equal(t, name != "vw", with.FK != nil, name)
+		require.Equal(t, name == "broken", with.Error != "", name)
+
+		count = 0
+		without, err := getTableMetadata(t.Context(), s.db, name, driver.MetadataOpts{SkipForeignKeys: true})
+		require.NoError(t, err)
+		require.Nil(t, without.FK, name)
+		require.Zero(t, count, name)
+		with.FK = nil
+		require.Equal(t, with, without)
+	}
+
+	_, err := getAllTableMetadata(t.Context(), s.db, "main", driver.MetadataOpts{SkipForeignKeys: true})
+	require.NoError(t, err)
+	require.Zero(t, count)
+	_, err = getAllTableMetadata(t.Context(), s.db, "main", driver.MetadataOpts{})
+	require.NoError(t, err)
+	require.Positive(t, count)
+}
+
 // TestMetadata_TriggerWithViewName verifies that a view that has the same name as a
 // trigger is described as a view.
 func TestMetadata_TriggerWithViewName(t *testing.T) {

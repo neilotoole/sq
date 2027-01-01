@@ -213,7 +213,8 @@ func TestTableMetadata_Types(t *testing.T) {
 			require.Equal(t, tc.wantView, got.ViewDefinition)
 			require.Len(t, got.Columns, 1)
 
-			noCounts, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), tc.name, driver.MetadataOpts{SkipRowCounts: true})
+			noCounts, err := openGrip(t, f, testSource()).
+				TableMetadata(t.Context(), tc.name, driver.MetadataOpts{SkipRowCounts: true})
 			require.NoError(t, err)
 			got.RowCount = -1
 			require.Equal(t, got, noCounts)
@@ -259,6 +260,17 @@ func TestSourceMetadata(t *testing.T) {
 	for _, tbl := range noCounts.Tables {
 		require.EqualValues(t, -1, tbl.RowCount, tbl.Name)
 	}
+
+	noFKs, err := openGrip(t, f, src).SourceMetadata(t.Context(), false, driver.MetadataOpts{SkipForeignKeys: true})
+	require.NoError(t, err)
+	require.Equal(t, got.TableNames(), noFKs.TableNames())
+	for _, tbl := range noFKs.Tables {
+		require.Nil(t, tbl.FK, tbl.Name)
+	}
+	film, err := openGrip(t, f, src).TableMetadata(t.Context(), "film", driver.MetadataOpts{SkipForeignKeys: true})
+	require.NoError(t, err)
+	require.Equal(t, noFKs.Table("film"), film)
+	require.Equal(t, got.Table("film").Columns, film.Columns)
 
 	overview, err := openGrip(t, f, src).SourceMetadata(t.Context(), true, driver.MetadataOpts{})
 	require.NoError(t, err)

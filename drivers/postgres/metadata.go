@@ -306,13 +306,15 @@ current_setting('server_version'), version(), "current_user"()`
 	// loader is a single catalog query over every table in the schema; a table
 	// dropped mid-query by concurrent DDL is retried (loadWithRetry) so the
 	// scan doesn't fail on transient churn.
-	allFKs, err := loadWithRetry(ctx, func() ([]*metadata.ForeignKey, error) {
-		return getPgForeignKeys(ctx, db, "")
-	})
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		allFKs, fkErr := loadWithRetry(ctx, func() ([]*metadata.ForeignKey, error) {
+			return getPgForeignKeys(ctx, db, "")
+		})
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		metadata.AssignForeignKeys(log, md.Tables, allFKs)
 	}
-	metadata.AssignForeignKeys(log, md.Tables, allFKs)
 
 	allUCs, err := loadWithRetry(ctx, func() ([]*metadata.UniqueConstraint, error) {
 		return getPgUniqueConstraints(ctx, db, "")
@@ -820,7 +822,7 @@ ORDER BY a.attnum`
 // For views, only ViewDefinition is fetched. For base tables, FKs, unique
 // constraints, check constraints, triggers, and indexes are loaded.
 // All other relation types are skipped.
-func populateTableExtras(ctx context.Context, db sqlz.DB, tblMeta *metadata.Table) error {
+func populateTableExtras(ctx context.Context, db sqlz.DB, tblMeta *metadata.Table, opts driver.MetadataOpts) error {
 	if tblMeta.TableType == sqlz.TableTypeView {
 		defs, err := getPgViewDefinitions(ctx, db, tblMeta.Name)
 		if err != nil {
@@ -843,21 +845,24 @@ func populateTableExtras(ctx context.Context, db sqlz.DB, tblMeta *metadata.Tabl
 		return nil
 	}
 
-	keys, err := getPgForeignKeys(ctx, db, tblMeta.Name)
-	if err != nil {
-		return err
-	}
-	var outgoing, incoming []*metadata.ForeignKey
-	for _, fk := range keys {
-		if fk.Table == tblMeta.Name {
-			outgoing = append(outgoing, fk)
+	if !opts.SkipForeignKeys {
+		keys, fkErr := getPgForeignKeys(ctx, db, tblMeta.Name)
+		if fkErr != nil {
+			return fkErr
 		}
-		if fk.RefSchema == "" && fk.RefTable == tblMeta.Name {
-			incoming = append(incoming, fk)
+		var outgoing, incoming []*metadata.ForeignKey
+		for _, fk := range keys {
+			if fk.Table == tblMeta.Name {
+				outgoing = append(outgoing, fk)
+			}
+			if fk.RefSchema == "" && fk.RefTable == tblMeta.Name {
+				incoming = append(incoming, fk)
+			}
 		}
+		tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 	}
-	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
+	var err error
 	tblMeta.UniqueConstraints, err = getPgUniqueConstraints(ctx, db, tblMeta.Name)
 	if err != nil {
 		return err

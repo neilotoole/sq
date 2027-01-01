@@ -316,11 +316,13 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	// the schema level in batched queries. LinkForeignKeys derives incoming
 	// edges across tables as the final step.
 	log := lg.FromContext(ctx)
-	fks, err := getSchemaForeignKeys(ctx, db, schema)
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		fks, fkErr := getSchemaForeignKeys(ctx, db, schema)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		metadata.AssignForeignKeys(log, md.Tables, fks)
 	}
-	metadata.AssignForeignKeys(log, md.Tables, fks)
 
 	ucs, err := getSchemaUniqueConstraints(ctx, db, schema)
 	if err != nil {
@@ -539,15 +541,17 @@ LIMIT 1`
 	}
 	applyGeneratedColumns(tbl.Columns, genCols)
 
-	outgoing, err := getTableForeignKeys(ctx, db, schemaName, tblName)
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		outgoing, fkErr := getTableForeignKeys(ctx, db, schemaName, tblName)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		incoming, fkErr := getTableIncomingFKs(ctx, db, schemaName, tblName)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		tbl.FK = metadata.NewFKGroup(outgoing, incoming)
 	}
-	incoming, err := getTableIncomingFKs(ctx, db, schemaName, tblName)
-	if err != nil {
-		return nil, err
-	}
-	tbl.FK = metadata.NewFKGroup(outgoing, incoming)
 
 	tbl.UniqueConstraints, err = getTableUniqueConstraints(ctx, db, schemaName, tblName)
 	if err != nil {

@@ -263,15 +263,17 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 		return tblMeta, nil
 	}
 
-	outgoing, err := getMySQLForeignKeys(ctx, db, tblName)
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		outgoing, fkErr := getMySQLForeignKeys(ctx, db, tblName)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		incoming, fkErr := getMySQLIncomingFKs(ctx, db, tblName)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 	}
-	incoming, err := getMySQLIncomingFKs(ctx, db, tblName)
-	if err != nil {
-		return nil, err
-	}
-	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
 	tblMeta.UniqueConstraints, err = getMySQLUniqueConstraints(ctx, db, tblName)
 	if err != nil {
@@ -802,11 +804,13 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv 
 	if !noSchema {
 		log := lg.FromContext(ctx)
 
-		allFKs, err := getMySQLForeignKeys(ctx, db, "")
-		if err != nil {
-			return nil, err
+		if !opts.SkipForeignKeys {
+			allFKs, err := getMySQLForeignKeys(ctx, db, "")
+			if err != nil {
+				return nil, err
+			}
+			metadata.AssignForeignKeys(log, md.Tables, allFKs)
 		}
-		metadata.AssignForeignKeys(log, md.Tables, allFKs)
 
 		allUCs, err := getMySQLUniqueConstraints(ctx, db, "")
 		if err != nil {

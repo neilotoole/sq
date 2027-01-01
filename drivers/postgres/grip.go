@@ -62,7 +62,7 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string, opts driver.Me
 	if err != nil {
 		return nil, err
 	}
-	if err = populateTableExtras(ctx, g.db, tblMeta); err != nil {
+	if err = populateTableExtras(ctx, g.db, tblMeta, opts); err != nil {
 		return nil, err
 	}
 	return tblMeta, nil

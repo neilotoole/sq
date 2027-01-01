@@ -327,7 +327,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, opts driv
 	if err == nil {
 		return tblMeta, nil
 	}
-	unreadable, unreadableErr := getUnreadableTable(ctx, db, tblName, err)
+	unreadable, unreadableErr := getUnreadableTable(ctx, db, tblName, opts, err)
 	if unreadableErr != nil || unreadable != nil {
 		return unreadable, unreadableErr
 	}
@@ -502,15 +502,17 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, o
 
 	applyTableDDLMetadata(ctx, ddl, tblMeta)
 
-	outgoing, err := getTableForeignKeys(ctx, db, tblMeta.Name)
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		outgoing, fkErr := getTableForeignKeys(ctx, db, tblMeta.Name)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		incoming, fkErr := getTableIncomingFKs(ctx, db, tblMeta.Name)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 	}
-	incoming, err := getTableIncomingFKs(ctx, db, tblMeta.Name)
-	if err != nil {
-		return nil, err
-	}
-	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
 	tblMeta.UniqueConstraints, tblMeta.Indexes, err = getTableIndexes(ctx, db, tblMeta.Name)
 	if err != nil {
@@ -1040,11 +1042,13 @@ func completeTableMetadata(ctx context.Context, db sqlz.DB, tblMetas []*metadata
 
 		applyTableDDLMetadata(ctx, ddl, tblMeta)
 
-		outgoing, err := getTableForeignKeys(ctx, db, tblMeta.Name)
-		if err != nil {
-			return nil, err
+		if !opts.SkipForeignKeys {
+			outgoing, fkErr := getTableForeignKeys(ctx, db, tblMeta.Name)
+			if fkErr != nil {
+				return nil, fkErr
+			}
+			tblMeta.FK = metadata.NewFKGroup(outgoing, nil)
 		}
-		tblMeta.FK = metadata.NewFKGroup(outgoing, nil)
 
 		tblMeta.UniqueConstraints, tblMeta.Indexes, err = getTableIndexes(ctx, db, tblMeta.Name)
 		if err != nil {

@@ -493,7 +493,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, opts driv
 	if err == nil {
 		return tblMeta, nil
 	}
-	unreadable, unreadableErr := getUnreadableTable(ctx, db, tblName, err)
+	unreadable, unreadableErr := getUnreadableTable(ctx, db, tblName, opts, err)
 	if unreadableErr != nil || unreadable != nil {
 		return unreadable, unreadableErr
 	}
@@ -638,15 +638,17 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, o
 
 	applyTableDDLMetadata(ctx, ddl, tblMeta)
 
-	outgoing, fkErr := getTableForeignKeys(ctx, db, tblMeta.Name)
-	if fkErr != nil {
-		return nil, errz.Wrapf(fkErr, "rqlite: failed to read foreign keys for {%s}", tblMeta.Name)
+	if !opts.SkipForeignKeys {
+		outgoing, fkErr := getTableForeignKeys(ctx, db, tblMeta.Name)
+		if fkErr != nil {
+			return nil, errz.Wrapf(fkErr, "rqlite: failed to read foreign keys for {%s}", tblMeta.Name)
+		}
+		incoming, fkErr := getTableIncomingFKs(ctx, db, tblMeta.Name)
+		if fkErr != nil {
+			return nil, errz.Wrapf(fkErr, "rqlite: failed to read incoming foreign keys for {%s}", tblMeta.Name)
+		}
+		tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 	}
-	incoming, fkErr := getTableIncomingFKs(ctx, db, tblMeta.Name)
-	if fkErr != nil {
-		return nil, errz.Wrapf(fkErr, "rqlite: failed to read incoming foreign keys for {%s}", tblMeta.Name)
-	}
-	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
 	idxs, err := getIndexes(ctx, db, tblMeta.Name)
 	if err != nil {
@@ -893,9 +895,11 @@ func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, opt
 	if err != nil {
 		return nil, err
 	}
-	allFKs, err := getAllForeignKeys(ctx, db)
-	if err != nil {
-		return nil, errz.Wrap(err, "rqlite: failed to read foreign keys")
+	var allFKs map[string][]*metadata.ForeignKey
+	if !opts.SkipForeignKeys {
+		if allFKs, err = getAllForeignKeys(ctx, db); err != nil {
+			return nil, errz.Wrap(err, "rqlite: failed to read foreign keys")
+		}
 	}
 	allIndexes, err := getIndexes(ctx, db, "")
 	if err != nil {

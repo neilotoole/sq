@@ -308,13 +308,15 @@ GROUP BY database_id) AS total_size_bytes`
 	// and LinkForeignKeys derives FK.Incoming across the whole source. Each
 	// bulk loader is retried if it loses a lock race against concurrent DDL
 	// and is chosen as a deadlock victim (loadWithRetry).
-	allFKs, err := loadWithRetry(ctx, func() ([]*metadata.ForeignKey, error) {
-		return getMSSQLForeignKeys(ctx, db, catalog, schema, "")
-	})
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		allFKs, fkErr := loadWithRetry(ctx, func() ([]*metadata.ForeignKey, error) {
+			return getMSSQLForeignKeys(ctx, db, catalog, schema, "")
+		})
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		metadata.AssignForeignKeys(log, md.Tables, allFKs)
 	}
-	metadata.AssignForeignKeys(log, md.Tables, allFKs)
 
 	allChecks, err := loadWithRetry(ctx, func() ([]*metadata.CheckConstraint, error) {
 		return getMSSQLCheckConstraints(ctx, db, schema, "")
@@ -531,15 +533,11 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog, //nolint:revi
 		return tblMeta, nil
 	}
 
-	outgoing, err := getMSSQLForeignKeys(ctx, db, tblCatalog, tblSchema, tblName)
-	if err != nil {
-		return nil, err
+	if !opts.SkipForeignKeys {
+		if tblMeta.FK, err = getMSSQLFKGroup(ctx, db, tblCatalog, tblSchema, tblName); err != nil {
+			return nil, err
+		}
 	}
-	incoming, err := getMSSQLIncomingFKs(ctx, db, tblSchema, tblName)
-	if err != nil {
-		return nil, err
-	}
-	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
 
 	tblMeta.CheckConstraints, err = getMSSQLCheckConstraints(ctx, db, tblSchema, tblName)
 	if err != nil {
@@ -698,6 +696,21 @@ WHERE s.name = @p1
 		return nil, nil, errw(err)
 	}
 	return indexes, ucs, nil
+}
+
+// getMSSQLFKGroup returns the outgoing and incoming foreign keys of the table
+// tblName, or nil if it has none.
+func getMSSQLFKGroup(ctx context.Context, db sqlz.DB, tblCatalog, tblSchema, tblName string,
+) (*metadata.FKGroup, error) {
+	outgoing, err := getMSSQLForeignKeys(ctx, db, tblCatalog, tblSchema, tblName)
+	if err != nil {
+		return nil, err
+	}
+	incoming, err := getMSSQLIncomingFKs(ctx, db, tblSchema, tblName)
+	if err != nil {
+		return nil, err
+	}
+	return metadata.NewFKGroup(outgoing, incoming), nil
 }
 
 // getMSSQLForeignKeys returns the outgoing foreign keys for tables in

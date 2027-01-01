@@ -103,6 +103,11 @@ type MetadataOpts struct {
 	// Getting the other metadata can still run the query of a view. SQLite has to,
 	// to find the kind of a column that has no declared type, such as sum(x).
 	SkipRowCounts bool
+
+	// SkipForeignKeys leaves each table's [metadata.Table.FK] nil. Some databases
+	// have to search every table for the foreign keys that reference one table, so
+	// reading the metadata of many tables one at a time is slow with them.
+	SkipForeignKeys bool
 }
 
 // DefaultQualifyTable implements [Grip.QualifyTable] for a source src whose
