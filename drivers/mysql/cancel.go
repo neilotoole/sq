@@ -733,8 +733,13 @@ func mayWrite(toks []string) bool {
 	if len(toks) == 0 {
 		return false
 	}
-	if !slices.Contains(readVerbs, strings.ToUpper(toks[0])) {
+	verb := strings.ToUpper(toks[0])
+	if !slices.Contains(readVerbs, verb) {
 		return true
+	}
+	if slices.Contains([]string{"EXPLAIN", "DESCRIBE", "DESC"}, verb) &&
+		!slices.ContainsFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "ANALYZE") }) {
+		return false // It doesn't run the statement.
 	}
 	for i, tok := range toks {
 		switch strings.ToUpper(tok) {

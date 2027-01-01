@@ -1108,8 +1108,11 @@ func isWordByte(c byte) bool {
 
 // FirstVerb returns the [Stmt.Verb] of the first statement of sql, or [io.EOF] if there's
 // none. It reads no further than it needs to, and so it's fast even if the statement has
-// a lot of data, as an INSERT can. It also doesn't see an error in what follows. It's not
-// for rules with GoBatches or with MySQL's version comments, which can hold the verb.
+// a lot of data, as an INSERT can. It also doesn't see an error in what follows.
+//
+// It takes any semicolon for the end of the statement. So it's only for a database in
+// which none can come before the verb, such as SQLite or ClickHouse. In Oracle, a WITH
+// clause can have a function, with semicolons in its body.
 func FirstVerb(sql string, rules *Rules) (string, error) {
 	s := New(strings.NewReader(sql), rules)
 	scan := verbScanner{rules: rules}

@@ -3,9 +3,7 @@ package driver
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"io"
-	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -127,65 +125,4 @@ func DefaultStmtClass(stmt sqlsplit.Stmt, execModeFor func(string) (dialect.Exec
 		mode, err := execModeFor(stmt.Verb)
 		return StmtClass{Query: err == nil && mode == dialect.ExecModeQuery}
 	}
-}
-
-// MayWrite returns true if query, which has started to return its results from the
-// database of drvr, isn't known to only read. It can have more than one statement. It
-// isn't run. MayWrite doesn't know what a function does. It asks drvr, if that's a
-// QueryWriteDetector.
-func MayWrite(drvr SQLDriver, query string) bool {
-	if d, ok := drvr.(QueryWriteDetector); ok {
-		return d.QueryMayWrite(query, true)
-	}
-	scripter, ok := drvr.(Scripter)
-	if !ok {
-		return true
-	}
-	rules := scripter.ScriptSupport().Rules
-	// An INSERT can have a lot of data, and sq may be about to exit, so don't read it.
-	if verb, err := sqlsplit.FirstVerb(query, rules); err == nil && verbWrites(verb) {
-		return true
-	}
-	splitter := sqlsplit.New(strings.NewReader(query), rules)
-	for {
-		stmt, err := splitter.Next()
-		if err != nil {
-			return !errors.Is(err, io.EOF)
-		}
-		if stmtMayWrite(stmt, rules) {
-			return true
-		}
-	}
-}
-
-// verbWrites returns true if a statement with verb, which is a [sqlsplit.Stmt.Verb], isn't
-// known to only read, whatever follows. It's for the databases whose driver isn't a
-// QueryWriteDetector.
-func verbWrites(verb string) bool {
-	switch verb {
-	case "SELECT", "VALUES", "TABLE", "FROM", "SHOW", "DESCRIBE", "DESC", "SUMMARIZE", "PIVOT", "UNPIVOT", "LIST", "SET":
-		return false
-	case "", "EXPLAIN", "PRAGMA":
-		return false // See stmtMayWrite.
-	default:
-		return true
-	}
-}
-
-// stmtMayWrite is MayWrite for one statement, if there's no QueryWriteDetector.
-func stmtMayWrite(stmt sqlsplit.Stmt, rules *sqlsplit.Rules) bool {
-	var word string
-	switch stmt.Verb {
-	case "":
-		// If it's not a query in parentheses, it can be a block with a label.
-		return !strings.HasPrefix(stmt.Text, "(")
-	case "EXPLAIN":
-		word = "ANALYZE" // It runs the statement.
-	case "PRAGMA":
-		word = "=" // As in "PRAGMA journal_mode = WAL".
-	default:
-		return verbWrites(stmt.Verb)
-	}
-	has, err := sqlsplit.HasWord(stmt, rules, word)
-	return has || err != nil
 }

@@ -372,21 +372,14 @@ func ctxDoneErr(ctx context.Context, err error) error {
 }
 
 // canceledQueryErr returns the error to report for query, which ended with err. That's
-// err, unless ctx was canceled and query may have written something. Arg started is true
-// if query had started to return its results. Some databases, such as SQLite, have by then
-// saved all that it writes. If it hadn't, only a driver.QueryWriteDetector can say.
+// err, unless ctx was canceled and query may have written something: see
+// driver.QueryWriteDetector. Arg started is that of QueryMayWrite.
 func canceledQueryErr(ctx context.Context, grip driver.Grip, query string, started bool, err error) error {
 	if !errors.Is(err, context.Canceled) || !errors.Is(ctx.Err(), context.Canceled) ||
 		errz.Has[*driver.CanceledWriteError](err) {
 		return err
 	}
-	var mayWrite bool
-	if started {
-		mayWrite = driver.MayWrite(grip.SQLDriver(), query)
-	} else if d, ok := grip.SQLDriver().(driver.QueryWriteDetector); ok {
-		mayWrite = d.QueryMayWrite(query, false)
-	}
-	if mayWrite {
+	if d, ok := grip.SQLDriver().(driver.QueryWriteDetector); ok && d.QueryMayWrite(query, started) {
 		return driver.NewCanceledWriteError(err)
 	}
 	return err

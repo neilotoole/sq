@@ -96,7 +96,12 @@ func TestCancel_WriteReturnsRows(t *testing.T) {
 				require.ErrorIs(t, err, context.Canceled)
 				require.False(t, errz.Has[*driver.CanceledWriteError](err), "it only reads")
 
-				err = query(numbers + "INSERT INTO t SELECT a FROM x RETURNING a")
+				write := numbers + "INSERT INTO t SELECT a FROM x RETURNING a"
+				if typ == drivertype.DuckDB && name != "QuerySQL" {
+					// DuckDB also has this, which looks more like a query.
+					write = "WITH x AS (INSERT INTO t SELECT range FROM range(50000) RETURNING a) SELECT a FROM x"
+				}
+				err = query(write)
 				require.ErrorIs(t, err, context.Canceled)
 				require.True(t, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
 				db, err := grip.DB(th.Context)

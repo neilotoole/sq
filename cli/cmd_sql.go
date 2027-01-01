@@ -398,7 +398,13 @@ func execSQLUnsplit(ctx context.Context, ru *run.Run, fromSrc *source.Source, gr
 // it's not known.
 func setDataWritten(ru *run.Run, grip driver.Grip, stmt string) {
 	// Without an output file, nothing needs it, and stmt can be long.
-	ru.DataWritten = ru.OutputFile != nil && driver.MayWrite(grip.SQLDriver(), stmt)
+	ru.DataWritten = ru.OutputFile != nil && stmtMayWrite(grip, stmt)
+}
+
+// stmtMayWrite returns true if stmt, which has returned results, isn't known to only read.
+func stmtMayWrite(grip driver.Grip, stmt string) bool {
+	d, ok := grip.SQLDriver().(driver.QueryWriteDetector)
+	return !ok || d.QueryMayWrite(stmt, true)
 }
 
 // checkReadOnlyEscape returns an error if stmt could write to a database, although
@@ -578,6 +584,12 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	affected, waitErr := inserter.Wait() // Stop for the writer to finish processing
 	elapsed := time.Since(start)
 	if err := joinWriterErr(queryErr, waitErr); err != nil {
+		if queryErr == nil && errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) &&
+			stmtMayWrite(fromGrip, args[0]) {
+			// The query has completed. If it's a DELETE ... RETURNING, for example, its rows
+			// are gone from the source, although they weren't inserted.
+			err = driver.NewCanceledWriteError(err)
+		}
 		return errz.Wrapf(err, "insert %s.%s failed", destSrc.Handle, destTbl)
 	}
 
