@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/mysql"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -443,13 +445,31 @@ func TestGetOptionsEditableText_Hidden(t *testing.T) {
 	RegisterDefaultOpts(reg)
 	key := driver.OptJoinEngine.Key()
 	for _, verbose := range []bool{false, true} {
-		got, err := getOptionsEditableText(reg, options.Options{}, verbose)
-		require.NoError(t, err)
+		got := getOptionsEditableText(reg, options.Options{}, verbose)
 		require.Contains(t, got, driver.OptIngestCache.Key())
 		require.NotContains(t, got, key)
 
-		got, err = getOptionsEditableText(reg, options.Options{key: driver.JoinEngineDuckDB}, verbose)
-		require.NoError(t, err)
+		got = getOptionsEditableText(reg, options.Options{key: driver.JoinEngineDuckDB}, verbose)
 		require.Contains(t, got, key+": "+driver.JoinEngineDuckDB)
+	}
+}
+
+// TestGetOptionsEditableText_RoundTrip checks that saving the text to edit
+// without a change keeps the value of each option. A value that ends in line
+// breaks must not absorb the blank line that follows it in the text.
+func TestGetOptionsEditableText_RoundTrip(t *testing.T) {
+	reg := &options.Registry{}
+	RegisterDefaultOpts(reg)
+	for _, verbose := range []bool{false, true} {
+		for _, val := range []string{"? %H", "a\tb", "a\n", "a\n\n", "a\n\n\n", "a    \n", "a\n  b"} {
+			t.Run(fmt.Sprintf("verbose_%v/%q", verbose, val), func(t *testing.T) {
+				want := options.Options{OptTimeFormat.Key(): val, OptDateFormat.Key(): "DateOnly"}
+				text := getOptionsEditableText(reg, want, verbose)
+
+				got := options.Options{}
+				require.NoError(t, ioz.UnmarshallYAML([]byte(text), &got))
+				require.Equal(t, want, got)
+			})
+		}
 	}
 }
