@@ -169,7 +169,8 @@ If you pipe the output to a command that exits early, such as `head`, the script
 has output to write. Statements without output still run until then.
 
 With `--xlsx`, `sq` writes the file once the script ends. Until then, the results are held in
-memory, and every statement runs even if the output can't be written.
+memory, and every statement runs even if the file can't be written. But if a value is
+[too long for a cell](/docs/output#xlsx), the script stops, as it does if a statement fails.
 
 If a statement fails, `stdout` still gets an XLSX file if there are any results. Its last worksheet
 can be incomplete. With `--output`, no file is written, unless it's a named pipe or a device. Those
