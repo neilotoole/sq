@@ -44,20 +44,20 @@ func TestScore(t *testing.T) {
 		ev   Evidence
 		want float64
 	}{
-		{"names", "id,name,joined/1,Alice,2024-01-02/2,Bob,2024-02-03/3,Cara,2024-03-04", OtherKind, 0.9973864},
-		{"record", "1,Alice,2024-01-02/2,Bob,2024-02-03/3,Cara,2024-03-04", SameKinds, 0.0046581},
-		{"blank_name", "name,,note/Alice,12,x/Bob,7,/Cara,5,z", SameKinds, 0.8645302},
+		{"names", "id,name,joined/1,Alice,2024-01-02/2,Bob,2024-02-03/3,Cara,2024-03-04", OtherKind, 0.9981099},
+		{"record", "1,Alice,2024-01-02/2,Bob,2024-02-03/3,Cara,2024-03-04", SameKinds, 0.0043998},
+		{"blank_name", "name,,note/Alice,12,x/Bob,7,/Cara,5,z", SameKinds, 0.9216669},
 		{
 			"text_names", "First Name,City,Status/Alice Smith,Paris,active/Bob Jones,Oslo,inactive/" +
-				"Cara Lee,Rome,active/Dan Wu,Lima,active", AllText, 0.9833863,
+				"Cara Lee,Rome,active/Dan Wu,Lima,active", AllText, 0.9657493,
 		},
 		{
 			"text_record", "Alice Smith,Paris,active/Bob Jones,Oslo,inactive/Cara Lee,Rome,active/" +
-				"Dan Wu,Lima,active/Eve Roy,Kyiv,inactive", Repeats, 0.0098093,
+				"Dan Wu,Lima,active/Eve Roy,Kyiv,inactive", Repeats, 0.0117120,
 		},
 		{
 			"text_chinese", "姓名,城市,状态/王伟,北京,启用/李娜,上海,停用/张敏,广州,启用/" +
-				"刘洋,深圳,启用/陈静,杭州,停用", AllText, 0.5568237,
+				"刘洋,深圳,启用/陈静,杭州,停用", AllText, 0.5883321,
 		},
 	}
 	m, err := Default()

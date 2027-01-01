@@ -1,0 +1,74 @@
+{
+  "data": {
+    "datagov-train.jsonl.gz": "f7f3db6cd4a3f45aa4f2532c3bbe0829564e5bd5fb6915ac9f5713cfc12420e7"
+  },
+  "files": 7582,
+  "publishers": 90,
+  "settings": {
+    "lengths": [
+      2,
+      3,
+      4,
+      6,
+      11,
+      21,
+      51,
+      256
+    ],
+    "folds": 8,
+    "threshold": 0.5,
+    "languages": {
+      "": 1,
+      "latin": 0.15,
+      "arabic": 0.08,
+      "han": 0.08
+    },
+    "max_names": 1000,
+    "min_publishers": 5,
+    "trees": {
+      "max_iter": 100,
+      "max_leaf_nodes": 8,
+      "learning_rate": 0.08,
+      "min_samples_leaf": 40,
+      "l2_regularization": 1,
+      "early_stopping": false,
+      "random_state": 0
+    }
+  },
+  "packages": {
+    "numpy": "2.6.0",
+    "scikit-learn": "1.10.0"
+  },
+  "crossval_columns": [
+    "headers",
+    "headers missed",
+    "data",
+    "data read as a header"
+  ],
+  "crossval": {
+    "real words": [
+      105376,
+      591,
+      105376,
+      743
+    ],
+    "latin": [
+      105376,
+      1715,
+      105376,
+      581
+    ],
+    "arabic": [
+      105376,
+      1131,
+      105376,
+      1514
+    ],
+    "han": [
+      105376,
+      3996,
+      105376,
+      1553
+    ]
+  }
+}

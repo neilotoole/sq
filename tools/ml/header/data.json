@@ -1,1 +1,21 @@
-{ "base_url": "", "files": [] }
+{
+  "base_url": "",
+  "files": [
+    {
+      "name": "datagov-train.jsonl.gz",
+      "sha256": "f7f3db6cd4a3f45aa4f2532c3bbe0829564e5bd5fb6915ac9f5713cfc12420e7"
+    },
+    {
+      "name": "datagov-train-files.csv",
+      "sha256": "207f265120a28e08461054e02136c5c5558c565632018b97e2038d93b65ae60f"
+    },
+    {
+      "name": "wiki-test.jsonl.gz",
+      "sha256": "d5a86add62a7e1fb16c9cb138561f599504a00eaf92d2ce6b3948482a5642a44"
+    },
+    {
+      "name": "gittables-test.jsonl.gz",
+      "sha256": "d791d38a90036e2863bbc1914e30908ff7b9c7c63c73d0e06b015c18ddb1ccb0"
+    }
+  ]
+}

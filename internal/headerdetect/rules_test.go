@@ -194,8 +194,10 @@ func TestHasYearNames(t *testing.T) {
 		rows [][]string
 		want bool
 	}{
-		{"up", [][]string{{"state", "2023", "2024"}, {"NY", "1", "2"}}, true},
-		{"down", [][]string{{"2024", "2023"}, {"1.5", "2"}}, true},
+		{"up", [][]string{{"state", "2022", "2023", "2024"}, {"NY", "1", "2", "3"}}, true},
+		{"down", [][]string{{"2024", "2023", "2022"}, {"1.5", "2", "3"}}, true},
+		{"pair", [][]string{{"state", "2023", "2024"}, {"NY", "1", "2"}}, false},
+		{"back_and_forth", [][]string{{"2023", "2024", "2023"}, {"1", "2", "3"}}, false},
 		{"over_years", [][]string{{"2023", "2024"}, {"2021", "2022"}, {"2020", "2021"}}, false},
 		{"over_blanks", [][]string{{"2023", "2024"}, {"", ""}}, false},
 		{"gap", [][]string{{"2020", "2024"}, {"1", "2"}}, false},

@@ -60,6 +60,12 @@ var formattedNumberRegex = regexp.MustCompile(
 // it is over plain numbers.
 func plainNumber(s string) string {
 	const marks = ",$% "
+	// Checking the bytes is much faster than the regex, which most text would fail.
+	for i := range len(s) {
+		if !strings.ContainsRune("0123456789+-.,$% \t\n\f\r", rune(s[i])) {
+			return s
+		}
+	}
 	if !strings.ContainsAny(s, marks) || !strings.ContainsFunc(s, unicode.IsDigit) ||
 		!formattedNumberRegex.MatchString(s) {
 		return s
@@ -95,10 +101,6 @@ func headerEvidence(rows [][]string) (Evidence, error) {
 	if err != nil {
 		return 0, err
 	}
-	all, err := DetectHeaderKinds(rows)
-	if err != nil {
-		return 0, err
-	}
 	below, err := DetectHeaderKinds(rows[1:])
 	if err != nil {
 		return 0, err
@@ -110,8 +112,20 @@ func headerEvidence(rows [][]string) (Evidence, error) {
 			continue
 		}
 		isAllText = false
-		if c < len(rows[0]) && strings.TrimSpace(rows[0][c]) != "" &&
-			((first[c] != below[c] && all[c] != below[c]) || isOnlyPercent(rows, c)) {
+		if c >= len(rows[0]) || strings.TrimSpace(rows[0][c]) == "" || isNullMarker(rows[0][c]) {
+			continue
+		}
+		if isOnlyPercent(rows, c) {
+			return OtherKind, nil
+		}
+		if first[c] == below[c] {
+			continue
+		}
+		all, err := columnKind(rows, c)
+		if err != nil {
+			return 0, err
+		}
+		if all != below[c] {
 			return OtherKind, nil
 		}
 	}
@@ -119,6 +133,44 @@ func headerEvidence(rows [][]string) (Evidence, error) {
 		return SameKinds, nil
 	}
 	return textEvidence(rows)
+}
+
+// columnKind returns the kind of column c of rows, as DetectHeaderKinds does.
+func columnKind(rows [][]string, c int) (kind.Kind, error) {
+	column := make([][]string, 0, len(rows))
+	for _, row := range rows {
+		if c < len(row) {
+			column = append(column, row[c:c+1])
+		}
+	}
+	kinds, err := DetectHeaderKinds(column)
+	if err != nil {
+		return kind.Unknown, err
+	}
+	return kinds[0], nil
+}
+
+// isNullMarker reports whether s is a common way to write a null, such as "N/A".
+func isNullMarker(s string) bool {
+	return nullRegex.MatchString(plainSpaces(s))
+}
+
+// hasNullOverValues reports whether the first row has a null marker above a
+// column that isn't text. A name doesn't look like that, so such a row is data.
+func hasNullOverValues(rows [][]string) (bool, error) {
+	for c, v := range rows[0] {
+		if !isNullMarker(v) || !hasValueBelow(rows, c) {
+			continue
+		}
+		below, err := columnKind(rows[1:], c)
+		if err != nil {
+			return false, err
+		}
+		if below != kind.Text {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // isOnlyPercent reports whether the first row has a percentage in column c, and
@@ -158,9 +210,14 @@ func hasRowNumbers(rows [][]string) bool {
 	return true
 }
 
-// hasYearNames reports whether two neighbors in the first row are consecutive
-// years, over columns that don't hold years themselves. A table with a column
-// per year has such names.
+// minYearNames is how many consecutive years in the first row are sure to be
+// names. Two neighbors can also be two counts that happen to look like years, so
+// the model decides about those.
+const minYearNames = 3
+
+// hasYearNames reports whether the first row has at least minYearNames
+// consecutive years in neighboring columns, over columns that don't hold years
+// themselves. A table with a column per year has such names.
 func hasYearNames(rows [][]string) bool {
 	year := func(s string) (int, bool) {
 		n, err := strconv.Atoi(strings.TrimSpace(s))
@@ -180,10 +237,22 @@ func hasYearNames(rows [][]string) bool {
 		return 2*years >= filled // Also if the column is blank.
 	}
 
-	for c := 1; c < len(rows[0]); c++ {
-		a, okA := year(rows[0][c-1])
-		b, okB := year(rows[0][c])
-		if okA && okB && (b-a == 1 || a-b == 1) && !holdsYears(c-1) && !holdsYears(c) {
+	// run is how many years up to column c go up, or down, by one each.
+	var run, last, step int
+	for c, v := range rows[0] {
+		y, ok := year(v)
+		if !ok || holdsYears(c) {
+			run = 0
+			continue
+		}
+		switch d := y - last; {
+		case run > 0 && (d == 1 || d == -1) && (run == 1 || d == step):
+			run, step = run+1, d
+		default:
+			run = 1
+		}
+		last = y
+		if run >= minYearNames {
 			return true
 		}
 	}

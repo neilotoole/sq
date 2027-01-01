@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -50,21 +51,72 @@ func Features(rows [][]string, ev Evidence, names map[string]bool) []float32 {
 }
 
 // trim returns a copy of rows without the space around values, that is cut to
-// maxColumns and maxValueLen. That limits the time that wide tables and long
-// values, such as the outlines of a map, take.
+// maxColumns columns and to maxValueLen bytes per value, and is valid UTF-8.
+// That limits the time that wide tables and long values, such as the outlines of
+// a map, take.
 func trim(rows [][]string) [][]string {
+	columns := pickColumns(rows)
 	out := make([][]string, len(rows))
 	for i, row := range rows {
-		out[i] = make([]string, min(len(row), maxColumns))
-		for c := range out[i] {
+		out[i] = make([]string, 0, min(len(row), maxColumns))
+		for _, c := range columns {
+			if c >= len(row) {
+				break // The rest of columns is past the end of the row too.
+			}
 			v := strings.TrimSpace(row[c])
 			if len(v) > maxValueLen {
-				v = strings.ToValidUTF8(v[:maxValueLen], "")
+				v = v[:maxValueLen]
 			}
-			out[i][c] = v
+			if !utf8.ValidString(v) {
+				v = strings.ToValidUTF8(v, "")
+			}
+			out[i] = append(out[i], v)
 		}
 	}
 	return out
+}
+
+// pickColumns returns which columns the model looks at, at most maxColumns of
+// them, in their order. If the first row is wider than that, columns where a
+// name is above a number come first, as those say the most, and then columns
+// that aren't blank.
+func pickColumns(rows [][]string) []int {
+	if len(rows) == 0 || len(rows[0]) <= maxColumns {
+		columns := make([]int, maxColumns)
+		for c := range columns {
+			columns[c] = c
+		}
+		return columns
+	}
+	some := someBelow(rows)
+	var ranked [3][]int
+	for c, v := range rows[0] {
+		filled, number := strings.TrimSpace(v) != "", false
+		for _, row := range some {
+			if c < len(row) && strings.TrimSpace(row[c]) != "" {
+				filled = true
+				number = number || isNumber(row[c])
+			}
+		}
+		rank := 2
+		switch {
+		case number && strings.TrimSpace(v) != "" && !isNumber(v):
+			rank = 0
+		case filled:
+			rank = 1
+		}
+		ranked[rank] = append(ranked[rank], c)
+	}
+	columns := slices.Concat(ranked[0], ranked[1], ranked[2])[:maxColumns]
+	slices.Sort(columns)
+	return columns
+}
+
+// isNumber reports whether s is a number, which may be written such as "$5" or
+// "23,045".
+func isNumber(s string) bool {
+	_, err := strconv.ParseFloat(plainNumber(strings.TrimSpace(s)), 64)
+	return err == nil
 }
 
 // someBelow returns a few rows that stand for all those below the first: the
@@ -412,6 +464,13 @@ func sharedEnds(values []string) (prefix, suffix string) {
 		for !strings.HasSuffix(v, suffix) {
 			suffix = suffix[1:]
 		}
+	}
+	// Don't cut a character in half: two Chinese characters can share bytes.
+	for !utf8.ValidString(prefix) {
+		prefix = prefix[:len(prefix)-1]
+	}
+	for !utf8.ValidString(suffix) {
+		suffix = suffix[1:]
 	}
 	if same || len(prefix) < 2 {
 		prefix = ""

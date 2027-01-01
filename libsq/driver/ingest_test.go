@@ -65,8 +65,8 @@ func TestDetectHeaderRow(t *testing.T) {
 
 		// Header: these names fit the columns below them.
 		{"bool_name_over_text", [][]string{{"no", "name"}, {"A1", "Alice"}, {"A2", "Bob"}}, true},
-		{"year_over_text", [][]string{{"2024", "2025"}, {"open", "closed"}, {"pending", "open"}}, true},
-		{"year_over_ints", [][]string{{"2023", "2024"}, {"5", "7"}, {"11", "3"}}, true},
+		{"year_over_text", [][]string{{"2024", "2025", "2026"}, {"open", "closed", "open"}, {"pending", "open", "closed"}}, true},
+		{"year_over_ints", [][]string{{"2022", "2023", "2024"}, {"5", "7", "9"}, {"11", "3", "4"}}, true},
 		{"year_name_over_blank_col", [][]string{{"2024", "name"}, {"", "Alice"}, {"", "Bob"}}, true},
 
 		{"text_over_ints_and_spaces", [][]string{{"id", "2024"}, {"12", "open"}, {" ", "pending"}}, true},
@@ -121,10 +121,11 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"text_header_null_name", [][]string{{"nullable", "city"}, {"yes please", "Oslo"}}, true},
 		{"text_header_over_nulls", [][]string{{"name", "city"}, {"NULL", "Oslo"}, {"bob", "NULL"}}, true},
 
+		{"text_header_japanese", [][]string{{"名前", "都市"}, {"山田太郎", "東京"}, {"鈴木花子", "大阪"}}, true},
+
 		// Known limit: a header isn't detected in some tiny tables of text.
 		{"text_header_one_word", [][]string{{"fruit"}, {"apple"}}, false},
 		{"text_header_letters", [][]string{{"k", "v"}, {"a", "b"}}, false},
-		{"text_header_japanese", [][]string{{"名前", "都市"}, {"山田太郎", "東京"}, {"鈴木花子", "大阪"}}, false},
 	}
 
 	for _, tc := range testCases {
