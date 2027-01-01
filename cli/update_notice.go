@@ -10,7 +10,7 @@ import (
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
@@ -24,12 +24,12 @@ var noticeIsTerminal = termz.IsTerminal
 // of those are decided here, before any request starts.
 func startUpdateSession(
 	ctx context.Context, ru *run.Run, cmd *cobra.Command, o options.Options, completing bool,
-) *updatecheck.Session {
+) *versioncheck.Session {
 	if ru.UpdateChecker == nil {
 		return nil
 	}
 
-	inv := updatecheck.Invocation{
+	inv := versioncheck.Invocation{
 		Getenv:     os.Getenv,
 		Command:    cmd.CommandPath(),
 		Completing: completing,
@@ -40,7 +40,7 @@ func startUpdateSession(
 		StdoutTerminal: noticeIsTerminal(ru.Stdout) && !cmdFlagChanged(cmd, flag.FileOutput),
 		StderrTerminal: noticeIsTerminal(ru.Stderr),
 	}
-	if !updatecheck.InvocationAllows(inv) {
+	if !versioncheck.InvocationAllows(inv) {
 		return nil
 	}
 
@@ -62,7 +62,7 @@ func printUpdateNotice(ctx context.Context, ru *run.Run) {
 		return
 	}
 
-	latest := ru.UpdateSession.Finish(ctx, updatecheck.ExitGrace)
+	latest := ru.UpdateSession.Finish(ctx, versioncheck.ExitGrace)
 	if latest == "" || ru.ErrOut == nil || ru.Writers == nil || ru.Writers.PrErr == nil {
 		return
 	}
@@ -73,10 +73,10 @@ func printUpdateNotice(ctx context.Context, ru *run.Run) {
 	pr.UpdateAvailable.Fprint(w, latest)
 	pr.Muted.Fprintf(w, " is available (you have %s).", buildinfo.Version)
 	ch, _ := versionChannel()
-	if hint := updatecheck.UpgradeHint(ch); hint != "" {
+	if hint := versioncheck.UpgradeHint(ch); hint != "" {
 		pr.Muted.Fprint(w, " To upgrade: "+hint)
 	}
 	fmt.Fprintln(w)
 	pr.Muted.Fprintln(w, "Check the CHANGELOG first: https://sq.io/changelog. To turn off these notices: "+
-		updatecheck.EnvarNoUpdateCheck+"=1")
+		versioncheck.EnvarNoUpdateCheck+"=1")
 }

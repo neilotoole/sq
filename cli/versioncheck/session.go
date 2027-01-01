@@ -1,4 +1,4 @@
-package updatecheck
+package versioncheck
 
 import (
 	"context"

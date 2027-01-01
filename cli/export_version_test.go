@@ -3,7 +3,7 @@ package cli
 import (
 	"io"
 
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 )
 
 // SetVersionIsTerminalForTest replaces the terminal check that "sq version"
@@ -18,9 +18,9 @@ func SetVersionIsTerminalForTest(isTerminal func(io.Writer) bool) (restore func(
 // SetVersionChannelForTest replaces the install channel that "sq version"
 // detects, and whether it's running in a container, for tests in package
 // cli_test. Call restore to undo it.
-func SetVersionChannelForTest(ch updatecheck.Channel, inContainer bool) (restore func()) {
+func SetVersionChannelForTest(ch versioncheck.Channel, inContainer bool) (restore func()) {
 	old := versionChannel
-	versionChannel = func() (updatecheck.Channel, bool) { return ch, inContainer }
+	versionChannel = func() (versioncheck.Channel, bool) { return ch, inContainer }
 	return func() { versionChannel = old }
 }
 

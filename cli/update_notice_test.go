@@ -12,7 +12,7 @@ import (
 
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/testrun"
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -37,7 +37,7 @@ func cacheRelease(t *testing.T, tr *testrun.TestRun) {
 	t.Helper()
 	checker := *tr.Run.UpdateChecker
 	checker.Fetch, _ = fakeFetch("0.60.0")
-	latest, err := checker.Latest(tr.Context, updatecheck.ModeFetch, "v0.50.0", time.Minute)
+	latest, err := checker.Latest(tr.Context, versioncheck.ModeFetch, "v0.50.0", time.Minute)
 	require.NoError(t, err)
 	require.Equal(t, "v0.60.0", latest)
 }
@@ -137,7 +137,7 @@ func TestUpdateNotice_none(t *testing.T) {
 			name: "envar", args: []string{"ls"},
 			setup: func(t *testing.T, _ *testrun.TestRun) {
 				t.Helper()
-				t.Setenv(updatecheck.EnvarNoUpdateCheck, "1")
+				t.Setenv(versioncheck.EnvarNoUpdateCheck, "1")
 			},
 		},
 		{
@@ -160,7 +160,7 @@ func TestUpdateNotice_none(t *testing.T) {
 			name: "nix", args: []string{"ls"},
 			setup: func(t *testing.T, _ *testrun.TestRun) {
 				t.Helper()
-				t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelNix, false))
+				t.Cleanup(cli.SetVersionChannelForTest(versioncheck.ChannelNix, false))
 			},
 		},
 	}

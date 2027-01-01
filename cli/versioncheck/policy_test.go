@@ -1,4 +1,4 @@
-package updatecheck_test
+package versioncheck_test
 
 import (
 	"testing"
@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/buildinfo"
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 )
 
 func envFunc(m map[string]string) func(string) string {
@@ -34,7 +34,7 @@ func TestIsDevVersion(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.version, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tc.want, updatecheck.IsDevVersion(tc.version))
+			require.Equal(t, tc.want, versioncheck.IsDevVersion(tc.version))
 		})
 	}
 }
@@ -52,53 +52,53 @@ func TestBuildAllows(t *testing.T) {
 		name        string
 		setting     string
 		version     string
-		ch          updatecheck.Channel
+		ch          versioncheck.Channel
 		inContainer bool
 		wantOK      bool
 		wantReason  string
 	}{
-		{name: "enabled", setting: enabled, version: release, ch: updatecheck.ChannelUnknown, wantOK: true},
-		{name: "enabled_apt", setting: enabled, version: release, ch: updatecheck.ChannelApt, wantOK: true},
-		{name: "enabled_homebrew", setting: enabled, version: release, ch: updatecheck.ChannelHomebrew, wantOK: true},
-		{name: "unset_homebrew", setting: "", version: release, ch: updatecheck.ChannelHomebrew, wantOK: true},
+		{name: "enabled", setting: enabled, version: release, ch: versioncheck.ChannelUnknown, wantOK: true},
+		{name: "enabled_apt", setting: enabled, version: release, ch: versioncheck.ChannelApt, wantOK: true},
+		{name: "enabled_homebrew", setting: enabled, version: release, ch: versioncheck.ChannelHomebrew, wantOK: true},
+		{name: "unset_homebrew", setting: "", version: release, ch: versioncheck.ChannelHomebrew, wantOK: true},
 		{
-			name: "unset_apt", setting: "", version: release, ch: updatecheck.ChannelApt,
+			name: "unset_apt", setting: "", version: release, ch: versioncheck.ChannelApt,
 			wantReason: "not turned on in this build",
 		},
 		{
-			name: "unset_unknown", setting: "", version: release, ch: updatecheck.ChannelUnknown,
+			name: "unset_unknown", setting: "", version: release, ch: versioncheck.ChannelUnknown,
 			wantReason: "not turned on in this build",
 		},
 		{
-			name: "disabled_homebrew", setting: disabled, version: release, ch: updatecheck.ChannelHomebrew,
+			name: "disabled_homebrew", setting: disabled, version: release, ch: versioncheck.ChannelHomebrew,
 			wantReason: "turned off in this build",
 		},
 		{
-			name: "dev_enabled", setting: enabled, version: "v0.58.2-3-gabc1234", ch: updatecheck.ChannelUnknown,
+			name: "dev_enabled", setting: enabled, version: "v0.58.2-3-gabc1234", ch: versioncheck.ChannelUnknown,
 			wantReason: "development build",
 		},
 		{
-			name: "dev_before_disabled", setting: disabled, version: "", ch: updatecheck.ChannelUnknown,
+			name: "dev_before_disabled", setting: disabled, version: "", ch: versioncheck.ChannelUnknown,
 			wantReason: "development build",
 		},
 		{
-			name: "nix_enabled", setting: enabled, version: release, ch: updatecheck.ChannelNix,
+			name: "nix_enabled", setting: enabled, version: release, ch: versioncheck.ChannelNix,
 			wantReason: "Nix install",
 		},
 		{
-			name: "image_enabled", setting: enabled, version: release, ch: updatecheck.ChannelImage, inContainer: true,
+			name: "image_enabled", setting: enabled, version: release, ch: versioncheck.ChannelImage, inContainer: true,
 			wantReason: "container",
 		},
 		{
-			name: "container_apt_enabled", setting: enabled, version: release, ch: updatecheck.ChannelApt, inContainer: true,
+			name: "container_apt_enabled", setting: enabled, version: release, ch: versioncheck.ChannelApt, inContainer: true,
 			wantReason: "container",
 		},
 		{
-			name: "container_homebrew_unset", setting: "", version: release, ch: updatecheck.ChannelHomebrew, inContainer: true,
+			name: "container_homebrew_unset", setting: "", version: release, ch: versioncheck.ChannelHomebrew, inContainer: true,
 			wantReason: "container",
 		},
 		{
-			name: "unrecognized", setting: "yes", version: release, ch: updatecheck.ChannelHomebrew,
+			name: "unrecognized", setting: "yes", version: release, ch: versioncheck.ChannelHomebrew,
 			wantReason: `unrecognized build setting "yes"`,
 		},
 	}
@@ -106,7 +106,7 @@ func TestBuildAllows(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ok, reason := updatecheck.BuildAllows(tc.setting, tc.version, tc.ch, tc.inContainer)
+			ok, reason := versioncheck.BuildAllows(tc.setting, tc.version, tc.ch, tc.inContainer)
 			require.Equal(t, tc.wantOK, ok)
 			require.Equal(t, tc.wantReason, reason)
 		})
@@ -124,26 +124,26 @@ func TestUserAllows(t *testing.T) {
 		wantReason string
 	}{
 		{name: "defaults", optEnabled: true, wantOK: true},
-		{name: "envar_empty", env: map[string]string{updatecheck.EnvarNoUpdateCheck: ""}, optEnabled: true, wantOK: true},
+		{name: "envar_empty", env: map[string]string{versioncheck.EnvarNoUpdateCheck: ""}, optEnabled: true, wantOK: true},
 		{
-			name: "envar_1", env: map[string]string{updatecheck.EnvarNoUpdateCheck: "1"}, optEnabled: true,
-			wantReason: updatecheck.EnvarNoUpdateCheck,
+			name: "envar_1", env: map[string]string{versioncheck.EnvarNoUpdateCheck: "1"}, optEnabled: true,
+			wantReason: versioncheck.EnvarNoUpdateCheck,
 		},
 		{
-			name: "envar_0", env: map[string]string{updatecheck.EnvarNoUpdateCheck: "0"}, optEnabled: true,
-			wantReason: updatecheck.EnvarNoUpdateCheck,
+			name: "envar_0", env: map[string]string{versioncheck.EnvarNoUpdateCheck: "0"}, optEnabled: true,
+			wantReason: versioncheck.EnvarNoUpdateCheck,
 		},
 		{name: "option_false", optEnabled: false, wantReason: "update.check is false"},
 		{
-			name: "envar_wins", env: map[string]string{updatecheck.EnvarNoUpdateCheck: "true"}, optEnabled: false,
-			wantReason: updatecheck.EnvarNoUpdateCheck,
+			name: "envar_wins", env: map[string]string{versioncheck.EnvarNoUpdateCheck: "true"}, optEnabled: false,
+			wantReason: versioncheck.EnvarNoUpdateCheck,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ok, reason := updatecheck.UserAllows(envFunc(tc.env), tc.optEnabled)
+			ok, reason := versioncheck.UserAllows(envFunc(tc.env), tc.optEnabled)
 			require.Equal(t, tc.wantOK, ok)
 			require.Equal(t, tc.wantReason, reason)
 		})
@@ -156,7 +156,7 @@ func TestInvocationAllows(t *testing.T) {
 	testCases := []struct {
 		name    string
 		command string
-		mod     func(inv *updatecheck.Invocation)
+		mod     func(inv *versioncheck.Invocation)
 		want    bool
 	}{
 		{name: "ls", command: "sq ls", want: true},
@@ -174,17 +174,17 @@ func TestInvocationAllows(t *testing.T) {
 		{name: "theme_browse", command: "sq config theme browse"},
 		{name: "cache_clear", command: "sq cache clear"},
 		{name: "cache_stat", command: "sq cache stat"},
-		{name: "command_group", command: "sq tbl", mod: func(inv *updatecheck.Invocation) { inv.Help = true }},
-		{name: "version_flag", command: "sq ls", mod: func(inv *updatecheck.Invocation) { inv.Version = true }},
-		{name: "completing", command: "sq ls", mod: func(inv *updatecheck.Invocation) { inv.Completing = true }},
-		{name: "stdout_piped", command: "sq ls", mod: func(inv *updatecheck.Invocation) { inv.StdoutTerminal = false }},
+		{name: "command_group", command: "sq tbl", mod: func(inv *versioncheck.Invocation) { inv.Help = true }},
+		{name: "version_flag", command: "sq ls", mod: func(inv *versioncheck.Invocation) { inv.Version = true }},
+		{name: "completing", command: "sq ls", mod: func(inv *versioncheck.Invocation) { inv.Completing = true }},
+		{name: "stdout_piped", command: "sq ls", mod: func(inv *versioncheck.Invocation) { inv.StdoutTerminal = false }},
 		{
 			name: "stderr_redirected", command: "sq ls",
-			mod: func(inv *updatecheck.Invocation) { inv.StderrTerminal = false },
+			mod: func(inv *versioncheck.Invocation) { inv.StderrTerminal = false },
 		},
 		{
 			name: "ci", command: "sq ls",
-			mod: func(inv *updatecheck.Invocation) { inv.Getenv = envFunc(map[string]string{"CI": "true"}) },
+			mod: func(inv *versioncheck.Invocation) { inv.Getenv = envFunc(map[string]string{"CI": "true"}) },
 		},
 	}
 
@@ -192,7 +192,7 @@ func TestInvocationAllows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			inv := updatecheck.Invocation{
+			inv := versioncheck.Invocation{
 				Getenv:         envFunc(nil),
 				Command:        tc.command,
 				StdoutTerminal: true,
@@ -201,7 +201,7 @@ func TestInvocationAllows(t *testing.T) {
 			if tc.mod != nil {
 				tc.mod(&inv)
 			}
-			require.Equal(t, tc.want, updatecheck.InvocationAllows(inv))
+			require.Equal(t, tc.want, versioncheck.InvocationAllows(inv))
 		})
 	}
 }
@@ -209,9 +209,9 @@ func TestInvocationAllows(t *testing.T) {
 func TestIsCI(t *testing.T) {
 	t.Parallel()
 
-	require.False(t, updatecheck.IsCI(envFunc(nil)))
-	require.False(t, updatecheck.IsCI(envFunc(map[string]string{"CI": ""})))
-	require.True(t, updatecheck.IsCI(envFunc(map[string]string{"CI": "true"})))
-	require.True(t, updatecheck.IsCI(envFunc(map[string]string{"GITHUB_ACTIONS": "true"})))
-	require.True(t, updatecheck.IsCI(envFunc(map[string]string{"JENKINS_URL": "http://ci"})))
+	require.False(t, versioncheck.IsCI(envFunc(nil)))
+	require.False(t, versioncheck.IsCI(envFunc(map[string]string{"CI": ""})))
+	require.True(t, versioncheck.IsCI(envFunc(map[string]string{"CI": "true"})))
+	require.True(t, versioncheck.IsCI(envFunc(map[string]string{"GITHUB_ACTIONS": "true"})))
+	require.True(t, versioncheck.IsCI(envFunc(map[string]string{"JENKINS_URL": "http://ci"})))
 }

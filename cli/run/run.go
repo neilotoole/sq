@@ -12,7 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -128,11 +128,11 @@ type Run struct {
 	// UpdateChecker looks up the latest sq release. If nil, cli.FinishRunInit
 	// sets a checker that caches in the Files cache dir. Tests set one with a
 	// fake fetch, so that no test reaches the network.
-	UpdateChecker *updatecheck.Checker
+	UpdateChecker *versioncheck.Checker
 
 	// UpdateSession is the background update check for this command, or nil
 	// if the command doesn't check.
-	UpdateSession *updatecheck.Session
+	UpdateSession *versioncheck.Session
 
 	// Grips mediates access to driver.Grip instances.
 	Grips *driver.Grips

@@ -1,5 +1,5 @@
-// Package updatecheck fetches and caches the latest sq release version.
-package updatecheck
+// Package versioncheck fetches and caches the latest sq release version.
+package versioncheck
 
 import (
 	"bufio"
@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	cacheFileName = "update-check.json"
+	cacheFileName = "version-check.json"
 
 	// CheckInterval is the minimum time between automatic lookups.
 	CheckInterval = 24 * time.Hour

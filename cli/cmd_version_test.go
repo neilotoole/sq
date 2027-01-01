@@ -15,7 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/testrun"
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 )
 
@@ -121,12 +121,12 @@ func setupVersionUpdateCheck(t *testing.T, version string, terminal bool) {
 	t.Cleanup(func() { buildinfo.Version, buildinfo.UpdateCheck = oldVersion, oldUpdateCheck })
 
 	t.Cleanup(cli.SetVersionIsTerminalForTest(func(io.Writer) bool { return terminal }))
-	t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelUnknown, false))
+	t.Cleanup(cli.SetVersionChannelForTest(versioncheck.ChannelUnknown, false))
 
-	for _, name := range updatecheck.CIEnvars() {
+	for _, name := range versioncheck.CIEnvars() {
 		t.Setenv(name, "")
 	}
-	t.Setenv(updatecheck.EnvarNoUpdateCheck, "")
+	t.Setenv(versioncheck.EnvarNoUpdateCheck, "")
 }
 
 // fakeFetch returns a fetch func that returns version, and a func that
@@ -202,7 +202,7 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 
 	t.Run("envar", func(t *testing.T) {
 		setupVersionUpdateCheck(t, "v0.50.0", true)
-		t.Setenv(updatecheck.EnvarNoUpdateCheck, "1")
+		t.Setenv(versioncheck.EnvarNoUpdateCheck, "1")
 
 		tr := testrun.New(ctx, t, nil)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
@@ -243,7 +243,7 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 
 	t.Run("nix", func(t *testing.T) {
 		setupVersionUpdateCheck(t, "v0.50.0", true)
-		t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelNix, false))
+		t.Cleanup(cli.SetVersionChannelForTest(versioncheck.ChannelNix, false))
 
 		tr := testrun.New(ctx, t, nil)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
@@ -268,7 +268,7 @@ func TestCmdVersion_updateCheck_cached(t *testing.T) {
 	require.Contains(t, tr.OutString(), "Update check:          off (output is not a terminal)")
 
 	// If the check is turned off, the cached release isn't shown.
-	t.Setenv(updatecheck.EnvarNoUpdateCheck, "1")
+	t.Setenv(versioncheck.EnvarNoUpdateCheck, "1")
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
 	require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
@@ -280,7 +280,7 @@ func TestCmdVersion_updateCheck_homebrew(t *testing.T) {
 	// buildinfo.UpdateCheck is empty, but the update check is still on.
 	setupVersionUpdateCheck(t, "v0.50.0", true)
 	buildinfo.UpdateCheck = ""
-	t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelHomebrew, false))
+	t.Cleanup(cli.SetVersionChannelForTest(versioncheck.ChannelHomebrew, false))
 
 	tr := testrun.New(context.Background(), t, nil)
 	fetch, calls := fakeFetch("0.58.2")
@@ -297,7 +297,7 @@ func TestCmdVersion_updateCheck_container(t *testing.T) {
 	// In a container, there are no automatic checks, but the upgrade hint is
 	// for the way sq was installed there.
 	setupVersionUpdateCheck(t, "v0.50.0", true)
-	t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelApt, true))
+	t.Cleanup(cli.SetVersionChannelForTest(versioncheck.ChannelApt, true))
 	ctx := context.Background()
 
 	tr := testrun.New(ctx, t, nil)
@@ -315,7 +315,7 @@ func TestCmdVersion_updateCheck_container(t *testing.T) {
 func TestCmdVersion_check(t *testing.T) {
 	// --check looks up the latest release even when piped and turned off.
 	setupVersionUpdateCheck(t, "v0.50.0", false)
-	t.Setenv(updatecheck.EnvarNoUpdateCheck, "1")
+	t.Setenv(versioncheck.EnvarNoUpdateCheck, "1")
 
 	tr := testrun.New(context.Background(), t, nil)
 	fetch, calls := fakeFetch("0.60.0")
@@ -357,7 +357,7 @@ func TestCmdVersion_check_error(t *testing.T) {
 func TestCmdVersion_checkFalse(t *testing.T) {
 	// --check=false is the same as no --check: no request when turned off.
 	setupVersionUpdateCheck(t, "v0.50.0", true)
-	t.Setenv(updatecheck.EnvarNoUpdateCheck, "1")
+	t.Setenv(versioncheck.EnvarNoUpdateCheck, "1")
 
 	tr := testrun.New(context.Background(), t, nil)
 	require.NoError(t, tr.Exec("version", "--check=false", "--text", "--verbose"))

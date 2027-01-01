@@ -13,7 +13,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/cli/versioncheck"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
 )
@@ -122,9 +122,9 @@ var versionIsTerminal = termz.IsTerminal
 
 // versionChannel returns the way sq was installed, and whether it's running in
 // a container. It's a seam for testing.
-var versionChannel = func() (ch updatecheck.Channel, inContainer bool) {
-	p := updatecheck.HostProbe()
-	return updatecheck.DetectChannel(p), updatecheck.InContainer(p)
+var versionChannel = func() (ch versioncheck.Channel, inContainer bool) {
+	p := versioncheck.HostProbe()
+	return versioncheck.DetectChannel(p), versioncheck.InContainer(p)
 }
 
 func execVersion(cmd *cobra.Command, _ []string) error {
@@ -171,14 +171,14 @@ type versionLookup struct {
 func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in versionLookup,
 ) (ui output.UpdateInfo, err error) {
 	ch, inContainer := versionChannel()
-	ui.Hint = updatecheck.UpgradeHint(ch)
+	ui.Hint = versioncheck.UpgradeHint(ch)
 
 	// Off is set even with --check, because it describes automatic checks.
 	ui.Off = versionOffReason(version, ch, inContainer, in.optOn)
 	allowed := ui.Off == ""
 	if allowed {
 		switch {
-		case updatecheck.IsCI(os.Getenv):
+		case versioncheck.IsCI(os.Getenv):
 			ui.Off = "CI"
 		case !versionIsTerminal(ru.Stdout):
 			ui.Off = "output is not a terminal"
@@ -187,23 +187,23 @@ func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in vers
 
 	switch {
 	case in.check:
-		ui.Latest, err = ru.UpdateChecker.Latest(ctx, updatecheck.ModeFetch, version, updatecheck.ExplicitTimeout)
+		ui.Latest, err = ru.UpdateChecker.Latest(ctx, versioncheck.ModeFetch, version, versioncheck.ExplicitTimeout)
 	case !allowed, !in.text:
 	case ui.Off == "":
-		ui.Latest, err = ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOrFetch, version, updatecheck.VersionTimeout)
+		ui.Latest, err = ru.UpdateChecker.Latest(ctx, versioncheck.ModeCacheOrFetch, version, versioncheck.VersionTimeout)
 	case in.verbose:
-		ui.Latest, err = ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOnly, version, 0)
+		ui.Latest, err = ru.UpdateChecker.Latest(ctx, versioncheck.ModeCacheOnly, version, 0)
 	}
 	return ui, err
 }
 
 // versionOffReason returns why automatic update checks are off, or empty if
 // they're on. The build decides first, then the user.
-func versionOffReason(version string, ch updatecheck.Channel, inContainer, optOn bool) string {
-	if ok, reason := updatecheck.BuildAllows(buildinfo.UpdateCheck, version, ch, inContainer); !ok {
+func versionOffReason(version string, ch versioncheck.Channel, inContainer, optOn bool) string {
+	if ok, reason := versioncheck.BuildAllows(buildinfo.UpdateCheck, version, ch, inContainer); !ok {
 		return reason
 	}
-	if ok, reason := updatecheck.UserAllows(os.Getenv, optOn); !ok {
+	if ok, reason := versioncheck.UserAllows(os.Getenv, optOn); !ok {
 		return reason
 	}
 	return ""
