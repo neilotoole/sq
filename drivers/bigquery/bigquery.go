@@ -95,7 +95,7 @@ func (d *driveri) LocationShape() driver.LocationShape {
 		Type:    Type,
 		Schemes: []string{string(Type)},
 		Segments: []driver.Segment{
-			{Kind: driver.SegAuthority},
+			{Kind: driver.SegAuthority, NoLocalhost: true},
 			{Kind: driver.SegPathName, Placeholder: "dataset"},
 			{Kind: driver.SegConnParams, Optional: true},
 		},

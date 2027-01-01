@@ -78,6 +78,10 @@ func (s LocationShape) Validate() error {
 			return errz.Errorf("LocationShape: Segments[%d] has Placeholder on kind %v "+
 				"(only SegPathName uses Placeholder)", i, seg.Kind)
 		}
+		if seg.NoLocalhost && seg.Kind != SegAuthority {
+			return errz.Errorf("LocationShape: Segments[%d] has NoLocalhost on kind %v "+
+				"(only SegAuthority uses NoLocalhost)", i, seg.Kind)
+		}
 	}
 	return nil
 }
@@ -143,6 +147,11 @@ type Segment struct {
 	// advances past optional segments when the introducer delimiter
 	// is not present.
 	Optional bool
+
+	// NoLocalhost, on SegAuthority, suppresses default "localhost"
+	// suggestions when the authority segment does not name a host
+	// (e.g. a BigQuery project). Ignored for other kinds.
+	NoLocalhost bool
 }
 
 // MatchedLoc describes the result of Walk: which segments were
