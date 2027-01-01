@@ -58,7 +58,8 @@ func newSQLiteServer(t *testing.T, stmts ...string) *sqliteServer {
 	t.Cleanup(func() { require.NoError(t, s.backend.Close()) })
 	open := func() {
 		var err error
-		s.backend, err = sql.Open("sqlite3", fpath)
+		// Don't wait for each write to reach the disk, which is slow on Windows.
+		s.backend, err = sql.Open("sqlite3", fpath+"?_synchronous=OFF&_journal_mode=MEMORY")
 		require.NoError(t, err)
 		s.backend.SetMaxOpenConns(1)
 	}
