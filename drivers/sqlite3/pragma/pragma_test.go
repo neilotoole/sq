@@ -166,6 +166,27 @@ func TestProperties_TableListNCol(t *testing.T) {
 	}
 }
 
+// TestProperties_TableListNCol_InvalidUTF8 verifies that a view whose name isn't valid
+// UTF-8 gets the number of its own columns, and not those of a table that has the
+// Unicode replacement character in place of the invalid byte.
+func TestProperties_TableListNCol_InvalidUTF8(t *testing.T) {
+	db := openDB(t, ":memory:",
+		"CREATE VIEW bad AS SELECT * FROM missing",
+		"CREATE VIEW \"v\xff\" AS SELECT 1, 2",
+		"CREATE TABLE \"v\uFFFD\" (a, b, c, d, e)",
+		"CREATE VIEW bad2 AS SELECT * FROM missing",
+	)
+	props, err := pragma.Properties(t.Context(), db, sqliteErrw(t), nil, isSQLiteError)
+	require.NoError(t, err)
+	got := map[string]any{}
+	for _, item := range props["table_list"].([]any) {
+		row := item.(map[string]any)
+		got[row["name"].(string)] = row["ncol"]
+	}
+	require.Equal(t, int64(2), got["v\xff"])
+	require.Equal(t, int64(5), got["v\uFFFD"])
+}
+
 // TestProperties_TableListNCol_Error verifies that an error that isn't about
 // the view itself is returned, and isn't taken for a broken view.
 func TestProperties_TableListNCol_Error(t *testing.T) {

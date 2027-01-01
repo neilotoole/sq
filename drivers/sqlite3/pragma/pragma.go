@@ -4,6 +4,7 @@ package pragma
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/debugz"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -126,9 +127,10 @@ func setMissingNCols(ctx context.Context, db sqlz.DB, tableList any, errw func(e
 // hidden columns, as table_list does.
 func countColumns(ctx context.Context, db sqlz.DB, schema, name string) (n int64, err error) {
 	// The names aren't passed as parameters, because rqlite takes a string parameter
-	// such as x'41' for a blob.
-	query := "SELECT count(*) FROM pragma_table_xinfo(" + stringz.SingleQuote(name) + ", " +
-		stringz.SingleQuote(schema) + ")"
+	// such as x'41' for a blob. They're not quoted with stringz.SingleQuote, because it
+	// replaces any bytes that aren't valid UTF-8, which SQLite allows in a name.
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	query := "SELECT count(*) FROM pragma_table_xinfo(" + quote(name) + ", " + quote(schema) + ")"
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return 0, err
