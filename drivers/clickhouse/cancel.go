@@ -114,7 +114,7 @@ func (d *driveri) QueryMayWrite(query string, started bool) bool {
 // in "SET a = 1 PARALLEL WITH INSERT INTO b SELECT 1", and "SET DEFAULT ROLE" saves something.
 // ClickHouse doesn't allow that after a statement that returns rows.
 var harmlessVerbs = []string{
-	"", "SELECT", "WITH", "FROM", "SHOW", "DESCRIBE", "DESC", "EXISTS", "EXPLAIN", "CHECK",
+	"", "SELECT", "WITH", "FROM", "SHOW", "DESCRIBE", "DESC", "EXISTS", "EXPLAIN", "CHECK", "WATCH",
 	"BEGIN", "ROLLBACK",
 }
 

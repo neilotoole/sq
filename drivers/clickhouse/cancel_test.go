@@ -2,14 +2,18 @@ package clickhouse_test
 
 import (
 	"context"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 )
@@ -113,4 +117,52 @@ func TestCancel(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCancel_Returning verifies the error of an INSERT that's canceled after it has returned a row,
+// if the output reports the cancellation too, as the text format does.
+func TestCancel_Returning(t *testing.T) {
+	st := newScriptTest(t)
+	_, err := st.exec(st.th.Context, "CREATE TABLE t (a UInt64) ENGINE = MergeTree ORDER BY a")
+	require.NoError(t, err)
+	db, err := st.grip.DB(st.th.Context)
+	require.NoError(t, err)
+
+	query := "INSERT INTO " + st.schema + ".t RETURNING (SELECT 1 AS n) " +
+		"SELECT number FROM numbers(1000) WHERE sleepEachRow(0.1) = 0 " +
+		"SETTINGS max_block_size = 3, max_threads = 1, " +
+		"min_insert_block_size_rows = 1, min_insert_block_size_bytes = 1"
+	var supported bool
+	require.NoError(t, db.QueryRowContext(st.th.Context,
+		"SELECT formatQueryOrNull(?) IS NOT NULL", query).Scan(&supported))
+	if !supported {
+		t.Skip("This version of ClickHouse doesn't have INSERT ... RETURNING")
+	}
+
+	ctx, cancel := context.WithTimeout(st.th.Context, 30*time.Second)
+	defer cancel()
+	_, err = libsq.ExecScript(ctx, st.grip, strings.NewReader(query), libsq.ScriptOpts{
+		Name: "s.sql",
+		NewRecordWriter: func(int) (libsq.RecordWriter, error) {
+			return output.NewRecordWriterAdapter(ctx, &cancelingWriter{
+				RecordWriter: tablew.NewRecordWriter(io.Discard, output.NewPrinting()),
+				cancel:       cancel,
+			}), nil
+		},
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.True(t, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
+	require.NotZero(t, st.rowCount(t, "t"))
+}
+
+// cancelingWriter calls cancel after it has written a record.
+type cancelingWriter struct {
+	output.RecordWriter
+	cancel context.CancelFunc
+}
+
+// WriteRecords implements output.RecordWriter.
+func (w *cancelingWriter) WriteRecords(ctx context.Context, recs []record.Record) error {
+	defer w.cancel()
+	return w.RecordWriter.WriteRecords(ctx, recs)
 }

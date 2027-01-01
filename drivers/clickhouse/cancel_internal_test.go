@@ -110,6 +110,7 @@ func TestMayWrite(t *testing.T) {
 		"EXISTS TABLE a":                 false,
 		"EXPLAIN SELECT 1":               false,
 		"CHECK TABLE a":                  false,
+		"WATCH a":                        false,
 		"BEGIN TRANSACTION":              false,
 		"ROLLBACK":                       false,
 		"COMMIT":                         true,
