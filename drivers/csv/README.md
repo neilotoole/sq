@@ -56,14 +56,30 @@ its first three rows, where it has enough rows.
 - With every word replaced by a made-up one, the errors on whole files went from 339 to 82 in Latin
   letters, from 342 to 103 in Arabic letters, and from 375 to 115 in Chinese characters.
 - The [CSV files of WikiDBs-10k](https://zenodo.org/records/8227452), 42,472 of them, have 38 errors
-  on whole files, where the rule had 1,098.
+  on whole files, where the rule had 1,097.
 
 #### Files where every column is text
 
-These are the hard case, and the model trades one mistake for the other. On the same GitTables files,
-keeping only their text columns, it gets 286 answers wrong on whole files: it misses 170 of 1,967
-headers, and reads data as a header 116 of 2,895 times. It reads data as a header much less often than
-the rule did, and misses more headers. A missed header keeps every row, and the opposite mistake loses
+These are the hard case. Keeping only the text columns of the same GitTables files, on up to 256
+rows:
+
+| Errors, by rows of data | Headers missed: v0.61.0, model | Data read as a header: v0.61.0, model |
+| ----------------------- | ------------------------------ | ------------------------------------- |
+| 1                       | 167, 151 of 1,945              | 838, 225 of 2,859                     |
+| 10                      | 163, 124 of 1,595              | 647, 137 of 2,467                     |
+| Up to 255               | 227, 170 of 1,967              | 576, 116 of 2,895                     |
+
+The model knows English words, so the mix changes for other words. With every word replaced by a
+made-up one, on only the text columns of the Wiki files:
+
+| Errors, by rows of data | Headers missed: v0.61.0, model | Data read as a header: v0.61.0, model |
+| ----------------------- | ------------------------------ | ------------------------------------- |
+| 1                       | 33, 181 of 42,472              | 2,925, 532 of 42,472                  |
+| 10                      | 169, 103 of 34,690             | 776, 132 of 34,690                    |
+| Up to 255               | 826, 174 of 42,472             | 705, 52 of 42,472                     |
+
+So in short files whose names aren't English words, the model misses more headers than the rule did,
+and takes far less data for a header. A missed header keeps every row, and the opposite mistake loses
 one.
 
 A header can be missed even in a long file, if its names look like any other value to the model, such
