@@ -45,9 +45,12 @@ upgrade.
   - On MySQL and MariaDB, `sq` now also stops the statement on the server.
 - [#2571]: **[`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate)** of a SQL Server view deleted
   the rows of the view's table, and then failed. It now refuses a view.
+- [#2062], [#2317]: **[`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
+  [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate)** printed plain text with `--json`. They
+  now output JSON. (🫡: [@ump45nose](https://github.com/ump45nose))
 - [#2606]: **[`--xlsx`](https://sq.io/docs/output#xlsx)** cut off values that are too long for an
   Excel cell (32,767 characters), with no error. It now gives an error.
-- [#2601], [#2611]: **[Custom date and time formats](https://sq.io/docs/config#formatdatetime)**
+- ☢️ [#2601], [#2611]: **[Custom date and time formats](https://sq.io/docs/config#formatdatetime)**
   with characters such as `"`, `&` or `|` could make JSON or XML output invalid, or break a Markdown
   table. Those characters are now escaped, so markup such as `<b>%Y</b>` is printed as text. If you
   escaped a JSON format by hand, as in `%Y \"%m\"`, remove the backslashes.
@@ -2681,6 +2684,8 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2506]: https://github.com/neilotoole/sq/pull/2506
 [#1679]: https://github.com/neilotoole/sq/issues/1679
 [#2200]: https://github.com/neilotoole/sq/pull/2200
+[#2062]: https://github.com/neilotoole/sq/issues/2062
+[#2317]: https://github.com/neilotoole/sq/pull/2317
 [#2375]: https://github.com/neilotoole/sq/issues/2375
 [#2380]: https://github.com/neilotoole/sq/issues/2380
 [#2384]: https://github.com/neilotoole/sq/issues/2384
