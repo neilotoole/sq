@@ -1,4 +1,4 @@
-package updatecheck
+package versioncheck
 
 import (
 	"os"
@@ -57,7 +57,7 @@ const (
 // installDocsURL is the Upgrade section of the install docs.
 const installDocsURL = "https://sq.io/docs/install#upgrade"
 
-// Probe is what DetectChannel and InContainer need to know about the host.
+// Probe is what DetectChannel needs to know about the host.
 // HostProbe returns the real one; tests construct their own.
 type Probe struct {
 	// Getenv is typically os.Getenv.
@@ -114,8 +114,7 @@ func HostProbe() Probe {
 // DetectChannel returns the way sq was installed, judging by where the
 // executable is and what the host's package databases say about it. The
 // first match wins. Running in a container doesn't decide the channel, because
-// sq can be installed with a package manager there, as in a dev container. See
-// InContainer.
+// sq can be installed with a package manager there, as in a dev container.
 //
 // The apt and dnf channels need the repo config from install.sh. A .deb or
 // .rpm that was installed directly has no repo to upgrade from.
@@ -146,22 +145,6 @@ func DetectChannel(p Probe) Channel {
 	default:
 		return ChannelUnknown
 	}
-}
-
-// InContainer reports whether sq is running in the sq container image, or in
-// any Linux container run by Docker or Podman, judging by the marker files that
-// they create. Podman leaves its file out if there's a mount at /run, but envar
-// "container" is also set, by Podman or by the image: Red Hat's images set it to
-// "oci". Other runtimes, such as containerd under Kubernetes, may be detected
-// only for the sq image.
-func InContainer(p Probe) bool {
-	if p.GOOS != "linux" {
-		return false
-	}
-	if env := p.Getenv("container"); env == "podman" || env == "oci" {
-		return true
-	}
-	return p.Exists("/.dockerenv") || p.Exists("/run/.containerenv") || p.Exists(ImageMarker)
 }
 
 // detectApt returns the channel for an sq that dpkg installed. A .deb that was

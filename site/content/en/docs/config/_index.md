@@ -804,7 +804,7 @@ You don't usually need to change these.
 | [`shell-completion.timeout`](#shell-completiontimeout)           | How long shell completion can take                              | `500ms` | No              |
 | [`shell-completion.group-filter`](#shell-completiongroup-filter) | Suggest only the active group's sources at first                | `true`  | No              |
 | [`shell-completion.log`](#shell-completionlog)                   | Log what shell completion does                                  | `false` | No              |
-| [`update.check`](#updatecheck)                                   | Check for a new version of `sq`                                 | `true`  | No              |
+| [`version.notify`](#versionnotify)                               | Tell you when there's a new release of `sq`                     | `false` | No              |
 | [`config.lock.timeout`](#configlocktimeout)                      | How long to wait for another `sq` to finish changing the config | `5s`    | No              |
 | [`cache.lock.timeout`](#cachelocktimeout)                        | How long to wait for another `sq` to finish with the cache      | `5s`    | No              |
 
@@ -836,11 +836,13 @@ You don't usually need to change these.
 
 {{< readfile file="../cmd/options/shell-completion.log.help.txt" code="true" lang="text" >}}
 
-#### `update.check`
+<a id="updatecheck"></a>
 
-{{< readfile file="../cmd/options/update.check.help.txt" code="true" lang="text" >}}
+#### `version.notify`
 
-See [`sq version`](/docs/cmd/version#update-check) for when `sq` checks.
+{{< readfile file="../cmd/options/version.notify.help.txt" code="true" lang="text" >}}
+
+See [`sq version`](/docs/cmd/version#notices) for when `sq` checks.
 
 #### `config.lock.timeout`
 

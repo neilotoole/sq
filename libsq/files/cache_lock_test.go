@@ -674,7 +674,7 @@ func TestFiles_Close_sweepsPrivateDirs(t *testing.T) {
 
 // TestFiles_Close_prunesEmptyDirs verifies that closing Files prunes the empty
 // dirs in the cache dir, including when the cache dir holds a file, such as
-// the update-check.json that "sq version" writes there. A leaf with a cache
+// the version-check.json that "sq version" writes there. A leaf with a cache
 // DB is left alone.
 func TestFiles_Close_prunesEmptyDirs(t *testing.T) {
 	for _, topFile := range []bool{false, true} {
@@ -686,7 +686,7 @@ func TestFiles_Close_prunesEmptyDirs(t *testing.T) {
 			require.NoError(t, os.MkdirAll(emptyDir, 0o700))
 			leafDB := populateLeaf(t, filepath.Join(sources, "prod", "abcd1234"))
 
-			topFilePath := filepath.Join(fs.CacheDir(), "update-check.json")
+			topFilePath := filepath.Join(fs.CacheDir(), "version-check.json")
 			if topFile {
 				require.NoError(t, os.WriteFile(topFilePath, []byte("{}"), 0o600))
 			}

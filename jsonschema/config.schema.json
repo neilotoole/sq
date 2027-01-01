@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev5/config.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/config.schema.json",
   "title": "sq jsonschema config",
   "description": "The sq.yml configuration file, including base options and data sources.",
   "examples": [
@@ -757,12 +757,12 @@
           ],
           "minimum": 0
         },
-        "update.check": {
-          "description": "Check for new sq releases",
-          "type": "boolean"
-        },
         "verbose": {
           "description": "Print verbose output",
+          "type": "boolean"
+        },
+        "version.notify": {
+          "description": "Tell you about new sq releases",
           "type": "boolean"
         }
       },
