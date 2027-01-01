@@ -195,11 +195,11 @@ dispatch Site Publish once from the `v0.57.0` tag. Wait for `v0.58.1` before pub
 ## Main Pipeline
 
 The lint job checks the generated JSON Schemas and tests the separate `jsonschemer` and
-[`tools/ml`](../tools/ml/README.md) modules. No workflow trains or evaluates a model. On PRs that change a `*.schema.json` file under `jsonschema/`, the lint
-script, Vacuum configuration or tool dependencies, the job also runs
-`make jsonschema-lint` with Vacuum and Sourcemeta. Changes to the Makefile and the
-main workflow trigger this check too. See [JSON Schemas](./JSONSCHEMA.md) for
-the driver acceptance tests.
+[`tools/ml`](../tools/ml/README.md) modules. No workflow trains or evaluates a model. On PRs that
+change a `*.schema.json` file under `jsonschema/`, the lint script, Vacuum configuration or tool
+dependencies, the job also runs `make jsonschema-lint` with Vacuum and Sourcemeta. Changes to the
+Makefile and the main workflow trigger this check too. See [JSON Schemas](./JSONSCHEMA.md) for the
+driver acceptance tests.
 
 [`main.yml`](../.github/workflows/main.yml) is the core Go workflow. `FULL_RUN` is true on
 schedule, on `v*` tags and on dispatch; otherwise `test-nix` and `test-race` pass `-short`, which

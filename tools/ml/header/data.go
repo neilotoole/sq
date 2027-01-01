@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -85,11 +86,17 @@ func megabytes(n int64) string { return fmt.Sprintf("%.0f MB", float64(n)/1e6) }
 func fetch(baseURL, from, name, path string) (err error) {
 	var src io.ReadCloser
 	size := int64(-1)
-	switch {
-	case from != "":
-		if src, err = os.Open(filepath.Join(from, name)); err != nil {
-			return errz.Err(err)
+	if from != "" {
+		f, openErr := os.Open(filepath.Join(from, name))
+		switch {
+		case openErr == nil:
+			src = f
+		case baseURL == "" || !errors.Is(openErr, os.ErrNotExist):
+			return errz.Err(openErr)
 		}
+	}
+	switch {
+	case src != nil:
 	case baseURL != "":
 		resp, getErr := http.Get(baseURL + name) //nolint:noctx // A command line tool, which Ctrl-C ends.
 		if getErr != nil {

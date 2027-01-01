@@ -19,7 +19,7 @@
 #   log_indent          : Indent (2 spaces) and call any log function (usage: log_indent log_success "message")
 #   log_separator      : Print a separator line across terminal width
 #   log_centered       : Print centered text
-#   log_verbose        : Log message only if VERBOSE environment variable is true
+#   log_verbose        : Log message only if the VERBOSE envar is true
 #   log_banner         : Display ASCII art banner with colored text
 #   log_spinner_frame  : Print frame N of the braille spinner, for scripts that redraw their own status line
 #   log_spinner_start  : Animate a spinner, message and elapsed time on stderr until log_spinner_stop
@@ -143,7 +143,7 @@ log_centered() {
 
 # -----------------------------------------------------------------------------------------------------------
 # Function: log_verbose
-# Description: Log message only if VERBOSE environment variable is true
+# Description: Log message only if the VERBOSE envar is true
 # -----------------------------------------------------------------------------------------------------------
 log_verbose() {
   if [[ "${VERBOSE:-false}" == "true" ]]; then

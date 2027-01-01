@@ -91,7 +91,7 @@ var formattedNumberRegex = regexp.MustCompile(
 // such numbers as text, but a name over them is as good a sign of a header row as
 // it is over plain numbers.
 func plainNumber(s string) string {
-	const marks = ",$% "
+	const marks = ",$% \t\n\f\r"
 	// Checking the bytes is much faster than the regex, which most text would fail.
 	for i := range len(s) {
 		if !strings.ContainsRune(numberChars, rune(s[i])) {

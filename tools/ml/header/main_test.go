@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -147,6 +151,52 @@ func TestScores_First(t *testing.T) {
 	one := scoresOf("1")
 	require.NotContains(t, one, `"id":"b"`)
 	require.True(t, one != "" && strings.HasPrefix(all, one))
+}
+
+// TestForEachSample_Stop verifies that errStop ends the reading early, and isn't
+// returned as an error. There are more samples than fit in the queues.
+func TestForEachSample_Stop(t *testing.T) {
+	const samples = 20_000
+	path := filepath.Join(tu.TempDir(t), "set.jsonl.gz")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	gz := gzip.NewWriter(f)
+	for range samples {
+		_, err = io.WriteString(gz, "{}\n")
+		require.NoError(t, err)
+	}
+	require.NoError(t, gz.Close())
+	require.NoError(t, f.Close())
+
+	var done atomic.Int64
+	var collected int
+	err = forEachSample("Testing", path, func(*sample) (int, error) {
+		return int(done.Add(1)), nil
+	}, func(int) error {
+		collected++
+		return errStop
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, collected)
+	require.Less(t, done.Load(), int64(samples))
+}
+
+// TestFetch verifies that a file that isn't in the local directory is downloaded.
+func TestFetch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "downloaded "+r.URL.Path)
+	}))
+	t.Cleanup(srv.Close)
+	local, out := tu.TempDir(t), filepath.Join(tu.TempDir(t), "out")
+	require.NoError(t, os.WriteFile(filepath.Join(local, "a"), []byte("local a"), 0o600))
+
+	for name, want := range map[string]string{"a": "local a", "b": "downloaded /b"} {
+		require.NoError(t, fetch(srv.URL+"/", local, name, out))
+		got, err := os.ReadFile(out)
+		require.NoError(t, err)
+		require.Equal(t, want, string(got))
+	}
+	require.ErrorIs(t, fetch("", local, "b", out), os.ErrNotExist)
 }
 
 func TestRun_UnknownCommand(t *testing.T) {
