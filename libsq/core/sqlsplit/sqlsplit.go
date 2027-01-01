@@ -1106,6 +1106,40 @@ func isWordByte(c byte) bool {
 		(c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
+// FirstVerb returns the [Stmt.Verb] of the first statement of sql, or [io.EOF] if there's
+// none. It reads no further than it needs to, and so it's fast even if the statement has
+// a lot of data, as an INSERT can. It also doesn't see an error in what follows. It's not
+// for rules with GoBatches or with MySQL's version comments, which can hold the verb.
+func FirstVerb(sql string, rules *Rules) (string, error) {
+	s := New(strings.NewReader(sql), rules)
+	scan := verbScanner{rules: rules}
+	for started := false; ; {
+		start := len(s.buf)
+		kind, err := s.token(started)
+		if errors.Is(err, io.EOF) && started {
+			return scan.verb, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		tok := string(s.buf[start:])
+		switch {
+		case kind == tokSpace:
+			continue
+		case kind == tokDelim, tok == ";":
+			if started {
+				return scan.verb, nil
+			}
+			continue // It ends an empty statement.
+		}
+		started = true
+		scan.token(kind, tok)
+		if scan.done() {
+			return scan.verb, nil
+		}
+	}
+}
+
 // HasWord returns true if stmt has any of words, which are in upper case,
 // outside quotes and comments. It can be a name there, and not a keyword.
 func HasWord(stmt Stmt, rules *Rules, words ...string) (bool, error) {

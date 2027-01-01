@@ -274,6 +274,10 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	case err != nil:
 		return err
 	case res.Results > 0:
+		if res.Affected > 0 {
+			ru.DataWritten = true
+			return nil
+		}
 		setDataWritten(ru, grip, arg.stmt.Text)
 		return nil
 	default:

@@ -441,7 +441,8 @@ type ReadOnlyEscapeDetector interface {
 // SQL as a query, although it can write, and that can't tell whether the write was
 // saved if the query is canceled. For example, that's so for BigQuery's CALL, and for
 // Postgres's INSERT ... RETURNING. If such a query is canceled, its error is a
-// CanceledWriteError.
+// CanceledWriteError. Without a QueryWriteDetector, that's so only if the query had
+// started to return its result: see MayWrite.
 type QueryWriteDetector interface {
 	// QueryMayWrite is called for a query that was canceled, or by MayWrite. It returns
 	// true if query, which can have more than one statement, isn't known to only read. It

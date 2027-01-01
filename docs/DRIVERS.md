@@ -603,7 +603,9 @@ seconds in all. The BigQuery, Postgres, MySQL and rqlite drivers are examples.
   outcome.
 - **If the outcome isn't known, return `driver.NewCanceledWriteError`.** `sq` then says that the write
   may have been saved, instead of only `canceled`. If a write can run as a query, such as `INSERT ...
-  RETURNING`, implement `driver.QueryWriteDetector` too.
+  RETURNING`, `sq` says the same once its rows have started to arrive, because of `driver.MayWrite`.
+  Implement `driver.QueryWriteDetector` if it can also have been saved before that, or if the verb of
+  the statement isn't enough to tell whether it writes.
 - **If the server says that it canceled the statement, return an error that wraps
   `context.Canceled`,** and not only the server's own error. Otherwise, `sq` reports a failure.
 

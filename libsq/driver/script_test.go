@@ -108,6 +108,9 @@ func TestMayWrite(t *testing.T) {
 		{dbx, "SET a", false},
 		{dbx, "MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE", true},
 		{dbx, "OPTIMIZE t", true},
+		// Only the verb is read, so the open quote doesn't matter.
+		{duck, "; /* a */ INSERT INTO t VALUES ('", true},
+		{oracle, "/\nBEGIN p; END;\n/", true},
 	} {
 		require.Equal(t, tc.want, driver.MayWrite(scriptDriver{rules: tc.rules}, tc.query), tc.query)
 	}
