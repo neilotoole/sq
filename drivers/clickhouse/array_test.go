@@ -117,7 +117,8 @@ func TestArrayElementTypes(t *testing.T) {
 			"CAST(['1'] AS Array(Int128)) AS c"
 		_, err := th.QuerySQL(src, nil, query)
 		require.Error(t, err)
-		require.Equal(t, `column "b": unsupported type Array(Nullable(Int128)) (scanned as []*big.Int)`, err.Error())
+		require.Equal(t, "query against "+src.Handle+
+			`: column "b": unsupported type Array(Nullable(Int128)) (scanned as []*big.Int)`, err.Error())
 	})
 }
 

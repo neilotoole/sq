@@ -84,7 +84,7 @@ func TestCancel(t *testing.T) {
 			errCh := make(chan error, 1)
 			go func() { errCh <- tc.run(ctx, st, tc.query(st.schema)) }()
 			waitFor("statement didn't start", func() bool {
-				return isRunning() && (!tc.wantRows || st.rowCount(t, "t") > 0)
+				return isRunning() && (!tc.wantRows || st.rowCount(t) > 0)
 			})
 
 			cancel()
@@ -97,7 +97,7 @@ func TestCancel(t *testing.T) {
 			require.Equal(t, tc.wantUnknown, errz.Has[*driver.CanceledWriteError](err), "%+v", err)
 			waitFor("statement didn't stop", func() bool { return !isRunning() })
 
-			rows := st.rowCount(t, "t")
+			rows := st.rowCount(t)
 			require.Equal(t, tc.wantRows, rows > 0)
 			require.Less(t, rows, uint64(1000))
 		})

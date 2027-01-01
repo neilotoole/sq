@@ -60,11 +60,12 @@ func (st *scriptTest) exec(ctx context.Context, script string) (libsq.ScriptResu
 	})
 }
 
-func (st *scriptTest) rowCount(t *testing.T, tbl string) (n uint64) {
+// rowCount returns the number of rows in table t.
+func (st *scriptTest) rowCount(t *testing.T) (n uint64) {
 	t.Helper()
 	db, err := st.grip.DB(st.th.Context)
 	require.NoError(t, err)
-	require.NoError(t, db.QueryRowContext(st.th.Context, "SELECT count() FROM "+st.schema+"."+tbl).Scan(&n))
+	require.NoError(t, db.QueryRowContext(st.th.Context, "SELECT count() FROM "+st.schema+".t").Scan(&n))
 	return n
 }
 
@@ -120,7 +121,7 @@ func TestExecScript(t *testing.T) {
 			require.Equal(t, tc.wantStmts, got.Stmts)
 			require.Equal(t, len(tc.wantResults), got.Results)
 			require.Equal(t, dialect.RowsAffectedUnsupported, got.Affected)
-			require.Equal(t, tc.wantRows, st.rowCount(t, "t"))
+			require.Equal(t, tc.wantRows, st.rowCount(t))
 
 			var results []string
 			for _, sink := range st.sinks {
@@ -186,7 +187,7 @@ func TestExecScript_Error(t *testing.T) {
 			got, err := st.exec(st.th.Context, create+tc.script)
 			require.Error(t, err)
 			require.True(t, strings.HasPrefix(err.Error(), tc.want), "got: %s", err)
-			require.Equal(t, tc.wantRows, st.rowCount(t, "t"))
+			require.Equal(t, tc.wantRows, st.rowCount(t))
 			require.Equal(t, tc.wantResults, got.Results)
 			require.Len(t, st.sinks, tc.wantResults)
 		})
