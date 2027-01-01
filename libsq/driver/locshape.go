@@ -42,9 +42,9 @@ func (s LocationShape) SegmentFor(kind SegmentKind) Segment {
 // Validate checks the LocationShape for structural problems that a
 // driver hand-rolled literal could realistically introduce: missing
 // type, no schemes, no segments, an unset segment kind, duplicate
-// segment kinds, or a LeadingKey/Placeholder set on a segment whose
-// kind ignores it. Callers (typically a driver-package test) should
-// invoke this once at startup, not on every completion.
+// segment kinds, or a LeadingKey, Placeholder or NoLocalhost set on a
+// segment whose kind ignores it. Callers (typically a driver-package
+// test) should invoke this once at startup, not on every completion.
 func (s LocationShape) Validate() error {
 	if s.Type == "" {
 		return errz.New("LocationShape: Type is empty")
@@ -149,8 +149,9 @@ type Segment struct {
 	Optional bool
 
 	// NoLocalhost, on SegAuthority, suppresses default "localhost"
-	// suggestions when the authority segment does not name a host
-	// (e.g. a BigQuery project). Ignored for other kinds.
+	// suggestions. Set it when the authority segment does not name a
+	// host (e.g. a BigQuery project), or names one that is never local
+	// (e.g. a Databricks workspace). Ignored for other kinds.
 	NoLocalhost bool
 }
 
