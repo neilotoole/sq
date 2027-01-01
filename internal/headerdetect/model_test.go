@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestModel verifies that model.json fits the code, and that every tree ends.
+// TestModel verifies that model.json fits the code. ParseModel checks the trees.
 func TestModel(t *testing.T) {
 	m, err := Default()
 	require.NoError(t, err)
@@ -18,20 +18,22 @@ func TestModel(t *testing.T) {
 	for name := range m.names {
 		require.Equal(t, strings.ToLower(name), name)
 	}
+}
 
-	for i, tree := range m.Trees {
-		require.NotEmpty(t, tree)
-		for j, n := range tree {
-			if n.Left == 0 {
-				require.Zero(t, n.Right, "tree %d, node %d", i, j)
-				continue
-			}
-			require.Greater(t, n.Left, j, "tree %d, node %d", i, j)
-			require.Greater(t, n.Right, j, "tree %d, node %d", i, j)
-			require.Less(t, max(n.Left, n.Right), len(tree), "tree %d, node %d", i, j)
-			require.GreaterOrEqual(t, n.Feature, 0, "tree %d, node %d", i, j)
-			require.Less(t, n.Feature, NumFeatures, "tree %d, node %d", i, j)
-		}
+func TestParseModel_Invalid(t *testing.T) {
+	testCases := map[string]string{
+		"not_json":       `{`,
+		"no_nodes":       `{"trees":[[]]}`,
+		"loop":           `{"trees":[[{"l":1,"r":2},{"l":1,"r":2},{"v":1}]]}`,
+		"one_child":      `{"trees":[[{"r":1},{"v":1}]]}`,
+		"no_such_node":   `{"trees":[[{"l":1,"r":3},{"v":1},{"v":2}]]}`,
+		"other_features": `{"trees":[[{"f":47,"l":1,"r":2},{"v":1},{"v":2}]]}`,
+	}
+	for name, in := range testCases {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseModel([]byte(in))
+			require.ErrorContains(t, err, "header model")
+		})
 	}
 }
 
@@ -102,6 +104,19 @@ func TestFeatures_OddInput(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPickColumns_NaN verifies that NaN isn't a number here, as it isn't one for
+// the rules, so columns of it don't hide a column that says more.
+func TestPickColumns_NaN(t *testing.T) {
+	rows := make([][]string, 3)
+	for range maxColumns {
+		rows[0] = append(rows[0], "text")
+		rows[1] = append(rows[1], "NaN")
+		rows[2] = append(rows[2], "Inf")
+	}
+	rows[0], rows[1], rows[2] = append(rows[0], "id"), append(rows[1], "1"), append(rows[2], "2")
+	require.Contains(t, pickColumns(rows), maxColumns)
 }
 
 func TestEachNamePart(t *testing.T) {

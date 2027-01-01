@@ -101,18 +101,14 @@ func Analyze(rows [][]string) (Analysis, error) {
 // That can be wrong either way, mostly if every column is text and there are few
 // rows.
 func Detect(rows [][]string) (bool, error) {
-	m, err := Default()
-	if err != nil {
-		return false, err
-	}
-	return m.Detect(rows)
-}
-
-// Detect is like the function Detect, but uses m.
-func (m *Model) Detect(rows [][]string) (bool, error) {
 	a, err := Analyze(rows)
 	if err != nil || a.Rule != RuleModel {
 		return a.Header, err
+	}
+	// Only now, as it takes a while to load.
+	m, err := Default()
+	if err != nil {
+		return false, err
 	}
 	return m.Score(rows, a.Evidence) >= m.Threshold, nil
 }

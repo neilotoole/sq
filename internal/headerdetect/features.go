@@ -115,8 +115,8 @@ func pickColumns(rows [][]string) []int {
 // isNumber reports whether s is a number, which may be written such as "$5" or
 // "23,045".
 func isNumber(s string) bool {
-	_, err := strconv.ParseFloat(plainNumber(strings.TrimSpace(s)), 64)
-	return err == nil
+	n, err := strconv.ParseFloat(plainNumber(strings.TrimSpace(s)), 64)
+	return err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
 }
 
 // someBelow returns a few rows that stand for all those below the first: the

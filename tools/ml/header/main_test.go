@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -127,6 +130,24 @@ func TestFeatures(t *testing.T) {
 	require.Positive(t, n)
 	// Four bytes per number, and a second list of names adds NumNameFeatures.
 	require.Len(t, vectors, n*4*(sharedFeatures+2*4))
+}
+
+// TestFetch verifies that a file that isn't in the local directory is downloaded.
+func TestFetch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "downloaded "+r.URL.Path)
+	}))
+	t.Cleanup(srv.Close)
+	local, out := tu.TempDir(t), filepath.Join(tu.TempDir(t), "out")
+	require.NoError(t, os.WriteFile(filepath.Join(local, "a"), []byte("local a"), 0o600))
+
+	for name, want := range map[string]string{"a": "local a", "b": "downloaded /b"} {
+		require.NoError(t, fetch(srv.URL+"/", local, name, out))
+		got, err := os.ReadFile(out)
+		require.NoError(t, err)
+		require.Equal(t, want, string(got))
+	}
+	require.ErrorIs(t, fetch("", local, "b", out), os.ErrNotExist)
 }
 
 func TestRun_UnknownCommand(t *testing.T) {
