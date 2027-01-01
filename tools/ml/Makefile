@@ -22,6 +22,8 @@ MODEL_BASE ?= HEAD
 
 HEADER_MODEL := internal/headerdetect/model.json
 HEADER_TOOL := .data/work/header
+# The test files, by the names in data.json, so that a file of an older snapshot isn't used.
+HEADER_TESTS := $(sort $(addprefix .data/,$(shell sed -n 's/.*"name": "\(.*-test\.jsonl\.gz\)",/\1/p' header/data.json)))
 
 .PHONY: header-data ## Download the data of the header model (410 MB), and check it
 header-data:
@@ -56,7 +58,7 @@ header-eval:
 	fi
 	@$(MAKE) --no-print-directory header_data >&2
 	@$(HEADER_TOOL) eval -model "$(MODEL_BASE)=.data/work/base-model.json" \
-		-model "working=../../$(HEADER_MODEL)" .data/*-test.jsonl.gz
+		-model "working=../../$(HEADER_MODEL)" $(HEADER_TESTS)
 	@{ echo ""; $(LOGGER) log_success "The evaluation is complete"; } >&2
 
 # Builds the tool, and has it download and check the data.

@@ -14,8 +14,8 @@ user docs are at [Header row](https://sq.io/docs/detect#header-row).
    counts up by one from 0 or 1, as pandas and R write row numbers, if the names have three or more
    consecutive years, or if two or more of them end in `%`, over numbers that don't. It's data if
    every column is text and the first row has a date, email address, URL, null marker or number with
-   an exponent, or if it has a null marker and no other value in it is of a different kind from those
-   below it.
+   an exponent, even if it also has consecutive years. It's also data if it has a null marker and no
+   other value in it is of a different kind from those below it.
 2. **A model** decides the rest: 600 small decision trees in
    [`internal/headerdetect`](../../internal/headerdetect). It looks at how the
    first row differs from the rows below it. The strongest sign is a value that doesn't fit its column,

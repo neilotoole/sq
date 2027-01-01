@@ -224,10 +224,11 @@ func TestHasYearNames(t *testing.T) {
 		{"pair", [][]string{{"state", "2023", "2024"}, {"NY", "1", "2"}}, false},
 		{"turns_around", [][]string{{"2023", "2024", "2023", "2022"}, {"1", "2", "3", "4"}}, true},
 		{"back_and_forth", [][]string{{"2023", "2024", "2023"}, {"1", "2", "3"}}, false},
-		{"over_years", [][]string{{"2023", "2024"}, {"2021", "2022"}, {"2020", "2021"}}, false},
-		{"over_blanks", [][]string{{"2023", "2024"}, {"", ""}}, false},
-		{"gap", [][]string{{"2020", "2024"}, {"1", "2"}}, false},
-		{"not_years", [][]string{{"1", "2"}, {"30", "40"}}, false},
+		{"over_years", [][]string{{"2022", "2023", "2024"}, {"2021", "2022", "2023"}, {"2020", "2021", "2022"}}, false},
+		{"over_blanks", [][]string{{"2022", "2023", "2024"}, {"", "", ""}}, false},
+		{"signed", [][]string{{"+2022", "+2023", "+2024"}, {"+1200", "+900", "+800"}}, false},
+		{"gap", [][]string{{"2020", "2022", "2024"}, {"1", "2", "3"}}, false},
+		{"not_years", [][]string{{"1", "2", "3"}, {"30", "40", "50"}}, false},
 		{"one_year", [][]string{{"state", "2024"}, {"NY", "1"}}, false},
 	}
 	for _, tc := range testCases {

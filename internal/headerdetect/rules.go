@@ -203,8 +203,9 @@ const minYearNames = 3
 // themselves. A table with a column per year has such names.
 func hasYearNames(rows [][]string) bool {
 	year := func(s string) (int, bool) {
-		n, err := strconv.Atoi(strings.TrimSpace(s))
-		return n, err == nil && n >= 1900 && n <= 2100
+		s = strings.TrimSpace(s)
+		n, err := strconv.Atoi(s)
+		return n, err == nil && len(s) == 4 && n >= 1900 && n <= 2100 // Not "+2024".
 	}
 	holdsYears := func(c int) bool {
 		var years, filled int
