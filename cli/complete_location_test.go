@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -1800,6 +1799,7 @@ func TestCompleteAddLocation_NoFileFallback(t *testing.T) {
 		"sqlite3:///no_such_dir/dt=2024/us",
 		"duckdb:///no_such_dir/a:us",
 		"sqlite3://my.db?not_a_param",
+		"sqlite3:///no_such_dir/my.db?not_a_param",
 		"postgres://alice@localhost/sakila?not_a_param",
 		"bigquery://p?", // The dataset is missing.
 	} {
@@ -1816,14 +1816,10 @@ func TestCompleteAddLocation_NoFileFallback(t *testing.T) {
 // Bash then completes the right path, and can match files that sq doesn't
 // list, such as with its completion-ignore-case setting.
 func TestCompleteAddLocation_AbsPathFileFallback(t *testing.T) {
-	dir := filepath.ToSlash(tu.Chdir(t, tu.TempDir(t)))
-	dir = strings.TrimPrefix(dir, filepath.VolumeName(dir)) // For Windows.
-	require.NoError(t, os.WriteFile("Foo.db", nil, 0o600))
-
 	for i, arg := range []string{
-		"sqlite3://" + dir + "/f", // Differs in case.
-		"sqlite3://" + dir + "/..",
-		"duckdb://" + dir + "/f",
+		"sqlite3:///no_such_dir/f",
+		"sqlite3:///no_such_dir/..",
+		"duckdb:///no_such_dir/f",
 	} {
 		t.Run(tu.Name(i, arg), func(t *testing.T) {
 			got := testComplete(t, nil, "add", arg)

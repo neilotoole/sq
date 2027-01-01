@@ -93,6 +93,8 @@ func completeAddLocation(cmd *cobra.Command, args []string, toComplete string) (
 		// the files in "/usr/", and for "bigquery://" the root directory.
 		// For "sqlite3:///dir/a:us", it offers the files in the current
 		// directory. A Windows path with a drive letter has a ":" too.
+		// Bash doesn't split at an escaped or quoted ":" or "=", but
+		// toComplete doesn't show that: the escapes and quotes are gone.
 		isAbsFile := m.Current == driver.SegPathFile &&
 			strings.HasPrefix(m.PathFile, "/") && !strings.ContainsAny(m.PathFile, ":=")
 		if len(candidates) == 0 && !isAbsFile {
