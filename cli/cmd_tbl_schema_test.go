@@ -67,9 +67,10 @@ func testTblSchemas(t *testing.T, v outputValidator) {
 		t.Run("copy_"+name, func(t *testing.T) { v.checkOutput(t, copySchema, []byte(data), false) })
 	}
 	for name, data := range map[string]string{
-		"empty":         `[]`,
-		"missing_count": `[{"target": "@s", "table": "a"}]`,
-		"not_array":     `{"target": "@s", "table": "a", "rows_affected": 1}`,
+		"empty":          `[]`,
+		"missing_count":  `[{"target": "@s", "table": "a"}]`,
+		"negative_count": `[{"target": "@s", "table": "a", "rows_affected": -1}]`,
+		"not_array":      `{"target": "@s", "table": "a", "rows_affected": 1}`,
 	} {
 		t.Run("truncate_"+name, func(t *testing.T) { v.checkOutput(t, truncateSchema, []byte(data), false) })
 	}

@@ -39,7 +39,9 @@ $ sq tbl truncate @demo.actor_copy @demo.film_copy --json
 `target` is the source's handle. `rows_affected` is `null` if the database can't report a count.
 
 If a table can't be truncated, `sq` stops there and exits with an error. The output still lists the
-tables that it truncated before that one. If there are none, it prints no JSON.
+tables that it truncated before that one. If there are none, it prints no JSON. The table that
+failed isn't listed, but it may already be empty: on SQL Server and rqlite, `sq` deletes the rows
+first, and then resets the table's ID counter, which can fail.
 
 To print the {{< jsonschema "tbl/tbl-truncate" >}} without truncating anything, run
 `sq tbl truncate @demo.actor --jsonschema`.
