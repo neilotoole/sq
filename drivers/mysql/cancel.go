@@ -733,16 +733,27 @@ func mayWrite(toks []string) bool {
 	if len(toks) == 0 {
 		return false
 	}
-	if !slices.Contains(readVerbs, strings.ToUpper(toks[0])) {
+	verb := strings.ToUpper(toks[0])
+	if !slices.Contains(readVerbs, verb) {
 		return true
 	}
+	if slices.Contains([]string{"EXPLAIN", "DESCRIBE", "DESC"}, verb) &&
+		!slices.ContainsFunc(toks, func(tok string) bool { return strings.EqualFold(tok, "ANALYZE") }) {
+		return false // It doesn't run the statement.
+	}
 	for i, tok := range toks {
+		isField := i > 0 && toks[i-1] == "." // As in "SELECT a.delete FROM a".
 		switch strings.ToUpper(tok) {
-		case "INTO", "DELETE":
+		case "INTO":
+			// Before it, the dot can also be that of a number, or of a variable such as "@a.".
 			return true
+		case "DELETE":
+			if !isField {
+				return true
+			}
 		case "UPDATE":
 			// The one of "SELECT ... FOR UPDATE" only locks.
-			if !strings.EqualFold(toks[max(i-1, 0)], "FOR") {
+			if !isField && !strings.EqualFold(toks[max(i-1, 0)], "FOR") {
 				return true
 			}
 		default:

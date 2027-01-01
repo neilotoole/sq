@@ -34,9 +34,20 @@ func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi host
 	if !w.pr.Verbose {
 		fmt.Fprintf(w.out, "sq %s", bi.Version)
 
-		if newerAvailable {
+		var note string
+		switch {
+		case newerAvailable:
+			note = "Update available: " + latestVersion
+		case !ui.Check:
+		case bi.Version == latestVersion:
+			note = "Latest version"
+		default:
+			// A development build that's ahead of the latest release.
+			note = "Latest version: " + latestVersion
+		}
+		if note != "" {
 			fmt.Fprint(w.out, "    ")
-			w.pr.Muted.Fprint(w.out, "Update available: "+latestVersion)
+			w.pr.Muted.Fprint(w.out, note)
 		}
 
 		fmt.Fprintln(w.out)
@@ -57,8 +68,8 @@ func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi host
 
 	w.pr.Label.Fprint(w.out, "Latest version:        ")
 	switch {
-	case latestVersion == "" && ui.Off != "":
-		w.pr.Muted.Fprintln(w.out, "unknown")
+	case latestVersion == "" && (!ui.Notify || ui.Blocked != ""):
+		w.pr.Muted.Fprintln(w.out, "not checked")
 	case latestVersion == "":
 		w.pr.Error.Fprintf(w.out, "unknown\n")
 	case newerAvailable:
@@ -71,11 +82,14 @@ func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi host
 		w.labeled("Upgrade:               ", ui.Hint)
 	}
 
-	updateCheck := "on"
-	if ui.Off != "" {
-		updateCheck = "off (" + ui.Off + ")"
+	notices := "on"
+	switch {
+	case !ui.Notify:
+		notices = "off"
+	case ui.Blocked != "":
+		notices = "off (" + ui.Blocked + ")"
 	}
-	w.labeled("Update check:          ", updateCheck)
+	w.labeled("Version notices:       ", notices)
 
 	w.labeled("JSON Schema revision:  ", bi.JSONSchema.Revision)
 	w.labeled("JSON Schema catalog:   ", bi.JSONSchema.Catalog)

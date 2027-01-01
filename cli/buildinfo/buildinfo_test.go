@@ -53,7 +53,7 @@ type goreleaserBuild struct {
 // https://github.com/cli/cli/issues/10242.
 func TestGoreleaserLdflags(t *testing.T) {
 	vars := packageVars(t)
-	require.Contains(t, vars, "UpdateCheck")
+	require.NotContains(t, vars, "UpdateCheck")
 
 	configs, err := filepath.Glob(filepath.Join("..", "..", ".goreleaser*.yml"))
 	require.NoError(t, err)
@@ -86,8 +86,9 @@ func TestGoreleaserLdflags(t *testing.T) {
 					got[m[2]] = m[3]
 				}
 				if isRelease {
-					require.Equal(t, buildinfo.UpdateCheckEnabled, got["UpdateCheck"])
-					// Without a version, it's a development build, which doesn't check.
+					require.NotContains(t, got, "UpdateCheck")
+					// Without a version, it's a development build, which never shows
+					// notices about new releases.
 					require.NotEmpty(t, got["Version"])
 				}
 			}
