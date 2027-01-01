@@ -93,6 +93,10 @@ type Checker struct {
 	// CacheDir is the dir that holds the cache file. If empty, nothing is
 	// cached, and only ModeFetch makes a request.
 	CacheDir string
+
+	// BackgroundTimeout bounds the lookup that a Session makes while a command
+	// runs. If zero, it's 5 seconds.
+	BackgroundTimeout time.Duration
 }
 
 // Latest returns the latest known sq release, as "vX.Y.Z", or the empty

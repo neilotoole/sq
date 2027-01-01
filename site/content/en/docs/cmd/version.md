@@ -80,7 +80,8 @@ $ sq config set version.notify true
 
 `sq` then looks up the latest release at most once a day, and uses the result from that lookup until
 the next one. A failed lookup counts towards the limit, and an upgrade allows one more. `sq` keeps
-track of this in its cache directory, so a container that starts with an empty cache checks each time.
+track of this in its cache directory, so a container that starts with an empty cache checks each
+time.
 
 `sq version` and `sq --version` show a new release next to the version:
 
@@ -113,9 +114,9 @@ Even with notices on, `sq` doesn't check:
 
 On macOS and Linux, commands in a shell script normally don't check either, apart from
 `sq version`. Nor, usually, does a command that another program starts, such as `xargs`, or that you
-pipe data into. `sq` can't always tell that it's in a script: for example, it checks if the script runs it with
-`exec`, or if you `source` the script. On Windows, a command in a script checks if its output goes
-to a terminal.
+pipe data into. `sq` can't always tell that it's in a script: for example, it checks if the script
+runs it with `exec`, or if you `source` the script. On Windows, a command in a script checks if its
+output goes to a terminal.
 
 If notices are on but `sq version` can't check, `sq version -v` shows the reason, such as
 `off (CI)`.

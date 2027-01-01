@@ -334,6 +334,9 @@ func requireBackgroundLookup(t *testing.T) {
 	})
 	tr.Run.Stdin = stdin
 
+	// Longer than the command's deadline, so that on a slow machine the lookup
+	// doesn't time out before the command fails.
+	tr.Run.UpdateChecker.BackgroundTimeout = time.Minute
 	fetchErr := make(chan error, 1)
 	tr.Run.UpdateChecker.Fetch = func(ctx context.Context) (string, error) {
 		_, _ = script.WriteString("SELECT * FROM does_not_exist;")
@@ -343,10 +346,10 @@ func requireBackgroundLookup(t *testing.T) {
 		return "", ctx.Err()
 	}
 
-	require.Error(t, tr.Exec("sql", "--script", "-"))
+	require.ErrorContains(t, tr.Exec("sql", "--script", "-"), "does_not_exist")
 	select {
 	case err = <-fetchErr:
-		// Without the stop, the lookup would end later, with DeadlineExceeded.
+		// Without the stop, the lookup would end at the deadline, with DeadlineExceeded.
 		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(10 * time.Second):
 		require.Fail(t, "no lookup, or it wasn't stopped")

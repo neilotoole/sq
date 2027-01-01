@@ -14,9 +14,8 @@ const (
 	// release. A newer release gets a notice right away.
 	noticeInterval = 24 * time.Hour
 
-	// backgroundTimeout bounds the lookup that a Session makes while a
-	// command runs.
-	backgroundTimeout = 5 * time.Second
+	// defaultBackgroundTimeout is the default for Checker.BackgroundTimeout.
+	defaultBackgroundTimeout = 5 * time.Second
 
 	// ExitGrace is how long a command waits at exit for a Session's lookup
 	// that's still in flight. It's short, and applies at most once per
@@ -49,12 +48,16 @@ func (c *Checker) Start(ctx context.Context, version string) *Session {
 		return s
 	}
 
+	timeout := c.BackgroundTimeout
+	if timeout == 0 {
+		timeout = defaultBackgroundTimeout
+	}
 	ctx, s.cancel = context.WithCancel(ctx)
 	s.done = make(chan struct{})
 	go func() {
 		defer close(s.done)
 		// ModeCacheOrFetch logs a failed lookup, and never returns an error.
-		_, _ = c.Latest(ctx, ModeCacheOrFetch, version, backgroundTimeout)
+		_, _ = c.Latest(ctx, ModeCacheOrFetch, version, timeout)
 	}()
 	return s
 }
