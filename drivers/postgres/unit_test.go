@@ -424,8 +424,61 @@ func TestGetPoolConfig_RewriteKeepsUserinfo(t *testing.T) {
 	}
 }
 
+// TestGetPoolConfig_RewriteMatchesPgx checks that changing the database or timeout keeps
+// the login and host that pgx reads, if the login has a "?" in it that could also be read
+// as the start of the params.
+func TestGetPoolConfig_RewriteMatchesPgx(t *testing.T) {
+	for _, loc := range []string{
+		"postgres://alice:pw?x=y@h/d",
+		"postgres://alice:pw?user=y@h/d", // "pw" isn't a port.
+		"postgres://alice:12?x=s3cret@h/d",
+		"postgres://alice:12?x=s3cret@h:1/d?application_name=a",
+		"postgres://alice:12?x=s3cret@h1:1,h2:2/d",
+		"postgres://alice:12?x=s3cret&y=z@h/d",
+		"postgres://alice:12?user@h/d", // Not a param, as it has no "=".
+		"postgres://alice:12#x=s3cret@h/d",
+		"postgres://alice:?x=s3cret@h/d",
+		"postgres://alice?x=y@h/d",
+	} {
+		t.Run(loc, func(t *testing.T) {
+			want, err := pgconn.ParseConfig(loc)
+			require.NoError(t, err)
+			check := func(t *testing.T, got *pgconn.Config, catalog string) {
+				t.Helper()
+				require.Equal(t, want.User, got.User)
+				require.Equal(t, want.Password, got.Password)
+				require.Equal(t, want.Host, got.Host)
+				require.Equal(t, want.Port, got.Port)
+				require.Len(t, got.Fallbacks, len(want.Fallbacks))
+				require.Equal(t, want.RuntimeParams, got.RuntimeParams)
+				require.Equal(t, cmp.Or(catalog, "d"), got.Database)
+			}
+
+			for _, catalog := range []string{"", "x"} {
+				src := &source.Source{
+					Location: location.ParseLiteral(drivertype.Pg, loc),
+					Catalog:  catalog,
+					Options:  options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+				}
+				for _, includeConnTimeout := range []bool{false, true} {
+					cfg, err := getPoolConfig(src, includeConnTimeout)
+					require.NoError(t, err)
+					check(t, &cfg.ConnConfig.Config, catalog)
+				}
+
+				cmd, err := DumpCatalogCmd(src, &ToolParams{})
+				require.NoError(t, err)
+				cfg, err := pgconn.ParseConfig(cmd.Args[slices.Index(cmd.Args, "-d")+1])
+				require.NoError(t, err)
+				check(t, cfg, catalog)
+				require.Equal(t, 7*time.Second, cfg.ConnectTimeout)
+			}
+		})
+	}
+}
+
 // TestGetPoolConfig_RewriteKeepsMaskedParam checks that a URL is still changed as pgx
-// reads it if a param is masked because it has a "=" in it. dburl can't parse this one.
+// reads it if a param is masked because it has a "=" in it.
 func TestGetPoolConfig_RewriteKeepsMaskedParam(t *testing.T) {
 	const loc = "postgres://alice:p?ss@h/d?application_name=a%3Db"
 	for _, tc := range []struct {
@@ -499,6 +552,18 @@ func TestGetPoolConfig_RewriteKeepsHost(t *testing.T) {
 		{
 			loc:     "postgres://localhost?user=alice&password=p@ss",
 			catalog: "x", user: "alice", password: "p@ss", host: "localhost",
+		},
+		{
+			loc:     "postgres://localhost?user=alice&&password=p@ss&",
+			catalog: "x", user: "alice", password: "p@ss", host: "localhost",
+		},
+		{
+			loc:     "postgres://[::1]:5432?user=alice&password=p@ss",
+			catalog: "x", user: "alice", password: "p@ss", host: "::1",
+		},
+		{
+			loc:     "postgres://localhost:5432?custom.x=1&user=alice&password=p@ss/w",
+			catalog: "x", user: "alice", password: "p@ss/w", host: "localhost",
 		},
 	} {
 		for name, timeout := range map[string]time.Duration{"none": 0, "0s": 0, "10s": 10 * time.Second} {
@@ -574,10 +639,9 @@ func TestGetPoolConfig_KeywordString(t *testing.T) {
 	}
 }
 
-// TestGetPoolConfig_RewriteUnparsed checks URLs that sq can't edit by its own
-// reading of them: the first two are ambiguous, and the third doesn't parse. Without
-// an override, the last two don't connect.
-func TestGetPoolConfig_RewriteUnparsed(t *testing.T) {
+// TestGetPoolConfig_RewriteRawAt checks URLs that have an "@" that isn't encoded, in a
+// param or in the password. Without an override, the last two don't connect.
+func TestGetPoolConfig_RewriteRawAt(t *testing.T) {
 	for _, tc := range []struct{ loc, user, password, host string }{
 		{"postgres://h:1/d?user=u&password=p&application_name=@", "u", "p", "h"},
 		{"postgres://alice:p@%2Fab@localhost/d", "alice", "p@/ab", "localhost"},
@@ -627,9 +691,9 @@ func TestGetPoolConfig_DatabaseWithAt(t *testing.T) {
 	}
 }
 
-// TestGetPoolConfig_RewriteUnparsedText checks the text that sq gives to pgx for an
+// TestGetPoolConfig_RewriteAmbiguousText checks the text that sq gives to pgx for an
 // ambiguous URL whose search_path is removed. The other params keep their text.
-func TestGetPoolConfig_RewriteUnparsedText(t *testing.T) {
+func TestGetPoolConfig_RewriteAmbiguousText(t *testing.T) {
 	const loc = "postgres://h:1/d?user=a@b& o%70tions =-csearch_path%3Da%20-cb.c%3D1+2%20-cd.e%3D3&application_name=%41"
 	for _, catalog := range []string{"d", "x"} {
 		cfg, err := getPoolConfig(&source.Source{
@@ -637,6 +701,7 @@ func TestGetPoolConfig_RewriteUnparsedText(t *testing.T) {
 		}, false)
 		require.NoError(t, err)
 		require.Equal(t, "postgres://h:1/"+catalog+
-			"?user=a@b&options=-cb.c%3D1%2B2%20-cd.e%3D3&application_name=%41", cfg.ConnString())
+			"?user=a@b& o%70tions =-cb.c%3D1%2B2%20-cd.e%3D3&application_name=%41", cfg.ConnString())
+		require.Equal(t, "-cb.c=1+2 -cd.e=3", cfg.ConnConfig.RuntimeParams["options"])
 	}
 }

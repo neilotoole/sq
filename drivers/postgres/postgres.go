@@ -7,8 +7,8 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/xo/dburl"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -989,7 +988,7 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 	if err != nil {
 		return nil, err
 	}
-	// Check only the config that will be used. When rewriteUnparsed changes
+	// Check only the config that will be used. When rewriteLocation changes
 	// the location, it escapes each '@' in the password.
 	if err = checkHosts(poolCfg.ConnConfig); err != nil {
 		return nil, err
@@ -1037,14 +1036,7 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 		add = append(add, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
 	}
 
-	// pgx reads the text as it is, even if src's location isn't resolved.
-	text := src.Location.Reveal()
-	loc := location.ParseLiteral(drivertype.Pg, text)
-	if location.IsPostgresURL(text) && !loc.Ambiguous() {
-		text, err = rewriteURL(loc, catalog, edit, add)
-	} else {
-		text, err = rewriteUnparsed(text, catalog, edit, add)
-	}
+	text, err := rewriteLocation(src.Location.Reveal(), catalog, edit, add)
 	if err != nil {
 		return nil, err
 	}
@@ -1056,12 +1048,29 @@ func parsePoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Conf
 	return poolCfg, nil
 }
 
-// rewriteURL returns the text of loc, a URL that sq reads as pgx does, with its
-// database changed to catalog, unless that's empty. Its params are changed by edit,
-// and then add is appended: see location.Loc.EditParams.
-func rewriteURL(loc location.Loc, catalog string,
+// rewriteLocation returns text, a location, with its database changed to catalog, unless
+// that's empty. Its params are changed by edit, and then add is appended: see
+// location.Loc.EditParams. The user, password and hosts stay as pgx reads them, except as
+// described for clarifyURL.
+//
+// If catalog and add are both empty, a keyword string is returned as it is. Otherwise, it's
+// an error.
+func rewriteLocation(text, catalog string,
 	edit func(key, value string) (string, bool), add []string,
 ) (string, error) {
+	overridden := catalog != "" || len(add) > 0
+	if !location.IsPostgresURL(text) {
+		if overridden {
+			return "", errz.New("invalid PostgreSQL connection string")
+		}
+		return text, nil
+	}
+	if overridden {
+		text = clarifyURL(text)
+	}
+
+	// pgx reads the text as it is, even if the source's location isn't resolved.
+	loc := location.ParseLiteral(drivertype.Pg, text)
 	var err error
 	if catalog != "" {
 		if loc, err = loc.WithDatabase(catalog); err != nil {
@@ -1074,85 +1083,52 @@ func rewriteURL(loc location.Loc, catalog string,
 	return loc.Reveal(), nil
 }
 
-// rewriteUnparsed returns text, a location, with the same changes as rewriteURL
-// makes. It's for a keyword string, and for a URL in which sq can't tell what the
-// password is. If catalog and add are both empty, a keyword string is returned as it
-// is. Otherwise, it's an error.
+// clarifyURL returns text, a Postgres URL, changed so that pgx reads it as the user
+// probably meant it, if there's an "@" that isn't encoded in one of these places. pgx takes
+// the first "@" for the end of the login, unless there's a "/" before it.
 //
-// To change a URL's database, or to append a param, this parses the URL with dburl,
-// which doesn't read it as pgx does. So some URLs connect with an override that don't
-// without one, such as "postgres://u:a@b@h/d" and
-// "postgres://localhost?user=alice&password=p@ss".
-func rewriteUnparsed(text, catalog string,
-	edit func(key, value string) (string, bool), add []string,
-) (string, error) {
-	var base, query string
-	if catalog != "" || len(add) > 0 {
-		// pgx reads a literal # as data. Escape it before the generic URL
-		// parser can treat the rest of the connection string as a fragment.
-		u, parseErr := dburl.Parse(strings.ReplaceAll(text, "#", "%23"))
-		if parseErr != nil {
-			return "", configParseError(parseErr)
-		}
-		switch {
-		case catalog != "":
-			u.Path = "/" + catalog
-		case u.Path == "":
-			// Delimit the authority so an @ in the query stays in its value.
-			u.Path = "/"
-		}
-		query, u.RawQuery, u.ForceQuery = u.RawQuery, "", false
-		base = u.String()
-	} else {
-		if !location.IsPostgresURL(text) {
-			return text, nil // A value in it can have a "://" and a "?".
-		}
-		// Only the query can change. Keep the authority exactly as pgx
-		// parsed it, including any literal ? in userinfo.
-		_, rest, _ := strings.Cut(text, "://")
-		if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
-			rest = rest[i+1:]
-		}
-		var hosts string
-		var found bool
-		hosts, query, found = strings.Cut(rest, "?")
-		if !found {
-			return text, nil
-		}
-		base = strings.TrimSuffix(text, "?"+query)
-		if !strings.Contains(hosts, "/") {
-			// pgx reads the text before the first "@" as the login, unless there's a
-			// "/" before it. The only "/" can be in the search_path that's removed
-			// below, so add one before the params.
-			base += "/"
+//   - In a param of a URL that has no login or "/", as in
+//     "postgres://localhost?user=alice&password=p@ss". This adds the "/".
+//   - In the password, as in "postgres://alice:p@ss@h/d". This encodes it.
+//
+// So these URLs connect with an override, though they don't without one. Any other URL is
+// returned as it is. That includes one whose password has a "?" in it, as in
+// "postgres://alice:12?x=y@h/d": it's only taken for a host with params if there's a param
+// that pgx knows.
+func clarifyURL(text string) string {
+	start := strings.Index(text, "://") + len("://")
+	rest := text[start:]
+	at := strings.IndexAny(rest, "@/")
+	if at < 0 || rest[at] == '/' {
+		return text
+	}
+
+	if i := strings.IndexByte(rest[:at], '?'); i >= 0 {
+		// pgx rejects an empty param, as in "a=b&&c=d", so drop it.
+		params := slices.DeleteFunc(strings.Split(rest[i+1:], "&"), func(s string) bool { return s == "" })
+		withSlash := text[:start+i] + "/?" + strings.Join(params, "&")
+		if hasKnownParam(withSlash) {
+			return withSlash
 		}
 	}
 
-	// Filter the raw query to preserve libpq parameter order and escapes.
-	var params []string
-	for param := range strings.SplitSeq(query, "&") {
-		if param == "" {
-			continue
-		}
-		// pgx already validated the escapes. Like libpq, it treats
-		// + literally and requires %20 for spaces.
-		key, value, _ := strings.Cut(param, "=")
-		key, _ = url.PathUnescape(strings.Trim(key, " "))
-		value, _ = url.PathUnescape(strings.Trim(value, " "))
-		edited, keep := edit(key, value)
-		if !keep {
-			continue
-		}
-		if edited != value {
-			param = strings.ReplaceAll(url.QueryEscape(key)+"="+url.QueryEscape(edited), "+", "%20")
-		}
-		params = append(params, param)
+	end := len(rest)
+	if i := strings.IndexAny(rest[at:], "/?"); i >= 0 {
+		end = at + i
 	}
-	params = append(params, add...)
-	if len(params) > 0 {
-		base += "?" + strings.Join(params, "&")
-	}
-	return base, nil
+	last := strings.LastIndexByte(rest[:end], '@')
+	return text[:start] + strings.ReplaceAll(rest[:last], "@", "%40") + rest[last:]
+}
+
+// hasKnownParam returns true if text is a valid Postgres URL that has a param
+// that pgx knows.
+func hasKnownParam(text string) bool {
+	var known bool
+	_, err := location.ParseLiteral(drivertype.Pg, text).EditParams(func(key, value string) (string, bool) {
+		known = known || key == "options" || location.ClassifyParam(drivertype.Pg, key) != location.ParamUnlisted
+		return value, true
+	})
+	return err == nil && known
 }
 
 // startupEscape matches a backslash escape in startup options. Decode only

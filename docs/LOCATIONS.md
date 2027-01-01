@@ -116,6 +116,11 @@ location had a placeholder, the error has no offset, because it would be one in 
   the location first, such as for `--src.schema sales.public` or `sq db dump`, it encodes the `@`,
   and that works. So the location is masked in full, but it's the driver that rejects it, and only
   when `sq` hasn't changed it.
+- A `?` in the password is a similar case. pgx reads the password of `postgres://alice:12?x=y@h/d` as
+  `12?x=y`, and `sq` keeps that reading when it changes the location. But in
+  `postgres://localhost:5432?user=alice&password=p@ss`, the text before the `@` is a valid host with a
+  param that pgx knows. So `sq` takes it for that, and adds a `/` before the `?` so that pgx does too.
+  See `clarifyURL` in [`postgres.go`](../drivers/postgres/postgres.go).
 
 ## What's shown
 

@@ -181,7 +181,14 @@ exit 3
 			name:   "ambiguous",
 			loc:    "postgres://127.0.0.1:1/d?$$hunter2#user=",
 			secret: "hunter2",
-			want:   "postgres://xxxxx:1/xxxxx?xxxxx%23user=",
+			want:   "postgres://xxxxx&connect_timeout=10",
+		},
+		{
+			// sq replaces the timeout, so the tool quotes only parts of the location.
+			name:   "ambiguous and changed",
+			loc:    "postgres://127.0.0.1:1/d?connect_timeout=3&$$hunter2#user=",
+			secret: "hunter2",
+			want:   "postgres://xxxxx:1/xxxxx?xxxxx#user=&connect_timeout=10",
 		},
 	}
 	cmds := [][]string{
