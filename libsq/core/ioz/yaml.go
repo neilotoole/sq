@@ -1,0 +1,77 @@
+package ioz
+
+import (
+	"strings"
+	"unicode"
+
+	"github.com/goccy/go-yaml/ast"
+	"github.com/goccy/go-yaml/token"
+)
+
+// YAMLNeedsQuotes returns true if s must be double-quoted in YAML, and the
+// goccy/go-yaml encoder can't be relied on to do so. Without quotes, the YAML
+// is invalid, or s is different when it's read back. A false result doesn't mean
+// that s can be written without quotes: the encoder quotes other strings itself.
+func YAMLNeedsQuotes(s string) bool {
+	switch s {
+	case "":
+		return false
+	case "?",
+		".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF", "-.inf", "-.Inf", "-.INF",
+		".nan", ".NaN", ".NAN":
+		// YAML reads a "?" as the start of an explicit key, and the others as
+		// numbers.
+		return true
+	}
+
+	// goccy can leave controls in plain or block scalars. CR must also
+	// be escaped to keep YAML's line-break normalization from changing it.
+	// A block that has only line breaks can decode as empty, or be invalid.
+	return strings.HasPrefix(s, "? ") || strings.Trim(s, "\n") == "" ||
+		strings.ContainsFunc(s, needsYAMLEscape) || isLiteralUnsafe(s)
+}
+
+// isLiteralUnsafe returns true if s is a multiline string that goccy's literal
+// style doesn't preserve.
+func isLiteralUnsafe(s string) bool {
+	if !strings.ContainsRune(s, '\n') {
+		return false
+	}
+	// YAML detects a literal block's indentation from its first non-empty line.
+	// If that line starts with a space, the block needs an explicit indentation
+	// indicator, which goccy doesn't write.
+	if strings.HasPrefix(strings.TrimLeft(s, "\n"), " ") {
+		return true
+	}
+	// goccy can trim the spaces from a final line that has only spaces.
+	s = strings.TrimRight(s, "\n")
+	return strings.HasSuffix(strings.TrimRight(s, " "), "\n")
+}
+
+func needsYAMLEscape(r rune) bool {
+	switch r {
+	case '\n':
+		return false
+	case '\u2028', '\u2029', '\ufeff', '\ufffe', '\uffff':
+		return true
+	default:
+		return unicode.IsControl(r)
+	}
+}
+
+// yamlQuoter is an [ast.Visitor] that double-quotes each string for which
+// [YAMLNeedsQuotes] returns true.
+type yamlQuoter struct{}
+
+// Visit implements [ast.Visitor].
+func (q yamlQuoter) Visit(node ast.Node) ast.Visitor {
+	// A string that the encoder has quoted starts with a quote, and has no
+	// characters that need to be escaped.
+	if n, ok := node.(*ast.StringNode); ok && YAMLNeedsQuotes(n.Value) {
+		// Replace malformed UTF-8, which a quoted string would have as a hex
+		// escape, and YAML reads that as a different character.
+		n.Value = string([]rune(n.Value))
+		n.Token.Type = token.DoubleQuoteType
+	}
+	return q
+}

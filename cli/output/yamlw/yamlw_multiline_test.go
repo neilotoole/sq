@@ -90,6 +90,8 @@ func TestRecordWriter_StringRoundTrip(t *testing.T) {
 		{"explicit_key", "? 2020"},
 		{"explicit_key_only", "?"},
 		{"explicit_key_multiline", "? l1\nl2"},
+		{"infinity", ".inf"},
+		{"not_a_number", ".NaN"},
 		{"quotes", "\"l1\"\n'l2'"},
 		{"control_char", "a\x01f"},
 		{"tab", "\tl1\n\tl2"},

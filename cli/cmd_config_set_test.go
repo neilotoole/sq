@@ -2,10 +2,12 @@ package cli_test
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/csv"
@@ -44,6 +46,24 @@ func TestCmdConfigSet(t *testing.T) {
 	got = tr.Out.String()
 	require.Contains(t, got, "ACTOR_ID_A")
 	require.NotContains(t, got, "actor_id")
+}
+
+// TestCmdConfigSet_YAMLQuoting verifies that sq can still read its config file
+// after an option is set to a value that YAML requires to be quoted, and that
+// the value is unchanged.
+func TestCmdConfigSet_YAMLQuoting(t *testing.T) {
+	for _, want := range []string{"? %H", "?\t%H", "\t%H", "at\r\n%H"} {
+		t.Run(strconv.Quote(want), func(t *testing.T) {
+			ctx := context.Background()
+			tr := testrun.New(ctx, t, nil).Hush()
+			require.NoError(t, tr.Exec("config", "set", cli.OptTimeFormat.Key(), want))
+
+			// Load the config from the file, as the next sq command does.
+			cfg, err := tr.Run.ConfigStore.Load(ctx)
+			require.NoError(t, err)
+			require.Equal(t, want, cli.OptTimeFormat.Get(cfg.Options))
+		})
+	}
 }
 
 // TestConfigSetSrcOtherDriverOpt verifies that sq config set --src rejects an

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -293,6 +294,46 @@ func TestMarshalUnmarshalYAML_RoundTrip(t *testing.T) {
 	var got config
 	require.NoError(t, ioz.UnmarshallYAML(b, &got))
 	require.Equal(t, want, got)
+}
+
+// TestMarshalYAML_StringRoundTrip verifies that a string is the same after it's
+// written and read back. The YAML library leaves some of these unquoted, which
+// makes the YAML invalid, or changes the value.
+func TestMarshalYAML_StringRoundTrip(t *testing.T) {
+	type record struct {
+		Val  string `yaml:"val"`
+		Next string `yaml:"next"`
+	}
+
+	for _, want := range []string{
+		"", "a", "a b", "a: b", "a #b", "- a", "-", "null", "true", "7", "08540", "13:14", "13:14:15",
+		".inf", "+.inf", "-.Inf", ".nan", ".NaN",
+		`"a"`, "'a'", "{a", "[a",
+		"?", "? ", "? %H", "? a: b", "?a", "a ? b",
+		"\t", "a\tb", "\t- a", "?\ta", "a:\tb", "-\ta",
+		"\r", "a\rb", "a\r\nb", "\x00", "\x1b[1m", "\u0085", "\u2028", "\ufeffa",
+		"\n", "\n\n", "a\nb", "a\nb\n", "a\n\n", " a\nb", "\n a", "a\n  ", "a\n\tb", "? a\nb",
+	} {
+		t.Run(strconv.Quote(want), func(t *testing.T) {
+			b, err := ioz.MarshalYAML(record{Val: want, Next: "end"})
+			require.NoError(t, err)
+			var rec record
+			require.NoError(t, ioz.UnmarshallYAML(b, &rec), string(b))
+			require.Equal(t, record{Val: want, Next: "end"}, rec, string(b))
+
+			b, err = ioz.MarshalYAML(map[string]any{"options": map[string]any{"val": want, "z": "end"}})
+			require.NoError(t, err)
+			var m map[string]any
+			require.NoError(t, ioz.UnmarshallYAML(b, &m), string(b))
+			require.Equal(t, map[string]any{"options": map[string]any{"val": want, "z": "end"}}, m, string(b))
+
+			b, err = ioz.MarshalYAML([]string{want, "end"})
+			require.NoError(t, err)
+			var a []string
+			require.NoError(t, ioz.UnmarshallYAML(b, &a), string(b))
+			require.Equal(t, []string{want, "end"}, a, string(b))
+		})
+	}
 }
 
 func TestMarshalYAML_error(t *testing.T) {
