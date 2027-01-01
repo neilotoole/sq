@@ -86,6 +86,19 @@ func isNotAuthorized(err error) bool {
 	return ok && stmtErr.SQLite != nil && stmtErr.SQLite.Code == sqliteAuth
 }
 
+// isUnreadable reports whether err, from a query of the columns of a view or
+// virtual table, means that SQLite can't read it, as for a view on a missing
+// table. It's false for an error about the state of the database, or the
+// connection to the server.
+//
+// Servers older than v10.6.0 don't report SQLite's code. For them, it's true for
+// any error that the server returned for the statement.
+func isUnreadable(err error) bool {
+	const sqliteError = 1 // SQLITE_ERROR
+	stmtErr, ok := errors.AsType[*gorqlite.StatementError](err)
+	return ok && (stmtErr.SQLite == nil || stmtErr.SQLite.Code == sqliteError)
+}
+
 // noSuchTable reports whether err, a statement error, is SQLite's error for
 // a missing table, as in "no such table: actor", and returns the name of the
 // table. See sqlparser.NoSuchTableName.

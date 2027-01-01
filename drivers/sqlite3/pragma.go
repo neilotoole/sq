@@ -15,5 +15,5 @@ func getDBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
 		// The explicit read-only authorizer rejects even reads of query_only.
 		sqliteErr, ok := errors.AsType[sqlite3.Error](err)
 		return ok && sqliteErr.Code == sqlite3.ErrAuth
-	})
+	}, isUnreadableErr)
 }

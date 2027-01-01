@@ -3,10 +3,13 @@ package pragma_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
-	_ "github.com/mattn/go-sqlite3"
+	sqlite3driver "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/sqlite3"
@@ -26,7 +29,7 @@ func TestProperties(t *testing.T) {
 	p := &sqlite3.Provider{}
 	d, err := p.DriverFor(drivertype.SQLite)
 	require.NoError(t, err)
-	props, err := pragma.Properties(t.Context(), db, d.(driver.SQLDriver).ErrWrapFunc(), nil)
+	props, err := pragma.Properties(t.Context(), db, d.(driver.SQLDriver).ErrWrapFunc(), nil, nil)
 	require.NoError(t, err)
 	require.IsType(t, []any{}, props["compile_options"])
 	require.Greater(t, len(props["compile_options"].([]any)), 1)
@@ -109,6 +112,63 @@ func TestProperties_TableListOrder(t *testing.T) {
 	require.Equal(t, want, tableNames())
 }
 
+// TestProperties_TableListNCol verifies that a broken view doesn't affect the
+// ncol of other views and virtual tables in table_list. SQLite can report 0 for
+// them, depending on the order in which they were created.
+func TestProperties_TableListNCol(t *testing.T) {
+	const ddlTable = "CREATE TABLE t (a, b)"
+	stmts := []string{
+		"CREATE VIEW v1 AS SELECT * FROM t",
+		"CREATE VIEW v2 AS SELECT a, b, 1 AS c FROM v1",
+		"CREATE VIEW bad AS SELECT * FROM missing",
+		"CREATE VIEW bad2 AS SELECT * FROM bad",
+		`CREATE VIEW "it's ""v""" AS SELECT a FROM t`,
+		"CREATE VIRTUAL TABLE vt USING fts3 (x, y)",
+	}
+	want := map[string]any{
+		"t": int64(2), "v1": int64(2), "v2": int64(3), "bad": int64(0), "bad2": int64(0), `it's "v"`: int64(1),
+		// FTS3 adds hidden columns for the table's name, docid and langid.
+		"vt": int64(5),
+	}
+
+	for i := range stmts {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			db := openMemory(t, ddlTable)
+			for _, stmt := range slices.Concat(stmts[i:], stmts[:i]) {
+				_, err := db.ExecContext(t.Context(), stmt)
+				require.NoError(t, err)
+			}
+
+			props, err := pragma.Properties(t.Context(), db, sqliteErrw(t), nil, isSQLiteError)
+			require.NoError(t, err)
+			got := map[string]any{}
+			for _, item := range props["table_list"].([]any) {
+				row := item.(map[string]any)
+				if _, ok := want[row["name"].(string)]; ok {
+					got[row["name"].(string)] = row["ncol"]
+				}
+			}
+			require.Equal(t, want, got)
+		})
+	}
+}
+
+// TestProperties_TableListNCol_Error verifies that an error that isn't about
+// the view itself is returned, and isn't taken for a broken view.
+func TestProperties_TableListNCol_Error(t *testing.T) {
+	db := openMemory(t, "CREATE VIEW bad AS SELECT * FROM missing")
+	wantErr := errors.New("connection lost")
+	failDB := failQueryDB{DB: db, substr: "pragma_table_xinfo", err: wantErr}
+
+	props, err := pragma.Properties(t.Context(), failDB, sqliteErrw(t), nil, isSQLiteError)
+	require.ErrorIs(t, err, wantErr)
+	require.Nil(t, props)
+
+	// Without a function to recognize a broken view's error, it's returned too.
+	_, err = pragma.Properties(t.Context(), db, sqliteErrw(t), nil, nil)
+	require.ErrorContains(t, err, "no such table: main.missing")
+}
+
 // An application table or view can have the same name as a pragma function.
 // Neither discovery nor an individual read should return its rows.
 func TestProperties_ShadowedPragma(t *testing.T) {
@@ -126,7 +186,7 @@ func TestProperties_ShadowedPragma(t *testing.T) {
 			require.NoError(t, err)
 			d, err := (&sqlite3.Provider{}).DriverFor(drivertype.SQLite)
 			require.NoError(t, err)
-			props, err := pragma.Properties(t.Context(), db, d.(driver.SQLDriver).ErrWrapFunc(), nil)
+			props, err := pragma.Properties(t.Context(), db, d.(driver.SQLDriver).ErrWrapFunc(), nil, nil)
 			require.ErrorContains(t, err, "is not a function")
 			require.Nil(t, props)
 		})
@@ -187,6 +247,48 @@ func (db queryDB) QueryContext(ctx context.Context, _ string, args ...any) (*sql
 		return nil, db.err
 	}
 	return db.DB.QueryContext(ctx, db.query, args...)
+}
+
+// failQueryDB returns err for a query that contains substr.
+type failQueryDB struct {
+	sqlz.DB
+	err    error
+	substr string
+}
+
+func (db failQueryDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if strings.Contains(query, db.substr) {
+		return nil, db.err
+	}
+	return db.DB.QueryContext(ctx, query, args...)
+}
+
+// openMemory returns a new in-memory database, after executing stmts.
+func openMemory(t *testing.T, stmts ...string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	db.SetMaxOpenConns(1)
+	for _, stmt := range stmts {
+		_, err = db.ExecContext(t.Context(), stmt)
+		require.NoError(t, err)
+	}
+	return db
+}
+
+// sqliteErrw returns the SQLite driver's function for wrapping an error.
+func sqliteErrw(t *testing.T) func(error) error {
+	t.Helper()
+	d, err := (&sqlite3.Provider{}).DriverFor(drivertype.SQLite)
+	require.NoError(t, err)
+	return d.(driver.SQLDriver).ErrWrapFunc()
+}
+
+// isSQLiteError reports whether err has SQLite's generic error code.
+func isSQLiteError(err error) bool {
+	sqliteErr, ok := errors.AsType[sqlite3driver.Error](err)
+	return ok && sqliteErr.Code == sqlite3driver.ErrError
 }
 
 func wrapError(err error) error {

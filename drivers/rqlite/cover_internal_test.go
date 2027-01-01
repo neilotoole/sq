@@ -577,6 +577,60 @@ func TestDBProperties_NotAuthorized(t *testing.T) {
 	require.ErrorContains(t, err, "read pragma: cache_size")
 }
 
+// TestDBProperties_TableListNCol verifies that DBProperties counts the columns of a
+// view for which table_list has an ncol of 0, that it ignores the error for a
+// broken view or a denied query, and that it returns any other error.
+func TestDBProperties_TableListNCol(t *testing.T) {
+	var columns string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := r.URL.RawQuery + string(body)
+		var result string
+		switch {
+		case strings.Contains(q, "pragma_pragma_list"):
+			result = `{"columns":["name"],"types":["text"],"values":[["table_list"]]}`
+		case strings.Contains(q, "pragma_table_list"):
+			result = `{"columns":["schema","name","ncol"],"types":["text","text","integer"],` +
+				`"values":[["main","t",2],["main","v",0]]}`
+		case strings.Contains(q, "pragma_table_xinfo"):
+			result = columns
+		}
+		_, _ = w.Write([]byte(`{"results":[` + result + `]}`))
+	}))
+	t.Cleanup(server.Close)
+	db := sql.OpenDB(newTestConnector(server.URL+"?disableClusterDiscovery=true", newTransport(false)))
+	t.Cleanup(func() { _ = db.Close() })
+	d := &driveri{}
+
+	for _, tc := range []struct {
+		name, columns, wantErr string
+		want                   int64
+	}{
+		{name: "valid", columns: `{"columns":["count(*)"],"types":["integer"],"values":[[3]]}`, want: 3},
+		{name: "broken", columns: `{"error":"no such table: main.x","error_v2":{"message":"no such table: main.x",` +
+			`"sqlite":{"code":1,"extended_code":1}}}`},
+		{name: "denied", columns: `{"error":"not authorized","error_v2":{"message":"not authorized",` +
+			`"sqlite":{"code":23,"extended_code":23}}}`},
+		{name: "broken_old_server", columns: `{"error":"no such table: main.x"}`},
+		{name: "io_error", columns: `{"error":"disk I/O error","error_v2":{"message":"disk I/O error",` +
+			`"sqlite":{"code":10,"extended_code":10}}}`, wantErr: "read pragma: table_list"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			columns = tc.columns
+			props, err := d.DBProperties(t.Context(), db)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []any{
+				map[string]any{"schema": "main", "name": "t", "ncol": int64(2)},
+				map[string]any{"schema": "main", "name": "v", "ncol": tc.want},
+			}, props["table_list"])
+		})
+	}
+}
+
 // TestQueryMethods_ErrorPaths covers the error-return branch of the
 // DB-backed driver methods by pointing them at a connection that always
 // fails to connect (failConnector). Each method's first query/exec

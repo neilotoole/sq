@@ -41,9 +41,11 @@ const notOnDemandModule = `lower(name) NOT LIKE 'pragma\_%' ESCAPE '\'` +
 	` AND lower(name) NOT IN ('json_each', 'json_tree', 'jsonb_each', 'jsonb_tree')`
 
 // Properties reads the available settings. The optional skipQueryError
-// function recognizes driver-specific denials of an individual pragma.
+// function recognizes driver-specific denials of an individual pragma. The
+// optional isUnreadable function recognizes an error that means that SQLite
+// can't read a view or virtual table, such as a view on a missing table.
 func Properties(ctx context.Context, db sqlz.DB, errw func(error) error,
-	skipQueryError func(error) bool,
+	skipQueryError, isUnreadable func(error) bool,
 ) (map[string]any, error) {
 	names, err := listNames(ctx, db, errw)
 	if err != nil {
@@ -59,6 +61,11 @@ func Properties(ctx context.Context, db sqlz.DB, errw func(error) error,
 		if readErr != nil {
 			return nil, errz.Wrapf(readErr, "read pragma: %s", name)
 		}
+		if name == "table_list" {
+			if err = setMissingNCols(ctx, db, value, errw, skipQueryError, isUnreadable); err != nil {
+				return nil, errz.Wrapf(err, "read pragma: %s", name)
+			}
+		}
 		progress.Incr(ctx, 1)
 		debugz.DebugSleep(ctx)
 		if found {
@@ -66,6 +73,57 @@ func Properties(ctx context.Context, db sqlz.DB, errw func(error) error,
 		}
 	}
 	return props, nil
+}
+
+// setMissingNCols sets the ncol field of the rows in tableList, the value of the
+// table_list pragma, that have 0 there but do have columns.
+//
+// SQLite doesn't know a view's or virtual table's columns until it has read its
+// definition. The pragma reads those that it needs to, but always starts with
+// the first one in SQLite's internal order. If that one is broken, such as a view
+// on a missing table, then the pragma never gets to the ones after it, and gives
+// 0 for them too. That order depends on the order in which they were created.
+//
+// The value stays 0 for a broken view or virtual table, or if the query for its
+// columns is denied. See [Properties] for skipQueryError and isUnreadable.
+func setMissingNCols(ctx context.Context, db sqlz.DB, tableList any, errw func(error) error,
+	skipQueryError, isUnreadable func(error) bool,
+) error {
+	rows, _ := tableList.([]any)
+	for _, item := range rows {
+		row, _ := item.(map[string]any)
+		if ncol, ok := row["ncol"].(int64); !ok || ncol != 0 {
+			continue
+		}
+		// Use one query for each, because a broken one makes its whole query fail.
+		ncol, err := countColumns(ctx, db, row["schema"], row["name"])
+		switch {
+		case err == nil:
+			row["ncol"] = ncol
+		case isUnreadable != nil && isUnreadable(err):
+		case skipQueryError != nil && skipQueryError(err):
+		default:
+			return errw(err)
+		}
+	}
+	return nil
+}
+
+// countColumns returns the number of columns of a table or view, including
+// hidden columns, as table_list does.
+func countColumns(ctx context.Context, db sqlz.DB, schema, name any) (n int64, err error) {
+	rows, err := db.QueryContext(ctx, "SELECT count(*) FROM pragma_table_xinfo(?, ?)", name, schema)
+	if err != nil {
+		return 0, err
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	for rows.Next() {
+		if err = rows.Scan(&n); err != nil {
+			return 0, err
+		}
+	}
+	return n, rows.Err()
 }
 
 // Read reads one pragma. The bool distinguishes a present NULL value from

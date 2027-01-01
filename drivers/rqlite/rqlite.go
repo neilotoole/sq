@@ -175,7 +175,7 @@ func (d *driveri) ErrWrapFunc() func(error) error {
 // the rqlite query API. A pragma that the server refuses to read is omitted:
 // rqlite v10.11.2 and later let a query read only some of them.
 func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
-	return pragma.Properties(ctx, db, errw, isNotAuthorized)
+	return pragma.Properties(ctx, db, errw, isNotAuthorized, isUnreadable)
 }
 
 // DriverMetadata implements driver.Driver.
