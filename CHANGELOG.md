@@ -9,8 +9,9 @@ upgrade.
 ## Unreleased
 
 Every command now starts faster, and [diagrams](https://sq.io/docs/inspect/diagrams) have a new
-look. There's also a new revision of the [JSON Schemas](https://sq.io/docs/jsonschema), which adds
-`sq tbl copy` and `sq tbl truncate`.
+look. There's also a new revision (`rev6`) of the [JSON Schemas](https://sq.io/docs/jsonschema),
+which adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
+[`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate).
 
 > [!IMPORTANT]
 > There were several `sq` releases over the holidays. **Before upgrading**, review the breaking
