@@ -286,20 +286,6 @@ func TestDetectChannel(t *testing.T) {
 	}
 }
 
-func TestInContainer(t *testing.T) {
-	t.Parallel()
-
-	docker, podman := map[string]string{"/.dockerenv": ""}, map[string]string{"/run/.containerenv": ""}
-	require.True(t, versioncheck.InContainer(fakeProbe("linux", "", docker, nil)))
-	require.True(t, versioncheck.InContainer(fakeProbe("linux", "", podman, nil)))
-	require.True(t, versioncheck.InContainer(fakeProbe("linux", "", map[string]string{versioncheck.ImageMarker: ""}, nil)))
-	require.True(t, versioncheck.InContainer(fakeProbe("linux", "", nil, map[string]string{"container": "podman"})))
-	require.True(t, versioncheck.InContainer(fakeProbe("linux", "", nil, map[string]string{"container": "oci"})))
-	require.False(t, versioncheck.InContainer(fakeProbe("linux", "", nil, nil)))
-	require.False(t, versioncheck.InContainer(fakeProbe("linux", "", nil, map[string]string{"container": "flatpak"})))
-	require.False(t, versioncheck.InContainer(fakeProbe("darwin", "", docker, nil)))
-}
-
 // TestImageMarker verifies that the sq container image has the file that
 // DetectChannel looks for, and sq at the path that it expects.
 func TestImageMarker(t *testing.T) {

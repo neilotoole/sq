@@ -44,9 +44,8 @@ func startUpdateSession(
 		return nil
 	}
 
-	ch, inContainer := versionChannel()
-	if ok, reason := versioncheck.BuildAllows(buildinfo.UpdateCheck, buildinfo.Version, ch, inContainer); !ok {
-		lg.FromContext(ctx).Debug("Version check skipped", "reason", reason)
+	if versioncheck.IsDevVersion(buildinfo.Version) {
+		lg.FromContext(ctx).Debug("Version check skipped", "reason", reasonDevBuild)
 		return nil
 	}
 
@@ -72,8 +71,7 @@ func printUpdateNotice(ctx context.Context, ru *run.Run) {
 	pr.Muted.Fprint(w, "sq ")
 	pr.UpdateAvailable.Fprint(w, latest)
 	pr.Muted.Fprintf(w, " is available (you have %s).", buildinfo.Version)
-	ch, _ := versionChannel()
-	if hint := versioncheck.UpgradeHint(ch); hint != "" {
+	if hint := versioncheck.UpgradeHint(versionChannel()); hint != "" {
 		pr.Muted.Fprint(w, " To upgrade: "+hint)
 	}
 	fmt.Fprintln(w)

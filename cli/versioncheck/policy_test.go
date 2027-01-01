@@ -5,7 +5,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/versioncheck"
 )
 
@@ -35,80 +34,6 @@ func TestIsDevVersion(t *testing.T) {
 		t.Run(tc.version, func(t *testing.T) {
 			t.Parallel()
 			require.Equal(t, tc.want, versioncheck.IsDevVersion(tc.version))
-		})
-	}
-}
-
-func TestBuildAllows(t *testing.T) {
-	t.Parallel()
-
-	const (
-		release  = "v0.58.2"
-		enabled  = buildinfo.UpdateCheckEnabled
-		disabled = buildinfo.UpdateCheckDisabled
-	)
-
-	testCases := []struct {
-		name        string
-		setting     string
-		version     string
-		ch          versioncheck.Channel
-		inContainer bool
-		wantOK      bool
-		wantReason  string
-	}{
-		{name: "enabled", setting: enabled, version: release, ch: versioncheck.ChannelUnknown, wantOK: true},
-		{name: "enabled_apt", setting: enabled, version: release, ch: versioncheck.ChannelApt, wantOK: true},
-		{name: "enabled_homebrew", setting: enabled, version: release, ch: versioncheck.ChannelHomebrew, wantOK: true},
-		{name: "unset_homebrew", setting: "", version: release, ch: versioncheck.ChannelHomebrew, wantOK: true},
-		{
-			name: "unset_apt", setting: "", version: release, ch: versioncheck.ChannelApt,
-			wantReason: "not turned on in this build",
-		},
-		{
-			name: "unset_unknown", setting: "", version: release, ch: versioncheck.ChannelUnknown,
-			wantReason: "not turned on in this build",
-		},
-		{
-			name: "disabled_homebrew", setting: disabled, version: release, ch: versioncheck.ChannelHomebrew,
-			wantReason: "turned off in this build",
-		},
-		{
-			name: "dev_enabled", setting: enabled, version: "v0.58.2-3-gabc1234", ch: versioncheck.ChannelUnknown,
-			wantReason: "development build",
-		},
-		{
-			name: "dev_before_disabled", setting: disabled, version: "", ch: versioncheck.ChannelUnknown,
-			wantReason: "development build",
-		},
-		{
-			name: "nix_enabled", setting: enabled, version: release, ch: versioncheck.ChannelNix,
-			wantReason: "Nix install",
-		},
-		{
-			name: "image_enabled", setting: enabled, version: release, ch: versioncheck.ChannelImage, inContainer: true,
-			wantReason: "container",
-		},
-		{
-			name: "container_apt_enabled", setting: enabled, version: release, ch: versioncheck.ChannelApt, inContainer: true,
-			wantReason: "container",
-		},
-		{
-			name: "container_homebrew_unset", setting: "", version: release, ch: versioncheck.ChannelHomebrew, inContainer: true,
-			wantReason: "container",
-		},
-		{
-			name: "unrecognized", setting: "yes", version: release, ch: versioncheck.ChannelHomebrew,
-			wantReason: `unrecognized build setting "yes"`,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ok, reason := versioncheck.BuildAllows(tc.setting, tc.version, tc.ch, tc.inContainer)
-			require.Equal(t, tc.wantOK, ok)
-			require.Equal(t, tc.wantReason, reason)
 		})
 	}
 }

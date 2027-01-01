@@ -114,14 +114,16 @@ release at most once a day, while a command runs in a terminal. The default is
 false: sq only checks when you run "sq version --check".`,
 )
 
+// reasonDevBuild is why a development build doesn't look up the latest release
+// by itself: its version can't be compared properly with a release.
+const reasonDevBuild = "development build"
+
 // versionIsTerminal is a seam for testing.
 var versionIsTerminal = termz.IsTerminal
 
-// versionChannel returns the way sq was installed, and whether it's running in
-// a container. It's a seam for testing.
-var versionChannel = func() (ch versioncheck.Channel, inContainer bool) {
-	p := versioncheck.HostProbe()
-	return versioncheck.DetectChannel(p), versioncheck.InContainer(p)
+// versionChannel returns the way sq was installed. It's a seam for testing.
+var versionChannel = func() versioncheck.Channel {
+	return versioncheck.DetectChannel(versioncheck.HostProbe())
 }
 
 func execVersion(cmd *cobra.Command, _ []string) error {
@@ -168,16 +170,15 @@ type versionLookup struct {
 // fails.
 func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in versionLookup,
 ) (ui output.UpdateInfo, err error) {
-	ch, inContainer := versionChannel()
-	ui.Hint = versioncheck.UpgradeHint(ch)
+	ui.Hint = versioncheck.UpgradeHint(versionChannel())
 	ui.Notify = in.notify
 
 	// Blocked is set even with --check, because it describes automatic checks.
-	buildOK := true
+	isDev := versioncheck.IsDevVersion(version)
 	if ui.Notify {
-		buildOK, ui.Blocked = versioncheck.BuildAllows(buildinfo.UpdateCheck, version, ch, inContainer)
 		switch {
-		case !buildOK:
+		case isDev:
+			ui.Blocked = reasonDevBuild
 		case versioncheck.IsCI(os.Getenv):
 			ui.Blocked = "CI"
 		case !versionIsTerminal(ru.Stdout):
@@ -188,7 +189,7 @@ func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in vers
 	switch {
 	case in.check:
 		ui.Latest, err = ru.UpdateChecker.Latest(ctx, versioncheck.ModeFetch, version, versioncheck.ExplicitTimeout)
-	case !ui.Notify, !buildOK, !in.text:
+	case !ui.Notify, isDev, !in.text:
 	case ui.Blocked == "":
 		ui.Latest, err = ru.UpdateChecker.Latest(ctx, versioncheck.ModeCacheOrFetch, version, versioncheck.VersionTimeout)
 	case in.verbose:

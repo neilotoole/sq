@@ -2,7 +2,6 @@ package versioncheck
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -23,36 +22,6 @@ func IsDevVersion(version string) bool {
 		return true
 	default:
 		return false
-	}
-}
-
-// BuildAllows reports whether this build of sq checks for updates
-// automatically. Arg setting is buildinfo.UpdateCheck, version is the build
-// version, ch is the install channel, and inContainer is the result of
-// InContainer. If not allowed, reason says why.
-//
-// Packagers decide by setting buildinfo.UpdateCheck. A build that doesn't set
-// it checks only when installed by Homebrew, which builds sq from source
-// without the sq release ldflags. Nix installs never check, and
-// neither does sq in a container.
-func BuildAllows(setting, version string, ch Channel, inContainer bool) (allowed bool, reason string) {
-	switch {
-	case IsDevVersion(version):
-		return false, "development build"
-	case setting == buildinfo.UpdateCheckDisabled:
-		return false, "turned off in this build"
-	case ch == ChannelNix:
-		return false, "Nix install"
-	case inContainer:
-		return false, "container"
-	case setting == buildinfo.UpdateCheckEnabled:
-		return true, ""
-	case setting == "" && ch == ChannelHomebrew:
-		return true, ""
-	case setting == "":
-		return false, "not turned on in this build"
-	default:
-		return false, "unrecognized build setting " + strconv.Quote(setting)
 	}
 }
 

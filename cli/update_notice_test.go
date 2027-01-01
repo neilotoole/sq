@@ -66,6 +66,19 @@ func TestUpdateNotice(t *testing.T) {
 	require.Empty(t, tr.ErrOut.String())
 }
 
+// TestUpdateNotice_nix verifies that a Nix install gets a notice, without an
+// upgrade hint.
+func TestUpdateNotice_nix(t *testing.T) {
+	setupUpdateNotice(t)
+	t.Cleanup(cli.SetVersionChannelForTest(versioncheck.ChannelNix))
+
+	tr := testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr)
+	cacheRelease(t, tr)
+	require.NoError(t, tr.Exec("ls"))
+	require.Contains(t, tr.ErrOut.String(), "\nsq v0.60.0 is available (you have v0.50.0).\n")
+}
+
 // TestUpdateNotice_error verifies that a command that fails doesn't show a
 // notice that's due, and leaves it for the next command.
 func TestUpdateNotice_error(t *testing.T) {
@@ -151,13 +164,6 @@ func TestUpdateNotice_none(t *testing.T) {
 				t.Helper()
 				stdout := tr.Run.Stdout
 				t.Cleanup(cli.SetNoticeIsTerminalForTest(func(w io.Writer) bool { return w == stdout }))
-			},
-		},
-		{
-			name: "nix", args: []string{"ls"},
-			setup: func(t *testing.T, _ *testrun.TestRun) {
-				t.Helper()
-				t.Cleanup(cli.SetVersionChannelForTest(versioncheck.ChannelNix, false))
 			},
 		},
 	}
