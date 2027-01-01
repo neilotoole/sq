@@ -20,7 +20,7 @@ in use.
 Use `--json` (`-j`) for the result as JSON. It's an array with an item for each table, even if
 there's only one:
 
-```json
+```shell {output=json}
 $ sq tbl truncate @demo.actor_copy @demo.film_copy --json
 [
   {
@@ -40,8 +40,7 @@ $ sq tbl truncate @demo.actor_copy @demo.film_copy --json
 
 If a table can't be truncated, `sq` stops there and exits with an error. The output still lists the
 tables that it truncated before that one. If there are none, it prints no JSON. The table that
-failed isn't listed, but it may already be empty: on SQL Server and rqlite, `sq` deletes the rows
-first, and then resets the table's ID counter, which can fail.
+failed isn't listed, but it may already be empty.
 
 To print the {{< jsonschema "tbl/tbl-truncate" >}} without truncating anything, run
 `sq tbl truncate @demo.actor --jsonschema`.

@@ -123,7 +123,7 @@
       "url": "https://sq.io/jsonschema/dev/cmd/tbl/tbl-copy.schema.json"
     },
     {
-      "name": "sq tbl truncate @sakila/pg.actor --json",
+      "name": "sq tbl truncate @sakila/pg.actor_copy --json",
       "description": "The truncated tables, in the order that they were given. If the command fails partway, these are the tables truncated before that.",
       "url": "https://sq.io/jsonschema/dev/cmd/tbl/tbl-truncate.schema.json"
     },

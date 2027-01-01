@@ -19,7 +19,7 @@ func tblTruncateContracts() []schemagen.Contract {
 	tbl := schemagen.ModelOf[output.TblTruncateResult]("TruncatedTable", "A table that was truncated.").
 		WithConstraints(rowsAffectedConstraints()...)
 	return []schemagen.Contract{{
-		Title: "sq tbl truncate @sakila/pg.actor --json",
+		Title: "sq tbl truncate @sakila/pg.actor_copy --json",
 		Description: "The truncated tables, in the order that they were given. " +
 			"If the command fails partway, these are the tables truncated before that.",
 		Root: schemagen.RootOf[[]output.TblTruncateResult](tbl).

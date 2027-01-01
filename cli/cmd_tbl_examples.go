@@ -19,7 +19,7 @@ func exampleTblCopyNoData() output.TblCopyResult {
 func exampleTblTruncate() []output.TblTruncateResult {
 	rows := int64(200)
 	return []output.TblTruncateResult{
-		{Target: sakilaSource().Handle, Table: "actor", RowsAffected: &rows},
+		{Target: sakilaSource().Handle, Table: "actor_copy", RowsAffected: &rows},
 		{Target: "@sakila/dbx", Table: "film"},
 	}
 }

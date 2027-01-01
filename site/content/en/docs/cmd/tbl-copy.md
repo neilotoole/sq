@@ -20,8 +20,8 @@ doesn't support [Cassandra](/docs/drivers/cassandra#writes). The
 
 Use `--json` (`-j`) for the result as JSON:
 
-```json
-$ sq tbl copy @demo.actor .actor_copy --json
+```shell {output=json}
+$ sq tbl copy @demo.actor @demo.actor_copy --json
 {
   "target": "@demo",
   "from_table": "actor",
