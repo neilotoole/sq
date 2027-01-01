@@ -441,7 +441,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog, //nolint:revi
 
 	switch {
 	case counts == driver.NoRowCounts:
-		tblMeta.RowCount = nil
+		// The row count stays nil, unknown.
 	case rowCount.Valid:
 		var count int64
 		if count, err = strconv.ParseInt(strings.TrimSpace(rowCount.String), 10, 64); err != nil {

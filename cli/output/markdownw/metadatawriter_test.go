@@ -725,7 +725,7 @@ func TestMetadataWriter_rawCellsEscaped(t *testing.T) {
 		OnUpdate: bad, OnDelete: badDel,
 	}
 	tbl := &metadata.Table{
-		Name: "t", TableType: bad,
+		Name: "t", TableType: bad, RowCount: new(int64(0)),
 		Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
 		FK:      &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{fk}},
 		Indexes: []*metadata.Index{{Name: "idx_t", Table: "t", Columns: []string{"a"}, Type: bad}},
