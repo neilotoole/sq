@@ -70,6 +70,7 @@ func dataCmd(fs *flag.FlagSet, args []string, out io.Writer) error {
 // baseURL.
 func fetch(baseURL, from, name, path string) (err error) {
 	var src io.ReadCloser
+	size := int64(-1)
 	switch {
 	case from != "":
 		if src, err = os.Open(filepath.Join(from, name)); err != nil {
@@ -85,7 +86,7 @@ func fetch(baseURL, from, name, path string) (err error) {
 			return errz.Errorf("%s%s: %s: or set SQ_ML_DATA to a directory with the files",
 				baseURL, name, resp.Status)
 		}
-		src = resp.Body
+		src, size = resp.Body, resp.ContentLength
 	default:
 		return errz.Errorf("%s: the data isn't published yet: set SQ_ML_DATA to a directory with the files", name)
 	}
@@ -96,7 +97,10 @@ func fetch(baseURL, from, name, path string) (err error) {
 	if err != nil {
 		return errz.Err(err)
 	}
-	if _, err = io.Copy(dst, src); err != nil {
+	r, stop := showProgress("Getting "+name, size, src)
+	_, err = io.Copy(dst, r)
+	stop()
+	if err != nil {
 		_ = dst.Close()
 		return errz.Wrap(err, name)
 	}

@@ -87,8 +87,10 @@ func evalCmd(fs *flag.FlagSet, args []string, out io.Writer) error {
 		if res[set] == nil {
 			res[set] = map[string]map[string]*count{}
 		}
-		for _, language := range []string{"", "latin", "arabic", "han"} {
-			if err := evalSet(res[set], path, language, models); err != nil {
+		languages := []string{"", "latin", "arabic", "han"}
+		for i, language := range languages {
+			msg := fmt.Sprintf("Testing %s, part %d of %d", set, i+1, len(languages))
+			if err := evalSet(msg, res[set], path, language, models); err != nil {
 				return err
 			}
 		}
@@ -112,12 +114,12 @@ type vote struct {
 }
 
 // evalSet adds the counts of the groups of one language to res.
-func evalSet(res map[string]map[string]*count, path, language string, models modelFlags) error {
+func evalSet(msg string, res map[string]map[string]*count, path, language string, models modelFlags) error {
 	limits := []int{maxRows}
 	if language == "" {
 		limits = []int{2, 3, 6, maxRows}
 	}
-	return forEachSample(path, func(s *sample) ([]vote, error) {
+	return forEachSample(msg, path, func(s *sample) ([]vote, error) {
 		return votesOf(s, language, limits, models)
 	}, func(votes []vote) error {
 		for _, v := range votes {
@@ -200,33 +202,6 @@ func countPair(pair []table, models modelFlags) ([]count, error) {
 		}
 	}
 	return counts, nil
-}
-
-// report writes a Markdown table per test set, ready for a pull request.
-func report(w io.Writer, res results, sets, names []string) {
-	for _, set := range sets {
-		fmt.Fprintf(w, "\n### %s\n\n| Test |", set)
-		for _, name := range names {
-			fmt.Fprintf(w, " %s: errors | headers missed | data read as header |", name)
-		}
-		fmt.Fprintf(w, "\n| --- |%s\n", strings.Repeat(" ---: | ---: | ---: |", len(names)))
-		for _, g := range groups {
-			counts := res[set][g.name]
-			if counts == nil {
-				continue
-			}
-			fmt.Fprintf(w, "| %s |", g.name)
-			for _, name := range names {
-				c := counts[name]
-				if c == nil {
-					fmt.Fprint(w, " | | |")
-					continue
-				}
-				fmt.Fprintf(w, " %d | %d of %d | %d of %d |", c.Missed+c.Read, c.Missed, c.Headers, c.Read, c.Data)
-			}
-			fmt.Fprintln(w)
-		}
-	}
 }
 
 // readSaved adds the counts of the first model in a saved file to res, as name.

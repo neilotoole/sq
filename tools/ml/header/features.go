@@ -76,7 +76,11 @@ func featuresCmd(fs *flag.FlagSet, args []string) error {
 	defer vectors.f.Close()
 	enc := json.NewEncoder(out)
 
-	err = forEachSample(fs.Arg(0), func(s *sample) ([]trainCase, error) {
+	msg := "Computing features"
+	if *language != "" {
+		msg += ", made-up " + *language
+	}
+	err = forEachSample(msg, fs.Arg(0), func(s *sample) ([]trainCase, error) {
 		return casesOf(s, *language, limits, lists)
 	}, func(cases []trainCase) error {
 		for _, c := range cases {
@@ -148,7 +152,7 @@ func wordsCmd(fs *flag.FlagSet, args []string) error {
 		Header []string `json:"header"`
 		Below  []string `json:"below"`
 	}
-	err = forEachSample(fs.Arg(0), func(s *sample) (words, error) {
+	err = forEachSample("Reading the column names", fs.Arg(0), func(s *sample) (words, error) {
 		cr := csv.NewReader(strings.NewReader(s.Text))
 		cr.FieldsPerRecord, cr.LazyQuotes = -1, true
 		var rows [][]string
@@ -226,7 +230,7 @@ func scoresCmd(fs *flag.FlagSet, args []string) error {
 		Score float64 `json:"score"`
 	}
 	var n int
-	err = forEachSample(fs.Arg(0), func(s *sample) ([]score, error) {
+	err = forEachSample("Checking the scores", fs.Arg(0), func(s *sample) ([]score, error) {
 		copies, copyErr := copiesOf(s, "")
 		if copyErr != nil {
 			return nil, copyErr

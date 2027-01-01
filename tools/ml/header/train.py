@@ -12,9 +12,13 @@ Go computes the rules and features (see main.go), so this only finds the weights
 """
 import gzip
 import hashlib
+import itertools
 import json
 import subprocess
+import sys
+import threading
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,6 +46,31 @@ MAX_NAMES, MIN_PUBLISHERS = 1000, 5
 SHARED_FEATURES, NAME_FEATURES = 43, 4
 TREES = dict(max_iter=100, max_leaf_nodes=8, learning_rate=0.08, min_samples_leaf=40, l2_regularization=1,
              early_stopping=False, random_state=0)
+
+
+@contextmanager
+def working(message):
+    """Shows that the code inside is running: a spinner like that of sq, or a line if this isn't a terminal."""
+    if not sys.stderr.isatty():
+        print(message, file=sys.stderr, flush=True)
+        yield
+        return
+    done = threading.Event()
+
+    def spin():
+        for frame in itertools.cycle(["∙∙∙", "●∙∙", "●∙∙", "∙●∙", "∙●∙", "∙∙●", "∙∙●", "∙∙∙"]):
+            print("\r\033[K%s  %s" % (message, frame), end="", file=sys.stderr, flush=True)
+            if done.wait(0.15):
+                break
+
+    thread = threading.Thread(target=spin, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join()
+        print("\r\033[K", end="", file=sys.stderr, flush=True)
 
 
 def tool(*args):
@@ -115,8 +144,14 @@ def load(language, lists):
     out = WORK / ("cases%s.jsonl" % (language and "-" + language))
     tool("features", "-names", ",".join(map(str, lists)), "-limits", ",".join(map(str, LENGTHS)),
          *(["-disguise", language] if language else []), TRAIN_FILE, out)
-    rows = read_jsonl(out)
-    table = np.memmap(str(out) + ".f32", np.float32, "r").reshape(
+    with working("Loading the features"):
+        return read_copies(out, lists)
+
+
+def read_copies(path, lists):
+    """What the command features wrote to path."""
+    rows = read_jsonl(path)
+    table = np.memmap(str(path) + ".f32", np.float32, "r").reshape(
         len(rows), SHARED_FEATURES + NAME_FEATURES * len(lists))
     use = pairs(rows)
     cases = [r for r, u in zip(rows, use, strict=True) if u]
@@ -150,7 +185,8 @@ def check_scores(final, copies, lists):
 
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["go", "build", "-o", TOOL, "./header"], check=True, cwd=ML)
+    with working("Building the tools"):
+        subprocess.run(["go", "build", "-o", TOOL, "./header"], check=True, cwd=ML)
 
     tool("words", TRAIN_FILE, WORK / "words.jsonl")
     samples = read_jsonl(WORK / "words.jsonl")
@@ -158,7 +194,8 @@ def main():
     folds = [set(groups[test]) for _, test in
              GroupKFold(FOLDS, shuffle=True, random_state=1).split(samples, groups=groups)]
     # A model is measured on publishers that it knows nothing about, so its words can't come from them either.
-    names = [name_words(samples, skip=fold) for fold in folds] + [name_words(samples)]
+    with working("Choosing the column name words"):
+        names = [name_words(samples, skip=fold) for fold in folds] + [name_words(samples)]
     lists = [WORK / ("names-%d.txt" % i) for i in range(len(names))]
     for path, words in zip(lists, names, strict=True):
         path.write_text("\n".join(words) + "\n", encoding="utf-8")
@@ -167,6 +204,10 @@ def main():
 
     def fit(names_list, skip=None):
         """Trains on all publishers, except for those in the fold to skip."""
+        with working("Training model %d of %d" % (names_list + 1, FOLDS + 1)):
+            return fit_model(names_list, skip)
+
+    def fit_model(names_list, skip):
         x, truth, weight = [], [], []
         for language, d in sets.items():
             use = d.asks if skip is None else d.asks & ~d.publisher_in(folds[skip])
@@ -184,10 +225,16 @@ def main():
             test = d.asks & d.publisher_in(fold)
             p[test] = models[i].predict(d.x[test][:, columns(i)])
         crossval[language or "real words"] = errors(d, p >= THRESHOLD)
-    for language, c in crossval.items():
-        print("%-10s  %6d of %d headers missed, %6d of %d read as a header" % (language, c[1], c[0], c[3], c[2]))
-
     final = fit(FOLDS)
+
+    print("\nErrors on publishers that a model wasn't trained on, of %s copies with a header and as many without:\n"
+          % format(crossval["real words"][0], ","))
+    print("%-24s%14s%24s" % ("Words", "Headers missed", "Data read as header"))
+    for language, c in crossval.items():
+        label = language if language == "real words" else "made-up, " + language
+        print("%-24s%14s%24s" % (label, format(c[1], ","), format(c[3], ",")))
+    print(flush=True)
+
     MODEL.write_text(json.dumps(dict(threshold=THRESHOLD, names=names[-1], **final.export()),
                                 separators=(",", ":")) + "\n", encoding="utf-8")
     check_scores(final, sets[""], len(lists))
@@ -201,7 +248,9 @@ def main():
         packages={"numpy": np.__version__, "scikit-learn": sklearn.__version__},
         crossval_columns=["headers", "headers missed", "data", "data read as a header"],
         crossval=crossval), indent=2) + "\n", encoding="utf-8")
-    print("Wrote %s (%d bytes) and %s" % (MODEL.name, MODEL.stat().st_size, RECORD.name))
+    root = ML.parent.parent
+    print("Wrote %s and %s" % (MODEL.relative_to(root), RECORD.relative_to(root)))
+    print("Next: run `make ml-header-eval` to compare it with the committed model.")
 
 
 if __name__ == "__main__":

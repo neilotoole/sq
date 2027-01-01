@@ -46,11 +46,44 @@ func TestEval(t *testing.T) {
 	require.Contains(t, out.String(), "### set\n")
 	// One header and three tables without one: the file with no header, and the copy
 	// of each file without its first three rows.
-	require.Contains(t, out.String(), "| Whole files | 0 | 0 of 1 | 0 of 3 |")
+	require.Regexp(t, `\| Whole files +\| +0 \| +0 \| +1 \| +0 \| +3 \|`, out.String())
 
 	out.Reset()
 	require.NoError(t, run([]string{"eval", "-model", model, "-with", "built-in=" + saved, set}, out))
-	require.Contains(t, out.String(), "built-in: errors")
+	require.Contains(t, out.String(), "Errors: built-in")
+}
+
+func TestReport(t *testing.T) {
+	counts := map[string]map[string]*count{
+		"Whole files": {
+			"old": {Headers: 2007, Missed: 39, Data: 2935, Read: 1041},
+			"new": {Headers: 2007, Missed: 30, Data: 2935, Read: 1041},
+		},
+		"Cut to 2 rows": {
+			"old": {Headers: 1989, Missed: 1, Data: 2915, Read: 2},
+			"new": {Headers: 1989, Missed: 1, Data: 2915, Read: 2},
+		},
+	}
+	columns := columnsOf(counts, []string{"old", "new"})
+
+	out := &bytes.Buffer{}
+	writeTable(out, "set", columns, false)
+	require.Equal(t, `
+set
+
+                  Errors                   Headers missed      Data read as header
+Test                old    new  change     old  new     of       old    new     of
+Whole files       1,080  1,071      -9      39   30  2,007     1,041  1,041  2,935
+Cut to 2 rows         3      3    same       1    1  1,989         2      2  2,915
+`, out.String())
+
+	out.Reset()
+	writeTable(out, "set", columns, true)
+	require.Contains(t, out.String(), "\x1b[32m    -9\x1b[0m")
+
+	out.Reset()
+	report(out, results{"set": counts}, []string{"set"}, []string{"old", "new"})
+	require.Contains(t, out.String(), "### set\n\n| Test          | Errors: old |")
 }
 
 func TestFeatures(t *testing.T) {

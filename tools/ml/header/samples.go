@@ -189,13 +189,19 @@ func isTitle(row []string) bool {
 
 // forEachSample calls do with every sample in the gzipped file at path, on all
 // CPUs, and then calls collect with the results in the order of the file.
-func forEachSample[T any](path string, do func(*sample) (T, error), collect func(T) error) error {
+func forEachSample[T any](msg, path string, do func(*sample) (T, error), collect func(T) error) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return errz.Err(err)
 	}
 	defer f.Close()
-	gz, err := gzip.NewReader(f)
+	info, err := f.Stat()
+	if err != nil {
+		return errz.Err(err)
+	}
+	r, stop := showProgress(msg, info.Size(), f)
+	defer stop()
+	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return errz.Wrap(err, path)
 	}

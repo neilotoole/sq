@@ -44,10 +44,10 @@ make ml-header-eval                          # the working model.json against th
 make ml-header-eval MODEL_BASE=origin/master # or against the one at another commit
 ```
 
-It prints a Markdown table per test set, with the errors on whole files, on files cut to a few rows,
+It prints a table per test set, with the errors on whole files, on files cut to a few rows,
 on only the text columns, and with every word replaced by a made-up one in Latin letters, Arabic
-letters and Chinese characters. Paste it into the description of any pull request that changes header
-detection or the model.
+letters and Chinese characters. Put these tables in the description of any pull request that changes header
+detection or the model. To get them in Markdown, pipe the output, as in `make ml-header-eval | pbcopy`.
 
 Both models run with the rules of your checkout. To measure a change to the rules or the features,
 save the counts before the change and add them after it:

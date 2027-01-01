@@ -183,11 +183,14 @@ MODEL_BASE ?= HEAD
 
 .PHONY: ml-header-train ml-header-eval ml-test ml-lint
 ml-header-train: ## Retrain the header detection model (needs uv; see tools/ml/README.md).
-	@cd tools/ml && uv sync --locked && go run ./header data && uv run --no-sync python header/train.py
+	@cd tools/ml && uv sync --locked
+	@echo "Building the tools and checking the data"
+	@cd tools/ml && go run ./header data && uv run --no-sync python header/train.py
 
 ml-header-eval: ## Compare the header model with the one at MODEL_BASE (default HEAD).
 	@mkdir -p tools/ml/.data/work
 	@git show "$(MODEL_BASE):internal/headerdetect/model.json" > tools/ml/.data/work/base-model.json
+	@echo "Building the tools and checking the data"
 	@cd tools/ml && go run ./header data && go run ./header eval \
 		-model "$(MODEL_BASE)=.data/work/base-model.json" \
 		-model "working=../../internal/headerdetect/model.json" .data/*-test.jsonl.gz
