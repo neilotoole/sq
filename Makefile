@@ -276,6 +276,7 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/check-darwin-minos.sh \
 		scripts/check-darwin-signature.sh \
 		scripts/check-duckdb-pin.sh \
+		scripts/check-pkg-repos.sh \
 		scripts/check-release-tag.sh \
 		scripts/compat/build-bundle.sh \
 		scripts/compat/features.sh \
