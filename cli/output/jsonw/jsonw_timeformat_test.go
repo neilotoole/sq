@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/jsonw"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/timez"
@@ -47,11 +50,11 @@ func TestRecordWriter_EscapeTimeFormat(t *testing.T) {
 	)
 
 	for _, wr := range writers {
-		for _, enableColor := range []bool{false, true} {
-			name := wr.name + "/mono"
-			if enableColor {
-				name = wr.name + "/color"
-			}
+		for _, opts := range []struct{ enableColor, asNumber bool }{
+			{false, false}, {false, true}, {true, false}, {true, true},
+		} {
+			enableColor, asNumber := opts.enableColor, opts.asNumber
+			name := fmt.Sprintf("%s/color=%v/number=%v", wr.name, enableColor, asNumber)
 
 			t.Run(name, func(t *testing.T) {
 				pr := output.NewPrinting()
@@ -59,6 +62,11 @@ func TestRecordWriter_EscapeTimeFormat(t *testing.T) {
 				pr.FormatDatetime = timez.FormatFunc(`%Y "%m" \ x`)
 				pr.FormatDate = timez.FormatFunc(`%Y "%d" \ x`)
 				pr.FormatTime = timez.FormatFunc(`%H "%M" \ x`)
+				// These are true by default in the CLI, but not in NewPrinting.
+				// The text isn't an integer, so it's written as a string.
+				pr.FormatDatetimeAsNumber = asNumber
+				pr.FormatDateAsNumber = asNumber
+				pr.FormatTimeAsNumber = asNumber
 
 				buf := &bytes.Buffer{}
 				w := wr.newFn(buf, pr)
@@ -102,12 +110,16 @@ func TestRecordWriter_EscapeTimeFormat(t *testing.T) {
 // set, and as a string if it isn't.
 func TestRecordWriter_TimeAsNumber(t *testing.T) {
 	testCases := []struct {
-		name     string
-		asNumber bool
-		want     string
+		name                 string
+		datetime, date, time bool
+		want                 string
 	}{
-		{name: "number", asNumber: true, want: "[2020, 12, 14, 2020]\n"},
-		{name: "string", asNumber: false, want: `["2020", "12", "14", "2020"]` + "\n"},
+		{name: "none", want: `["2020", "12", "14", "2020"]`},
+		// Each option applies only to its own kind.
+		{name: "datetime", datetime: true, want: `[2020, "12", "14", 2020]`},
+		{name: "date", date: true, want: `["2020", 12, "14", "2020"]`},
+		{name: "time", time: true, want: `["2020", "12", 14, "2020"]`},
+		{name: "all", datetime: true, date: true, time: true, want: `[2020, 12, 14, 2020]`},
 	}
 
 	ctx := context.Background()
@@ -131,9 +143,9 @@ func TestRecordWriter_TimeAsNumber(t *testing.T) {
 				pr.FormatDatetime = timez.FormatFunc("%Y")
 				pr.FormatDate = timez.FormatFunc("%d")
 				pr.FormatTime = timez.FormatFunc("%M")
-				pr.FormatDatetimeAsNumber = tc.asNumber
-				pr.FormatDateAsNumber = tc.asNumber
-				pr.FormatTimeAsNumber = tc.asNumber
+				pr.FormatDatetimeAsNumber = tc.datetime
+				pr.FormatDateAsNumber = tc.date
+				pr.FormatTimeAsNumber = tc.time
 
 				buf := &bytes.Buffer{}
 				w := jsonw.NewArrayRecordWriter(buf, pr)
@@ -142,7 +154,13 @@ func TestRecordWriter_TimeAsNumber(t *testing.T) {
 				require.NoError(t, w.Close(ctx))
 
 				require.Equal(t, enableColor, reANSI.Match(buf.Bytes()))
-				require.Equal(t, tc.want, reANSI.ReplaceAllString(buf.String(), ""))
+				require.Equal(t, tc.want+"\n", reANSI.ReplaceAllString(buf.String(), ""))
+
+				if enableColor && tc.datetime {
+					// The number has the color's start and end codes around it.
+					clr := pr.Scoped(theme.ScopeJSON).Datetime
+					require.Equal(t, 2, strings.Count(buf.String(), clr.Sprint("2020")), "%q", buf.String())
+				}
 			})
 		}
 	}
