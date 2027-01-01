@@ -1,6 +1,7 @@
 package headerdetect
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,33 @@ func TestHeaderDetectKind(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.in.String(), func(t *testing.T) {
 			require.Equal(t, tc.want, HeaderDetectKind(tc.in))
+		})
+	}
+}
+
+// TestDetectHeaderKinds_Long verifies that a long value has the same kind as
+// a short one like it.
+func TestDetectHeaderKinds_Long(t *testing.T) {
+	zeros := strings.Repeat("0", 120)
+	testCases := []struct {
+		name string
+		in   string
+		want kind.Kind
+	}{
+		{"words", strings.Repeat("word ", 50), kind.Text},
+		{"map outline", "POLYGON ((" + strings.Repeat("-77.03 38.89, ", 20) + "))", kind.Text},
+		{"list of numbers", strings.Repeat("1, 2, ", 30), kind.Text},
+		{"float", "1." + zeros, kind.Float},
+		{"exponent", "1." + zeros + "e5", kind.Float},
+		{"formatted number", "$1,234." + zeros, kind.Float},
+		{"number and spaces", "5" + strings.Repeat(" ", 120), kind.Float},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Greater(t, len(tc.in), 100)
+			got, err := DetectHeaderKinds([][]string{{tc.in}})
+			require.NoError(t, err)
+			require.Equal(t, []kind.Kind{tc.want}, got)
 		})
 	}
 }

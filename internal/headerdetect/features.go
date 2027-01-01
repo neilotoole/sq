@@ -269,11 +269,16 @@ func columnFit(rows [][]string) []float32 {
 }
 
 // NameFeatures returns the last NumNameFeatures numbers of Features, which are
-// the only ones that depend on names. Training uses it to try more than one list
-// of names.
-func NameFeatures(rows [][]string, names map[string]bool) []float32 {
+// the only ones that depend on names, for each of lists. Training uses it to try
+// more than one list of names.
+func NameFeatures(rows [][]string, lists []map[string]bool) []float32 {
 	rows = trim(rows)
-	return nameFit(rows[0], someBelow(rows), names)
+	some := someBelow(rows)
+	x := make([]float32, 0, NumNameFeatures*len(lists))
+	for _, names := range lists {
+		x = append(x, nameFit(rows[0], some, names)...)
+	}
+	return x
 }
 
 // NameParts returns the words in s that names are compared with, in lowercase.

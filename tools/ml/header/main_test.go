@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -118,6 +119,24 @@ func TestFeatures(t *testing.T) {
 	require.Positive(t, n)
 	// Four bytes per number, and a second list of names adds NumNameFeatures.
 	require.Len(t, vectors, n*4*(sharedFeatures+2*4))
+}
+
+// TestScores_First verifies that only the first samples are scored.
+func TestScores_First(t *testing.T) {
+	model, set := "../../../internal/headerdetect/model.json", writeSamples(t)
+	scoresOf := func(first string) string {
+		out := filepath.Join(tu.TempDir(t), "scores.jsonl")
+		require.NoError(t, run([]string{"scores", "-first", first, "-model", model, set, out}, nil))
+		b, err := os.ReadFile(out)
+		require.NoError(t, err)
+		return string(b)
+	}
+	all := scoresOf("600")
+	require.Contains(t, all, `"id":"a"`)
+	require.Contains(t, all, `"id":"b"`)
+	one := scoresOf("1")
+	require.NotContains(t, one, `"id":"b"`)
+	require.True(t, one != "" && strings.HasPrefix(all, one))
 }
 
 func TestRun_UnknownCommand(t *testing.T) {

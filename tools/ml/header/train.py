@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,7 @@ import numpy as np
 import sklearn
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.model_selection import GroupKFold
+from threadpoolctl import threadpool_limits
 
 HERE = Path(__file__).resolve().parent
 ML = HERE.parent
@@ -253,13 +255,18 @@ def main():
         weight = np.concatenate(weight)
         return Trees().fit(np.concatenate(x), np.concatenate(truth), weight / weight.mean())
 
-    with step("Training the models", "Trained %d models" % (FOLDS + 1)) as say:
-        models = []
-        for i in range(FOLDS):
-            say("Training model %d of %d, to measure" % (i + 1, FOLDS + 1))
-            models.append(fit(i, skip=i))
-        say("Training model %d of %d, for sq" % (FOLDS + 1, FOLDS + 1))
-        final = fit(FOLDS)
+    def fit_fold(i):
+        """Trains a model to measure, which skips fold i, or the one for sq, which is number FOLDS."""
+        # A few threads per model is much faster than all of them for one model at a time.
+        with threadpool_limits(max(1, (os.cpu_count() or 1) // (FOLDS + 1)), "openmp"):
+            return fit(i, skip=i if i < FOLDS else None)
+
+    with (step("Training %d models" % (FOLDS + 1), "Trained %d models" % (FOLDS + 1)) as say,
+          ThreadPoolExecutor(FOLDS + 1) as pool):
+        jobs = [pool.submit(fit_fold, i) for i in range(FOLDS + 1)]
+        for n, _ in enumerate(as_completed(jobs), 1):
+            say("Training %d models, %d done" % (FOLDS + 1, n))
+        *models, final = [job.result() for job in jobs]
 
     crossval = {}
     for language, d in sets.items():

@@ -242,12 +242,14 @@ source = { virtual = "." }
 dependencies = [
     { name = "numpy" },
     { name = "scikit-learn" },
+    { name = "threadpoolctl" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = "==2.6.0" },
     { name = "scikit-learn", specifier = "==1.10.0" },
+    { name = "threadpoolctl", specifier = "==3.8.0" },
 ]
 
 [[package]]

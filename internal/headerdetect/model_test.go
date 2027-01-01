@@ -126,3 +126,19 @@ func TestEachNamePart(t *testing.T) {
 		})
 	}
 }
+
+// TestNameFeatures verifies that more than one list of names gives the same
+// numbers as each list on its own, and as Features.
+func TestNameFeatures(t *testing.T) {
+	rows := [][]string{{"id", "first name", "city"}, {"1", "Ann", "Oslo"}, {"2", "Bob", "Rome"}}
+	a, b := map[string]bool{"id": true, "name": true}, map[string]bool{"city": true}
+	got := NameFeatures(rows, []map[string]bool{a, b})
+	require.Len(t, got, 2*NumNameFeatures)
+	require.NotEqual(t, got[:NumNameFeatures], got[NumNameFeatures:])
+	for i, names := range []map[string]bool{a, b} {
+		one := got[i*NumNameFeatures : (i+1)*NumNameFeatures]
+		require.Equal(t, NameFeatures(rows, []map[string]bool{names}), one)
+		all := Features(rows, SameKinds, names)
+		require.Equal(t, all[len(all)-NumNameFeatures:], one)
+	}
+}

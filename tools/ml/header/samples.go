@@ -187,6 +187,10 @@ func isTitle(row []string) bool {
 	return len(row) > 2 && 4*filled <= len(row)
 }
 
+// errStop is what the collect function of forEachSample returns if it needs no
+// more samples.
+var errStop = errors.New("stop")
+
 // forEachSample calls do with every sample in the gzipped file at path, on all
 // CPUs, and then calls collect with the results in the order of the file.
 func forEachSample[T any](msg, path string, do func(*sample) (T, error), collect func(T) error) error {
@@ -229,9 +233,18 @@ func forEachSample[T any](msg, path string, do func(*sample) (T, error), collect
 		})
 	}
 	var readErr error
+	stopped := make(chan struct{})
+	isStopped := func() bool {
+		select {
+		case <-stopped:
+			return true
+		default:
+			return false
+		}
+	}
 	go func() {
 		r := bufio.NewReaderSize(gz, 1<<20)
-		for {
+		for !isStopped() {
 			line, err := r.ReadBytes('\n')
 			if len(bytes.TrimSpace(line)) > 0 {
 				j := &job{line: line, done: make(chan struct{})}
@@ -254,13 +267,18 @@ func forEachSample[T any](msg, path string, do func(*sample) (T, error), collect
 	var firstErr error
 	for j := range order {
 		<-j.done
-		switch {
-		case firstErr != nil:
-		case j.err != nil:
-			firstErr = j.err
-		default:
+		if firstErr != nil {
+			continue
+		}
+		if firstErr = j.err; firstErr == nil {
 			firstErr = collect(j.out)
 		}
+		if firstErr != nil {
+			close(stopped)
+		}
+	}
+	if errors.Is(firstErr, errStop) {
+		return nil
 	}
 	return errz.Combine(firstErr, readErr)
 }
