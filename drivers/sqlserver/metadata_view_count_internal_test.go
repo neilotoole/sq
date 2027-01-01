@@ -16,7 +16,7 @@ import (
 )
 
 // TestGetTableMetadata_ViewCountErrors checks how a view's COUNT_BIG(*) error
-// is handled. A server-side error leaves the row count unknown (-1) so one
+// is handled. A server-side error leaves the row count unknown (nil) so one
 // bad view doesn't hide the rest of the source; deadlocks and vanished
 // objects are returned for the caller to retry or omit, and connection or
 // context errors fail inspect. See gh2302.

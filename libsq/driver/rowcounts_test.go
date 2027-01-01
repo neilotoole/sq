@@ -20,7 +20,7 @@ import (
 )
 
 // TestGrip_NoRowCounts verifies that on every driver, metadata that's read with
-// driver.NoRowCounts has a row count of -1, and is otherwise the same as with
+// driver.NoRowCounts has a nil row count, and is otherwise the same as with
 // driver.WithRowCounts.
 func TestGrip_NoRowCounts(t *testing.T) {
 	t.Parallel()

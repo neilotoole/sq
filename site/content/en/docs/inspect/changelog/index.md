@@ -48,6 +48,8 @@ An unknown row count is now `null` instead of `-1`, on every database.
   `select(. >= 0)` in `jq`, it still works. If it reads the count as an integer, allow for `null`.
 - ☢️ **DuckDB: `row_count` is now `null` for a view that reads a table that was dropped.** Before, it
   was `0`.
+- ☢️ **MySQL: `row_count` is now `null` for a table that's dropped while `sq inspect` is running.**
+  Before, it was `0`.
 
 </details>
 

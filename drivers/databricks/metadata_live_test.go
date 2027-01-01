@@ -222,7 +222,7 @@ func TestLive_InspectCheckConstraint(t *testing.T) {
 }
 
 // TestLive_RowCountUnknown checks that a view, here one over a dropped
-// table, gets a row count of -1, that source inspect still succeeds, and
+// table, gets a nil row count, that source inspect still succeeds, and
 // that a Delta table is counted.
 func TestLive_RowCountUnknown(t *testing.T) {
 	th, grip, db := scratchGrip(t)

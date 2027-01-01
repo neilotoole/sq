@@ -159,7 +159,7 @@ func (f tableFilter) where(col string) (clause string, args []any) {
 // loadTables returns the tables and views of the current schema, or just the
 // table tblName if it's non-empty, with their columns, keys and row counts.
 // The information_schema loaders run concurrently. Each table's row count is
-// set as by setRowCounts, or is -1 if counts is driver.NoRowCounts.
+// set as by setRowCounts, or is nil if counts is driver.NoRowCounts.
 //
 // For source inspect (tblName empty), each table's outgoing foreign keys are
 // set, and the caller links them (see metadata.LinkForeignKeys). For a single
@@ -258,7 +258,7 @@ func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string, 
 
 // getTableRows returns the rows of information_schema.tables for the current
 // schema, restricted by filter, with each view's definition from
-// information_schema.views. Each table's row count is -1, unknown.
+// information_schema.views. Each table's row count is nil, unknown.
 func getTableRows(ctx context.Context, db sqlz.DB, sess *session, filter tableFilter) ([]tableRow, error) {
 	where, args := filter.where("t.table_name")
 	query := `SELECT t.table_name, t.table_type, t.data_source_format, t.comment, v.view_definition
@@ -491,7 +491,7 @@ func checksFromTblProperties(tblName string, props [][2]string) []*metadata.Chec
 // countableTables returns the tables of rows whose rows are counted: Delta
 // tables. Views, materialized views included, and tables in other formats
 // aren't counted, since counting them could be costly. Their row count
-// stays -1, unknown.
+// stays nil, unknown.
 func countableTables(rows []tableRow) []*metadata.Table {
 	var tbls []*metadata.Table
 	for _, row := range rows {
