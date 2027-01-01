@@ -51,9 +51,11 @@ type sqliteServer struct {
 // newSQLiteServer returns a server whose database has been set up by running stmts.
 func newSQLiteServer(t *testing.T, stmts ...string) *sqliteServer {
 	t.Helper()
-	s := &sqliteServer{}
-	t.Cleanup(func() { _ = s.backend.Close() })
+	// Create the dir first, so that the database is closed before the dir is removed:
+	// Windows can't remove an open file.
 	fpath := filepath.Join(tu.TempDir(t), "test.db")
+	s := &sqliteServer{}
+	t.Cleanup(func() { require.NoError(t, s.backend.Close()) })
 	open := func() {
 		var err error
 		s.backend, err = sql.Open("sqlite3", fpath)
