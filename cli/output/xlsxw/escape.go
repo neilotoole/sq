@@ -15,8 +15,9 @@ import (
 //
 // As of v2.11.1, excelize's SetCellStr doesn't do that correctly. It works out the
 // escaped text, but stores the original, and replaces control characters with U+FFFD.
-// The escaped text is only its key to find an equal string, so that it's stored once.
-// Another cell with that very text, "_x005F_x0041_", would get the first one's string.
+// It uses the escaped text only as the key of the stored string, and looks up the key
+// with the original text of each cell. So another cell with the text "_x005F_x0041_"
+// would get the string "_x0041_", and an equal string wouldn't be found.
 //
 // So excelize gets text from hideEscapes, which has nothing to escape, and
 // escapeSharedStrings puts the escaped text in the file before it's written.

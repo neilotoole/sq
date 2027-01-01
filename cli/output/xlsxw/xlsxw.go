@@ -494,8 +494,11 @@ func (w *recordWriter) setText(col int, cell, text string) error {
 // itself, but that's not tested in Excel.
 func cellText(text string) (string, error) {
 	const maxLen = excelize.TotalCellChars
-	if n := utf16Len(text); n > maxLen {
-		return "", errz.Errorf("text has %d characters, but Excel allows %d", n, maxLen)
+	// Text never has more characters than bytes, so most text needn't be counted.
+	if len(text) > maxLen {
+		if n := utf16Len(text); n > maxLen {
+			return "", errz.Errorf("text has %d characters, but Excel allows %d", n, maxLen)
+		}
 	}
 	return hideEscapes(text), nil
 }

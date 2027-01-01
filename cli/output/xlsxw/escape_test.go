@@ -178,16 +178,21 @@ func TestRecordWriter_Escape_LongText(t *testing.T) {
 }
 
 // TestWorkbook_Escape verifies that text is escaped once if there are several
-// worksheets, which share their strings.
+// worksheets, which share their strings. Each has text that the others have, and some
+// of its own.
 func TestWorkbook_Escape(t *testing.T) {
-	texts := []string{"_x0041_", "a\x01b", "_x005F_x0041_"}
-	sheets := []string{"data", "data2", "data3"}
+	shared := []string{"_x0041_", "a\x01b", "_x005F_x0041_"}
+	sheets := []struct{ name, own string }{
+		{"data", "_x0061_"},
+		{"data2", "_x0062_\x02"},
+		{"data3", "_x0063_\x03"},
+	}
 	buf := &bytes.Buffer{}
 	book := xlsxw.NewWorkbook(buf, output.NewPrinting())
-	for range sheets {
+	for _, sheet := range sheets {
 		w := book.NewRecordWriter()
 		require.NoError(t, w.Open(t.Context(), newWorkbookMeta(kind.Text)))
-		for _, text := range texts {
+		for _, text := range append([]string{sheet.own}, shared...) {
 			require.NoError(t, w.WriteRecords(t.Context(), []record.Record{{text}}))
 		}
 		require.NoError(t, w.Close(t.Context()))
@@ -198,8 +203,8 @@ func TestWorkbook_Escape(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, xl.Close()) }()
 	for _, sheet := range sheets {
-		rows, err := xl.GetRows(sheet)
+		rows, err := xl.GetRows(sheet.name)
 		require.NoError(t, err)
-		require.Equal(t, [][]string{{"text"}, {texts[0]}, {texts[1]}, {texts[2]}}, rows, sheet)
+		require.Equal(t, [][]string{{"text"}, {sheet.own}, {shared[0]}, {shared[1]}, {shared[2]}}, rows, sheet.name)
 	}
 }
