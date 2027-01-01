@@ -233,6 +233,7 @@ func (t *tx) Commit() error {
 		query = "" // There's nothing to save.
 	}
 	err := t.Tx.Commit()
+	stop() // For canceledErr, t.ctx must be canceled if sq has been interrupted.
 	if errors.Is(err, pgx.ErrTxCommitRollback) {
 		return err // The server's answer is that it rolled back.
 	}

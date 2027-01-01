@@ -283,7 +283,11 @@ func (t *cancelTx) Commit() error {
 	}
 	_, err := t.conn.exec(ctx, query, func(ctx context.Context) (sqldriver.Result, error) {
 		// The Commit method of go-sql-driver's transaction does the same, but has no context.
-		return t.conn.implConn.ExecContext(ctx, "COMMIT", nil)
+		res, err := t.conn.implConn.ExecContext(ctx, "COMMIT", nil)
+		if err != nil {
+			stop() // For canceledErr, the context must be canceled if sq has been interrupted.
+		}
+		return res, err
 	})
 	if err != nil && ctx.Err() != nil {
 		_ = t.conn.Close() // In case the transaction is still open.

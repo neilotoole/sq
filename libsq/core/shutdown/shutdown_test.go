@@ -373,6 +373,18 @@ func TestGrace_OnInterrupt(t *testing.T) {
 		stop()
 		stop() // It can be called again.
 
+		// If sq is interrupted just before stop is called, fn has been called when stop returns.
+		for range 100 {
+			g, called := shutdown.New(), false
+			stop = g.OnInterrupt(func() { called = true })
+			exited := make(chan error, 1)
+			go func() { exited <- g.Wait(nil) }()
+			<-g.Interrupted()
+			stop()
+			require.True(t, called)
+			require.Error(t, <-exited)
+		}
+
 		// If sq has been interrupted already, fn has been called when OnInterrupt returns.
 		g.OnInterrupt(func() { calls.Add(1) })()
 		require.Equal(t, int32(2), calls.Load())

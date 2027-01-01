@@ -117,17 +117,21 @@ func (g *Grace) Interrupted() <-chan struct{} {
 
 // OnInterrupt has fn called when the user interrupts sq, or at once if that has happened already.
 // It's for a call that has no context, such as the commit of a transaction. The caller must call
-// stop when that call has ended. After that, fn isn't called, but it may still be running.
+// stop when that call has ended. If sq has been interrupted by then, fn has been called when stop
+// returns. After that, fn isn't called. The stop func can be called more than once.
 func (g *Grace) OnInterrupt(fn func()) (stop func()) {
 	if g == nil {
 		return func() {}
 	}
-	select {
-	case <-g.interrupted:
-		fn()
-		return func() {}
-	default:
+	fn = sync.OnceFunc(fn)
+	fnIfInterrupted := func() {
+		select {
+		case <-g.interrupted:
+			fn()
+		default:
+		}
 	}
+	fnIfInterrupted()
 
 	stopped := make(chan struct{})
 	go func() {
@@ -141,7 +145,10 @@ func (g *Grace) OnInterrupt(fn func()) (stop func()) {
 			}
 		}
 	}()
-	return sync.OnceFunc(func() { close(stopped) })
+	return sync.OnceFunc(func() {
+		close(stopped)
+		fnIfInterrupted() // The goroutine may not have got to it.
+	})
 }
 
 // Extend returns a context for a request that the server can't be asked to stop, such as a
