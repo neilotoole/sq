@@ -92,9 +92,10 @@ func Properties(ctx context.Context, db sqlz.DB, errw func(error) error,
 // what SQLite gives too: table_list ignores an error from reading a definition.
 // See [Properties] for isColumnCountErr.
 //
-// Not every broken view or virtual table has 0. SQLite knows the number of columns
-// of a view that's declared with a list of them, and a virtual table can fail only
-// some of the time.
+// Not every broken view or virtual table has 0. SQLite knows the columns of a view
+// that's broken only because its list of them, as in "CREATE VIEW v (a, b)", has the
+// wrong length. It can also know the columns of a virtual table that it can't open, if
+// it has already tried to open it.
 func setMissingNCols(ctx context.Context, db sqlz.DB, tableList any, errw func(error) error,
 	isColumnCountErr func(error) bool,
 ) error {
@@ -105,13 +106,15 @@ func setMissingNCols(ctx context.Context, db sqlz.DB, tableList any, errw func(e
 			continue
 		}
 		// Use one query for each, because a broken one makes its whole query fail.
-		ncol, err := countColumns(ctx, db, row["schema"], row["name"])
+		schema, _ := row["schema"].(string)
+		name, _ := row["name"].(string)
+		ncol, err := countColumns(ctx, db, schema, name)
 		switch {
 		case err == nil:
 			row["ncol"] = ncol
 		case isColumnCountErr != nil && isColumnCountErr(err):
 			lg.FromContext(ctx).Debug("Can't count the columns of table",
-				lga.Schema, row["schema"], lga.Table, row["name"], lga.Err, err)
+				lga.Schema, schema, lga.Table, name, lga.Err, err)
 		default:
 			return errw(err)
 		}
@@ -121,8 +124,12 @@ func setMissingNCols(ctx context.Context, db sqlz.DB, tableList any, errw func(e
 
 // countColumns returns the number of columns of a table or view, including
 // hidden columns, as table_list does.
-func countColumns(ctx context.Context, db sqlz.DB, schema, name any) (n int64, err error) {
-	rows, err := db.QueryContext(ctx, "SELECT count(*) FROM pragma_table_xinfo(?, ?)", name, schema)
+func countColumns(ctx context.Context, db sqlz.DB, schema, name string) (n int64, err error) {
+	// The names aren't passed as parameters, because rqlite takes a string parameter
+	// such as x'41' for a blob.
+	query := "SELECT count(*) FROM pragma_table_xinfo(" + stringz.SingleQuote(name) + ", " +
+		stringz.SingleQuote(schema) + ")"
+	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return 0, err
 	}

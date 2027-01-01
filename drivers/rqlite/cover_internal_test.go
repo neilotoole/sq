@@ -623,6 +623,10 @@ func TestDBProperties_TableListNCol(t *testing.T) {
 			`"vtable constructor called recursively: f","sqlite":{"code":6,"extended_code":6}}}`},
 		{name: "busy", columns: `{"error":"database is locked","error_v2":{"message":"database is locked",` +
 			`"sqlite":{"code":5,"extended_code":5}}}`, wantErr: "database is locked"},
+		{name: "no_mem", columns: `{"error":"out of memory","error_v2":{"message":"out of memory",` +
+			`"sqlite":{"code":7,"extended_code":7}}}`, wantErr: "out of memory"},
+		{name: "interrupt", columns: `{"error":"interrupted","error_v2":{"message":"interrupted",` +
+			`"sqlite":{"code":9,"extended_code":9}}}`, wantErr: "interrupted"},
 		{name: "request_error", requestErr: "leader not found", wantErr: "leader not found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -640,6 +644,36 @@ func TestDBProperties_TableListNCol(t *testing.T) {
 			}, props["table_list"])
 		})
 	}
+}
+
+// TestDBProperties_TableListNCol_BlobName verifies that DBProperties doesn't pass a
+// table's name as a parameter when it counts the columns. The server takes a string
+// parameter such as x'41' for a blob, and so would count the columns of table A.
+func TestDBProperties_TableListNCol_BlobName(t *testing.T) {
+	var countQuery string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var result string
+		switch q := string(body); {
+		case strings.Contains(q, "pragma_pragma_list"):
+			result = `{"columns":["name"],"types":["text"],"values":[["table_list"]]}`
+		case strings.Contains(q, "pragma_table_list"):
+			result = `{"columns":["schema","name","ncol"],"types":["text","text","integer"],` +
+				`"values":[["main","x'41'",0]]}`
+		case strings.Contains(q, "pragma_table_xinfo"):
+			countQuery = q
+			result = `{"columns":["count(*)"],"types":["integer"],"values":[[2]]}`
+		}
+		_, _ = w.Write([]byte(`{"results":[` + result + `]}`))
+	}))
+	t.Cleanup(server.Close)
+	db := sql.OpenDB(newTestConnector(server.URL+"?disableClusterDiscovery=true", newTransport(false)))
+	t.Cleanup(func() { _ = db.Close() })
+
+	props, err := (&driveri{}).DBProperties(t.Context(), db)
+	require.NoError(t, err)
+	require.Equal(t, []any{map[string]any{"schema": "main", "name": "x'41'", "ncol": int64(2)}}, props["table_list"])
+	require.Contains(t, countQuery, `pragma_table_xinfo('x''41''', 'main')`)
 }
 
 // TestQueryMethods_ErrorPaths covers the error-return branch of the
