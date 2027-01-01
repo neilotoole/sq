@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -278,9 +279,10 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 		return "", errz.Err(err)
 	}
 
-	// If asNumber is false, a number must be quoted, or YAML reads it as a number.
-	// The encoder doesn't quote all of them: for example, "09".
-	return style.Sprint(recordValueString(node, isNumber)), nil
+	// Quote text that YAML would read as a number. The encoder doesn't quote all of
+	// it: for example, "09". If asNumber is true, a number was returned above.
+	forceQuote := isNumber || hourMinuteRegex.MatchString(v)
+	return style.Sprint(recordValueString(node, forceQuote)), nil
 }
 
 // isGoccyTimestamp returns true if one of the timestamp values that goccy has
@@ -316,7 +318,8 @@ var goccyTimestampFormats = []string{
 	"2006-01-02t15:04:05.999999999Z07:00", // RFC3339Nano with lower-case "t".
 	time.DateTime,
 	time.DateOnly,
-
-	// Not in examples, but to preserve backward compatibility by quoting time values.
-	"15:4",
 }
+
+// hourMinuteRegex matches text such as "13:14", which a YAML 1.1 parser reads as
+// a number in base 60.
+var hourMinuteRegex = regexp.MustCompile(`^[0-9]+:[0-9]+$`)

@@ -307,6 +307,10 @@ or "Unix", or a strftime format such as "%Y-%m-%d". Note that time values are
 sometimes programmatically indistinguishable from datetime values. In that
 situation, use format.datetime instead.
 
+Some databases, such as SQLite and Postgres, return a time as text. If this
+option isn't set, that text is printed as it is, including any fractional
+seconds.
+
 `+timeLayoutsList,
 		options.TagOutput,
 	)

@@ -65,6 +65,11 @@ func TestRecordWriter_TimeFormat(t *testing.T) {
 		{name: "leading_zero_not_octal", layout: "%d", want: `"09"`},
 		{name: "unix", layout: "Unix", want: `"1604927655"`},
 		{name: "unix_number", layout: "Unix", asNumber: true, want: `1604927655`},
+		// A YAML 1.1 parser reads these as a number in base 60 if they're not quoted.
+		// The other parsers, such as yaml.v3, read them as text.
+		{name: "hour_minute", layout: "%H:%M", want: `"13:14"`},
+		{name: "hour_minute_as_number", layout: "%H:%M", asNumber: true, want: `"13:14"`},
+		{name: "not_hour_minute", layout: "5%S:%M", want: `"515:14"`},
 		{name: "default", layout: timez.DefaultDatetime, want: `2020-11-09T13:14:15Z`},
 	}
 
