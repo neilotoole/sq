@@ -876,8 +876,7 @@ haven't run `install.sh` since.
 [`pkg-repos.yml`](../.github/workflows/pkg-repos.yml) runs
 [`scripts/check-pkg-repos.sh`](../scripts/check-pkg-repos.sh) daily. It checks that the certificate
 isn't about to expire, that `pkg.sq.io` serves the same packages and keys as the `fury.io` addresses,
-that the metadata is signed with that key, and that the newest packages can be downloaded. If it
-fails:
+that the metadata is signed with our key, and that the newest packages can be downloaded. If it fails:
 
 1. Run the script locally, in case the failure was temporary. During a release, the two addresses can
    differ for a moment.
@@ -886,10 +885,15 @@ fails:
 3. If it can't be fixed soon, change `install.sh` back to the `fury.io` addresses, and
    [replace the released copy](./RELEASING.md#installsh).
 
-During an outage, `install.sh` fails without changing anything, because it tries the address with a
-temporary config first. Users who already moved to `pkg.sq.io` keep a working `sq`, and can use `apt`
-and `dnf` for other packages. They get no updates of `sq` until `pkg.sq.io` is back, or until they
-run an `install.sh` that uses another address.
+If the signing key changed, `apt update` fails for everyone who ran `install.sh` on Debian or Ubuntu,
+because they have a copy of the old key. Get Gemfury to sign with the old key again. If that's not
+possible, they have to rerun `install.sh`. Don't change `key_fingerprint` in the script just to make
+the check pass.
+
+During an outage, `install.sh` fails without changing the repo config, because it tries the address
+with a temporary config first. Users who already moved to `pkg.sq.io` keep a working `sq`, and can
+use `apt` and `dnf` for other packages. They get no updates of `sq` until `pkg.sq.io` is back, or
+until they run an `install.sh` that uses another address.
 
 ### `repology`, downstream package versions
 

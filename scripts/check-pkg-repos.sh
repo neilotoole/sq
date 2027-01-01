@@ -18,6 +18,10 @@ readonly apt_fury_url=https://apt.fury.io/neilotoole yum_fury_url=https://yum.fu
 # a third of that left. With less than this, renewal has probably failed.
 readonly min_cert_days=14
 
+# The key that signs the metadata of both repos. Everyone who ran install.sh on
+# Debian or Ubuntu has a copy, so if it changes, their apt rejects our repo.
+readonly key_fingerprint=C5E6B966CB97AAE0E0E1B1D8A659E90F227C47D1
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -28,16 +32,23 @@ fail() {
   failures=$((failures + 1))
 }
 
-# get URL: -g because the path of the apt index has asterisks.
-get() { curl -fsSL -g --retry 3 --retry-connrefused --max-time 60 "$1"; }
+# get URL NAME [MAX_SECONDS]: download URL to $tmp/NAME. Not to stdout: on a
+# retry, curl would add the whole file to the part that it had already written.
+# -g because the path of the apt index has asterisks.
+get() {
+  curl -fsSL -g --retry 3 --retry-connrefused --max-time "${3:-60}" -o "$tmp/$2" "$1" || {
+    echo "can't download $1" >&2
+    return 1
+  }
+}
 
 sha256() { if command -v sha256sum > /dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
 
 # Download the list of packages to $tmp/NAME. Files, not variables, because the
 # checksums need the exact bytes.
-apt_index() { get "$1/dists/*/*/binary-$2/Packages" > "$tmp/$3"; } # URL ARCH NAME
+apt_index() { get "$1/dists/*/*/binary-$2/Packages" "$3"; } # URL ARCH NAME
 yum_index() { # URL NAME
-  get "$1/repodata/primary.xml.gz" > "$tmp/$2.gz" && gunzip -c "$tmp/$2.gz" > "$tmp/$2"
+  get "$1/repodata/primary.xml.gz" "$2.gz" && gunzip -c "$tmp/$2.gz" > "$tmp/$2"
 }
 
 # Print each package's checksum, sorted, so that the order doesn't matter.
@@ -60,7 +71,7 @@ check_cert() {
 }
 
 check_key() { # NAME URL FURY_URL
-  if ! { get "$2/gpg.key" > "$tmp/$1.key" && get "$3/gpg.key" > "$tmp/$1-fury.key"; }; then
+  if ! { get "$2/gpg.key" "$1.key" && get "$3/gpg.key" "$1-fury.key"; }; then
     fail "$1: can't download the signing key"
     return
   fi
@@ -68,17 +79,19 @@ check_key() { # NAME URL FURY_URL
 }
 
 # check_signature NAME GPG_ARGS...: run gpg with only the key that NAME serves. It
-# fails if the signature isn't by that key, or if the key has expired.
+# fails if the signature isn't by that key, if the key has expired, or if it isn't
+# the one that our users have.
 check_signature() {
   local name=$1 home=$tmp/$1-gnupg status
   shift
   mkdir -m 700 "$home"
   if gpg --homedir "$home" --batch -q --import "$tmp/$name.key" 2> "$tmp/gpg.log" &&
     status=$(gpg --homedir "$home" --batch --status-fd 1 "$@" 2> "$tmp/gpg.log") &&
-    grep -q '^\[GNUPG:\] GOODSIG ' <<< "$status"; then
+    grep -q '^\[GNUPG:\] GOODSIG ' <<< "$status" &&
+    grep -q "^\[GNUPG:\] VALIDSIG .* $key_fingerprint\$" <<< "$status"; then
     ok "$name: metadata signature"
   else
-    fail "$name: metadata signature: $(cat "$tmp/gpg.log")"
+    fail "$name: metadata isn't signed with key $key_fingerprint: $(cat "$tmp/gpg.log")"
     return 1
   fi
 }
@@ -103,31 +116,39 @@ check_same() { # NAME SUMS FURY_SUMS
 
 check_download() { # NAME URL SHA256
   local got
-  got=$(get "$2" | sha256) || {
+  get "$2" package 300 || {
     fail "$1: can't download $2"
     return
   }
+  got=$(sha256 < "$tmp/package")
   if [[ "$got" == "$3" ]]; then ok "$1: downloaded ${2##*/}"; else fail "$1: wrong checksum for $2"; fi
 }
 
 # InRelease has the checksums of the package indexes, and is signed.
 check_apt_release() {
-  if ! get "$apt_url/dists/*/InRelease" > "$tmp/InRelease"; then
+  if ! get "$apt_url/dists/*/InRelease" InRelease; then
     fail "apt: can't download InRelease"
     return
   fi
   check_signature apt --output "$tmp/Release" --decrypt "$tmp/InRelease" || true
 }
 
+# Print the signed checksum of an apt package index.
+release_sum() { # PATH
+  awk -v path="*/$1" '
+    /^[^ ]/ { sha256 = ($1 == "SHA256:") } sha256 && $3 == path { print $1 }' "$tmp/Release" || true
+}
+
 check_apt() { # ARCH
-  if ! { apt_index "$apt_url" "$1" "apt-$1" && apt_index "$apt_fury_url" "$1" "apt-$1-fury"; }; then
+  if ! { apt_index "$apt_url" "$1" "apt-$1" && apt_index "$apt_fury_url" "$1" "apt-$1-fury" &&
+    get "$apt_url/dists/*/*/binary-$1/Packages.bz2" "apt-$1.bz2"; }; then
     fail "apt $1: can't download the package index"
     return
   fi
-  local want newest
-  want=$(awk -v path="*/binary-$1/Packages" '
-    /^[^ ]/ { sha256 = ($1 == "SHA256:") } sha256 && $3 == path { print $1 }' "$tmp/Release" || true)
-  check_sum "apt $1" "apt-$1" "$want"
+  # apt downloads Packages.bz2. The rest of this check uses Packages.
+  check_sum "apt $1" "apt-$1" "$(release_sum "binary-$1/Packages")"
+  check_sum "apt $1 (bz2)" "apt-$1.bz2" "$(release_sum "binary-$1/Packages.bz2")"
+  local newest
   check_same "apt $1" "$(apt_sums < "$tmp/apt-$1")" "$(apt_sums < "$tmp/apt-$1-fury")"
 
   # The newest version's path and checksum.
@@ -140,8 +161,8 @@ check_apt() { # ARCH
 
 # repomd.xml has the checksum of the package index, and is signed.
 check_yum() {
-  if ! { get "$yum_url/repodata/repomd.xml" > "$tmp/repomd.xml" &&
-    get "$yum_url/repodata/repomd.xml.asc" > "$tmp/repomd.xml.asc" &&
+  if ! { get "$yum_url/repodata/repomd.xml" repomd.xml &&
+    get "$yum_url/repodata/repomd.xml.asc" repomd.xml.asc &&
     yum_index "$yum_url" yum-index && yum_index "$yum_fury_url" yum-index-fury; }; then
     fail "yum: can't download the repo metadata"
     return

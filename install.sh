@@ -39,47 +39,25 @@ fail_if_other_sq_owner() {
   exit 1
 }
 
-# Make a temporary directory, $tmp, that's removed when the script ends. Some
-# shells don't run the EXIT trap for a signal, such as HUP if an SSH connection
-# is lost, so turn signals into exits. apt downloads as another user, who must be
-# able to read the directory, so don't use $TMPDIR, which can be private.
+# Make a temporary directory, $tmp, that's removed when the script ends. apt
+# downloads as another user, who must be able to read the directory, so don't use
+# $TMPDIR, which can be private.
 make_tmp() {
+  umask 022
   tmp=$(mktemp -d /tmp/sq-install.XXXXXX)
-  new_files=""
-  trap remove_tmp EXIT
-  exit_on_signals
+  trap 'rm -rf "$tmp"' EXIT
   chmod 0755 "$tmp"
 }
-# shellcheck disable=SC2317,SC2329 # The trap calls it.
-remove_tmp() {
-  trap '' HUP INT TERM
-  # shellcheck disable=SC2086 # The paths have no spaces.
-  rm -rf "$tmp" $new_files
-}
-exit_on_signals() {
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-}
 
-# Replace config files in two steps, so that a full disk or an interruption can't
-# leave a damaged file, or only some of the files. First, stage_file SRC DEST
-# copies each new file to a hidden file next to DEST, which apt and yum ignore.
-# Then install_staged_files moves them all into place, and ignores signals
-# meanwhile.
-stage_file() {
+# replace_file SRC DEST copies SRC next to DEST, then moves it into place, so that
+# a full disk or an interruption can't leave a damaged file. apt and yum ignore
+# the temporary name.
+replace_file() {
   new="$(dirname "$2")/.$(basename "$2").new"
-  new_files="$new_files $new"
-  cp "$1" "$new"
-  chmod 0644 "$new"
-}
-install_staged_files() {
-  trap '' HUP INT TERM
-  for new in $new_files; do
-    dest=$(basename "$new" .new)
-    mv -f "$new" "$(dirname "$new")/${dest#.}"
-  done
-  new_files=""
+  if ! { cp "$1" "$new" && mv -f "$new" "$2"; }; then
+    rm -f "$new"
+    return 1
+  fi
 }
 
 get_distribution
@@ -117,7 +95,10 @@ if [ -r /etc/debian_version ] && command_exists apt; then
   }
   fail_if_other_sq
 
-  apt update -y && apt install -y --no-upgrade curl gpg
+  # apt update also fails if another repo on this system is broken. Go on, because
+  # apt can still install from the others.
+  apt update -y || true
+  apt install -y --no-upgrade ca-certificates curl gpg
 
   # pkg.sq.io is our own name for our repos, which Gemfury hosts. Before
   # v0.62.0, we used Gemfury's names, apt.fury.io and yum.fury.io. A rerun moves
@@ -130,7 +111,6 @@ if [ -r /etc/debian_version ] && command_exists apt; then
   mkdir -p "$tmp/lists/partial"
   curl -fsSL -o "$tmp/key" https://pkg.sq.io/apt/gpg.key
   gpg --dearmor < "$tmp/key" > "$tmp/sq.gpg"
-  chmod 0644 "$tmp/sq.gpg"
   echo "deb [signed-by=$tmp/sq.gpg] https://pkg.sq.io/apt/ * *" > "$tmp/try.list"
 
   # Run an apt command with only our repo, and without what apt has cached.
@@ -156,22 +136,41 @@ Package: sq
 Pin: origin pkg.sq.io
 Pin-Priority: 501
 
+Explanation: The address that install.sh used before sq v0.62.0.
+Package: sq
+Pin: origin apt.fury.io
+Pin-Priority: 501
+
 Explanation: Never install another "sq", such as Debian's and Ubuntu's
 Explanation: Sequoia (an OpenPGP tool), including on a later apt upgrade.
 Package: sq
 Pin: version *
 Pin-Priority: -1
 EOF
-  stage_file "$tmp/sq.gpg" /usr/share/keyrings/sq.gpg
-  stage_file "$tmp/pin" /etc/apt/preferences.d/sq
-  stage_file "$tmp/sq.list" /etc/apt/sources.list.d/sq.list
-  install_staged_files
-  # "apt modernize-sources" converts sq.list to sq.sources. Don't leave both, or
-  # apt would also keep using the old address.
-  rm -f /etc/apt/sources.list.d/sq.sources
-  exit_on_signals
 
-  apt update -y
+  # The pin names both addresses, and comes first, so sq keeps getting updates if
+  # the script stops between any of these steps. A rerun then finishes the job.
+  replace_file "$tmp/pin" /etc/apt/preferences.d/sq
+  replace_file "$tmp/sq.gpg" /usr/share/keyrings/sq.gpg
+  replace_file "$tmp/sq.list" /etc/apt/sources.list.d/sq.list
+
+  # "apt modernize-sources" converts sq.list to sq.sources. Don't leave our repo in
+  # both, or apt would also keep using the old address. Keep any other repo that
+  # the user added to the file.
+  sources=/etc/apt/sources.list.d/sq.sources
+  if [ -e "$sources" ]; then
+    awk -v RS= -v ORS='\n\n' '
+      !/(^|\n)[Uu][Rr][Ii][Ss]:[ \t]*https:\/\/(pkg\.sq\.io\/apt|apt\.fury\.io\/neilotoole)\/?[ \t]*(\n[^ \t]|$)/
+    ' "$sources" > "$tmp/sq.sources"
+    if grep -qi '^uris:' "$tmp/sq.sources"; then
+      replace_file "$tmp/sq.sources" "$sources"
+    else
+      rm -f "$sources"
+    fi
+  fi
+
+  # Our repo works, so go on if only another one is broken, as above.
+  apt update -y || true
 
   fail_if_other_sq
   installed_version=""
@@ -232,9 +231,7 @@ EOF
   # already installed, it can succeed without reaching the repo.
   yum_sq makecache --setopt=reposdir="$tmp/repos" --setopt=cachedir="$tmp/cache"
 
-  stage_file "$tmp/repos/sq.repo" /etc/yum.repos.d/sq.repo
-  install_staged_files
-  exit_on_signals
+  replace_file "$tmp/repos/sq.repo" /etc/yum.repos.d/sq.repo
 
   yum_sq install sq
 

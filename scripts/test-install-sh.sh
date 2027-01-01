@@ -40,6 +40,7 @@ cases=(
   apt-other-sq-unpacked
   apt-repo-down
   apt-wrong-key
+  apt-unusual-config
   apt-from-fury
   apt-from-fury-modernized
   apt-from-fury-disk-full
@@ -48,6 +49,7 @@ cases=(
   yum-rocky-9
   yum-rocky-8
   yum-amazonlinux
+  yum-amazonlinux-2
   yum-other-sq
   yum-repo-down
   yum-wrong-key
@@ -305,17 +307,43 @@ apt-get update -qq || fail "apt-get update: exit $?"
 ok "apt-get update still works"
 '
     ;;
+  apt-unusual-config)
+    # Settings and problems on the user's system that are nothing to do with us:
+    # apt doesn't install recommended packages, such as the certificates that curl
+    # needs, a repo that isn't ours is broken, and new files are private.
+    image=debian:stable
+    sq_want=latest
+    script='
+echo "APT::Install-Recommends \"false\";" > /etc/apt/apt.conf.d/99-no-recommends
+echo "deb [trusted=yes] http://deb.debian.org/no-such-repo stable main" > /etc/apt/sources.list.d/broken.list
+if apt-get update > /dev/null 2>&1; then fail "the broken repo is not broken, so the case tests nothing"; fi
+umask 077
+install_twice
+if grep -q "unsandboxed" /tmp/install.log; then fail "apt could not use its own user"; fi
+for f in /etc/apt/sources.list.d/sq.list /etc/apt/preferences.d/sq /usr/share/keyrings/sq.gpg; do
+  [ "$(stat -c %a "$f")" = 644 ] || fail "$f is not readable by everyone"
+done
+ok "installed in spite of it"
+'
+    ;;
   apt-from-fury | apt-from-fury-modernized)
     # install.sh must move the install to pkg.sq.io, or change nothing if that
     # address doesn't work. After the move, nothing must use the old address, including the sq.sources that "apt modernize-sources"
     # makes from sq.list.
+    # If the user added another repo to that file, it must stay.
     image=debian:stable
     sq_want=latest
-    modernize=""
+    modernize="" after='[ ! -e /etc/apt/sources.list.d/sq.sources ] || fail "sq.sources is new"'
     if [ "$test_case" = apt-from-fury-modernized ]; then
       modernize='
 apt modernize-sources -y > /dev/null 2>&1 || fail "apt modernize-sources: exit $?"
 grep -q apt.fury.io /etc/apt/sources.list.d/sq.sources || fail "no sq.sources, so the case tests nothing"
+printf "\n# Mine\nTypes: deb\nURIs: http://deb.debian.org/debian\nSuites: stable\nComponents: contrib\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n" >> /etc/apt/sources.list.d/sq.sources
+'
+      after='
+grep -q "^# Mine" /etc/apt/sources.list.d/sq.sources || fail "the other repo in sq.sources is gone"
+apt-cache policy | grep -q "stable/contrib" || fail "apt does not use the other repo in sq.sources"
+ok "kept the other repo in sq.sources"
 '
     fi
     script="$fury_helpers"'
@@ -337,6 +365,7 @@ apt-cache policy sq | grep -q "https://pkg.sq.io/apt " || fail "sq isn'"'"'t fro
 apt-get upgrade -y -qq > /dev/null
 check_sq
 ok "moved to pkg.sq.io"
+'"$after"'
 echo "--- pkg.sq.io is down, but apt has a copy of its package list"
 block_apt
 install_must_keep_config "The sq package isn.t available from https://pkg.sq.io/apt"
@@ -358,10 +387,11 @@ apt-get update -qq || fail "apt-get update: exit $?"
     ;;
   apt-from-fury-interrupted)
     # A signal at each step, such as HUP if an SSH connection is lost, or a
-    # command that fails. All the config must be the old one, or all of it the
-    # new one, and apt must work. Wrappers for the commands that install.sh runs
+    # command that fails. The config can be the old one, the new one, or some of
+    # each, but sq and apt must work, sq must still get updates from our repo, and
+    # a rerun must finish the move. Wrappers for the commands that install.sh runs
     # count them. At the Nth, they signal the process group, as a terminal does,
-    # or fail. A failed mv or rm is left out, as only a broken system has those.
+    # or fail.
     image=debian:stable
     sq_want=latest
     script="$fury_helpers"'
@@ -370,11 +400,13 @@ apt-get install -y -qq gpg > /dev/null 2>&1
 # Without the Debian repos, which play no part here, each run takes a second.
 rm -f /etc/apt/sources.list.d/debian.sources
 apt-get update -qq
-old=$(repo_config)
-mkdir /old && cp -a /etc/apt /old/apt && cp -a /usr/share/keyrings /old/keyrings
+mkdir /saved
+cp -a /etc/apt /saved/apt
+cp -a /usr/share/keyrings /saved/keyrings
 reset() {
   rm -rf /etc/apt /usr/share/keyrings
-  cp -a /old/apt /etc/apt && cp -a /old/keyrings /usr/share/keyrings
+  cp -a /saved/apt /etc/apt
+  cp -a /saved/keyrings /usr/share/keyrings
 }
 for cmd in apt apt-get apt-cache curl gpg cp mv rm; do
   real=$(command -v "$cmd")
@@ -385,9 +417,8 @@ if [ -s /run/signal ]; then
   echo "\$n" > /run/n
   if [ "\$n" = "\$(cat /run/at)" ]; then
     echo "$cmd" > /run/hit
-    case "\$(cat /run/signal) $cmd" in
-      "FAIL mv" | "FAIL rm") ;;
-      FAIL*) exit 1 ;;
+    case "\$(cat /run/signal)" in
+      FAIL) exit 1 ;;
       *) kill -s "\$(cat /run/signal)" 0 ;;
     esac
   fi
@@ -405,40 +436,50 @@ run_interrupted() { # N SIGNAL, or N FAIL
 run_interrupted 0 HUP
 [ "$st" -eq 0 ] || { cat /tmp/install.log; fail "install.sh: exit $st"; }
 steps=$(cat /run/n)
-new=$(repo_config)
-[ "$new" != "$old" ] || fail "install.sh changed nothing, so the case tests nothing"
 # Without the dates, as each run writes the files again.
-undated() { printf "%s\n" "$1" | sed "s/ [A-Z][a-z][a-z] [ 0-9][0-9] [0-9:]* / /"; }
+undated() { repo_config | sed "s/ [A-Z][a-z][a-z] [ 0-9][0-9] [0-9:]* / /"; }
+new=$(undated)
+reset
+old=$(undated)
+[ "$new" != "$old" ] || fail "install.sh changed nothing, so the case tests nothing"
+mixed=0
 n=1
 while [ "$n" -le "$steps" ]; do
   case $((n % 3)) in 0) sig=HUP ;; 1) sig=INT ;; 2) sig=TERM ;; esac
   for sig in "$sig" FAIL; do
     reset
     run_interrupted "$n" "$sig"
+    # An interruption can leave this, which does no harm.
+    rm -rf /tmp/sq-install.*
     step="$sig at command $n of $steps, $(cat /run/hit)"
-    got=$(repo_config)
-    case "$(undated "$got")" in
-      "$(undated "$old")") state=old ;;
-      "$(undated "$new")") state=new ;;
-      *) fail "$step: the config is neither the old one nor the new one: $got" ;;
-    esac
+    got=$(undated)
+    case "$got" in "$old") state=old ;; "$new") state=new ;; *) state=mixed ;; esac
     check_sq > /dev/null
     apt-get update -qq || fail "$step: apt-get update: exit $?"
     want=$(dpkg-query -W -f="\${Version}" sq)
-    got=$(apt-cache policy sq | sed -n "s/^  Candidate: //p")
-    [ "$got" = "$want" ] || fail "$step: apt would install sq $got"
+    policy=$(apt-cache policy sq)
+    [ "$(echo "$policy" | sed -n "s/^  Candidate: //p")" = "$want" ] || fail "$step: apt would install another sq: $policy"
+    echo "$policy" | grep -A1 "\*\*\* $want 501" | grep -Eq "https://(pkg.sq.io/apt|apt.fury.io/neilotoole) " || fail "$step: no updates for sq: $policy"
     ok "$step: exit $st, $state config"
+    if [ "$state" = mixed ]; then
+      mixed=$((mixed + 1))
+      run_install > /tmp/install.log 2>&1 || { cat /tmp/install.log; fail "$step: rerun: exit $?"; }
+      [ "$(undated)" = "$new" ] || fail "$step: a rerun did not finish the move: $(undated)"
+      ok "a rerun finished the move"
+    fi
   done
   n=$((n + 1))
 done
+[ "$mixed" -gt 0 ] || fail "no step left a mixed config, so the case does not test that"
 '
     ;;
-  yum-fedora | yum-rocky-9 | yum-rocky-8 | yum-amazonlinux)
+  yum-fedora | yum-rocky-9 | yum-rocky-8 | yum-amazonlinux | yum-amazonlinux-2)
     case "$test_case" in
       yum-fedora) image=fedora:latest ;;
       yum-rocky-9) image=rockylinux/rockylinux:9 ;;
       yum-rocky-8) image=rockylinux/rockylinux:8 ;;
       yum-amazonlinux) image=amazonlinux:2023 ;;
+      yum-amazonlinux-2) image=amazonlinux:2 ;;
     esac
     sq_want=latest
     # The packages aren't signed (gpgcheck=0), so yum imports our key only to
