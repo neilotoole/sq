@@ -174,10 +174,9 @@ func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in vers
 	ui.Notify, ui.Check = in.notify, in.check
 
 	// Blocked is set even with --check, because it describes automatic checks.
-	isDev := versioncheck.IsDevVersion(version)
 	if ui.Notify {
 		switch {
-		case isDev:
+		case versioncheck.IsDevVersion(version):
 			ui.Blocked = reasonDevBuild
 		case versioncheck.IsCI(os.Getenv):
 			ui.Blocked = "CI"
@@ -189,7 +188,7 @@ func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in vers
 	switch {
 	case in.check:
 		ui.Latest, err = ru.UpdateChecker.Latest(ctx, versioncheck.ModeFetch, version, versioncheck.ExplicitTimeout)
-	case !ui.Notify, isDev, !in.text:
+	case !ui.Notify, !in.text:
 	case ui.Blocked == "":
 		ui.Latest, err = ru.UpdateChecker.Latest(ctx, versioncheck.ModeCacheOrFetch, version, versioncheck.VersionTimeout)
 	case in.verbose:

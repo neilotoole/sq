@@ -111,9 +111,10 @@ Even with notices on, `sq` doesn't check:
 - for the `help`, `man`, `skill`, `explore`, `cache` and `config` commands.
 
 On macOS and Linux, commands in a shell script normally don't check either, apart from
-`sq version`. `sq` can't always tell that it's in a script: for example, it checks if the script
-runs it in the background with `&`, or if you `source` the script. On Windows, a command in a script
-checks if its output goes to a terminal.
+`sq version`. Nor does a command that another program starts, such as `xargs`, or that you pipe data
+into. `sq` can't always tell that it's in a script: for example, it checks if the script runs it with
+`exec`, or if you `source` the script. On Windows, a command in a script checks if its output goes
+to a terminal.
 
 If notices are on but `sq version` can't check, `sq version -v` shows the reason, such as
 `off (CI)`.

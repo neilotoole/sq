@@ -99,6 +99,14 @@ func TestUpdateNotice_script(t *testing.T) {
 	require.NoError(t, tr.Exec("version", "--text"))
 	require.Equal(t, "sq v0.50.0    Update available: v0.60.0\n", tr.Out.String())
 
+	// With no cached release, "sq version" makes a request.
+	tr2 := testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr2)
+	fetch, calls := fakeFetch("0.60.0")
+	tr2.Run.UpdateChecker.Fetch = fetch
+	require.NoError(t, tr2.Exec("version", "--text"))
+	require.Equal(t, 1, calls())
+
 	// The script didn't use up the notice.
 	t.Cleanup(cli.SetNoticeGroupLeaderForTest(true))
 	tr.Reset()
@@ -282,6 +290,14 @@ func TestUpdateNotice_oldEnvar(t *testing.T) {
 	cacheRelease(t, tr)
 	require.NoError(t, tr.Exec("ls"))
 	require.Equal(t, "\n"+wantNotice, tr.ErrOut.String())
+
+	// With no cached release, sq makes a request.
+	tr = testrun.New(context.Background(), t, nil)
+	turnOnNotices(t, tr)
+	fetch, calls := fakeFetch("0.60.0")
+	tr.Run.UpdateChecker.Fetch = fetch
+	require.NoError(t, tr.Exec("version", "--text"))
+	require.Equal(t, 1, calls())
 }
 
 // TestUpdateNotice_stop verifies that a command makes its lookup in the

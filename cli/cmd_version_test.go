@@ -308,6 +308,19 @@ func TestCmdVersion_updateCheck_cached(t *testing.T) {
 	require.Contains(t, tr.OutString(), "Latest version:        v0.60.0 available\n")
 	require.Contains(t, tr.OutString(), "Version notices:       off (output is not a terminal)")
 
+	// Other output has only the running version, for scripts that parse it.
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("version", "--text"))
+	require.Equal(t, "sq v0.50.0\n", tr.Out.String())
+
+	// A development build shows the cached release too.
+	buildinfo.Version = "v0.60.0-7-gabc1234" // setupVersionUpdateCheck restores it.
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
+	require.Contains(t, tr.OutString(), "Latest version:        v0.60.0\n")
+	require.Contains(t, tr.OutString(), "Version notices:       off (development build)")
+	buildinfo.Version = "v0.50.0"
+
 	// If notices are turned off, the cached release isn't shown.
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, tr.Exec("config", "set", "version.notify", "false"))

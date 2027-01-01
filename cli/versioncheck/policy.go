@@ -78,9 +78,9 @@ var noticeExcludedCmds = []string{
 // excluded.
 //
 // A command in a script file usually isn't the leader of its group. The
-// exceptions are a command that the script runs with exec or "&", a script that
-// the user sources, and a lone command in "bash -c". On Windows, sq can't tell
-// that it's in a script.
+// exceptions are a command that the script runs with exec, a script that the
+// user sources or that turns on job control, and a lone command in "bash -c".
+// On Windows, sq can't tell that it's in a script.
 func InvocationAllows(inv Invocation) (allowed bool, reason string) {
 	switch {
 	case inv.Completing:
