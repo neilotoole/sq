@@ -78,6 +78,9 @@ func ParseModel(data []byte) (*Model, error) {
 	if err := json.Unmarshal(data, m); err != nil {
 		return nil, errz.Wrap(err, "header model")
 	}
+	if len(m.Trees) == 0 || m.Threshold <= 0 || m.Threshold >= 1 {
+		return nil, errz.New("header model: there are no trees, or the threshold isn't between 0 and 1")
+	}
 	for i, tree := range m.Trees {
 		if err := checkTree(tree); err != nil {
 			return nil, errz.Wrapf(err, "header model: tree %d", i)

@@ -23,11 +23,14 @@ func TestModel(t *testing.T) {
 func TestParseModel_Invalid(t *testing.T) {
 	testCases := map[string]string{
 		"not_json":       `{`,
-		"no_nodes":       `{"trees":[[]]}`,
-		"loop":           `{"trees":[[{"l":1,"r":2},{"l":1,"r":2},{"v":1}]]}`,
-		"one_child":      `{"trees":[[{"r":1},{"v":1}]]}`,
-		"no_such_node":   `{"trees":[[{"l":1,"r":3},{"v":1},{"v":2}]]}`,
-		"other_features": `{"trees":[[{"f":47,"l":1,"r":2},{"v":1},{"v":2}]]}`,
+		"other_file":     `{"settings":{"trees":{}}}`,
+		"no_trees":       `{"threshold":0.5}`,
+		"no_threshold":   `{"trees":[[{"v":1}]]}`,
+		"no_nodes":       `{"threshold":0.5,"trees":[[]]}`,
+		"loop":           `{"threshold":0.5,"trees":[[{"l":1,"r":2},{"l":1,"r":2},{"v":1}]]}`,
+		"one_child":      `{"threshold":0.5,"trees":[[{"r":1},{"v":1}]]}`,
+		"no_such_node":   `{"threshold":0.5,"trees":[[{"l":1,"r":3},{"v":1},{"v":2}]]}`,
+		"other_features": `{"threshold":0.5,"trees":[[{"f":47,"l":1,"r":2},{"v":1},{"v":2}]]}`,
 	}
 	for name, in := range testCases {
 		t.Run(name, func(t *testing.T) {

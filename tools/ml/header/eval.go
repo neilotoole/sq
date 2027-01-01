@@ -88,6 +88,9 @@ func evalCmd(fs *flag.FlagSet, args []string, out io.Writer) error {
 
 	for _, path := range fs.Args() {
 		set := strings.TrimSuffix(filepath.Base(path), ".jsonl.gz")
+		if slices.Contains(sets, set) {
+			return errz.Errorf("eval: two files are called %q: give each a name of its own", set)
+		}
 		sets = append(sets, set)
 		if res[set] == nil {
 			res[set] = map[string]map[string]*count{}
