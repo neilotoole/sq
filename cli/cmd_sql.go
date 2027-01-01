@@ -11,6 +11,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -419,8 +420,18 @@ func checkReadOnlyEscape(grip driver.Grip, stmt string) error {
 // are classified as queries, such as "WITH ... DELETE ... RETURNING". They
 // fail because the ingest DB is reopened read-only after the ingest, if its
 // driver can do that: see driver.ReadOnlyReopener.
+//
+// A Parquet file isn't ingested: DuckDB reads it in place, through an in-memory
+// database that can't be read-only. For that, this check is the protection, so
+// it uses DuckDB's rules, and checks all the statements in stmt.
 func checkDocumentSourceStmt(grips *driver.Grips, src *source.Source, stmt string) error {
 	if grips.IsSQLSource(src) {
+		return nil
+	}
+	if src.Type() == drivertype.Parquet {
+		if !duckdb.OnlyQueries(stmt) {
+			return errDocumentSourceReadOnly(src)
+		}
 		return nil
 	}
 	// An error is for a query such as "(SELECT 1)", or for text that isn't SQL.
@@ -431,7 +442,7 @@ func checkDocumentSourceStmt(grips *driver.Grips, src *source.Source, stmt strin
 }
 
 // errDocumentSourceReadOnly returns the error for a non-query statement
-// attempted against a document source such as CSV or JSON. Document
+// attempted against a document source such as CSV or JSON. Most document
 // sources are ingested into a backing SQL cache for querying, but writes
 // to that cache are rejected: they would not modify the source document,
 // and would make later query results differ from the document's contents.

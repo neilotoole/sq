@@ -416,3 +416,59 @@ func TestDetectReadOnlyEscape_Invalid(t *testing.T) {
 		}
 	}
 }
+
+// TestOnlyQueries verifies which SQL can run on a document that DuckDB reads in
+// place, such as a Parquet file.
+func TestOnlyQueries(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		sql  string
+		want bool
+	}{
+		{"", true},
+		{"SELECT 1", true},
+		{"select 1; -- x\nFROM data;", true},
+		{"(SELECT 1)", true},
+		{"WITH x AS (SELECT 1) FROM x", true},
+		{"VALUES (1)", true},
+		{"TABLE data", true},
+		{"DESCRIBE data", true},
+		{"SHOW TABLES", true},
+		{"SUMMARIZE data", true},
+		{"PIVOT data ON a", true},
+		{"UNPIVOT data ON a", true},
+		{"EXPLAIN SELECT 1", true},
+		{"EXPLAIN ANALYZE SELECT 1", true},
+		{"EXPLAIN (ANALYZE, FORMAT json) SELECT 1", true},
+		{"PRAGMA table_info('data')", true},
+		{"SELECT 'x; COPY data TO ''y'''", true},
+		{"SELECT 1 /* ; COPY data TO 'y' */", true},
+
+		{"COPY data TO 'x'", false},
+		{"/* x */ copy data TO 'x'", false},
+		{"(COPY data TO 'x')", false},
+		{"SELECT 1; COPY data TO 'x'", false},
+		{"SELECT $$;$$; COPY data TO 'x'", false},
+		{"EXPLAIN ANALYZE COPY data TO 'x'", false},
+		{"explain /* x */ analyse COPY data TO 'x'", false},
+		{"EXPLAIN (ANALYZE, FORMAT json) COPY data TO 'x'", false},
+		{"SELECT 1; EXPLAIN ANALYZE COPY data TO 'x'", false},
+		{"EXPORT DATABASE 'x'", false},
+		{"PREPARE p AS COPY data TO 'x'", false},
+		{"EXECUTE p", false},
+		{"ATTACH 'x'", false},
+		{"CREATE TABLE t (i INT)", false},
+		{"DROP VIEW data", false},
+		{"SET profiling_output = 'x'", false},
+		{"PRAGMA profiling_output = 'x'", false},
+		{"PRAGMA import_database('x')", false},
+		{"EXPLAIN", false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.sql, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, duckdb.OnlyQueries(tc.sql))
+		})
+	}
+}

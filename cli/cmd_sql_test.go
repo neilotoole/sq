@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -2179,6 +2180,7 @@ func documentActorSources(t *testing.T, th *testh.Helper) map[string]*source.Sou
 			Handle:   "@sakila_json_actor_writetest",
 			Location: location.Parse(drivertype.JSON, proj.Abs("drivers/json/testdata/actor.json")),
 		},
+		"parquet": th.Source(sakila.ParquetActor),
 	}
 }
 
@@ -2203,7 +2205,7 @@ func documentActorCount(t *testing.T, tr *testrun.TestRun, handle string, extraA
 func TestSQL_DocumentSource_QueryAllowed(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"csv", "json"} {
+	for _, name := range []string{"csv", "json", "parquet"} {
 		for _, mode := range []string{"default", "readonly"} {
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				t.Parallel()
@@ -2265,7 +2267,7 @@ func TestSQL_DocumentSource_RejectsWrites(t *testing.T) {
 		"drop_table": "DROP TABLE data",
 	}
 
-	for _, name := range []string{"csv", "json"} {
+	for _, name := range []string{"csv", "json", "parquet"} {
 		for _, mode := range []string{"default", "readonly"} {
 			for stmtName, stmt := range writeStmts {
 				t.Run(name+"/"+mode+"/"+stmtName, func(t *testing.T) {
@@ -2370,7 +2372,7 @@ func TestSQL_DocumentSource_MultiStatementWritesRejected(t *testing.T) {
 			"DELETE FROM data WHERE actor_id = 1",
 	}
 
-	for _, name := range []string{"csv", "json"} {
+	for _, name := range []string{"csv", "json", "parquet"} {
 		for _, mode := range []string{"default", "readonly"} {
 			for stmtName, stmt := range stmts {
 				t.Run(name+"/"+mode+"/"+stmtName, func(t *testing.T) {
@@ -2391,7 +2393,7 @@ func TestSQL_DocumentSource_MultiStatementWritesRejected(t *testing.T) {
 					err := tr.Exec(args...)
 					require.Error(t, err, "a trailing write must fail for document sources")
 					wantErr := "is read-only: only queries are supported"
-					if stmtName == "query_only_fn_delete" {
+					if stmtName == "query_only_fn_delete" && name != "parquet" {
 						wantErr = "not authorized"
 					}
 					require.ErrorContains(t, err, wantErr)
@@ -2404,6 +2406,86 @@ func TestSQL_DocumentSource_MultiStatementWritesRejected(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// TestSQL_Parquet_RejectsFileWrites verifies that SQL for a Parquet source can't
+// write a file. DuckDB reads the Parquet file in place, and without the check, a
+// COPY could overwrite it.
+func TestSQL_Parquet_RejectsFileWrites(t *testing.T) {
+	t.Parallel()
+
+	const wantErr = "is read-only: only queries are supported"
+	want, err := os.ReadFile(proj.Abs(sakila.PathParquetActor))
+	require.NoError(t, err)
+
+	// FILE is the path of the source's own file, and NEW is that of a new file.
+	for stmtName, stmt := range map[string]string{
+		"copy_own":        "COPY (SELECT 1) TO 'FILE' (FORMAT parquet)",
+		"copy_new":        "COPY data TO 'NEW'",
+		"explain_analyze": "EXPLAIN ANALYZE COPY (SELECT 1) TO 'FILE' (FORMAT parquet)",
+		"explain_options": "EXPLAIN (ANALYZE, FORMAT json) COPY (SELECT 1) TO 'NEW'",
+		"second":          "SELECT 1; COPY (SELECT 1) TO 'NEW'",
+		"export":          "EXPORT DATABASE 'NEW'",
+		"attach":          "ATTACH 'NEW' AS x",
+		"pragma":          "PRAGMA profiling_output = 'NEW'",
+	} {
+		for _, mode := range []string{"default", "readonly", "insert", "script"} {
+			t.Run(stmtName+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+
+				dir := filepath.ToSlash(tu.TempDir(t))
+				fpath, newPath := dir+"/actor.parquet", dir+"/new"
+				require.NoError(t, os.WriteFile(fpath, want, 0o600))
+				src := source.Source{Handle: "@pq", Location: location.Parse(drivertype.Parquet, fpath)}
+				dest := source.Source{
+					Handle:   "@dest",
+					Location: location.Parse(drivertype.SQLite, "sqlite3://"+dir+"/dest.db"),
+				}
+				stmt := strings.NewReplacer("FILE", fpath, "NEW", newPath).Replace(stmt)
+
+				args, wantErr := []string{"sql", "--src", src.Handle}, wantErr
+				switch mode {
+				case "readonly":
+					args = append(args, "--readonly", stmt)
+				case "insert":
+					args = append(args, "--insert", dest.Handle+".t", stmt)
+				case "script":
+					script := dir + "/script.sql"
+					require.NoError(t, os.WriteFile(script, []byte(stmt), 0o600))
+					args = append(args, "--script", script)
+				default:
+					args = append(args, stmt)
+				}
+
+				tr := testrun.New(testh.New(t).Context, t, nil).Hush().Add(src, dest)
+				require.ErrorContains(t, tr.Exec(args...), wantErr)
+				require.NoFileExists(t, newPath)
+				require.NoDirExists(t, newPath)
+				got, err := os.ReadFile(fpath)
+				require.NoError(t, err)
+				require.True(t, bytes.Equal(want, got), "the source's file is unchanged")
+			})
+		}
+	}
+}
+
+// TestSQL_Parquet_DuckDBQueries verifies that the queries that only DuckDB has
+// work for a Parquet source.
+func TestSQL_Parquet_DuckDBQueries(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.ParquetActor)
+	for _, query := range []string{
+		"SUMMARIZE data", "PIVOT data ON first_name", "FROM data", "TABLE data", "DESCRIBE data",
+		"EXPLAIN ANALYZE SELECT * FROM data", "PRAGMA table_info('data')",
+	} {
+		t.Run(query, func(t *testing.T) {
+			t.Parallel()
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			require.NotEmpty(t, documentActorQuery(t, tr, src.Handle, query))
+		})
 	}
 }
 
@@ -2495,6 +2577,7 @@ func TestSQL_DocumentSource_DuckDBScratch(t *testing.T) {
 
 	th := testh.New(t)
 	srcs := documentActorSources(t, th)
+	delete(srcs, "parquet") // It isn't ingested.
 	srcs["xlsx"] = th.Source(sakila.XLSX)
 
 	for name, src := range srcs {
