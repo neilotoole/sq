@@ -116,6 +116,19 @@ location had a placeholder, the error has no offset, because it would be one in 
   the location first, such as for `--src.schema sales.public` or `sq db dump`, it encodes the `@`,
   and that works. So the location is masked in full, but it's the driver that rejects it, and only
   when `sq` hasn't changed it.
+- A `?` in the password is a similar case. pgx reads the password of `postgres://alice:12?x=y@h/d` as
+  `12?x=y`, and `sq` keeps that reading when it changes the location. But in
+  `postgres://localhost:5432?user=alice&password=p@ss`, the text before the `?` is a valid host, the
+  `@` is in the value of a param, and `sq` knows one of the params. So `sq` takes it for a host with
+  params, and adds a `/` before the `?` so that pgx does too. If `sq` knows none of the params, type
+  the `/`, as in `postgres://localhost:5432/?app.tag=p@ss`.
+- If the text before the `?` can be a login or a host, and `sq` can't tell which, changing the
+  location is an error. In `postgres://localhost?user=alice&password=abc=@ss`, the second `=` isn't
+  valid in a param, and pgx reads the end of the password, `ss`, as the host. In
+  `postgres://alice:12,x?password=s3cret@h/d`, the password is `12,x?password=s3cret` to pgx, but
+  `alice:12,x` is also a list of two hosts. A wrong guess could send part of the password to another
+  host. To avoid the error, encode the `?` in a password as `%3F`, or type the `/` and encode the
+  params. See `clarifyURL` in [`postgres.go`](../drivers/postgres/postgres.go).
 
 ## What's shown
 
@@ -654,7 +667,15 @@ its comment gives the reason.
 `FuzzParseURL_NetURL` checks what `sq` reads from the URLs of rqlite, Cassandra, Databricks and
 files against `net/url`. In the drivers' own packages, `FuzzLocation_BigQuery`,
 `FuzzLocation_SQLite` and `FuzzLocation_DuckDB` check that `sq` accepts what the driver does, and
-hides its secrets. CI doesn't run those three.
+hides its secrets. For Postgres, `FuzzOverride_Reading` checks that changing the database or timeout
+of a URL keeps the login, hosts and TLS settings that pgx reads from it, and `FuzzOverride_Secrets`
+checks that no part of a password is left in text that quotes the changed URL. CI runs only the seeds
+of those five.
+After you change `clarifyURL` or the code that calls it, run the two for Postgres:
+
+```bash
+scripts/fuzz.sh -m '^FuzzOverride' -t 5m ./drivers/postgres
+```
 
 CI [runs the others each week](./CI.md#fuzzing). Also run them after you change a parser or upgrade a
 library:
