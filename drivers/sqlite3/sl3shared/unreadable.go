@@ -47,6 +47,22 @@ const FKTargetColExpr = `COALESCE(fkl."to",
   )) AS ti WHERE ti.pk = fkl.seq + 1),
   '')`
 
+// IsFKParentViewExpr is a SQL expression that's 1 if its parameter is the name of a
+// view or virtual table that a foreign key references, and otherwise 0. It has two
+// placeholders, both for the name. It's always 0 for an ordinary table, without
+// looking for foreign keys.
+//
+// SQLite lets a foreign key reference a view or virtual table, even though it can't
+// enforce it, but that's rare. With this expression in a query that's needed anyway,
+// only a view that has such a foreign key needs another query to read it. Each query
+// counts, because "sq diff" inspects every view in turn.
+const IsFKParentViewExpr = `CASE WHEN EXISTS (SELECT 1 FROM sqlite_master
+  WHERE name = ? COLLATE NOCASE AND ` + IsUnreadableCandidateClause + `)
+ THEN EXISTS (SELECT 1 FROM sqlite_master AS m JOIN pragma_foreign_key_list(m.name) AS fkl
+  WHERE m.type = 'table' AND substr(COALESCE(m.sql, ''), 1, 20) != 'CREATE VIRTUAL TABLE'
+  AND fkl."table" = ? COLLATE NOCASE)
+ ELSE 0 END`
+
 // NewUnreadableTable returns metadata for a virtual table or view that can't be
 // read. Arg dbType is its sqlite_master type, ddl its declaration, and reason
 // SQLite's error message. As [metadata.Table.Error] documents, the metadata has

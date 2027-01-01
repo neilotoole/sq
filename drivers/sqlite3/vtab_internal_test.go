@@ -14,6 +14,7 @@ import (
 	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -308,6 +309,114 @@ CREATE VIEW a_view AS SELECT n FROM tbl`)
 	requireCorrupt(err)
 	_, err = getTableMetadata(t.Context(), db, "a_view", driver.WithRowCounts)
 	requireCorrupt(err)
+}
+
+// TestTableMetadata_ViewForeignKeys verifies that the metadata of a view or virtual
+// table has the foreign keys that reference it, and that they're the same whether
+// it's read by name or with the whole source.
+func TestTableMetadata_ViewForeignKeys(t *testing.T) {
+	db := openTestDB(t,
+		`CREATE TABLE actor (id INTEGER PRIMARY KEY)`,
+		`CREATE VIEW vw AS SELECT id FROM actor`,
+		`CREATE VIEW lonely AS SELECT id FROM actor`,
+		`CREATE VIRTUAL TABLE vt USING rtree(id, x0, x1)`,
+		// The names are in another letter case, and some have no target column.
+		`CREATE TABLE child2 (a REFERENCES VW (id) ON DELETE CASCADE, b REFERENCES vt)`,
+		`CREATE TABLE child1 (a REFERENCES vw, b REFERENCES VT (id))`,
+		// SQL can quote or escape these names in several ways.
+		`CREATE VIEW "it's ""v""" AS SELECT id FROM actor`,
+		`CREATE VIEW [a b] AS SELECT id FROM actor`,
+		`CREATE TABLE child3 (a REFERENCES 'it''s "v"' (id), b REFERENCES "A B" (id))`,
+	)
+
+	all, err := getAllTableMetadata(t.Context(), db, "main", driver.WithRowCounts)
+	require.NoError(t, err)
+	src := &metadata.Source{Tables: all}
+	metadata.LinkForeignKeys(nil, src)
+
+	for name, want := range map[string][]string{
+		"vw":       {"child1.a", "child2.a"},
+		"vt":       {"child1.b", "child2.b"},
+		`it's "v"`: {"child3.a"},
+		"a b":      {"child3.b"},
+		"lonely":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			bulk := src.Table(name)
+			require.NotNil(t, bulk)
+			for _, counts := range []driver.RowCounts{driver.WithRowCounts, driver.NoRowCounts} {
+				single, err := getTableMetadata(t.Context(), db, strings.ToUpper(name), counts)
+				require.NoError(t, err)
+				require.Empty(t, single.Error)
+				if want == nil {
+					require.Nil(t, single.FK)
+					require.Nil(t, bulk.FK)
+					continue
+				}
+				require.NotNil(t, single.FK)
+				require.Empty(t, single.FK.Outgoing)
+				var got []string
+				for _, fk := range single.FK.Incoming {
+					require.Equal(t, name, fk.RefTable)
+					got = append(got, fk.Table+"."+strings.Join(fk.Columns, ","))
+				}
+				require.Equal(t, want, got)
+				require.Equal(t, bulk.FK, single.FK)
+			}
+		})
+	}
+}
+
+// TestTableMetadata_ViewForeignKeys_Queries verifies that inspecting a view by name
+// runs a query to read the foreign keys that reference it only if there are any. Each
+// query slows down "sq diff" for a source with many views.
+func TestTableMetadata_ViewForeignKeys_Queries(t *testing.T) {
+	count := 0
+	db := countDB{substr: "fkl.on_update", count: &count, DB: openTestDB(t,
+		`CREATE TABLE actor (id INTEGER PRIMARY KEY)`,
+		`CREATE VIEW lonely AS SELECT id FROM actor`,
+		`CREATE VIEW vw AS SELECT id FROM actor`,
+		// The SQL has the name "lonely", but no foreign key references that view.
+		`CREATE TABLE child (lonely REFERENCES actor, b REFERENCES VW (id))`,
+	)}
+	for name, want := range map[string]int{"lonely": 0, "vw": 1} {
+		count = 0
+		_, err := getTableMetadata(t.Context(), db, name, driver.WithRowCounts)
+		require.NoError(t, err)
+		require.Equal(t, want, count, name)
+	}
+}
+
+// TestIsFKParentViewExpr verifies that the expression finds the foreign keys that
+// reference a view or virtual table, and isn't true for an ordinary table, whose
+// foreign keys are always read.
+func TestIsFKParentViewExpr(t *testing.T) {
+	db := openTestDB(t,
+		`CREATE TABLE actor (id INTEGER PRIMARY KEY)`,
+		`CREATE VIEW vw AS SELECT id FROM actor`,
+		`CREATE VIEW lonely AS SELECT id FROM actor`,
+		`CREATE VIRTUAL TABLE vt USING rtree(id, x0, x1)`,
+		`CREATE TABLE child (a REFERENCES actor, b REFERENCES VW, c REFERENCES VT, d REFERENCES missing)`,
+	)
+	for name, want := range map[string]int{"vw": 1, "Vw": 1, "vt": 1, "lonely": 0, "actor": 0, "missing": 0} {
+		var got int
+		require.NoError(t, db.QueryRowContext(t.Context(), "SELECT "+sl3shared.IsFKParentViewExpr, name, name).Scan(&got))
+		require.Equal(t, want, got, name)
+	}
+}
+
+// countDB counts the queries that contain substr.
+type countDB struct {
+	sqlz.DB
+	count  *int
+	substr string
+}
+
+func (db countDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if strings.Contains(query, db.substr) {
+		*db.count++
+	}
+	return db.DB.QueryContext(ctx, query, args...)
 }
 
 // TestIsUnreadableErr tests which errors mean that a virtual table or view

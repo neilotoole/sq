@@ -395,7 +395,7 @@ func TestMetadata_UnreadableView_ErrorNamesView(t *testing.T) {
 // TestMetadata_ReadableView_Relations verifies that a foreign key that
 // references a view or virtual table in a different case is linked to it, that a
 // view that has the same name as a trigger is described as a view, and that
-// inspecting an unreadable view by name gives the same foreign keys.
+// inspecting each by name gives the same foreign keys, whether or not it can be read.
 func TestMetadata_ReadableView_Relations(t *testing.T) {
 	th := testh.New(t)
 	src := th.Add(testh.UnreadableVTabSource(t, "@vtab"))
@@ -429,13 +429,6 @@ func TestMetadata_ReadableView_Relations(t *testing.T) {
 
 		got, err := th.TableMetadata(src, tblName)
 		require.NoError(t, err)
-		if want.Error == "" {
-			// Finding the foreign keys means searching every table. That's not done
-			// for a readable view or virtual table by itself, because "sq diff"
-			// inspects each one in turn.
-			require.Nil(t, got.FK)
-			got.FK = want.FK
-		}
 		require.Equal(t, want, got)
 	}
 	require.Len(t, srcMeta.Table("vw").Columns, 1)

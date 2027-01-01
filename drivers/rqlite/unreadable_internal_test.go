@@ -633,6 +633,88 @@ func TestMetadata_Unreadable_OneConnection(t *testing.T) {
 	}
 }
 
+// TestTableMetadata_ViewForeignKeys verifies that the metadata of a view or virtual
+// table has the foreign keys that reference it, and that they're the same whether
+// it's read by name or with the whole source.
+func TestTableMetadata_ViewForeignKeys(t *testing.T) {
+	s := newSQLiteServer(t,
+		`CREATE TABLE actor (id INTEGER PRIMARY KEY)`,
+		`CREATE VIEW vw AS SELECT id FROM actor`,
+		`CREATE VIEW lonely AS SELECT id FROM actor`,
+		`CREATE VIRTUAL TABLE vt USING rtree(id, x0, x1)`,
+		// The names are in another letter case, and some have no target column.
+		`CREATE TABLE child2 (a REFERENCES VW (id) ON DELETE CASCADE, b REFERENCES vt)`,
+		`CREATE TABLE child1 (a REFERENCES vw, b REFERENCES VT (id))`,
+		// SQL can quote or escape these names in several ways.
+		`CREATE VIEW "it's ""v""" AS SELECT id FROM actor`,
+		`CREATE VIEW [a b] AS SELECT id FROM actor`,
+		`CREATE TABLE child3 (a REFERENCES 'it''s "v"' (id), b REFERENCES "A B" (id))`,
+	)
+
+	all, err := getAllTableMetadata(t.Context(), s.db, "main", driver.WithRowCounts)
+	require.NoError(t, err)
+	src := &metadata.Source{Tables: all}
+	metadata.LinkForeignKeys(nil, src)
+
+	for name, want := range map[string][]string{
+		"vw":       {"child1.a", "child2.a"},
+		"vt":       {"child1.b", "child2.b"},
+		`it's "v"`: {"child3.a"},
+		"a b":      {"child3.b"},
+		"lonely":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			bulk := src.Table(name)
+			require.NotNil(t, bulk)
+			for _, counts := range []driver.RowCounts{driver.WithRowCounts, driver.NoRowCounts} {
+				single, err := getTableMetadata(t.Context(), s.db, strings.ToUpper(name), counts)
+				require.NoError(t, err)
+				require.Empty(t, single.Error)
+				if want == nil {
+					require.Nil(t, single.FK)
+					require.Nil(t, bulk.FK)
+					continue
+				}
+				require.NotNil(t, single.FK)
+				require.Empty(t, single.FK.Outgoing)
+				var got []string
+				for _, fk := range single.FK.Incoming {
+					require.Equal(t, name, fk.RefTable)
+					got = append(got, fk.Table+"."+strings.Join(fk.Columns, ","))
+				}
+				require.Equal(t, want, got)
+				require.Equal(t, bulk.FK, single.FK)
+			}
+		})
+	}
+}
+
+// TestTableMetadata_ViewForeignKeys_Queries verifies that inspecting a view by name
+// runs a query to read the foreign keys that reference it only if there are any. Each
+// query slows down "sq diff" for a source with many views.
+func TestTableMetadata_ViewForeignKeys_Queries(t *testing.T) {
+	s := newSQLiteServer(t,
+		`CREATE TABLE actor (id INTEGER PRIMARY KEY)`,
+		`CREATE VIEW lonely AS SELECT id FROM actor`,
+		`CREATE VIEW vw AS SELECT id FROM actor`,
+		// The SQL has the name "lonely", but no foreign key references that view.
+		`CREATE TABLE child (lonely REFERENCES actor, b REFERENCES VW (id))`,
+	)
+	count := 0
+	s.beforeQuery = func(query string) any {
+		if strings.Contains(query, "fkl.on_update") {
+			count++
+		}
+		return nil
+	}
+	for name, want := range map[string]int{"lonely": 0, "vw": 1} {
+		count = 0
+		_, err := getTableMetadata(t.Context(), s.db, name, driver.WithRowCounts)
+		require.NoError(t, err)
+		require.Equal(t, want, count, name)
+	}
+}
+
 // TestMetadata_TriggerWithViewName verifies that a view that has the same name as a
 // trigger is described as a view.
 func TestMetadata_TriggerWithViewName(t *testing.T) {

@@ -67,6 +67,8 @@ These changes affect `sq inspect @sales.orders` and the `tables` array of `sq in
   view's own name. With `sq inspect @sales`, the view also has the key in its `fk.incoming`. Before,
   `ref_table` had the name as the foreign key spells it, and the view didn't have the key. If your
   script matches `ref_table`, check it against the view's name. ([#2604])
+- SQLite and rqlite: `sq inspect @sales.my_view` now has the foreign keys that reference the view in
+  `fk.incoming`, as `sq inspect @sales` already did. The same goes for a virtual table. ([#2614])
 
 ### DB props output
 
@@ -526,3 +528,4 @@ each revision.
 [#2599]: https://github.com/neilotoole/sq/pull/2599
 [#2603]: https://github.com/neilotoole/sq/pull/2603
 [#2604]: https://github.com/neilotoole/sq/pull/2604
+[#2614]: https://github.com/neilotoole/sq/pull/2614

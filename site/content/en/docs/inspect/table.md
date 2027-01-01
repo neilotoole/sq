@@ -680,7 +680,7 @@ Each entry has the same fields, whichever list it's in:
 
 In SQLite, a foreign key can leave out the referenced columns, as in `REFERENCES film`. `sq` then
 reports the primary key of the referenced table. If that table doesn't exist, has no primary key, or
-is a virtual table, the entry in `ref_columns` is an empty string.
+is a view or virtual table, the entry in `ref_columns` is an empty string.
 
 For example, Postgres `film` references `language`, and `film_actor` references `film`:
 

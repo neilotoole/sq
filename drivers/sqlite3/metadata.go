@@ -363,7 +363,8 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 (SELECT type FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type IN ('table','view') LIMIT 1),
 (SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE
  AND type = 'table' AND substr("sql",0,21) == 'CREATE VIRTUAL TABLE') AS is_virtual,
-(SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)`
+(SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1),
+` + sl3shared.IsFKParentViewExpr
 
 	countExpr := "(SELECT COUNT(*) FROM " + stringz.DoubleQuote(tblMeta.Name) + ")"
 	if counts == driver.NoRowCounts {
@@ -377,9 +378,11 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 	var schema string
 	var catalogName, dbTableType sql.NullString
 	var isVirtualTbl sql.NullBool
+	var isFKParentView bool
 	query := fmt.Sprintf(tpl, countExpr)
-	err := db.QueryRowContext(ctx, query, tblMeta.Name, tblMeta.Name, tblMeta.Name).
-		Scan(&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schema)
+	err := db.QueryRowContext(ctx, query,
+		tblMeta.Name, tblMeta.Name, tblMeta.Name, tblMeta.Name, tblMeta.Name).
+		Scan(&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schema, &isFKParentView)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -487,16 +490,19 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 	}
 
 	// pragma_foreign_key_list / pragma_index_list are only meaningful
-	// for real tables: views have no FKs or indexes, and SQLite
+	// for real tables: views have no FKs or indexes of their own, and SQLite
 	// virtual tables (FTS5, r-tree, etc.) can error on these pragmas
 	// depending on the module. Mirror the same guard the source-level
-	// path uses in getAllTableMetadata.
-	//
-	// A foreign key can reference a view or virtual table, but if SQLite enforces
-	// foreign keys, it rejects any write to the table that declares it. Such
-	// foreign keys aren't worth looking for here, because that means searching
-	// every table.
+	// path uses in getAllTableMetadata. But a foreign key of another table
+	// can reference a view or virtual table.
 	if tblMeta.TableType != sqlz.TableTypeTable {
+		if isFKParentView {
+			incoming, fkErr := getTableIncomingFKs(ctx, db, tblMeta.Name)
+			if fkErr != nil {
+				return nil, fkErr
+			}
+			tblMeta.FK = metadata.NewFKGroup(nil, incoming)
+		}
 		return tblMeta, nil
 	}
 
