@@ -3,11 +3,11 @@
   "files": [
     {
       "name": "datagov-train.jsonl.gz",
-      "sha256": "f7f3db6cd4a3f45aa4f2532c3bbe0829564e5bd5fb6915ac9f5713cfc12420e7"
+      "sha256": "67074f3ae05b0dbccf43c4cf28915aae458b9002a2e0b0f384f5f79116784013"
     },
     {
       "name": "datagov-train-files.csv",
-      "sha256": "207f265120a28e08461054e02136c5c5558c565632018b97e2038d93b65ae60f"
+      "sha256": "fd9b2869826690e3d445631bda827f511374c6b193cde20398d638c570833c8e"
     },
     {
       "name": "wiki-test.jsonl.gz",

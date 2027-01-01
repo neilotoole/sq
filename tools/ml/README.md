@@ -30,12 +30,12 @@ It takes a few minutes.
 Then update the expected scores in `TestScore` in `internal/headerdetect/model_test.go`.
 
 The same data and settings gave the same `model.json`, byte for byte, when trained twice on an Apple
-Silicon Mac. Other machines may differ in the last digits. A change to the data moves the scores more:
-in three runs that each left out a random 1% of the training files, the errors on whole files were 77
-to 80 on the GitTables test files, and 44 to 46 on the Wiki ones.
+Silicon Mac. Other machines may differ in the last digits. A change to the data moves the errors more:
+on whole files, training sets that differ in about 1% of their files gave models with 77 to 82 errors
+on the GitTables test files, and 38 to 46 on the Wiki ones.
 
-The model in `sq` has 82 and 38 errors on those. Count a retrained model as about as good if it has no
-more than 25% above that on either, and look into it if it does.
+The model in `sq` has 80 and 45. Count a retrained model as about as good if it has no more than 25%
+above that on either, and look into it if it does.
 
 ## Evaluate a model
 
@@ -70,22 +70,22 @@ already have, set `SQ_ML_DATA` to their directory.
 
 | File                      | What it is                                                              |
 | ------------------------- | ----------------------------------------------------------------------- |
-| `datagov-train.jsonl.gz`  | Training: 7,582 CSV files from [Data.gov](https://catalog.data.gov).    |
+| `datagov-train.jsonl.gz`  | Training: 7,514 CSV files from [Data.gov](https://catalog.data.gov).    |
 | `datagov-train-files.csv` | The publisher, URL and license of each training file.                   |
 | `wiki-test.jsonl.gz`      | Test: [WikiDBs-10k](https://zenodo.org/records/8227452), CC BY 4.0.     |
 | `gittables-test.jsonl.gz` | Test: a sample of [GitTables](https://zenodo.org/records/6515973), CC0. |
 
 Never train on a test file.
 
-The training files are those with these licenses. The other 744 of the 8,326 files in the sample have
-the publisher's own terms, a share-alike, non-commercial or no-derivatives license, or aren't marked
-as public.
+The training files are those with these licenses. The other 812 of the 8,326 files in the sample have
+the publisher's own terms, a share-alike, non-commercial or no-derivatives license, aren't marked as
+public, or are from a portal whose terms restrict redistribution.
 
 | License                                  | Files |
 | ---------------------------------------- | ----- |
 | Public domain, including CC0 and PDDL    | 3,360 |
 | Attribution only, such as CC BY          | 954   |
-| None stated, state and local governments | 2,750 |
+| None stated, state and local governments | 2,682 |
 | None stated, federal agencies            | 518   |
 
 Which GitTables files have no header row was labeled by an AI, not by a person. Where `sq`'s old
