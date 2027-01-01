@@ -315,11 +315,12 @@ func (w *recordWriter) Close(context.Context) error {
 
 // WriteRecords implements output.RecordWriter. If a record can't be written, the
 // worksheet has the records before it, and none of its values.
-func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) (err error) { //nolint:gocognit
+func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) error { //nolint:gocognit
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	var partial bool // True if the row at nextRow may have only some of its cells.
 	defer func() {
-		if err != nil {
+		if partial {
 			// With only some of its cells, the row would look like a record that has
 			// NULL for the others.
 			_ = w.book.xfile.RemoveRow(w.sheet, w.nextRow+1)
@@ -333,6 +334,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) (
 		default:
 		}
 		rowi := w.nextRow
+		partial = true
 
 		for j, val := range rec {
 			cellIndex := cellName(j, rowi)
@@ -462,6 +464,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) (
 		}
 
 		w.nextRow++
+		partial = false
 	}
 
 	return nil
