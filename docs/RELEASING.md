@@ -169,6 +169,8 @@ For each release that changes `sq inspect`, add an entry at the top of the
 [output changelog](../site/content/en/docs/inspect/changelog/index.md). Give it a permanent
 anchor such as `## v0.58.0 {#v0-58-0}`. If PRs have already added changes under
 `## Unreleased {#unreleased}`, change that heading and anchor to the version's instead.
+Each release is a collapsible box, and only the latest starts open: add `open` to the new entry's
+`<details>`, and remove it from the previous one.
 Link both schema catalogs by revision. Check changes that don't affect the schema, including SQL
 expressions, text headings and individual `--dbprops` keys and value types. Keep the field
 references focused on current behavior.
@@ -178,19 +180,48 @@ references focused on current behavior.
 The page helps users find the changes that affect their scripts. Keep it short: leave out causes,
 background and changes that users won't notice.
 
-- **Summary.** Start each entry with a short paragraph on the main changes, who they affect and what
-  to check. If the structure of the JSON is the same, say so.
+- **Box.** Put each entry in a `<details>` element, with the version heading and the gist in its
+  `<summary>`. Keep the blank lines, or Hugo won't render the Markdown inside. Don't use the
+  `details` shortcode, which breaks the `[#1234]` links and "On this page".
+
+  ```markdown
+  <details>
+  <summary>
+
+  ## Unreleased {#unreleased}
+
+  Column defaults changed on MySQL, and some Postgres views that failed are now listed.
+
+  </summary>
+
+  ### Table output
+
+  - ☢️ **MySQL: `default_value` of a string now has quotes**, so `G` is now `'G'`. ([#1888])
+
+  </details>
+  ```
+
+- **Gist.** Say in one or two sentences what changed and on which databases. It's all that readers
+  see of a closed box. Leave out links and what to do.
+- **Upgrade line.** At release, start the body with the version that readers are upgrading from,
+  whether the structure of the JSON changed, and the links to the JSON Schemas.
 - **Sections.** Group the changes by the command they affect, in this order: "All commands", "Source
-  output", "Table output", "DB props output", "Catalogs output", "Schemata output" and "Text output".
-  Leave out empty sections. If "Table output" is long, split off "Table output: columns" and group
+  output", "Table output", "DB props output", "Catalogs output", "Schemata output", "Text output" and
+  "Diagrams". Leave out empty sections. If "Table output" is long, split off "Table output: columns" and group
   that by database. Only the version headings need permanent anchors.
-- **Opening line.** Start each section with the command that the changes affect, and a link to its
-  field reference. Explain a field here if several bullets depend on it.
-- **Bullets.** Write one bullet per change. Start with the database, then the field or flag. Say what
-  it does now, what it did before if that isn't clear, and what to do about it. End with a link to
-  the PR. Say "now" for new behavior, so it doesn't read as background.
+- **Opening line.** The table at the top of the page says which commands each section affects, so
+  don't repeat it. Explain a field here if several bullets depend on it.
+- **Bullets.** Write one bullet per change. Start with the change in bold: the database, then the
+  field or flag, and what it does now. A reader who skims only the bold text should know whether the
+  change affects them. Then say what it did before, if that isn't clear, and what to do about it, in
+  about 30 words. Leave edge cases to the field reference or the PR. End with a link to the PR. Say
+  "now" for new behavior, so it doesn't read as background.
+- **Several databases.** If the same change affects several databases, write one bullet for all of
+  them, even if it came from several PRs.
 - **Breaking changes.** Put ☢️ at the start of a bullet if the change can break a script, and list
   those bullets first in each group.
+- **Tables.** Use a table for several changes that only replace one value with another, as for the
+  Postgres type names in `v0.58.1`.
 - **Examples.** Add a code example only if a sentence can't explain the change.
 
 #### Steps for each release
