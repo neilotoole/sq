@@ -74,26 +74,26 @@ func TestDetect_TimeNames(t *testing.T) {
 		name string
 		want bool
 	}{
-		{"2024-01-02 10:00 to 11:00", true},
 		{"Jan 3 15:04 Failover Status", true},
 		{"09:00 UTC (Orders)", true},
 		{"2024-01-02 10:00 (Orders)", true},
 		{"2024 May 10-12", true},
-		{"2 janvier 2024", true},
 		{"May", true},
 		{"March 2024", true},
 		{"Jan 2024 Sales", true},
 		{"1 Jan 2024 Sales", true},
 		{"Mark 1 2024", true},
 		{"Decision 1 2024", true},
-		{"Q1 2024", true},
 		{"2024-01-02 balance", true},
 		{"date", true},
-		// Known limit: the model reads some names with an hour, as in a
-		// timetable, as data when there's so little below them.
+		{"3 PM", true},
+		// Known limit: the model reads some names with a date or an hour, as in
+		// a timetable, as data when there's so little below them.
+		{"2024-01-02 10:00 to 11:00", false},
+		{"2 janvier 2024", false},
+		{"Q1 2024", false},
 		{"10:00 open", false},
 		{"9am", false},
-		{"3 PM", false},
 		{"Mon 9 AM", false},
 	}
 

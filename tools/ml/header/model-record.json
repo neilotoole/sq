@@ -19,16 +19,16 @@
     "threshold": 0.5,
     "languages": {
       "": 1,
-      "latin": 0.15,
-      "arabic": 0.08,
-      "han": 0.08
+      "latin": 0.07,
+      "arabic": 0.04,
+      "han": 0.04
     },
     "max_names": 1000,
     "min_publishers": 5,
     "trees": {
-      "max_iter": 100,
+      "max_iter": 600,
       "max_leaf_nodes": 8,
-      "learning_rate": 0.08,
+      "learning_rate": 0.04,
       "min_samples_leaf": 40,
       "l2_regularization": 1,
       "early_stopping": false,
@@ -48,27 +48,27 @@
   "crossval": {
     "real words": [
       104469,
-      597,
+      591,
       104469,
-      776
+      531
     ],
     "latin": [
       104469,
-      1699,
+      1860,
       104469,
-      641
+      415
     ],
     "arabic": [
       104469,
-      1160,
+      1175,
       104469,
-      1508
+      1757
     ],
     "han": [
       104469,
-      3921,
+      2400,
       104469,
-      1633
+      2050
     ]
   }
 }

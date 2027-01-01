@@ -42,12 +42,12 @@ LENGTHS = [2, 3, 4, 6, 11, 21, 51, 256]
 FOLDS = 8
 THRESHOLD = 0.5
 # How much a copy with made-up words counts, when a copy with the real words counts for 1.
-LANGUAGES = {"": 1, "latin": 0.15, "arabic": 0.08, "han": 0.08}
+LANGUAGES = {"": 1, "latin": 0.07, "arabic": 0.04, "han": 0.04}
 LANGUAGE_NAMES = {"latin": "Latin", "arabic": "Arabic", "han": "Chinese"}
 MAX_NAMES, MIN_PUBLISHERS = 1000, 5
 # The features that don't depend on the list of names, and those that do. See headerdetect.Features.
 SHARED_FEATURES, NAME_FEATURES = 43, 4
-TREES = dict(max_iter=100, max_leaf_nodes=8, learning_rate=0.08, min_samples_leaf=40, l2_regularization=1,
+TREES = dict(max_iter=600, max_leaf_nodes=8, learning_rate=0.04, min_samples_leaf=40, l2_regularization=1,
              early_stopping=False, random_state=0)
 
 

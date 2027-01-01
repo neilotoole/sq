@@ -86,6 +86,7 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"text_header", [][]string{{"name", "city"}, {"alice", "Paris"}, {"bob", "Oslo"}}, true},
 		{"text_header_title_case", [][]string{{"First Name", "City"}, {"Alice", "Paris"}, {"Bob", "Oslo"}}, true},
 		{"text_header_one_data_row", [][]string{{"name", "city"}, {"alice", "Paris"}}, true},
+		{"text_header_japanese", [][]string{{"名前", "都市"}, {"山田太郎", "東京"}, {"鈴木花子", "大阪"}}, true},
 		{"text_header_dup_names", [][]string{{"name", "city", "name"}, {"alice", "Paris", "bob"}}, true},
 		{"text_header_over_blank_col", [][]string{{"name", "notes"}, {"alice", ""}, {"bob", ""}}, true},
 		{"text_header_over_uuids", [][]string{{"id", "name"}, {uuid1, "Alice"}, {uuid2, "Bob"}}, true},
@@ -124,7 +125,6 @@ func TestDetectHeaderRow(t *testing.T) {
 		// Known limit: a header isn't detected in some tiny tables of text.
 		{"text_header_one_word", [][]string{{"fruit"}, {"apple"}}, false},
 		{"text_header_letters", [][]string{{"k", "v"}, {"a", "b"}}, false},
-		{"text_header_japanese", [][]string{{"名前", "都市"}, {"山田太郎", "東京"}, {"鈴木花子", "大阪"}}, false},
 	}
 
 	for _, tc := range testCases {

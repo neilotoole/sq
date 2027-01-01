@@ -190,6 +190,29 @@ func TestHasRowNumbers(t *testing.T) {
 	}
 }
 
+func TestHasPercentNames(t *testing.T) {
+	testCases := []struct {
+		name string
+		rows [][]string
+		want bool
+	}{
+		{"quartiles", [][]string{{"25%", "50%"}, {"1.5", "2.5"}, {"3.5", "4.5"}}, true},
+		{"after_name", [][]string{{"city", "25%", "50%"}, {"Oslo", "1", "2"}}, true},
+		{"words", [][]string{{"Growth in %", "Share %"}, {"1.5", "2"}}, true},
+		{"some_blank_below", [][]string{{"25%", "50%"}, {"", "2"}, {"3", ""}}, true},
+		{"one", [][]string{{"city", "25%"}, {"Oslo", "1"}}, false},
+		{"percentages_below", [][]string{{"25%", "50%"}, {"1%", "2%"}, {"3", "4"}}, false},
+		{"over_text", [][]string{{"25%", "50%"}, {"low", "high"}}, false},
+		{"over_blanks", [][]string{{"25%", "50%"}, {"", ""}}, false},
+		{"ragged", [][]string{{"25%", "50%"}, {"1"}, {"2"}}, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, hasPercentNames(tc.rows))
+		})
+	}
+}
+
 func TestHasYearNames(t *testing.T) {
 	testCases := []struct {
 		name string

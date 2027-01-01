@@ -99,9 +99,10 @@ and `actor_no_header.csv`:
 clear enough for a rule. The first row is a header if:
 
 - only its first value is blank, above a column that counts up by one from 0 or 1, as in many files
-  that pandas and R write, or
+  that pandas and R write,
 - it has three or more consecutive years, such as `2022`, `2023` and `2024`, above columns of
-  something else.
+  something else, or
+- two or more of its values end in `%`, such as `25%` and `50%`, above numbers that don't.
 
 The first row is data if every column is text, or holds [UUIDs](#uuid-detection), and one of its values
 is a date or time, an email address, a URL, a null marker such as `NULL` or `N/A`, or a number with an

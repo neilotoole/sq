@@ -244,6 +244,29 @@ func hasYearNames(rows [][]string) bool {
 	return false
 }
 
+// minPercentNames is how many values that end in "%" are sure to be names. A
+// single one can also be a value that only the first record has written so.
+const minPercentNames = 2
+
+// hasPercentNames reports whether at least minPercentNames columns of numbers
+// have a value that ends in "%" in the first row, and none below it. These are
+// names such as "25%" for a quartile, or "Growth in %".
+func hasPercentNames(rows [][]string) bool {
+	var found int
+	for c := range rows[0] {
+		if !isOnlyPercent(rows, c) || !hasValueBelow(rows, c) {
+			continue
+		}
+		if k, err := columnKind(rows[1:], c); err != nil || k != kind.Float {
+			continue
+		}
+		if found++; found >= minPercentNames {
+			return true
+		}
+	}
+	return false
+}
+
 // maxHeaderNameLen is the length in characters above which textEvidence takes
 // a value for data rather than a column name.
 const maxHeaderNameLen = 100
