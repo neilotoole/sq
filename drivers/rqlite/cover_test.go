@@ -195,9 +195,8 @@ func TestIntegerColumn_LargeValues(t *testing.T) {
 
 // TestGetTblRowCounts_MissingTableFallback deterministically exercises
 // the concurrent-DROP fallback in getTblRowCounts: when the batched
-// COUNT(*) query fails with "no such table", it falls back to
-// per-table COUNTs (countTblsIndividually), recording -1 for any table
-// that has vanished. Here a name that never existed stands in for one
+// COUNT(*) query fails with "no such table", it splits the batch until
+// only the table that has vanished has an error. Here a name that never existed stands in for one
 // dropped mid-flight.
 func TestGetTblRowCounts_MissingTableFallback(t *testing.T) {
 	tu.SkipShort(t, true)

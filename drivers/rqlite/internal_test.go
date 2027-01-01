@@ -35,9 +35,29 @@ import (
 var (
 	KindFromDBTypeName = kindFromDBTypeName
 	RTypeNullTime      = rtypeNullTime
-	GetTblRowCounts    = getTblRowCounts
 	ContainsDML        = containsDML
 )
+
+// GetTblRowCounts returns the results of getTblRowCounts, with -1 for a table that
+// doesn't exist. Exported for external_test consumers.
+func GetTblRowCounts(ctx context.Context, db sqlz.DB, names []string) ([]int64, error) {
+	results, err := getTblRowCounts(ctx, db, names)
+	if err != nil {
+		return nil, err
+	}
+	counts := make([]int64, len(results))
+	for i, result := range results {
+		switch {
+		case result.err == nil:
+			counts[i] = result.val
+		case errz.Has[*driver.NotExistError](result.err):
+			counts[i] = -1
+		default:
+			return nil, result.err
+		}
+	}
+	return counts, nil
+}
 
 // SQLTokens returns the tokens sqlTokens yields for text. Exported for
 // external_test consumers.
@@ -535,11 +555,11 @@ SELECT x FROM c WHERE x <= %[2]d`, stringz.DoubleQuote(names[i]), want[i],
 		require.NoError(t, err)
 	}
 
-	got, err := getTblRowCounts(ctx, db, names)
+	got, err := GetTblRowCounts(ctx, db, names)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 
-	got, err = getTblRowCounts(ctx, db, nil)
+	got, err = GetTblRowCounts(ctx, db, nil)
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
