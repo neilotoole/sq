@@ -670,9 +670,9 @@ func notExistNamesTable(nfe *driver.NotExistError, td source.Table) bool {
 // fetched, the table can't be treated as absent: an error is returned. For a
 // table that is absent, nil is returned.
 //
-// The not-found error isn't necessarily for the table itself: reading the
-// metadata of an rqlite view whose underlying table was dropped fails as not
-// found too, and that error doesn't name the view.
+// The not-found error isn't necessarily for the table itself: if a view reads a
+// table that was dropped, a driver may fail to read the view's metadata with a
+// not-found error for that table.
 func errTableNoMeta(ctx context.Context, td source.Table, nfe *driver.NotExistError, side *sideListing) error {
 	if notExistNamesTable(nfe, td) {
 		return nil

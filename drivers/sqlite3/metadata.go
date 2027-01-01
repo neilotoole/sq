@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/mod/semver"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/debugz"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -639,23 +640,6 @@ func getIndexColumns(ctx context.Context, db sqlz.DB, idxName string) ([]string,
 	return cols, errw(rows.Err())
 }
 
-// fkTargetColExpr is the target column of a pragma_foreign_key_list row aliased
-// as fkl. A foreign key declared without target columns, such as "REFERENCES
-// parent", targets the parent's primary key, and SQLite reports "to" as NULL.
-// The expression then looks up the primary key column at the same key position:
-// fkl.seq counts from 0, and pk from 1. It yields an empty string if there's no
-// such column, for example because the parent table doesn't exist.
-//
-// A virtual parent is skipped, and so also yields an empty string:
-// pragma_table_info opens the table, and if SQLite can't open it, the whole
-// query fails (gh1693).
-const fkTargetColExpr = `COALESCE(fkl."to",
-  (SELECT ti.name FROM pragma_table_info((
-    SELECT name FROM sqlite_master
-    WHERE name = fkl."table" COLLATE NOCASE AND type = 'table' AND NOT (` + isVTabClause + `)
-  )) AS ti WHERE ti.pk = fkl.seq + 1),
-  '')`
-
 // getTableForeignKeys returns the outgoing foreign-key constraints
 // declared on tblName, using SQLite's pragma_foreign_key_list. Returns
 // nil if the table has no foreign keys. Composite foreign keys are
@@ -670,7 +654,7 @@ func getTableForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	// REFERENCES clause, which may differ in case from the parent's own
 	// name (gh1311). The join back to sqlite_master resolves it to the
 	// stored spelling, so RefTable matches the parent's table metadata.
-	const q = `SELECT fkl.id, fkl.seq, COALESCE(m.name, fkl."table"), fkl."from", ` + fkTargetColExpr + `,
+	const q = `SELECT fkl.id, fkl.seq, COALESCE(m.name, fkl."table"), fkl."from", ` + sl3shared.FKTargetColExpr + `,
   fkl.on_update, fkl.on_delete
 FROM pragma_foreign_key_list(?) AS fkl
 LEFT JOIN sqlite_master AS m ON m.name = fkl."table" COLLATE NOCASE AND m.type IN ('table', 'view')
@@ -736,7 +720,7 @@ func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	// can't carry FK constraints anyway. Internal "sqlite_" tables are
 	// filtered too; "_" is escaped, because in LIKE it matches any
 	// character, which would also drop user tables such as "sqlite1data".
-	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", ` + fkTargetColExpr + `,
+	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", ` + sl3shared.FKTargetColExpr + `,
   fkl.on_update, fkl.on_delete
 FROM sqlite_master AS m
 JOIN pragma_foreign_key_list(m.name) AS fkl
@@ -819,7 +803,7 @@ func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, cou
 		tblMetas = append(tblMetas, unopenable...)
 		slices.SortFunc(tblMetas, func(a, b *metadata.Table) int { return cmp.Compare(a.Name, b.Name) })
 	}
-	if tblMetas, err = omitDroppedUnreadable(ctx, db, tblMetas); err != nil {
+	if tblMetas, err = sl3shared.OmitDroppedUnreadable(ctx, db, tblMetas, errw); err != nil {
 		return nil, err
 	}
 
@@ -844,7 +828,7 @@ func scanTables(ctx context.Context, db sqlz.DB, schemaName string,
 	if unopenable, err = getUnopenableTables(ctx, db, schemaName); err != nil {
 		return nil, nil, nil, err
 	}
-	excluded, err := tableNamesJSON(unopenable)
+	excluded, err := sl3shared.TableNamesJSON(unopenable)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -1033,7 +1017,7 @@ func completeTableMetadata(ctx context.Context, db sqlz.DB, tblMetas []*metadata
 			case isVanished(tblMeta, err):
 				// The table was dropped by concurrent DDL after it was counted.
 				// Omit it, as for a table that vanishes before its count.
-				logVanished(ctx, tblMeta.Name)
+				sl3shared.LogVanished(ctx, tblMeta.Name)
 			case canBeUnreadable(tblMeta, err):
 				// If the rows weren't counted, this is the first query to read any.
 				kept = append(kept, newUnreadableTable(tblMeta.Name, tblMeta.FQName, tblMeta.DBTableType, ddl, err))
@@ -1074,7 +1058,7 @@ func completeTableMetadata(ctx context.Context, db sqlz.DB, tblMetas []*metadata
 // isVanished reports whether err, from a query that reads only tblMeta, means
 // that tblMeta was dropped. It's always false for a virtual table or view, because
 // the missing table could be one that it reads. Such a table is listed as
-// unreadable, unless [omitDroppedUnreadable] finds that it no longer exists.
+// unreadable, unless [sl3shared.OmitDroppedUnreadable] finds that it no longer exists.
 func isVanished(tblMeta *metadata.Table, err error) bool {
 	return tblMeta.TableType == sqlz.TableTypeTable && errz.Has[*driver.NotExistError](err)
 }
@@ -1115,7 +1099,7 @@ func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table
 			tblMeta.RowCount = rowCounts[i].count
 			kept = append(kept, tblMeta)
 		case isVanished(tblMeta, countErr):
-			logVanished(ctx, tblMeta.Name)
+			sl3shared.LogVanished(ctx, tblMeta.Name)
 		case canBeUnreadable(tblMeta, countErr):
 			kept = append(kept, newUnreadableTable(tblMeta.Name, tblMeta.FQName, tblMeta.DBTableType,
 				ddls[tblMeta.Name], countErr))
