@@ -123,6 +123,7 @@ func fetch(baseURL, from, name, path string) (err error) {
 	stop()
 	if err != nil {
 		_ = dst.Close()
+		_ = os.Remove(part)
 		return errz.Wrap(err, name)
 	}
 	if err = dst.Close(); err != nil {

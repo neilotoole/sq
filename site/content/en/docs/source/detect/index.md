@@ -98,8 +98,8 @@ and `actor_no_header.csv`:
 `sq` looks at a sample of the data, and compares the first row with the rows below it. Some files are
 clear enough for a rule. The first row is a header if:
 
-- only its first value is blank, above a column that counts up by one from 0 or 1, as in many files
-  that pandas and R write,
+- only its first value is blank, above a column that counts up by one from 0 or 1 in at least two rows,
+  as in many files that pandas and R write,
 - it has three or more consecutive years, such as `2022`, `2023` and `2024`, above columns of
   something else, or
 - two or more of its values end in `%`, such as `25%` and `50%`, above numbers that don't.

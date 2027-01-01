@@ -82,7 +82,8 @@ make header-eval MODEL_BASE=origin/master # or against the one at another commit
 It prints a table per test set, with the errors on whole files, on files cut to a few rows, on only
 the text columns, and with every word replaced by a made-up one in Latin letters, Arabic letters and
 Chinese characters. Some words aren't replaced: those that mean something to `sq`, such as `true` and
-`Jan`, those with a letter outside A to Z, URLs and email addresses.
+`Jan`, those with a letter outside A to Z, URLs and email addresses. The text columns are those of the
+file with its header, and the copy without its first three rows has the same ones.
 
 Put these tables in the description of any pull request that changes header detection or the model. To
 get them in Markdown, pipe the output: `make header-eval | pbcopy` copies only the tables. They also say
