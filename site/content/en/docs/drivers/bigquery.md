@@ -425,7 +425,7 @@ usa_1910_current  table  6311504  state, gender, year, name, number
 ```
 
 - **Version:** BigQuery has no server version, so `db_version` is empty.
-- **Row counts:** a view's row count is unknown: `ROWS` is empty, and `row_count` is `-1` in JSON
+- **Row counts:** a view's row count is unknown: `ROWS` is empty, and `row_count` is `null` in JSON
   and YAML. A table's row count leaves out rows that were streamed in very recently.
 - **Foreign keys:** when you inspect a single table, `sq` doesn't list the foreign keys of other
   tables that refer to it. Inspect the source to see those.

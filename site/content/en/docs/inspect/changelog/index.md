@@ -35,6 +35,25 @@ Field names are those of the JSON output. Changes are grouped by the output they
 <details open>
 <summary>
 
+## Unreleased {#unreleased}
+
+An unknown row count is now `null` instead of `-1`, on every database.
+
+</summary>
+
+### Table output
+
+- ☢️ **[`row_count`](/docs/inspect/table#table-row_count) is now `null` if it's unknown.** Before, it
+  was `-1`. If your script looks for `-1`, look for `null` instead. If it skips negative counts with
+  `select(. >= 0)` in `jq`, it still works. If it reads the count as an integer, allow for `null`.
+- ☢️ **DuckDB: `row_count` is now `null` for a view that reads a table that was dropped.** Before, it
+  was `0`.
+
+</details>
+
+<details open>
+<summary>
+
 ## v0.62.0 {#v0-62-0}
 
 Postgres, SQLite and rqlite now list some tables and views that `sq` can't read or count. Some
