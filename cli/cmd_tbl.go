@@ -240,7 +240,8 @@ func truncateTables(ctx context.Context, reg *secret.Registry, w output.TblWrite
 	}
 
 	// Don't combine the errors. If writeErr is a closed stdout, PrintError
-	// would then print neither.
+	// would then print neither on Windows. Elsewhere, a closed stdout takes
+	// precedence over err anyway: see brokenPipeEndsProcess.
 	if err != nil {
 		return err
 	}

@@ -406,7 +406,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		Keyring: tablew.NewKeyringWriter(outCfg.out, outCfg.outPr),
 		Theme:   tablew.NewThemeWriter(outCfg.out, outCfg.outPr),
 		SQL:     sqlw.NewTextWriter(outCfg.out, outCfg.outPr),
-		Tbl:     tablew.NewTblWriter(outCfg.out, outCfg.outPr),
+		Tbl:     tablew.NewTblWriter(outCfg.out),
 	}
 
 	if OptErrorFormat.Get(o) == format.JSON {

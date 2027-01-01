@@ -682,3 +682,50 @@ func TestCmdTbl_ActiveHandle(t *testing.T) {
 	require.Equal(t, fmt.Sprintf(`[{"target":%q,"table":%q,"rows_affected":%d}]`+"\n",
 		src.Handle, tbl2, sakila.TblActorCount), got)
 }
+
+// TestCmdTblTruncate_JSONMultipleSources tests that truncating tables in
+// different sources outputs one array, with each table's own source handle.
+func TestCmdTblTruncate_JSONMultipleSources(t *testing.T) {
+	th := testh.New(t)
+	src1 := th.Source(sakila.SL3)
+	src2 := src1.Clone()
+	src2.Handle = "@sl3_other"
+	tbl1 := th.CopyTable(true, src1, tablefq.New(sakila.TblActor), tablefq.T{}, true)
+	tbl2 := th.CopyTable(true, src1, tablefq.New(sakila.TblActor), tablefq.T{}, false)
+
+	tr := testrun.New(th.Context, t, nil).Add(*src1, *src2)
+	err := tr.Exec("tbl", "truncate", "--json", "--compact", src2.Handle+"."+tbl1, src1.Handle+"."+tbl2)
+	require.NoError(t, err)
+	require.Equal(t, fmt.Sprintf(
+		`[{"target":%q,"table":%q,"rows_affected":%d},{"target":%q,"table":%q,"rows_affected":0}]`+"\n",
+		src2.Handle, tbl1, sakila.TblActorCount, src1.Handle, tbl2,
+	), tr.Out.String())
+}
+
+// TestCmdTbl_ConfigFormat tests that the "format" config option selects JSON
+// without the --json flag, and that --text overrides it.
+func TestCmdTbl_ConfigFormat(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	tbl := stringz.UniqTableName(sakila.TblActor)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
+
+	tr := testrun.New(th.Context, t, nil).Add(*src)
+	require.NoError(t, tr.Exec("config", "set", "format", "json"))
+
+	tr = testrun.New(th.Context, t, tr)
+	require.NoError(t, tr.Exec("tbl", "copy", "--compact", "."+sakila.TblActor, "."+tbl))
+	require.Equal(t, fmt.Sprintf(
+		`{"target":%q,"from_table":%q,"to_table":%q,"data_copied":true,"rows_affected":%d}`+"\n",
+		src.Handle, sakila.TblActor, tbl, sakila.TblActorCount,
+	), tr.Out.String())
+
+	tr = testrun.New(th.Context, t, tr)
+	require.NoError(t, tr.Exec("tbl", "truncate", "--compact", "."+tbl))
+	require.Equal(t, fmt.Sprintf(`[{"target":%q,"table":%q,"rows_affected":%d}]`+"\n",
+		src.Handle, tbl, sakila.TblActorCount), tr.Out.String())
+
+	tr = testrun.New(th.Context, t, tr)
+	require.NoError(t, tr.Exec("tbl", "truncate", "--text", "."+tbl))
+	require.Equal(t, fmt.Sprintf("Truncated 0 rows from %s.%s\n", src.Handle, tbl), tr.Out.String())
+}

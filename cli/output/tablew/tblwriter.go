@@ -5,7 +5,6 @@ import (
 	"io"
 
 	"github.com/neilotoole/sq/cli/output"
-	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
@@ -14,13 +13,12 @@ var _ output.TblWriter = (*tblWriter)(nil)
 
 type tblWriter struct {
 	out io.Writer
-	pr  *output.Printing
 }
 
-// NewTblWriter returns an output.TblWriter.
-func NewTblWriter(out io.Writer, pr *output.Printing) output.TblWriter {
-	pr = pr.Scoped(theme.ScopeTable)
-	return &tblWriter{out: out, pr: pr}
+// NewTblWriter returns an output.TblWriter. Its output is plain text, so,
+// unlike the other writers, it doesn't need an output.Printing.
+func NewTblWriter(out io.Writer) output.TblWriter {
+	return &tblWriter{out: out}
 }
 
 // Copied implements output.TblWriter.

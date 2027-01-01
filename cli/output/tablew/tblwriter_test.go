@@ -20,7 +20,7 @@ func TestTblWriter(t *testing.T) {
 
 		rows := int64(2)
 		buf := &bytes.Buffer{}
-		w := tablew.NewTblWriter(buf, output.NewPrinting())
+		w := tablew.NewTblWriter(buf)
 		err := w.Copied(output.TblCopyResult{
 			Target:       "@demo",
 			FromTable:    "t",
@@ -36,7 +36,7 @@ func TestTblWriter(t *testing.T) {
 		t.Parallel()
 
 		buf := &bytes.Buffer{}
-		w := tablew.NewTblWriter(buf, output.NewPrinting())
+		w := tablew.NewTblWriter(buf)
 		err := w.Copied(output.TblCopyResult{
 			Target:     "@demo",
 			FromTable:  "t",
@@ -51,7 +51,7 @@ func TestTblWriter(t *testing.T) {
 		t.Parallel()
 
 		buf := &bytes.Buffer{}
-		w := tablew.NewTblWriter(buf, output.NewPrinting())
+		w := tablew.NewTblWriter(buf)
 		err := w.Copied(output.TblCopyResult{
 			Target:     "@demo",
 			FromTable:  "t",
@@ -68,7 +68,7 @@ func TestTblWriter(t *testing.T) {
 		one := int64(1)
 		seven := int64(7)
 		buf := &bytes.Buffer{}
-		w := tablew.NewTblWriter(buf, output.NewPrinting())
+		w := tablew.NewTblWriter(buf)
 
 		// Each result is written at once, before TruncateDone.
 		require.NoError(t, w.Truncated(output.TblTruncateResult{Target: "@demo", Table: "t1", RowsAffected: &one}))
@@ -88,7 +88,7 @@ func TestTblWriter(t *testing.T) {
 		t.Parallel()
 
 		wantErr := errors.New("disk full")
-		w := tablew.NewTblWriter(errWriter{wantErr}, output.NewPrinting())
+		w := tablew.NewTblWriter(errWriter{wantErr})
 		for _, err := range []error{
 			w.Copied(output.TblCopyResult{Target: "@demo", FromTable: "t", ToTable: "t_copy"}),
 			w.Truncated(output.TblTruncateResult{Target: "@demo", Table: "t"}),

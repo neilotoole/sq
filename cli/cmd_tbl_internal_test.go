@@ -142,22 +142,25 @@ func TestTruncateTables_TextImmediate(t *testing.T) {
 		return 2, nil
 	}}
 
-	w := tablew.NewTblWriter(buf, output.NewPrinting())
+	w := tablew.NewTblWriter(buf)
 	err := truncateTables(t.Context(), secret.NewRegistry(), w, fakeTblHandles(drvr, "a", "b"))
 	require.NoError(t, err)
 	require.Equal(t, []string{"", "Truncated 2 rows from @s.a\n"}, outputAtCall)
 	require.Equal(t, "Truncated 2 rows from @s.a\nTruncated 2 rows from @s.b\n", buf.String())
 }
 
-// TestTruncateTables_WriteError tests that a failed write, such as to a closed
-// stdout, neither stops the command nor hides an error from truncating.
+// TestTruncateTables_WriteError tests that after a failed write, such as to a
+// closed stdout, truncateTables still truncates the remaining tables, and
+// returns an error from truncating in preference to the write error. On
+// Windows, that's the error the user sees. Elsewhere, the CLI reports a closed
+// stdout in its place: see brokenPipeEndsProcess.
 func TestTruncateTables_WriteError(t *testing.T) {
 	errTruncate := errors.New("no such table")
 	stdoutClosed := &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.EPIPE}
 
-	writers := map[string]func(io.Writer, *output.Printing) output.TblWriter{
+	writers := map[string]func(io.Writer) output.TblWriter{
 		"text": tablew.NewTblWriter,
-		"json": jsonw.NewTblWriter,
+		"json": func(out io.Writer) output.TblWriter { return jsonw.NewTblWriter(out, output.NewPrinting()) },
 	}
 	for name, newWriter := range writers {
 		t.Run(name, func(t *testing.T) {
@@ -170,15 +173,15 @@ func TestTruncateTables_WriteError(t *testing.T) {
 				return 2, nil
 			}}
 
-			w := newWriter(failWriter{stdoutClosed}, output.NewPrinting())
+			w := newWriter(failWriter{stdoutClosed})
 			err := truncateTables(t.Context(), secret.NewRegistry(), w, fakeTblHandles(drvr, "a", "b"))
 			require.True(t, IsStdoutBrokenPipe(err))
 			require.Equal(t, []string{"a", "b"}, truncated)
 
-			w = newWriter(failWriter{stdoutClosed}, output.NewPrinting())
+			w = newWriter(failWriter{stdoutClosed})
 			err = truncateTables(t.Context(), secret.NewRegistry(), w, fakeTblHandles(drvr, "a", "missing"))
 			require.ErrorIs(t, err, errTruncate)
-			require.False(t, IsStdoutBrokenPipe(err), "PrintError would print nothing")
+			require.False(t, IsStdoutBrokenPipe(err), "PrintError would print nothing on Windows")
 		})
 	}
 }
