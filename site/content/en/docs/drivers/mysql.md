@@ -105,6 +105,14 @@ $ sq sql --src @sakila/my 'INSERT INTO account SELECT * FROM big_table'
   another server. Behind a proxy such as ProxySQL or MaxScale, `sq` doesn't send a `KILL QUERY`,
   because it could stop another client's statement.
 
+The same applies to `--insert` into an existing table, which uses a transaction. If you stop it while
+the server commits the transaction, for example while that waits for a lock or a replica, `sq` asks
+the server to stop the commit. If that isn't possible, `sq` still waits for up to 8 seconds for the
+commit to finish.
+
+With semi-synchronous replication, MySQL goes on waiting for the replica. MariaDB stops waiting, and
+`sq` reports the rows as inserted. They're saved on the server, but may not be on the replica yet.
+
 `sq` always says that the write may have been saved if you stop one of these:
 
 - `CALL`, `EXECUTE`, or a MariaDB block such as `BEGIN NOT ATOMIC`, because the code that it runs can

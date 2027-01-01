@@ -593,6 +593,10 @@ seconds in all. The BigQuery, Postgres, MySQL and rqlite drivers are examples.
   answer.
 - **Use `Interrupted` for work whose context isn't canceled,** such as a slow rollback, to cut it
   short when the user interrupts `sq`.
+- **Handle the commit of a transaction too.** `--insert` begins its transaction with a context that
+  isn't canceled, and `Commit` has no context. So if the commit can take long, cancel it or limit the
+  wait for it from `OnInterrupt` or `Interrupted`. The Postgres, MySQL and SQL Server drivers are
+  examples.
 - **Give the driver's own wait a lower limit,** such as 8 seconds, so that there's time to print the
   outcome.
 - **If the outcome isn't known, return `driver.NewCanceledWriteError`.** `sq` then says that the write

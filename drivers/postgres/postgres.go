@@ -339,7 +339,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	if n, _ := countHostsWithAt(poolCfg.ConnConfig); n > 0 || src.Location.Ambiguous() {
 		pgxConnector = redactingConnector{pgxConnector}
 	}
-	db := sql.OpenDB(connector{pgxConnector})
+	db := sql.OpenDB(connector{Connector: pgxConnector, grace: d.shutdown})
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil

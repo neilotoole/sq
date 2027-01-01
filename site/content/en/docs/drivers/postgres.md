@@ -112,6 +112,11 @@ $ sq sql --src @sakila/pg 'INSERT INTO account SELECT * FROM big_table'
 - **Not known:** `sq` prints `canceled: the write may have been saved`. For example, the server doesn't
   answer, or a connection proxy doesn't support canceling a statement.
 
+The same applies to `--insert`, which uses a transaction. If you stop it while Postgres commits the
+transaction, for example while it runs deferred triggers, `sq` asks Postgres to cancel the commit.
+If Postgres was only waiting for a synchronous replica, it stops waiting, and `sq` reports the rows as
+inserted. They're saved on the server, but may not be on the replica yet.
+
 `sq` always says that the write may have been saved if you stop one of these:
 
 - `CALL` or `DO`, because the code that it runs can commit some of its changes.
