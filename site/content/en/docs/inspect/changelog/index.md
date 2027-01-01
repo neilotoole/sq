@@ -58,8 +58,8 @@ These changes affect `sq inspect @sales.orders` and the `tables` array of `sq in
 
 ### DB props output
 
-This change affects `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbprops)) and
-`db_properties` in verbose source and overview output. It also applies to
+These changes affect `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbprops)) and
+`db_properties` in verbose source and overview output. They also apply to
 [document sources](/docs/concepts#document-source) backed by SQLite.
 
 - ☢️ SQLite and rqlite: `module_list` no longer includes the built-in modules for pragma and JSON
@@ -67,6 +67,11 @@ This change affects `sq inspect @sales --dbprops` ([examples](/docs/inspect/dbpr
   had already used. If your script looks for a pragma there, get the full list with
   `sq sql --src @sales 'SELECT name FROM pragma_pragma_list'`. The names there don't have the
   `pragma_` prefix. ([#2595])
+- SQLite and rqlite: `table_list` is now sorted by `schema`, then `name`. Before, its order could
+  depend on the order in which the tables were created. If your script gets an entry by its
+  position, use its `schema` and `name` instead. ([#2599])
+- Document sources: `synchronous` is now always `1`. Before, it was `0` the first time `sq` read the
+  file, and `1` once the file was in the cache. ([#2599])
 
 ## v0.61.0 {#v0-61-0}
 
@@ -503,3 +508,4 @@ each revision.
 [#2582]: https://github.com/neilotoole/sq/pull/2582
 [#2583]: https://github.com/neilotoole/sq/pull/2583
 [#2595]: https://github.com/neilotoole/sq/pull/2595
+[#2599]: https://github.com/neilotoole/sq/pull/2599
