@@ -1,0 +1,13 @@
+[project]
+name = "sq-ml"
+version = "0"
+description = "Tools that train and evaluate the models in sq"
+requires-python = ">=3.12"
+# Exact versions, so that the same data gives the same model. uv.lock has the hashes.
+dependencies = [
+  "numpy==2.6.0",
+  "scikit-learn==1.10.0",
+]
+
+[tool.uv]
+package = false

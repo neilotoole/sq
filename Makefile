@@ -177,6 +177,27 @@ jsonschemer-test: ## Test the schema tool in its own module.
 jsonschemer-lint: ## Check the schema tool and its module.
 	@bash scripts/lint-jsonschemer.sh
 
+# The tools that train and evaluate the models in sq. They're a module of their own,
+# which building and testing sq doesn't need. See tools/ml/README.md.
+MODEL_BASE ?= HEAD
+
+.PHONY: ml-header-train ml-header-eval ml-test ml-lint
+ml-header-train: ## Retrain the header detection model (needs uv; see tools/ml/README.md).
+	@cd tools/ml && uv sync --locked && go run ./header data && uv run --no-sync python header/train.py
+
+ml-header-eval: ## Compare the header model with the one at MODEL_BASE (default HEAD).
+	@mkdir -p tools/ml/.data/work
+	@git show "$(MODEL_BASE):internal/headerdetect/model.json" > tools/ml/.data/work/base-model.json
+	@cd tools/ml && go run ./header data && go run ./header eval \
+		-model "$(MODEL_BASE)=.data/work/base-model.json" \
+		-model "working=../../internal/headerdetect/model.json" .data/*-test.jsonl.gz
+
+ml-test: ## Test the model tools in their own module.
+	@cd tools/ml && go test ./...
+
+ml-lint: ## Check the model tools and their module.
+	@bash scripts/lint-ml.sh
+
 .PHONY: jsonschema-lint jsonschema-test
 jsonschema-lint: deps ## Lint JSON Schemas with Vacuum and Sourcemeta.
 	@bash scripts/lint-jsonschema.sh
@@ -295,6 +316,7 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/jsonschema-release.sh \
 		scripts/lint-jsonschema.sh \
 		scripts/lint-jsonschemer.sh \
+		scripts/lint-ml.sh \
 		scripts/publish-clickhouse-source.sh \
 		scripts/publish-clickhouse-source_test.sh \
 		scripts/release-checks_test.sh \
