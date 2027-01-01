@@ -101,7 +101,7 @@ func FuzzOverride_Reading(f *testing.F) {
 				Options:  options.Options{driver.OptConnOpenTimeout.Key(): tc.timeout},
 			}, tc.setTimeout)
 			if changed && !ok {
-				require.ErrorContains(t, err, "can be a login or a host")
+				require.ErrorContains(t, err, "can't tell login from host")
 				continue
 			}
 			if wantErr != nil && tc.setTimeout && err == nil {

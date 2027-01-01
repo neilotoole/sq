@@ -543,7 +543,7 @@ func TestGetPoolConfig_RewriteAmbiguousHost(t *testing.T) {
 			_, err = getPoolConfig(src, false)
 			require.NoError(t, err, "no override")
 
-			const want = "invalid PostgreSQL connection string: text before the '?' can be a login or a host"
+			const want = "invalid PostgreSQL connection string: can't tell login from host before '?'"
 			_, err = getPoolConfig(src, true)
 			require.EqualError(t, err, want)
 			_, err = ExecCmd(src, &ExecToolParams{})

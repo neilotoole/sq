@@ -1143,8 +1143,7 @@ func clarifyURL(text string) (string, error) {
 			// rejects is more likely to be a login, as in "alice:12,x" or "alice#1:12".
 			_, err := url.Parse(text[:start] + host)
 			if !valid || err != nil || strings.Contains(host, "#") {
-				return "", errz.New("invalid PostgreSQL connection string: " +
-					"text before the '?' can be a login or a host")
+				return "", errz.New("invalid PostgreSQL connection string: can't tell login from host before '?'")
 			}
 			return withSlash, nil
 		}
