@@ -32,10 +32,10 @@ func mayWrite(stmt string) bool {
 		rest, ok := sc.skipCTEs()
 		return !ok || mayWrite(rest)
 	case "FROM":
-		// As in "FROM t INSERT INTO u SELECT a".
+		// As in "FROM t INSERT INTO u SELECT a", or INSERT WITH SCHEMA EVOLUTION.
 		for prev := tok; tok.kind != tokEOF; prev, tok = tok, sc.next() {
 			if strings.EqualFold(prev.text, "INSERT") && tok.kind == tokWord &&
-				(strings.EqualFold(tok.text, "INTO") || strings.EqualFold(tok.text, "OVERWRITE")) {
+				slices.Contains([]string{"INTO", "OVERWRITE", "WITH"}, strings.ToUpper(tok.text)) {
 				return true
 			}
 		}

@@ -742,27 +742,24 @@ func mayWrite(toks []string) bool {
 		return false // It doesn't run the statement.
 	}
 	for i, tok := range toks {
-		if isField(toks, i) {
-			continue
-		}
+		isField := i > 0 && toks[i-1] == "." // As in "SELECT a.delete FROM a".
 		switch strings.ToUpper(tok) {
-		case "INTO", "DELETE":
+		case "INTO":
+			// Before it, the dot can also be that of a number, or of a variable such as "@a.".
 			return true
+		case "DELETE":
+			if !isField {
+				return true
+			}
 		case "UPDATE":
 			// The one of "SELECT ... FOR UPDATE" only locks.
-			if !strings.EqualFold(toks[max(i-1, 0)], "FOR") {
+			if !isField && !strings.EqualFold(toks[max(i-1, 0)], "FOR") {
 				return true
 			}
 		default:
 		}
 	}
 	return false
-}
-
-// isField returns true if the token at i is the name of a column after a dot, as in
-// "a.delete". The dot of "SELECT 1. INTO a" is that of a number.
-func isField(toks []string, i int) bool {
-	return i > 1 && toks[i-1] == "." && (toks[i-2][0] < '0' || toks[i-2][0] > '9')
 }
 
 // commitsPartway returns true if the statement with toks can keep some of its changes

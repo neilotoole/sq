@@ -23,6 +23,7 @@ func TestQueryMayWrite(t *testing.T) {
 		"WITH x AS (SELECT 1) FROM x":          false,
 
 		"FROM u INSERT INTO t SELECT a":                              true,
+		"FROM u INSERT WITH SCHEMA EVOLUTION INTO t SELECT a":        true,
 		"FROM u INSERT OVERWRITE t SELECT a":                         true,
 		"WITH x AS (SELECT 1 AS a) FROM x INSERT INTO t SELECT a":    true,
 		"WITH x AS (SELECT 1 AS a) INSERT INTO t SELECT a FROM x":    true,

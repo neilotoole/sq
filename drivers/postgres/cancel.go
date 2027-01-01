@@ -386,8 +386,14 @@ func mayWrite(toks []string) bool {
 		return false
 	}
 	for i, tok := range toks {
-		if !slices.Contains(writeWords, strings.ToUpper(tok)) {
+		word := strings.ToUpper(tok)
+		if !slices.Contains(writeWords, word) {
 			continue
+		}
+		if word == "INTO" {
+			// It's always taken for a write, because the word before it can be the name of a
+			// column, as in "SELECT 1 AS distinct INTO a".
+			return true
 		}
 		var prev, next string
 		if i > 0 {
@@ -396,18 +402,17 @@ func mayWrite(toks []string) bool {
 		if i < len(toks)-1 {
 			next = strings.ToUpper(toks[i+1])
 		}
-		if slices.Contains([]string{"AS", ",", "DISTINCT"}, prev) || isField(toks, i) ||
-			(prev == "SELECT" && !strings.EqualFold(tok, "INTO")) {
+		if slices.Contains([]string{"AS", ".", ",", "SELECT", "DISTINCT"}, prev) {
 			continue // It's the name of a column, as in "SELECT 1 AS delete".
 		}
-		switch strings.ToUpper(tok) {
+		switch word {
 		case "DELETE":
 			if next != "FROM" {
 				continue
 			}
 		case "UPDATE":
 			// The one of "SELECT ... FOR UPDATE" and "FOR NO KEY UPDATE" only locks.
-			if prev == "FOR" || prev == "KEY" || !canStartName(next) {
+			if prev == "FOR" || (prev == "KEY" && strings.EqualFold(toks[i-2], "NO")) || !canStartName(next) {
 				continue
 			}
 		default:
@@ -439,12 +444,6 @@ func explainRuns(toks []string) bool {
 func canStartName(tok string) bool {
 	return tok != "" && (tok[0] == '"' || tok[0] == '_' || tok[0] >= 0x80 || (tok[0] >= 'A' && tok[0] <= 'Z')) &&
 		!slices.Contains([]string{"AND", "AS", "ASC", "DESC", "FROM", "IN", "IS", "LIKE", "NOT", "OR", "THEN"}, tok)
-}
-
-// isField returns true if the token at i is the name of a column after a dot, as in
-// "a.delete". The dot of "SELECT 1. INTO a" is that of a number.
-func isField(toks []string, i int) bool {
-	return i > 1 && toks[i-1] == "." && (toks[i-2][0] < '0' || toks[i-2][0] > '9')
 }
 
 // commitsPartway returns true if the statement with toks can keep some of its changes
