@@ -1212,6 +1212,5 @@ func DefaultTempDir() (dir string) {
 // doesn't exist, and returns its path. It returns an error if the dir
 // belongs to another user.
 func MakeDefaultTempDir() (dir string, err error) {
-	dir, err = usertemp.Make()
-	return dir, errz.Err(err)
+	return usertemp.Make()
 }
