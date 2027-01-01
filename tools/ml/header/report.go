@@ -19,8 +19,19 @@ type column struct {
 	cells []string
 }
 
-// same is what the change columns say if two models have as many errors.
-const same = "same"
+const (
+	// same is what the change columns say if two models have as many errors.
+	same = "same"
+	// notComparable is what they say if the models were tested on different tables.
+	notComparable = "n/a"
+)
+
+// canCompare reports whether a and b count errors on the same number of tables.
+// If not, the rules or the test files changed between them, and the difference in
+// errors can come from that.
+func comparable(a, b *count) bool {
+	return a != nil && b != nil && a.Headers == b.Headers && a.Data == b.Data
+}
 
 // report writes a table per test set: for a person if w is a terminal, and if
 // not in Markdown, ready for a pull request.
@@ -53,11 +64,12 @@ func writeVerdict(w io.Writer, res results, sets, names []string) {
 		return
 	}
 	first, last := names[0], names[len(names)-1]
-	var fewer, more, equal int
+	var fewer, more, equal, other int
 	for _, set := range sets {
 		for _, counts := range res[set] {
 			a, b := counts[first], counts[last]
-			if a == nil || b == nil {
+			if !comparable(a, b) {
+				other++
 				continue
 			}
 			switch d := b.Missed + b.Read - a.Missed - a.Read; {
@@ -70,7 +82,7 @@ func writeVerdict(w io.Writer, res results, sets, names []string) {
 			}
 		}
 	}
-	total := fewer + more + equal
+	total := fewer + more + equal + other
 	if equal == total {
 		logSuccess(w, fmt.Sprintf("%s and %s have the same number of errors on all %d tests", last, first, total), "")
 		return
@@ -79,13 +91,18 @@ func writeVerdict(w io.Writer, res results, sets, names []string) {
 	for _, p := range []struct {
 		name string
 		n    int
-	}{{"fewer errors on %d", fewer}, {"more errors on %d", more}, {"the same number on %d", equal}} {
+	}{
+		{"fewer errors on %d", fewer},
+		{"more errors on %d", more},
+		{"the same number on %d", equal},
+		{"no comparison on %d", other},
+	} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf(p.name, p.n))
 		}
 	}
 	msg := fmt.Sprintf("%s against %s, of %d tests: %s", last, first, total, strings.Join(parts, ", "))
-	if more > 0 {
+	if more > 0 || other > 0 {
 		logWarning(w, msg, "")
 		return
 	}
@@ -144,6 +161,8 @@ func columnsOf(byGroup map[string]map[string]*count, names []string) []column {
 					return ""
 				}
 				switch d := kind.get(counts[last]) - kind.get(counts[names[0]]); {
+				case !comparable(counts[last], counts[names[0]]):
+					return notComparable
 				case d > 0:
 					return "+" + thousands(d)
 				case d < 0:

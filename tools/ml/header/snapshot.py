@@ -11,7 +11,6 @@ import csv
 import gzip
 import hashlib
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -21,7 +20,9 @@ def main():
         sys.exit(__doc__)
     samples, files, out = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
     with open(files, newline="", encoding="utf-8") as fh:
-        listed = {r["id"] for r in csv.DictReader(fh) if r["license"]}
+        columns, *rows = csv.reader(fh)
+    id_column, license_column = columns.index("id"), columns.index("license")
+    listed = {r[id_column] for r in rows if r[license_column]}
     out.mkdir(parents=True, exist_ok=True)
     train, data_list = out / "datagov-train.jsonl.gz", out / "datagov-train-files.csv"
 
@@ -36,7 +37,9 @@ def main():
                 kept.add(sample_id)
     if listed - kept:
         print("%d files in the list have no sample" % len(listed - kept))
-    shutil.copyfile(files, data_list)
+    # Only the files that are in the snapshot.
+    with open(data_list, "w", newline="", encoding="utf-8") as fh:
+        csv.writer(fh, lineterminator="\n").writerows([columns, *(r for r in rows if r[id_column] in kept)])
 
     print("%d files" % len(kept))
     for path in (train, data_list):

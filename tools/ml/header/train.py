@@ -15,6 +15,7 @@ import hashlib
 import itertools
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -213,10 +214,10 @@ def errors(copies, answers):
     return [int(truth.sum()), int((truth & ~answers).sum()), int((~truth).sum()), int((~truth & answers).sum())]
 
 
-def check_scores(final, copies, lists):
-    """sq must compute the same scores as the code that trained the model."""
+def check_scores(model, final, copies, lists):
+    """sq must compute the same scores with the model file as the code that trained it."""
     out = WORK / "scores.jsonl"
-    tool("scores", "-model", MODEL, "-limits", ",".join(map(str, LENGTHS)), TRAIN_FILE, out)
+    tool("scores", "-model", model, "-limits", ",".join(map(str, LENGTHS)), TRAIN_FILE, out)
     keys = [(r["id"], r["view"], r["copy"], r["limit"]) for r, a in zip(copies.cases, copies.asks, strict=True) if a]
     want = dict(zip(keys, final.predict(copies.x[copies.asks][:, columns(lists - 1)]), strict=True))
     off = [abs(want[k] - r["score"]) for r in read_jsonl(out)
@@ -243,6 +244,8 @@ def main():
         path.write_text("\n".join(words) + "\n", encoding="utf-8")
 
     sets = {language: load(language, lists) for language in LANGUAGES}
+    if untested := {r["group"] for d in sets.values() for r in d.cases}.difference(*folds):
+        raise SystemExit("No model is tested on these publishers: %s" % ", ".join(sorted(untested)))
 
     def fit(names_list, skip=None):
         """Trains on all publishers, except for those in the fold to skip."""
@@ -277,12 +280,14 @@ def main():
         crossval[language or "real words"] = errors(d, p >= THRESHOLD)
     print_errors(crossval)
 
-    MODEL.write_text(json.dumps(dict(threshold=THRESHOLD, names=names[-1], **final.export()),
-                                separators=(",", ":")) + "\n", encoding="utf-8")
-    check_scores(final, sets[""], len(lists))
+    # The model in sq stays as it is until the new one passes the check.
+    new_model, new_record = WORK / MODEL.name, WORK / RECORD.name
+    new_model.write_text(json.dumps(dict(threshold=THRESHOLD, names=names[-1], **final.export()),
+                                    separators=(",", ":")) + "\n", encoding="utf-8")
+    check_scores(new_model, final, sets[""], len(lists))
     with gzip.open(TRAIN_FILE) as fh:
         files = sum(1 for _ in fh)
-    RECORD.write_text(json.dumps(dict(
+    new_record.write_text(json.dumps(dict(
         data={TRAIN_FILE.name: hashlib.sha256(TRAIN_FILE.read_bytes()).hexdigest()},
         files=files, publishers=len(set(groups)),
         settings=dict(lengths=LENGTHS, folds=FOLDS, threshold=THRESHOLD, languages=LANGUAGES,
@@ -291,7 +296,8 @@ def main():
         crossval_columns=["headers", "headers missed", "data", "data read as a header"],
         crossval=crossval), indent=2) + "\n", encoding="utf-8")
     root = ML.parent.parent
-    for path in (MODEL, RECORD):
+    for new, path in ((new_model, MODEL), (new_record, RECORD)):
+        shutil.move(new, path)
         success("Wrote %s" % path.relative_to(root))
 
 

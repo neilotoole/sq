@@ -100,6 +100,15 @@ func TestReport(t *testing.T) {
 	writeVerdict(out, results{"set": counts}, []string{"set"}, []string{"old", "old"})
 	require.Equal(t, "   ✔  old and old have the same number of errors on all 2 tests\n", out.String())
 
+	// With another number of tables, the errors can't be compared.
+	counts["Whole files"]["new"].Data--
+	out.Reset()
+	writeTable(out, "set", "", columnsOf(counts, []string{"old", "new"}), false)
+	require.Regexp(t, `Whole files +1,080 +2,530 +n/a +39 +30 +n/a`, out.String())
+	out.Reset()
+	writeVerdict(out, results{"set": counts}, []string{"set"}, []string{"old", "new"})
+	require.Equal(t, "   ▲  new against old, of 2 tests: the same number on 1, no comparison on 1\n", out.String())
+
 	out.Reset()
 	report(out, results{"set": counts}, []string{"set"}, []string{"old", "new"})
 	require.Contains(t, out.String(), "### set\n\n| Test          | Errors: old |")

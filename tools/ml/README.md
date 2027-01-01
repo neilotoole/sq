@@ -89,6 +89,9 @@ go run ./header eval -model before=../../internal/headerdetect/model.json -save 
 go run ./header eval -model after=../../internal/headerdetect/model.json -with before=.data/work/before.json .data/*-test.jsonl.gz
 ```
 
+If a test then covers other tables than before, its change says `n/a`, because the two numbers of errors
+can't be compared.
+
 ## The data
 
 The snapshot is a set of files that doesn't change, published as the files of a release of
