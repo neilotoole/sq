@@ -145,7 +145,6 @@ func trimExcerpt(err error) error {
 
 // ValidateSource implements driver.Driver.
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
-	d.log.Debug("Validating source", lga.Src, src)
 	if src.Type() != drivertype.Parquet {
 		return nil, errz.Errorf("expected driver type {%s} but got {%s}",
 			drivertype.Parquet, src.Type())
