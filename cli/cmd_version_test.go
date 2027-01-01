@@ -274,7 +274,7 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 		turnOnNotices(t, tr)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
 		require.Contains(t, tr.OutString(), "Version notices:       off (development build)")
-		require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
+		require.Contains(t, tr.OutString(), "Latest version:        not checked\n")
 	})
 }
 
@@ -299,7 +299,7 @@ func TestCmdVersion_updateCheck_cached(t *testing.T) {
 	require.NoError(t, tr.Exec("config", "set", "version.notify", "false"))
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
-	require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
+	require.Contains(t, tr.OutString(), "Latest version:        not checked\n")
 	require.Contains(t, tr.OutString(), "Version notices:       off\n")
 }
 
@@ -372,6 +372,39 @@ func TestCmdVersion_check(t *testing.T) {
 	require.Contains(t, tr.OutString(), "Version notices:       off\n")
 }
 
+func TestCmdVersion_check_upToDate(t *testing.T) {
+	setupVersionUpdateCheck(t, "v0.60.0", false)
+	ctx := context.Background()
+	fetch, _ := fakeFetch("0.60.0")
+
+	tr := testrun.New(ctx, t, nil)
+	tr.Run.UpdateChecker.Fetch = fetch
+	require.NoError(t, tr.Exec("version", "--check", "--text"))
+	require.Equal(t, "sq v0.60.0    Latest version\n", tr.Out.String())
+
+	tr = testrun.New(ctx, t, nil)
+	tr.Run.UpdateChecker.Fetch = fetch
+	require.NoError(t, tr.Exec("version", "--check", "--json"))
+	require.Equal(t, "v0.60.0", tr.JQ(".latest_version"))
+}
+
+// TestCmdVersion_notify_failed verifies that a failed lookup isn't reported as
+// "not checked", including later that day, when sq doesn't try again.
+func TestCmdVersion_notify_failed(t *testing.T) {
+	setupVersionUpdateCheck(t, "v0.50.0", true)
+	ctx := context.Background()
+
+	tr := testrun.New(ctx, t, nil)
+	turnOnNotices(t, tr)
+	tr.Run.UpdateChecker.Fetch = func(context.Context) (string, error) { return "", errors.New("offline") }
+	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
+	require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
+	require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
+}
+
 func TestCmdVersion_check_error(t *testing.T) {
 	setupVersionUpdateCheck(t, "v0.50.0", true)
 	ctx := context.Background()
@@ -396,5 +429,5 @@ func TestCmdVersion_checkFalse(t *testing.T) {
 	tr := testrun.New(context.Background(), t, nil)
 	require.NoError(t, tr.Exec("version", "--check=false", "--text", "--verbose"))
 	require.Contains(t, tr.OutString(), "Version notices:       off\n")
-	require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
+	require.Contains(t, tr.OutString(), "Latest version:        not checked\n")
 }

@@ -171,7 +171,7 @@ type versionLookup struct {
 func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in versionLookup,
 ) (ui output.UpdateInfo, err error) {
 	ui.Hint = versioncheck.UpgradeHint(versionChannel())
-	ui.Notify = in.notify
+	ui.Notify, ui.Check = in.notify, in.check
 
 	// Blocked is set even with --check, because it describes automatic checks.
 	isDev := versioncheck.IsDevVersion(version)

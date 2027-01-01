@@ -172,6 +172,9 @@ type UpdateInfo struct {
 
 	// Notify is true if the user has turned on notices about new releases.
 	Notify bool
+
+	// Check is true for "sq version --check".
+	Check bool
 }
 
 // VersionWriter prints the CLI version.

@@ -13,6 +13,57 @@ import (
 	"github.com/neilotoole/sq/cli/output/tablew"
 )
 
+func TestVersionWriter_text(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		version string
+		ui      output.UpdateInfo
+		want    string
+	}{
+		{
+			name: "check_newer", version: "v0.53.0",
+			ui:   output.UpdateInfo{Latest: "v0.54.0", Check: true},
+			want: "sq v0.53.0    Update available: v0.54.0\n",
+		},
+		{
+			name: "check_same", version: "v0.53.0",
+			ui:   output.UpdateInfo{Latest: "v0.53.0", Check: true},
+			want: "sq v0.53.0    Latest version\n",
+		},
+		{
+			name: "check_dev_ahead", version: "v0.53.0-7-gabc1234",
+			ui:   output.UpdateInfo{Latest: "v0.53.0", Check: true},
+			want: "sq v0.53.0-7-gabc1234    Latest version: v0.53.0\n",
+		},
+		{
+			name: "notify_newer", version: "v0.53.0",
+			ui:   output.UpdateInfo{Latest: "v0.54.0", Notify: true},
+			want: "sq v0.53.0    Update available: v0.54.0\n",
+		},
+		{
+			name: "notify_same", version: "v0.53.0",
+			ui:   output.UpdateInfo{Latest: "v0.53.0", Notify: true},
+			want: "sq v0.53.0\n",
+		},
+		{name: "default", version: "v0.53.0", want: "sq v0.53.0\n"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			buf := &bytes.Buffer{}
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			err := tablew.NewVersionWriter(buf, pr).Version(buildinfo.Info{Version: tc.version}, tc.ui, hostinfo.Info{})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, buf.String())
+		})
+	}
+}
+
 func TestVersionWriter_verbose_latestVersion(t *testing.T) {
 	t.Parallel()
 
@@ -73,8 +124,17 @@ func TestVersionWriter_verbose_latestVersion(t *testing.T) {
 			name: "off",
 			ui:   output.UpdateInfo{Hint: hint},
 			want: []string{
-				"Latest version:        unknown\n",
+				"Latest version:        not checked\n",
 				"Version notices:       off\n",
+			},
+			notWant: []string{"Upgrade:"},
+		},
+		{
+			name: "blocked",
+			ui:   output.UpdateInfo{Notify: true, Blocked: "CI", Hint: hint},
+			want: []string{
+				"Latest version:        not checked\n",
+				"Version notices:       off (CI)\n",
 			},
 			notWant: []string{"Upgrade:"},
 		},
