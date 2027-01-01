@@ -53,14 +53,14 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, opts driver.MetadataOpts,
 ) (md *metadata.Source, err error) {
 	err = withConnector(ctx, g.db, func(c *connector) error {
 		md, err = sourceMetadata(ctx, c, g.src, noSchema)
 		return err
 	})
-	if md != nil && counts == driver.NoRowCounts {
-		// The counts came with the other metadata, but NoRowCounts means the
+	if md != nil && opts.SkipRowCounts {
+		// The counts came with the other metadata, but SkipRowCounts means the
 		// same on every driver.
 		for _, tbl := range md.Tables {
 			tbl.RowCount = -1
@@ -70,13 +70,13 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+func (g *grip) TableMetadata(ctx context.Context, tblName string, opts driver.MetadataOpts,
 ) (md *metadata.Table, err error) {
 	err = withConnector(ctx, g.db, func(c *connector) error {
 		md, err = tableMetadata(ctx, c, tblName)
 		return err
 	})
-	if md != nil && counts == driver.NoRowCounts {
+	if md != nil && opts.SkipRowCounts {
 		md.RowCount = -1 // As in SourceMetadata.
 	}
 	return md, err

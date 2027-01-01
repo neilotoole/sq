@@ -19,10 +19,10 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestGrip_NoRowCounts verifies that on every driver, metadata that's read with
-// driver.NoRowCounts has a row count of -1, and is otherwise the same as with
-// driver.WithRowCounts.
-func TestGrip_NoRowCounts(t *testing.T) {
+// TestGrip_SkipRowCounts verifies that on every driver, metadata that's read with
+// SkipRowCounts has a row count of -1, and is otherwise the same as without
+// it.
+func TestGrip_SkipRowCounts(t *testing.T) {
 	t.Parallel()
 
 	handles := append(sakila.SQLAll(), sakila.XLSX, sakila.CSVActor)
@@ -44,18 +44,18 @@ func TestGrip_NoRowCounts(t *testing.T) {
 
 			var names []string // As the database spells them.
 			for _, tbl := range tbls {
-				want, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
+				want, err := grip.TableMetadata(th.Context, tbl, driver.MetadataOpts{})
 				require.NoError(t, err)
-				got, err := grip.TableMetadata(th.Context, tbl, driver.NoRowCounts)
+				got, err := grip.TableMetadata(th.Context, tbl, driver.MetadataOpts{SkipRowCounts: true})
 				require.NoError(t, err)
 				require.NotEmpty(t, got.Columns)
 				requireSameExceptRowCount(t, want, got)
 				names = append(names, got.Name)
 			}
 
-			want, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+			want, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{})
 			require.NoError(t, err)
-			got, err := grip.SourceMetadata(th.Context, false, driver.NoRowCounts)
+			got, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{SkipRowCounts: true})
 			require.NoError(t, err)
 			for _, tbl := range got.Tables {
 				require.Equal(t, int64(-1), tbl.RowCount, tbl.Name)
@@ -87,10 +87,10 @@ func requireSameExceptRowCount(t *testing.T, want, got *metadata.Table) {
 	require.Equal(t, want, got.Clone())
 }
 
-// TestGrip_NoRowCounts_ViewNotRun verifies that reading metadata with
-// driver.NoRowCounts doesn't run the query of a view, by means of views whose
+// TestGrip_SkipRowCounts_ViewNotRun verifies that reading metadata with
+// SkipRowCounts doesn't run the query of a view, by means of views whose
 // query always fails when it's run. Counting their rows would fail too.
-func TestGrip_NoRowCounts_ViewNotRun(t *testing.T) {
+func TestGrip_SkipRowCounts_ViewNotRun(t *testing.T) {
 	t.Parallel()
 
 	// The subquery returns two rows, where only one is allowed. While MySQL and
@@ -134,26 +134,26 @@ func TestGrip_NoRowCounts_ViewNotRun(t *testing.T) {
 			grip := th.Open(src)
 
 			for _, name := range wantNames[1:] {
-				require.Error(t, readTableErr(th, grip, name, driver.WithRowCounts), "the query of %s should fail", name)
+				require.Error(t, readTableErr(th, grip, name, driver.MetadataOpts{}), "the query of %s should fail", name)
 
-				tblMD, err := grip.TableMetadata(th.Context, name, driver.NoRowCounts)
+				tblMD, err := grip.TableMetadata(th.Context, name, driver.MetadataOpts{SkipRowCounts: true})
 				require.NoError(t, err, name)
 				require.Equal(t, int64(-1), tblMD.RowCount)
 				require.Empty(t, tblMD.Error)
 				require.Len(t, tblMD.Columns, 1)
 			}
 
-			srcMD, err := grip.SourceMetadata(th.Context, false, driver.NoRowCounts)
+			srcMD, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{SkipRowCounts: true})
 			require.NoError(t, err)
 			require.Equal(t, wantNames, srcMD.TableNames())
 		})
 	}
 }
 
-// TestGrip_NoRowCounts_BrokenView verifies that a view whose table was dropped
+// TestGrip_SkipRowCounts_BrokenView verifies that a view whose table was dropped
 // fails in the same way whether or not its rows are counted: a query of the
 // view would fail too, and its columns can't be trusted.
-func TestGrip_NoRowCounts_BrokenView(t *testing.T) {
+func TestGrip_SkipRowCounts_BrokenView(t *testing.T) {
 	t.Parallel()
 
 	for _, handle := range []string{sakila.SL3, sakila.Duck, sakila.My, sakila.Maria} {
@@ -168,9 +168,9 @@ func TestGrip_NoRowCounts_BrokenView(t *testing.T) {
 			th.ExecSQL(src, "DROP TABLE tbl")
 			grip := th.Open(src)
 
-			wantErr := readTableErr(th, grip, "vw", driver.WithRowCounts)
+			wantErr := readTableErr(th, grip, "vw", driver.MetadataOpts{})
 			require.Error(t, wantErr)
-			gotErr := readTableErr(th, grip, "vw", driver.NoRowCounts)
+			gotErr := readTableErr(th, grip, "vw", driver.MetadataOpts{SkipRowCounts: true})
 			require.EqualError(t, gotErr, wantErr.Error())
 			require.Equal(t, errz.Has[*driver.NotExistError](wantErr), errz.Has[*driver.NotExistError](gotErr))
 		})
@@ -180,8 +180,8 @@ func TestGrip_NoRowCounts_BrokenView(t *testing.T) {
 // readTableErr returns the reason that tblName's metadata can't be read, or nil.
 // SQLite reports it in the metadata of the table, and the other drivers return it
 // as an error.
-func readTableErr(th *testh.Helper, grip driver.Grip, tblName string, counts driver.RowCounts) error {
-	tblMD, err := grip.TableMetadata(th.Context, tblName, counts)
+func readTableErr(th *testh.Helper, grip driver.Grip, tblName string, opts driver.MetadataOpts) error {
+	tblMD, err := grip.TableMetadata(th.Context, tblName, opts)
 	if err == nil && tblMD.Error != "" {
 		return errz.New(tblMD.Error)
 	}

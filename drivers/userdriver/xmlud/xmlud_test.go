@@ -42,7 +42,7 @@ func TestIngest_Ppl(t *testing.T) {
 	err = xmlud.Ingest(th.Context, udDef, bytes.NewReader(data), grip)
 	require.NoError(t, err)
 
-	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, 2, len(srcMeta.Tables))
 	require.Equal(t, "person", srcMeta.Tables[0].Name)
@@ -87,7 +87,7 @@ func TestIngest_RSS(t *testing.T) {
 	err = xmlud.Ingest(th.Context, udDef, bytes.NewReader(data), scratchDB)
 	require.NoError(t, err)
 
-	srcMeta, err := scratchDB.SourceMetadata(th.Context, false, driver.WithRowCounts)
+	srcMeta, err := scratchDB.SourceMetadata(th.Context, false, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, 3, len(srcMeta.Tables))
 	require.Equal(t, "category", srcMeta.Tables[0].Name)

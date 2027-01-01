@@ -390,7 +390,7 @@ func TestDriver_QuotedIdentifier(t *testing.T) {
 
 			// The scan path must also load metadata for the quoted name
 			// (SQL Server's sp_spaceused was raw-interpolated).
-			md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
+			md, err := grip.TableMetadata(th.Context, tblName, driver.MetadataOpts{})
 			require.NoError(t, err, "TableMetadata must load for a quoted table name")
 			require.Equal(t, tblName, md.Name)
 			require.Len(t, md.Columns, len(colNames))
@@ -467,7 +467,7 @@ func TestDriver_CreateTable_PKColName(t *testing.T) {
 				pkColName = "ID"
 			}
 
-			md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
+			md, err := grip.TableMetadata(th.Context, tblName, driver.MetadataOpts{})
 			require.NoError(t, err)
 			idCol := md.Column(pkColName)
 			require.NotNil(t, idCol)
@@ -761,7 +761,7 @@ func TestGrip_TableMetadata(t *testing.T) { //nolint:tparallel
 
 			th, _, _, grip, _ := testh.NewWith(t, handle)
 
-			tblMeta, err := grip.TableMetadata(th.Context, sakila.TblActor, driver.WithRowCounts)
+			tblMeta, err := grip.TableMetadata(th.Context, sakila.TblActor, driver.MetadataOpts{})
 			require.NoError(t, err)
 			// Oracle preserves the database's stored case (upper for unquoted
 			// identifiers); other engines fold to lower.
@@ -782,7 +782,7 @@ func TestGrip_SourceMetadata(t *testing.T) {
 
 			th, _, _, grip, _ := testh.NewWith(t, handle)
 
-			md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+			md, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.True(t, strings.EqualFold(sakila.TblActor, md.Tables[0].Name),
 				"first table name got %q want ~%q", md.Tables[0].Name, sakila.TblActor)
@@ -977,7 +977,7 @@ func TestGrip_SourceMetadata_concurrent(t *testing.T) { //nolint:tparallel
 			g, gCtx := errgroup.WithContext(th.Context)
 			for range concurrency {
 				g.Go(func() error {
-					md, err := grip.SourceMetadata(gCtx, false, driver.WithRowCounts)
+					md, err := grip.SourceMetadata(gCtx, false, driver.MetadataOpts{})
 					require.NoError(t, err)
 					require.NotNil(t, md)
 					// Oracle returns identifiers in their stored case (upper for
@@ -1046,7 +1046,7 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 			// metadata. It's not read with "SELECT *": under concurrent
 			// writes, the rqlite server can expand "*" to the columns from
 			// before the ALTER. See #1594.
-			md, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
+			md, err := grip.TableMetadata(th.Context, tbl, driver.MetadataOpts{})
 			require.NoError(t, err)
 			mdCols := make([]string, len(md.Columns))
 			for i, col := range md.Columns {
@@ -1096,7 +1096,7 @@ func TestSQLDriver_AlterTableRename(t *testing.T) {
 			err := drvr.AlterTableRename(th.Context, db, tbl, newName)
 			require.NoError(t, err)
 
-			md, err := grip.TableMetadata(th.Context, newName, driver.WithRowCounts)
+			md, err := grip.TableMetadata(th.Context, newName, driver.MetadataOpts{})
 			require.NoError(t, err)
 			// Oracle returns the database's stored case (upper for unquoted).
 			require.True(t, strings.EqualFold(newName, md.Name),
@@ -1144,7 +1144,7 @@ func TestSQLDriver_AlterTableRenameColumn(t *testing.T) {
 			err := drvr.AlterTableRenameColumn(th.Context, db, tbl, "first_name", newName)
 			require.NoError(t, err)
 
-			md, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
+			md, err := grip.TableMetadata(th.Context, tbl, driver.MetadataOpts{})
 			require.NoError(t, err)
 			// Oracle stores unquoted identifiers as upper; look up under that.
 			lookupName := newName
@@ -1214,7 +1214,7 @@ func TestSQLDriver_CurrentSchemaCatalog(t *testing.T) {
 				require.Equal(t, tc.wantSchema, gotSchema)
 			}
 
-			md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+			md, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.NotNil(t, md)
 			require.Equal(t, gotSchema, md.Schema)
@@ -1290,7 +1290,7 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 			t.Parallel()
 
 			th, _, _, grip, _ := testh.NewWith(t, tc.handle)
-			md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+			md, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.NotNil(t, md)
 
@@ -1762,8 +1762,8 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 		t.Run(h, func(t *testing.T) {
 			th := testh.New(t)
 			grip := th.Open(th.Source(h))
-			for _, counts := range []driver.RowCounts{driver.WithRowCounts, driver.NoRowCounts} {
-				_, err := grip.TableMetadata(th.Context, tbl, counts)
+			for _, opts := range []driver.MetadataOpts{{}, {SkipRowCounts: true}} {
+				_, err := grip.TableMetadata(th.Context, tbl, opts)
 				require.Error(t, err)
 				nfe, ok := errz.As[*driver.NotExistError](err)
 				require.True(t, ok, "want driver.NotExistError, got: %v", err)
@@ -1778,8 +1778,8 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 	t.Run("duckdb_case", func(t *testing.T) {
 		th := testh.New(t)
 		grip := th.Open(th.Source(sakila.Duck))
-		for _, counts := range []driver.RowCounts{driver.WithRowCounts, driver.NoRowCounts} {
-			_, err := grip.TableMetadata(th.Context, "ACTOR", counts)
+		for _, opts := range []driver.MetadataOpts{{}, {SkipRowCounts: true}} {
+			_, err := grip.TableMetadata(th.Context, "ACTOR", opts)
 			require.Error(t, err)
 			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 		}
@@ -1833,7 +1833,7 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 					continue
 				}
 
-				_, err = open(src2).TableMetadata(th.Context, tbl, driver.WithRowCounts)
+				_, err = open(src2).TableMetadata(th.Context, tbl, driver.MetadataOpts{})
 				require.Error(t, err)
 				require.True(t, errz.Has[*driver.NotExistError](err),
 					"override %q, current %q: %v", override, current, err)
@@ -1852,7 +1852,7 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 			src2.Handle = src.Handle + "_catalog_only"
 			src2.Catalog = catalog
 			th.Add(src2)
-			_, err = open(src2).TableMetadata(th.Context, tbl, driver.WithRowCounts)
+			_, err = open(src2).TableMetadata(th.Context, tbl, driver.MetadataOpts{})
 			require.True(t, errz.Has[*driver.NotExistError](err), "catalog %q: %v", catalog, err)
 		})
 	}
@@ -1873,7 +1873,7 @@ func TestSQLDriver_TableMetadata_SchemaOverrideMissing(t *testing.T) {
 
 			_, err := th.QuerySLQ(src.Handle+".actor", nil)
 			require.True(t, errz.Has[*driver.NotExistError](err), "query: %v", err)
-			_, err = th.Open(src).TableMetadata(th.Context, sakila.TblActor, driver.WithRowCounts)
+			_, err = th.Open(src).TableMetadata(th.Context, sakila.TblActor, driver.MetadataOpts{})
 			require.True(t, errz.Has[*driver.NotExistError](err), "metadata: %v", err)
 		})
 	}
@@ -1898,7 +1898,7 @@ func TestSQLDriver_TableMetadata_QueryableNotInCatalog(t *testing.T) {
 			require.NoError(t, err)
 			require.EqualValues(t, sakila.TblActorCount, sink.Recs[0][0])
 
-			_, err = th.Open(src).TableMetadata(th.Context, syn, driver.WithRowCounts)
+			_, err = th.Open(src).TableMetadata(th.Context, syn, driver.MetadataOpts{})
 			require.Error(t, err)
 			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 		})
@@ -1918,7 +1918,7 @@ func TestSQLDriver_TableMetadata_QueryableNotInCatalog(t *testing.T) {
 			th := testh.New(t)
 			grip, err := th.Grips().Open(th.Context, th.Source(tc.handle), driver.ModeReadOnly)
 			require.NoError(t, err)
-			_, err = grip.TableMetadata(th.Context, tc.tbl, driver.WithRowCounts)
+			_, err = grip.TableMetadata(th.Context, tc.tbl, driver.MetadataOpts{})
 			require.Error(t, err)
 			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 		})
@@ -1932,7 +1932,7 @@ func TestSQLDriver_TableMetadata_QueryableNotInCatalog(t *testing.T) {
 func TestSQLDriver_TableMetadata_NotARelation(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.Ora)
-	_, err := th.Open(src).TableMetadata(th.Context, "job", driver.WithRowCounts)
+	_, err := th.Open(src).TableMetadata(th.Context, "job", driver.MetadataOpts{})
 	require.Error(t, err)
 	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 
@@ -1953,7 +1953,7 @@ func TestSQLDriver_TableMetadata_SchemaOverrideFound(t *testing.T) {
 	src.Schema = "system"
 	th.Add(src)
 
-	md, err := th.Open(src).TableMetadata(th.Context, "one", driver.WithRowCounts)
+	md, err := th.Open(src).TableMetadata(th.Context, "one", driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, "system.one", md.FQName)
 }
@@ -1973,7 +1973,7 @@ func TestSQLDriver_TableMetadata_OracleOwner(t *testing.T) {
 			src.Catalog = "SYSTEM" // SLQ ignores catalogs on Oracle (#1770).
 			th.Add(src)
 
-			md, err := th.Open(src).TableMetadata(th.Context, tc.table, driver.WithRowCounts)
+			md, err := th.Open(src).TableMetadata(th.Context, tc.table, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.NotNil(t, md.Column(tc.column))
 			sink, err := th.QuerySLQ(src.Handle+"."+tc.table+" | count", nil)
@@ -2129,7 +2129,7 @@ func TestSQLDriver_TableMetadata_CatalogIgnored(t *testing.T) {
 	th.Add(src)
 
 	// "one" is in ClickHouse's system database, not the sakila database.
-	_, err := th.Open(src).TableMetadata(th.Context, "one", driver.WithRowCounts)
+	_, err := th.Open(src).TableMetadata(th.Context, "one", driver.MetadataOpts{})
 	require.Error(t, err)
 	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 

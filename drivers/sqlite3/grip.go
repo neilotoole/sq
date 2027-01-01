@@ -62,7 +62,7 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+func (g *grip) TableMetadata(ctx context.Context, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
 	db, err := g.DB(ctx)
 	if err != nil {
@@ -73,11 +73,11 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getTableMetadata(ctx, db, tblName, counts)
+	return getTableMetadata(ctx, db, tblName, opts)
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	// https://stackoverflow.com/questions/9646353/how-to-find-sqlite-database-file-version
 
@@ -86,7 +86,7 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.
 	ctx = progress.NewBarContext(ctx, bar)
 
 	start := time.Now()
-	md, err := g.getSourceMetadata(ctx, noSchema, counts)
+	md, err := g.getSourceMetadata(ctx, noSchema, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +101,7 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	// https://stackoverflow.com/questions/9646353/how-to-find-sqlite-database-file-version
 
@@ -148,7 +148,7 @@ func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool, counts driv
 		return md, nil
 	}
 
-	md.Tables, err = getAllTableMetadata(ctx, g.db, md.Schema, counts)
+	md.Tables, err = getAllTableMetadata(ctx, g.db, md.Schema, opts)
 	if err != nil {
 		return nil, err
 	}

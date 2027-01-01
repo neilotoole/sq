@@ -189,7 +189,7 @@ func canonicalSchemaName(ctx context.Context, db sqlz.DB, schma string) (string,
 // overflow (error 8115).
 const sizeBytesExpr = `SUM(CAST(size AS BIGINT)) * 8192`
 
-func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool, counts driver.RowCounts,
+func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 	ctx = options.NewContext(ctx, src.Options)
@@ -255,7 +255,7 @@ GROUP BY database_id) AS total_size_bytes`
 			}
 
 			tblMeta, gErr := loadWithRetry(gCtx, func() (*metadata.Table, error) {
-				return getTableMetadata(gCtx, db, catalog, schema, tblNames[i], tblTypes[i], false, counts)
+				return getTableMetadata(gCtx, db, catalog, schema, tblNames[i], tblTypes[i], false, opts)
 			})
 			if gErr != nil {
 				if isObjectVanishedErr(gErr) {
@@ -375,7 +375,7 @@ GROUP BY database_id) AS total_size_bytes`
 //     standalone [metadata.Table] carries its full metadata directly,
 //     including [FK.Incoming].
 func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog, //nolint:revive // argument-limit
-	tblSchema, tblName, tblType string, loadConstraints bool, counts driver.RowCounts,
+	tblSchema, tblName, tblType string, loadConstraints bool, opts driver.MetadataOpts,
 ) (tblMeta *metadata.Table, err error) {
 	// sp_spaceused parses @objname as a multipart identifier. Quote each
 	// part separately so a dot or bracket in either name stays literal.
@@ -440,7 +440,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog, //nolint:revi
 	}()
 
 	switch {
-	case counts == driver.NoRowCounts:
+	case opts.SkipRowCounts:
 		tblMeta.RowCount = -1
 	case rowCount.Valid:
 		tblMeta.RowCount, err = strconv.ParseInt(strings.TrimSpace(rowCount.String), 10, 64)

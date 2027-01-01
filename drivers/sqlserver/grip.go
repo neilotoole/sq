@@ -61,7 +61,7 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 var errTableLookupNoRows = errors.New("sqlserver: table lookup found no rows")
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+func (g *grip) TableMetadata(ctx context.Context, tblName string, opts driver.MetadataOpts,
 ) (*metadata.Table, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+"."+tblName+": read schema", "item")
 	defer bar.Stop()
@@ -93,7 +93,7 @@ WHERE TABLE_NAME = @p1 AND TABLE_SCHEMA = `
 			return nil, errw(err)
 		}
 
-		return getTableMetadata(ctx, g.db, catalog, schema, tblName, tblType, true, counts)
+		return getTableMetadata(ctx, g.db, catalog, schema, tblName, tblType, true, opts)
 	})
 	if errors.Is(err, errTableLookupNoRows) {
 		// INFORMATION_SCHEMA.TABLES omits synonyms, which a query finds.
@@ -110,13 +110,13 @@ WHERE TABLE_NAME = @p1 AND TABLE_SCHEMA = `
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getSourceMetadata(ctx, g.src, g.db, noSchema, counts)
+	return getSourceMetadata(ctx, g.src, g.db, noSchema, opts)
 }
 
 // DBSemver implements driver.Grip.

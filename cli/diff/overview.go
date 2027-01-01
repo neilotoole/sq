@@ -22,7 +22,7 @@ func diffOverview(ctx context.Context, cfg *Config, src1, src2 *source.Source, d
 	defer func() { doc.Seal(err) }()
 
 	// The overview has the number of tables, but not of their rows.
-	md1, md2, err := cfg.Run.MDCache.SourceMetaPair(ctx, src1, src2, driver.NoRowCounts)
+	md1, md2, err := cfg.Run.MDCache.SourceMetaPair(ctx, src1, src2, driver.MetadataOpts{SkipRowCounts: true})
 	if err != nil {
 		return
 	}

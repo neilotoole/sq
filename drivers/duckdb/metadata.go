@@ -253,7 +253,7 @@ var reIdxQuotedCol = regexp.MustCompile(`^'"((?:[^"]|"")*)"'$`)
 // getSourceMetadata builds a *metadata.Source for src using db.
 // When noSchema is true, column-level metadata is skipped for each table
 // (used by "sq inspect --overview").
-func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool, counts driver.RowCounts,
+func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool, opts driver.MetadataOpts,
 ) (*metadata.Source, error) {
 	md := &metadata.Source{
 		Handle:   src.Handle,
@@ -304,7 +304,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	}
 
 	// Enumerate tables and views in the current schema.
-	tblMetas, err := getSchemaTableMetadata(ctx, db, schema, counts)
+	tblMetas, err := getSchemaTableMetadata(ctx, db, schema, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +357,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 }
 
 // getSchemaTableMetadata returns metadata for every table/view in schemaName.
-func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, counts driver.RowCounts,
+func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, opts driver.MetadataOpts,
 ) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
@@ -417,7 +417,7 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, 
 		applyGeneratedColumns(tbl.Columns, generatedCols[tbl.Name])
 	}
 
-	if counts == driver.NoRowCounts {
+	if opts.SkipRowCounts {
 		for _, tbl := range tables {
 			tbl.RowCount = -1
 		}
@@ -438,10 +438,10 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, 
 // getTableMetadata returns metadata for a single named table in db.
 //
 // countName is the table's name as a query names it, by which its rows are
-// counted, so that the count fails as the query does. That's also so if counts
-// is driver.NoRowCounts, although no rows are counted.
+// counted, so that the count fails as the query does. That's also so if
+// opts.SkipRowCounts is true, although no rows are counted.
 func getTableMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName, countName string,
-	counts driver.RowCounts,
+	opts driver.MetadataOpts,
 ) (_ *metadata.Table, err error) {
 	tbl := &metadata.Table{
 		Name:   tblName,
@@ -499,14 +499,14 @@ LIMIT 1`
 	// the query reads, such as a temp table that shadows the table in
 	// schemaName, and fails if the query does.
 	countQuery := "SELECT COUNT(*) FROM " + countName
-	if counts == driver.NoRowCounts {
+	if opts.SkipRowCounts {
 		// This doesn't read the table, or run the query of a view, but DuckDB
 		// still looks up the name. It returns no rows.
 		tbl.RowCount = -1
 		countQuery = "SELECT 1 FROM " + countName + " LIMIT 0"
 	}
 	err = db.QueryRowContext(ctx, countQuery).Scan(&tbl.RowCount)
-	if err != nil && (counts == driver.WithRowCounts || !errors.Is(err, sql.ErrNoRows)) {
+	if err != nil && (!opts.SkipRowCounts || !errors.Is(err, sql.ErrNoRows)) {
 		return nil, errw(err)
 	}
 

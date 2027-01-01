@@ -127,7 +127,7 @@ func TestTableMetadata(t *testing.T) {
 	f := newFakeBQ(t)
 	f.handleTables(tbl)
 
-	got, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), "film", driver.WithRowCounts)
+	got, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), "film", driver.MetadataOpts{})
 	require.NoError(t, err)
 	size := int64(2048)
 	n := func(i int64) *int64 { return &i }
@@ -204,7 +204,7 @@ func TestTableMetadata_Types(t *testing.T) {
 			f := newFakeBQ(t)
 			f.handleTables(tbl)
 
-			got, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), tc.name, driver.WithRowCounts)
+			got, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), tc.name, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.Equal(t, tc.wantType, got.TableType)
 			require.Equal(t, tc.typ, got.DBTableType)
@@ -213,7 +213,7 @@ func TestTableMetadata_Types(t *testing.T) {
 			require.Equal(t, tc.wantView, got.ViewDefinition)
 			require.Len(t, got.Columns, 1)
 
-			noCounts, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), tc.name, driver.NoRowCounts)
+			noCounts, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), tc.name, driver.MetadataOpts{SkipRowCounts: true})
 			require.NoError(t, err)
 			got.RowCount = -1
 			require.Equal(t, got, noCounts)
@@ -223,7 +223,7 @@ func TestTableMetadata_Types(t *testing.T) {
 	// An empty table's size and row count are known.
 	f := newFakeBQ(t)
 	f.handleTables(fakeTable("empty", "TABLE"))
-	got, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), "empty", driver.WithRowCounts)
+	got, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), "empty", driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Zero(t, got.RowCount)
 	require.NotNil(t, got.Size)
@@ -233,7 +233,7 @@ func TestTableMetadata_Types(t *testing.T) {
 func TestTableMetadata_NotFound(t *testing.T) {
 	f := newFakeBQ(t)
 	f.handleTables()
-	_, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), "nope", driver.WithRowCounts)
+	_, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), "nope", driver.MetadataOpts{})
 	require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
 	require.EqualError(t, err, "bigquery: Not found: Table proj:ds.nope")
 }
@@ -243,7 +243,7 @@ func TestSourceMetadata(t *testing.T) {
 	f.handleTables(fakeSakila()...)
 	src := testSource()
 
-	got, err := openGrip(t, f, src).SourceMetadata(t.Context(), false, driver.WithRowCounts)
+	got, err := openGrip(t, f, src).SourceMetadata(t.Context(), false, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, []string{"actor", "film", "film_list", "language", "sales"}, got.TableNames())
 	require.EqualValues(t, 3, got.TableCount)
@@ -253,14 +253,14 @@ func TestSourceMetadata(t *testing.T) {
 	require.Len(t, fks, 1)
 	require.Equal(t, fks, got.Table("language").FK.Incoming)
 
-	noCounts, err := openGrip(t, f, src).SourceMetadata(t.Context(), false, driver.NoRowCounts)
+	noCounts, err := openGrip(t, f, src).SourceMetadata(t.Context(), false, driver.MetadataOpts{SkipRowCounts: true})
 	require.NoError(t, err)
 	require.Equal(t, got.TableNames(), noCounts.TableNames())
 	for _, tbl := range noCounts.Tables {
 		require.EqualValues(t, -1, tbl.RowCount, tbl.Name)
 	}
 
-	overview, err := openGrip(t, f, src).SourceMetadata(t.Context(), true, driver.WithRowCounts)
+	overview, err := openGrip(t, f, src).SourceMetadata(t.Context(), true, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Nil(t, overview.Tables)
 
@@ -275,7 +275,7 @@ func TestSourceMetadata(t *testing.T) {
 func TestSourceMetadata_Empty(t *testing.T) {
 	f := newFakeBQ(t)
 	f.handleTables()
-	got, err := openGrip(t, f, testSource()).SourceMetadata(t.Context(), false, driver.WithRowCounts)
+	got, err := openGrip(t, f, testSource()).SourceMetadata(t.Context(), false, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.NotNil(t, got.Tables, "an empty source has an empty array in JSON")
 	require.Empty(t, got.Tables)
@@ -331,7 +331,7 @@ func TestSourceMetadata_Concurrency(t *testing.T) {
 
 			src := testSource()
 			src.Options = tc.opts
-			got, err := openGrip(t, f, src).SourceMetadata(t.Context(), false, driver.WithRowCounts)
+			got, err := openGrip(t, f, src).SourceMetadata(t.Context(), false, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.Len(t, got.Tables, len(tables))
 			require.Equal(t, tc.want, top)
@@ -352,7 +352,7 @@ func TestSourceMetadata_TableDeleted(t *testing.T) {
 		return get(r)
 	})
 	grip := openGrip(t, f, testSource())
-	got, err := grip.SourceMetadata(t.Context(), false, driver.WithRowCounts)
+	got, err := grip.SourceMetadata(t.Context(), false, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, []string{"actor", "film_list", "language", "sales"}, got.TableNames())
 	require.EqualValues(t, 2, got.TableCount)
@@ -361,7 +361,7 @@ func TestSourceMetadata_TableDeleted(t *testing.T) {
 	f.handle(routeTableGet, func(*fakeReq) fakeResp {
 		return respErr(http.StatusForbidden, "accessDenied", "Access Denied")
 	})
-	_, err = grip.SourceMetadata(t.Context(), false, driver.WithRowCounts)
+	_, err = grip.SourceMetadata(t.Context(), false, driver.MetadataOpts{})
 	require.ErrorContains(t, err, "Access Denied")
 }
 
@@ -378,7 +378,7 @@ func TestSourceMetadata_DatasetDeleted(t *testing.T) {
 	f.handle(routeDatasetGet, notFound)
 
 	n := len(f.requests(routeDatasetGet))
-	_, err := grip.SourceMetadata(t.Context(), false, driver.WithRowCounts)
+	_, err := grip.SourceMetadata(t.Context(), false, driver.MetadataOpts{})
 	require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
 	require.EqualError(t, err, "schema {ds} doesn't exist or not referenceable")
 	require.Len(t, f.requests(routeDatasetGet), n+1)
@@ -404,7 +404,7 @@ func TestMetadata_MissingDataset(t *testing.T) {
 		require.EqualError(t, err, "schema {"+name+"} doesn't exist or not referenceable")
 	}
 	for _, noSchema := range []bool{true, false} {
-		_, err = grip.SourceMetadata(t.Context(), noSchema, driver.WithRowCounts)
+		_, err = grip.SourceMetadata(t.Context(), noSchema, driver.MetadataOpts{})
 		requireMissing("ds", err)
 	}
 	_, err = grip.SQLDriver().ListTableNames(t.Context(), db, "", true, true)
@@ -415,7 +415,7 @@ func TestMetadata_MissingDataset(t *testing.T) {
 	exists, err := grip.SQLDriver().TableExists(t.Context(), db, "actor")
 	require.NoError(t, err)
 	require.False(t, exists)
-	_, err = grip.TableMetadata(t.Context(), "actor", driver.WithRowCounts)
+	_, err = grip.TableMetadata(t.Context(), "actor", driver.MetadataOpts{})
 	require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
 	require.ErrorContains(t, err, "Not found: Dataset proj:ds")
 }
@@ -433,16 +433,16 @@ func TestMetadata_NoDataset(t *testing.T) {
 	db, err := grip.DB(t.Context())
 	require.NoError(t, err)
 
-	overview, err := grip.SourceMetadata(t.Context(), true, driver.WithRowCounts)
+	overview, err := grip.SourceMetadata(t.Context(), true, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, "proj2", overview.FQName)
 	require.Equal(t, "proj2", overview.Catalog)
 	require.Empty(t, overview.Schema)
 
 	const want = "bigquery: no dataset is selected in project {proj2}"
-	_, err = grip.SourceMetadata(t.Context(), false, driver.WithRowCounts)
+	_, err = grip.SourceMetadata(t.Context(), false, driver.MetadataOpts{})
 	require.EqualError(t, err, want)
-	_, err = grip.TableMetadata(t.Context(), "actor", driver.WithRowCounts)
+	_, err = grip.TableMetadata(t.Context(), "actor", driver.MetadataOpts{})
 	require.EqualError(t, err, want)
 	_, err = drvr.TableExists(t.Context(), db, "actor")
 	require.EqualError(t, err, want)
@@ -584,11 +584,11 @@ func TestMetadata_NoQueries(t *testing.T) {
 
 	for name, fn := range map[string]func() error{
 		"SourceMetadata": func() error {
-			_, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
+			_, err := grip.SourceMetadata(ctx, false, driver.MetadataOpts{})
 			return err
 		},
 		"TableMetadata": func() error {
-			_, err := grip.TableMetadata(ctx, "film_list", driver.WithRowCounts)
+			_, err := grip.TableMetadata(ctx, "film_list", driver.MetadataOpts{})
 			return err
 		},
 		"ListCatalogs": func() error {

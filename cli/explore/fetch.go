@@ -77,7 +77,7 @@ func (rf *runFetcher) FetchSourceOverview(ctx context.Context, handle string) (*
 	if err != nil {
 		return nil, err
 	}
-	return grip.SourceMetadata(ctx, true, driver.NoRowCounts)
+	return grip.SourceMetadata(ctx, true, driver.MetadataOpts{SkipRowCounts: true})
 }
 
 func (rf *runFetcher) FetchTableNames(ctx context.Context, handle string) ([]string, error) {
@@ -97,7 +97,7 @@ func (rf *runFetcher) FetchTableMeta(ctx context.Context, handle, tableName stri
 	if err != nil {
 		return nil, err
 	}
-	return grip.TableMetadata(ctx, tableName, driver.WithRowCounts)
+	return grip.TableMetadata(ctx, tableName, driver.MetadataOpts{})
 }
 
 // previewFunc is the signature used to launch a preview-row stream.

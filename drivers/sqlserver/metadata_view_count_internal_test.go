@@ -94,7 +94,7 @@ func TestGetTableMetadata_ViewCountErrors(t *testing.T) {
 				fake.onCount = cancel
 			}
 
-			md, err := getTableMetadata(ctx, db, "sakila", "dbo", "gh2302_view", "VIEW", false, sqdriver.WithRowCounts)
+			md, err := getTableMetadata(ctx, db, "sakila", "dbo", "gh2302_view", "VIEW", false, sqdriver.MetadataOpts{})
 			switch {
 			case tc.checkErr != nil:
 				require.Error(t, err)

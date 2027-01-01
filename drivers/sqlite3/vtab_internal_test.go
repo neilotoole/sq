@@ -185,7 +185,7 @@ func TestGetAllTableMetadata_ConcurrentDrop(t *testing.T) {
 			setup := append([]string{`CREATE TABLE keep (x INTEGER)`}, tc.setup...)
 			db := &ddlBeforeQueryDB{DB: openTestDB(t, setup...), match: tc.before, stmt: tc.drop}
 
-			tbls, err := getAllTableMetadata(t.Context(), db, "main", driver.WithRowCounts)
+			tbls, err := getAllTableMetadata(t.Context(), db, "main", driver.MetadataOpts{})
 			require.True(t, db.done)
 			require.NoError(t, db.err)
 			require.NoError(t, err)
@@ -209,7 +209,7 @@ func TestGetTableMetadata_ConcurrentDrop(t *testing.T) {
 		// This isn't the query that counts the rows.
 		match: "pragma_table_xinfo(?)", stmt: `DROP TABLE gone`,
 	}
-	tblMeta, err := getTableMetadata(t.Context(), db, "vw", driver.WithRowCounts)
+	tblMeta, err := getTableMetadata(t.Context(), db, "vw", driver.MetadataOpts{})
 	require.True(t, db.done)
 	require.NoError(t, db.err)
 	require.NoError(t, err)
@@ -226,7 +226,7 @@ func TestGetTableMetadata_Dropped(t *testing.T) {
 				DB:    openTestDB(t, `CREATE TABLE keep (x INTEGER)`, `CREATE VIEW "`+viewName+`" AS SELECT x + 0 AS y FROM keep`),
 				match: "SELECT typeof(", stmt: `DROP VIEW "` + viewName + `"`,
 			}
-			tblMeta, err := getTableMetadata(t.Context(), db, viewName, driver.WithRowCounts)
+			tblMeta, err := getTableMetadata(t.Context(), db, viewName, driver.MetadataOpts{})
 			require.True(t, db.done)
 			require.NoError(t, db.err)
 			require.True(t, errz.Has[*driver.NotExistError](err))
@@ -257,7 +257,7 @@ func TestGetAllTableMetadata_Batches(t *testing.T) {
 	}
 	require.NoError(t, tx.Commit())
 
-	tbls, err := getAllTableMetadata(t.Context(), db, "main", driver.WithRowCounts)
+	tbls, err := getAllTableMetadata(t.Context(), db, "main", driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Len(t, tbls, numTables+1)
 	for i, tbl := range tbls[1:] {
@@ -304,9 +304,9 @@ CREATE VIEW a_view AS SELECT n FROM tbl`)
 		require.ErrorAs(t, err, &sqliteErr)
 		require.Equal(t, sqlite3.ErrCorrupt, sqliteErr.Code)
 	}
-	_, err = getAllTableMetadata(t.Context(), db, "main", driver.WithRowCounts)
+	_, err = getAllTableMetadata(t.Context(), db, "main", driver.MetadataOpts{})
 	requireCorrupt(err)
-	_, err = getTableMetadata(t.Context(), db, "a_view", driver.WithRowCounts)
+	_, err = getTableMetadata(t.Context(), db, "a_view", driver.MetadataOpts{})
 	requireCorrupt(err)
 }
 

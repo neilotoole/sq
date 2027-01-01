@@ -19,7 +19,7 @@ func SetTableNamesFunc(cfg *Config, fn func(ctx context.Context, handle string) 
 // UsesKeyMerge reports whether a data diff of td1 and td2 aligns rows by
 // primary key, rather than by position.
 func UsesKeyMerge(ctx context.Context, ru *run.Run, td1, td2 source.Table) (bool, error) {
-	r1, r2, err := ru.MDCache.TableMetaPair(ctx, td1, td2, driver.NoRowCounts)
+	r1, r2, err := ru.MDCache.TableMetaPair(ctx, td1, td2, driver.MetadataOpts{SkipRowCounts: true})
 	if err != nil {
 		return false, err
 	}

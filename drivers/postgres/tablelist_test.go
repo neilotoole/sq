@@ -165,7 +165,7 @@ func TestPostgres_SourceMetadata_Kinds(t *testing.T) {
 		}
 	}
 
-	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Len(t, srcMeta.Tables, len(want))
 	require.Equal(t, int64(2), srcMeta.TableCount)
@@ -173,7 +173,7 @@ func TestPostgres_SourceMetadata_Kinds(t *testing.T) {
 	for i := range want {
 		requireTable(want[i], srcMeta.Tables[i])
 
-		tblMeta, err := grip.TableMetadata(th.Context, want[i].Name, driver.WithRowCounts)
+		tblMeta, err := grip.TableMetadata(th.Context, want[i].Name, driver.MetadataOpts{})
 		require.NoError(t, err, want[i].Name)
 		requireTable(want[i], tblMeta)
 	}
@@ -189,7 +189,7 @@ func TestPostgres_SourceMetadata_Kinds(t *testing.T) {
 	} {
 		exec(tc.stmt)
 		for _, name := range []string{"matvw_unfilled", "vw_unfilled"} {
-			tblMeta, err := grip.TableMetadata(th.Context, name, driver.WithRowCounts)
+			tblMeta, err := grip.TableMetadata(th.Context, name, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.Equal(t, tc.want, tblMeta.RowCount, "%s: %s", tc.stmt, name)
 		}
@@ -235,7 +235,7 @@ func TestPostgres_UnreadableMatview(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 
-	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+	srcMeta, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Equal(t, want, srcMeta.TableNames())
 
@@ -245,7 +245,7 @@ func TestPostgres_UnreadableMatview(t *testing.T) {
 	exec("CREATE TABLE tbl_unreadable (id INT)")
 	exec("CREATE MATERIALIZED VIEW matvw_unreadable AS SELECT * FROM tbl")
 	for _, name := range []string{"tbl_unreadable", "matvw_unreadable"} {
-		_, err = grip.TableMetadata(th.Context, name, driver.WithRowCounts)
+		_, err = grip.TableMetadata(th.Context, name, driver.MetadataOpts{})
 		require.True(t, errz.Has[*driver.NotExistError](err), "%s: %v", name, err)
 	}
 }

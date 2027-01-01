@@ -50,7 +50,7 @@ func TestCache_SourceMetaPair_nilSources(t *testing.T) {
 	ctx := context.Background()
 
 	// Both nil
-	md1, md2, err := c.SourceMetaPair(ctx, nil, nil, driver.WithRowCounts)
+	md1, md2, err := c.SourceMetaPair(ctx, nil, nil, driver.MetadataOpts{})
 	require.Error(t, err)
 	require.Nil(t, md1)
 	require.Nil(t, md2)
@@ -58,13 +58,13 @@ func TestCache_SourceMetaPair_nilSources(t *testing.T) {
 
 	// First nil
 	src := &source.Source{Handle: "@test"}
-	md1, md2, err = c.SourceMetaPair(ctx, nil, src, driver.WithRowCounts)
+	md1, md2, err = c.SourceMetaPair(ctx, nil, src, driver.MetadataOpts{})
 	require.Error(t, err)
 	require.Nil(t, md1)
 	require.Nil(t, md2)
 
 	// Second nil
-	md1, md2, err = c.SourceMetaPair(ctx, src, nil, driver.WithRowCounts)
+	md1, md2, err = c.SourceMetaPair(ctx, src, nil, driver.MetadataOpts{})
 	require.Error(t, err)
 	require.Nil(t, md1)
 	require.Nil(t, md2)
@@ -143,18 +143,18 @@ func TestCache_SourceMeta(t *testing.T) {
 	c, src := newCacheWithSL3(t)
 	ctx := context.Background()
 
-	md, err := c.SourceMeta(ctx, src.Handle, driver.WithRowCounts)
+	md, err := c.SourceMeta(ctx, src.Handle, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.NotNil(t, md)
 	require.Equal(t, src.Handle, md.Handle)
 
 	// Second call should hit the cache and return the same pointer.
-	md2, err := c.SourceMeta(ctx, src.Handle, driver.WithRowCounts)
+	md2, err := c.SourceMeta(ctx, src.Handle, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Same(t, md, md2)
 
 	// Unknown handle should error (collection lookup fails).
-	_, err = c.SourceMeta(ctx, "@does_not_exist", driver.WithRowCounts)
+	_, err = c.SourceMeta(ctx, "@does_not_exist", driver.MetadataOpts{})
 	require.Error(t, err)
 }
 
@@ -163,61 +163,61 @@ func TestCache_TableMeta(t *testing.T) {
 	ctx := context.Background()
 
 	tbl := source.Table{Handle: src.Handle, Name: sakila.TblActor}
-	r, err := c.TableMeta(ctx, tbl, driver.WithRowCounts)
+	r, err := c.TableMeta(ctx, tbl, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.NotNil(t, r.Meta)
 	require.Nil(t, r.NotExist)
 	require.Equal(t, sakila.TblActor, r.Meta.Name)
 
 	// Cached call returns the same pointer.
-	r2, err := c.TableMeta(ctx, tbl, driver.WithRowCounts)
+	r2, err := c.TableMeta(ctx, tbl, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Same(t, r.Meta, r2.Meta)
 
 	// A nonexistent table isn't an error: the result has no metadata, and
 	// carries the driver's not-found error, which names the table.
 	missing := source.Table{Handle: src.Handle, Name: "no_such_table_xyz"}
-	r3, err := c.TableMeta(ctx, missing, driver.WithRowCounts)
+	r3, err := c.TableMeta(ctx, missing, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Nil(t, r3.Meta)
 	require.NotNil(t, r3.NotExist)
 	require.Equal(t, "no_such_table_xyz", r3.NotExist.Name)
 
 	// Unknown handle should error (collection lookup fails).
-	_, err = c.TableMeta(ctx, source.Table{Handle: "@nope", Name: sakila.TblActor}, driver.WithRowCounts)
+	_, err = c.TableMeta(ctx, source.Table{Handle: "@nope", Name: sakila.TblActor}, driver.MetadataOpts{})
 	require.Error(t, err)
 }
 
-// TestCache_RowCounts verifies that metadata without row counts is cached
-// separately from metadata with them, so that a caller that wants the counts
-// never gets metadata without them.
-func TestCache_RowCounts(t *testing.T) {
+// TestCache_MetadataOpts verifies that metadata that leaves something out is cached
+// separately from metadata that doesn't, so that a caller that wants everything
+// always gets it.
+func TestCache_MetadataOpts(t *testing.T) {
 	c, src := newCacheWithSL3(t)
 	ctx := context.Background()
 	tbl := source.Table{Handle: src.Handle, Name: sakila.TblActor}
 
 	for _, tc := range []struct {
-		counts driver.RowCounts
-		want   int64
+		opts driver.MetadataOpts
+		want int64
 	}{
-		{counts: driver.NoRowCounts, want: -1},
-		{counts: driver.WithRowCounts, want: sakila.TblActorCount},
-		{counts: driver.NoRowCounts, want: -1},
+		{opts: driver.MetadataOpts{SkipRowCounts: true}, want: -1},
+		{opts: driver.MetadataOpts{}, want: sakila.TblActorCount},
+		{opts: driver.MetadataOpts{SkipRowCounts: true}, want: -1},
 	} {
-		r, err := c.TableMeta(ctx, tbl, tc.counts)
+		r, err := c.TableMeta(ctx, tbl, tc.opts)
 		require.NoError(t, err)
 		require.Equal(t, tc.want, r.Meta.RowCount)
 
-		r1, r2, err := c.TableMetaPair(ctx, tbl, tbl, tc.counts)
+		r1, r2, err := c.TableMetaPair(ctx, tbl, tbl, tc.opts)
 		require.NoError(t, err)
 		require.Same(t, r.Meta, r1.Meta)
 		require.Same(t, r.Meta, r2.Meta)
 
-		md, err := c.SourceMeta(ctx, src.Handle, tc.counts)
+		md, err := c.SourceMeta(ctx, src.Handle, tc.opts)
 		require.NoError(t, err)
 		require.Equal(t, tc.want, md.Table(sakila.TblActor).RowCount)
 
-		md1, md2, err := c.SourceMetaPair(ctx, src, src, tc.counts)
+		md1, md2, err := c.SourceMetaPair(ctx, src, src, tc.opts)
 		require.NoError(t, err)
 		require.Same(t, md, md1)
 		require.Same(t, md, md2)
@@ -276,7 +276,7 @@ func TestCache_TableMetaPair(t *testing.T) {
 	tbl2 := source.Table{Handle: src.Handle, Name: sakila.TblFilm}
 
 	// Neither cached yet: parallel fetch path in getPair.
-	r1, r2, err := c.TableMetaPair(ctx, tbl1, tbl2, driver.WithRowCounts)
+	r1, r2, err := c.TableMetaPair(ctx, tbl1, tbl2, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.NotNil(t, r1.Meta)
 	require.NotNil(t, r2.Meta)
@@ -284,7 +284,7 @@ func TestCache_TableMetaPair(t *testing.T) {
 	require.Equal(t, sakila.TblFilm, r2.Meta.Name)
 
 	// Both cached now: sequential path in getPair (has1 && has2).
-	r1b, r2b, err := c.TableMetaPair(ctx, tbl1, tbl2, driver.WithRowCounts)
+	r1b, r2b, err := c.TableMetaPair(ctx, tbl1, tbl2, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Same(t, r1.Meta, r1b.Meta)
 	require.Same(t, r2.Meta, r2b.Meta)
@@ -302,7 +302,7 @@ func TestCache_TableMetaPair_oneMissing(t *testing.T) {
 	tbl1 := source.Table{Handle: src.Handle, Name: sakila.TblActor}
 	tbl2 := source.Table{Handle: src.Handle, Name: "no_such_table_xyz"}
 
-	r1, r2, err := c.TableMetaPair(ctx, tbl1, tbl2, driver.WithRowCounts)
+	r1, r2, err := c.TableMetaPair(ctx, tbl1, tbl2, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.NotNil(t, r1.Meta)
 	require.Equal(t, sakila.TblActor, r1.Meta.Name)
@@ -319,11 +319,11 @@ func TestCache_TableMetaPair_oneCached(t *testing.T) {
 	tbl2 := source.Table{Handle: src.Handle, Name: sakila.TblFilm}
 
 	// Prime only tbl1.
-	_, err := c.TableMeta(ctx, tbl1, driver.WithRowCounts)
+	_, err := c.TableMeta(ctx, tbl1, driver.MetadataOpts{})
 	require.NoError(t, err)
 
 	// has1 && !has2: takes the sequential branch (has1 || has2).
-	r1, r2, err := c.TableMetaPair(ctx, tbl1, tbl2, driver.WithRowCounts)
+	r1, r2, err := c.TableMetaPair(ctx, tbl1, tbl2, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.NotNil(t, r1.Meta)
 	require.NotNil(t, r2.Meta)
@@ -339,7 +339,7 @@ func TestCache_TableMetaPair_parallelError(t *testing.T) {
 	// fetch path, both legs error, g.Wait returns an error.
 	tbl1 := source.Table{Handle: "@nope1", Name: "t1"}
 	tbl2 := source.Table{Handle: "@nope2", Name: "t2"}
-	_, _, err := c.TableMetaPair(ctx, tbl1, tbl2, driver.WithRowCounts)
+	_, _, err := c.TableMetaPair(ctx, tbl1, tbl2, driver.MetadataOpts{})
 	require.Error(t, err)
 }
 
@@ -347,7 +347,7 @@ func TestCache_SourceMetaPair(t *testing.T) {
 	c, src := newCacheWithSL3(t)
 	ctx := context.Background()
 
-	md1, md2, err := c.SourceMetaPair(ctx, src, src, driver.WithRowCounts)
+	md1, md2, err := c.SourceMetaPair(ctx, src, src, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.NotNil(t, md1)
 	require.NotNil(t, md2)
@@ -405,10 +405,10 @@ func TestCache_fetch_openError(t *testing.T) {
 	_, err = c.TableNames(ctx, "@bad")
 	require.Error(t, err)
 
-	_, err = c.SourceMeta(ctx, "@bad", driver.WithRowCounts)
+	_, err = c.SourceMeta(ctx, "@bad", driver.MetadataOpts{})
 	require.Error(t, err)
 
-	_, err = c.TableMeta(ctx, source.Table{Handle: "@bad", Name: sakila.TblActor}, driver.WithRowCounts)
+	_, err = c.TableMeta(ctx, source.Table{Handle: "@bad", Name: sakila.TblActor}, driver.MetadataOpts{})
 	require.Error(t, err)
 }
 
@@ -446,10 +446,10 @@ func TestCache_fetch_queryError(t *testing.T) {
 	_, err = c.TableNames(ctx, "@corrupt")
 	require.Error(t, err)
 
-	_, err = c.SourceMeta(ctx, "@corrupt", driver.WithRowCounts)
+	_, err = c.SourceMeta(ctx, "@corrupt", driver.MetadataOpts{})
 	require.Error(t, err)
 
-	_, err = c.TableMeta(ctx, source.Table{Handle: "@corrupt", Name: sakila.TblActor}, driver.WithRowCounts)
+	_, err = c.TableMeta(ctx, source.Table{Handle: "@corrupt", Name: sakila.TblActor}, driver.MetadataOpts{})
 	require.Error(t, err)
 }
 
@@ -486,10 +486,10 @@ func TestCache_fetch_driverError(t *testing.T) {
 	_, err = c.TableNames(ctx, src.Handle)
 	require.Error(t, err)
 
-	_, err = c.SourceMeta(ctx, src.Handle, driver.WithRowCounts)
+	_, err = c.SourceMeta(ctx, src.Handle, driver.MetadataOpts{})
 	require.Error(t, err)
 
-	_, err = c.TableMeta(ctx, source.Table{Handle: src.Handle, Name: sakila.TblActor}, driver.WithRowCounts)
+	_, err = c.TableMeta(ctx, source.Table{Handle: src.Handle, Name: sakila.TblActor}, driver.MetadataOpts{})
 	require.Error(t, err)
 }
 
@@ -515,7 +515,7 @@ func TestCache_SourceMeta_brokenView(t *testing.T) {
 	c := mdcache.New(th.Log(), coll, th.Grips())
 	t.Cleanup(func() { _ = c.Close() })
 
-	md, err := c.SourceMeta(th.Context, src.Handle, driver.WithRowCounts)
+	md, err := c.SourceMeta(th.Context, src.Handle, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.NotNil(t, md)
 	view := md.Table("broken")
@@ -537,7 +537,7 @@ func TestCache_SourceMeta_notExist(t *testing.T) {
 	c := mdcache.New(th.Log(), coll, th.Grips())
 	t.Cleanup(func() { _ = c.Close() })
 
-	md, err := c.SourceMeta(th.Context, src.Handle, driver.WithRowCounts)
+	md, err := c.SourceMeta(th.Context, src.Handle, driver.MetadataOpts{})
 	require.ErrorContains(t, err, "sqlite_master")
 	require.Nil(t, md)
 	require.ErrorAs(t, err, new(*driver.NotExistError))
@@ -685,15 +685,15 @@ func TestCache_TableMetaPair_failureDoesNotCancelPeer(t *testing.T) {
 	badTbl := source.Table{Handle: bad.Handle, Name: sakila.TblActor}
 	goodTbl := source.Table{Handle: good.Handle, Name: sakila.TblActor}
 
-	_, _, err := c.TableMetaPair(th.Context, badTbl, goodTbl, driver.WithRowCounts)
+	_, _, err := c.TableMetaPair(th.Context, badTbl, goodTbl, driver.MetadataOpts{})
 	require.Error(t, err)
 	require.False(t, errz.IsErrContext(err), "want the fetch error, not a context error: %v", err)
 
-	r, err := c.TableMeta(th.Context, goodTbl, driver.WithRowCounts)
+	r, err := c.TableMeta(th.Context, goodTbl, driver.MetadataOpts{})
 	require.NoError(t, err, "the peer fetch must not be cached as canceled")
 	require.NotNil(t, r.Meta)
 
-	_, _, err = c.TableMetaPair(th.Context, badTbl, goodTbl, driver.WithRowCounts)
+	_, _, err = c.TableMetaPair(th.Context, badTbl, goodTbl, driver.MetadataOpts{})
 	require.Error(t, err)
 	require.False(t, errz.IsErrContext(err), "want the fetch error, not a context error: %v", err)
 }

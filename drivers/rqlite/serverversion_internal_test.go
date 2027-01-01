@@ -103,12 +103,12 @@ func TestOverviewVersionProbe(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	src := &source.Source{Location: location.Parse(drivertype.Rqlite, "rqlite://"+strings.TrimPrefix(srv.URL, "http://"))}
-	md, err := getSourceMetadata(ctx, src, db, true, driver.WithRowCounts)
+	md, err := getSourceMetadata(ctx, src, db, true, driver.MetadataOpts{})
 	srv.Close()
 	require.ErrorIs(t, err, cause)
 	require.Nil(t, md)
 
-	md, err = getSourceMetadata(t.Context(), src, db, true, driver.WithRowCounts)
+	md, err = getSourceMetadata(t.Context(), src, db, true, driver.MetadataOpts{})
 	require.NoError(t, err)
 	require.Empty(t, md.DBVersion)
 	require.NotNil(t, md.DBDialect)

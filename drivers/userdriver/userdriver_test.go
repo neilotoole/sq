@@ -35,11 +35,11 @@ func TestDriver(t *testing.T) {
 
 			grip := th.Open(src)
 
-			srcMeta, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+			srcMeta, err := grip.SourceMetadata(th.Context, false, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.True(t, stringz.InSlice(srcMeta.TableNames(), tc.tbl))
 
-			tblMeta, err := grip.TableMetadata(th.Context, tc.tbl, driver.WithRowCounts)
+			tblMeta, err := grip.TableMetadata(th.Context, tc.tbl, driver.MetadataOpts{})
 			require.NoError(t, err)
 			require.Equal(t, tc.tbl, tblMeta.Name)
 

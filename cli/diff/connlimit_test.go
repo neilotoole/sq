@@ -337,7 +337,7 @@ SELECT CASE WHEN i = 2 THEN abs(-9223372036854775807 - 1) ELSE i END AS x FROM s
 	require.NoError(t, ru.Config.Collection.Add(right))
 	ru.Out = &bytes.Buffer{}
 	_, _, err := ru.MDCache.TableMetaPair(ctx,
-		source.Table{Handle: left.Handle, Name: "a"}, source.Table{Handle: right.Handle, Name: "a"}, driver.NoRowCounts)
+		source.Table{Handle: left.Handle, Name: "a"}, source.Table{Handle: right.Handle, Name: "a"}, driver.MetadataOpts{SkipRowCounts: true})
 	require.NoError(t, err)
 
 	cfg := &diff.Config{
