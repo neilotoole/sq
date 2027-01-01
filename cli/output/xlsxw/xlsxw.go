@@ -488,15 +488,14 @@ func (w *recordWriter) setText(col int, cell, text string) error {
 }
 
 // cellText returns text as it must be passed to excelize: see hideEscapes. It returns
-// an error if the text is too long for a cell, including its escapes in the file.
-// Without that check, excelize would cut the text, and not return an error.
+// an error if the text is too long for a cell. Without that check, excelize would cut
+// the text, and not return an error. The escapes that the text will have in the file
+// don't count. Excel's own files have them too, so its limit should be for the text
+// itself, but that's not tested in Excel.
 func cellText(text string) (string, error) {
 	const maxLen = excelize.TotalCellChars
 	if n := utf16Len(text); n > maxLen {
 		return "", errz.Errorf("text has %d characters, but Excel allows %d", n, maxLen)
-	}
-	if n := utf16Len(escapeText(text)); n > maxLen {
-		return "", errz.Errorf("text has %d characters when escaped, but Excel allows %d", n, maxLen)
 	}
 	return hideEscapes(text), nil
 }

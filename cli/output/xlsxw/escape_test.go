@@ -164,14 +164,42 @@ func TestRecordWriter_Escape_ColumnName(t *testing.T) {
 	require.Equal(t, []string{"a\x01_x0041_\ufffdb"}, readTexts(t, buf.Bytes(), 1))
 }
 
-// TestRecordWriter_Escape_LongText verifies that text that's too long only once it's
-// escaped is an error. excelize would cut it.
+// TestRecordWriter_Escape_LongText verifies that escapes don't count toward the limit
+// for a cell's text, even though they make it longer in the file.
 func TestRecordWriter_Escape_LongText(t *testing.T) {
-	fits := strings.Repeat("x", 32760) + "\x01"
-	require.Equal(t, []string{fits}, readTexts(t, writeTexts(t, fits), 1))
+	text := strings.Repeat("\x1b_x0041_", 4095) + strings.Repeat("x", 7)
+	require.Len(t, text, 32767)
+	require.True(t, text == readTexts(t, writeTexts(t, text), 1)[0], "the text should be unchanged")
 
 	w := xlsxw.NewRecordWriter(&bytes.Buffer{}, output.NewPrinting())
 	require.NoError(t, w.Open(t.Context(), newWorkbookMeta(kind.Text)))
-	require.EqualError(t, w.WriteRecords(t.Context(), []record.Record{{"x" + fits}}),
-		"excel: column {text}: cell A2: text has 32768 characters when escaped, but Excel allows 32767")
+	require.EqualError(t, w.WriteRecords(t.Context(), []record.Record{{text + "x"}}),
+		"excel: column {text}: cell A2: text has 32768 characters, but Excel allows 32767")
+}
+
+// TestWorkbook_Escape verifies that text is escaped once if there are several
+// worksheets, which share their strings.
+func TestWorkbook_Escape(t *testing.T) {
+	texts := []string{"_x0041_", "a\x01b", "_x005F_x0041_"}
+	sheets := []string{"data", "data2", "data3"}
+	buf := &bytes.Buffer{}
+	book := xlsxw.NewWorkbook(buf, output.NewPrinting())
+	for range sheets {
+		w := book.NewRecordWriter()
+		require.NoError(t, w.Open(t.Context(), newWorkbookMeta(kind.Text)))
+		for _, text := range texts {
+			require.NoError(t, w.WriteRecords(t.Context(), []record.Record{{text}}))
+		}
+		require.NoError(t, w.Close(t.Context()))
+	}
+	require.NoError(t, book.Write())
+
+	xl, err := excelize.OpenReader(buf)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, xl.Close()) }()
+	for _, sheet := range sheets {
+		rows, err := xl.GetRows(sheet)
+		require.NoError(t, err)
+		require.Equal(t, [][]string{{"text"}, {texts[0]}, {texts[1]}, {texts[2]}}, rows, sheet)
+	}
 }
