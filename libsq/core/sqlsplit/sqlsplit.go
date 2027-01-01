@@ -1146,6 +1146,10 @@ type verbScanner struct {
 
 	// copiesStdin is true for a statement such as "COPY t FROM STDIN".
 	copiesStdin bool
+
+	// maybeName is true if verb is a SELECT after a WITH clause, which can turn out
+	// to be a name in the clause. See Rules.OnlyQueryAfterWith.
+	maybeName bool
 }
 
 // token returns true if tok is the statement's verb.
@@ -1170,16 +1174,24 @@ func (v *verbScanner) token(kind tokenKind, tok string) (isVerb bool) {
 		v.depth++
 	case tok == ")":
 		v.depth--
-	case kind != tokWord || v.depth > 0:
+	case v.depth > 0:
+	case v.maybeName && v.verb == "INSERT" && strings.EqualFold(v.prev, "OUTFILE") &&
+		strings.EqualFold(v.prev2, "INTO") && IsClickHouseString(tok):
+		// As in "WITH 1 AS a SELECT a insert INTO OUTFILE 'b'". Without a string, OUTFILE is
+		// the name of a table.
+		v.verb = "SELECT"
+	case kind != tokWord:
 	case !v.started:
 		v.verb = strings.ToUpper(tok)
 		return true
+	case (v.verb == "WITH" || v.maybeName) && v.rules.OnlyQueryAfterWith &&
+		strings.EqualFold(tok, "INTO") && strings.EqualFold(v.prev, "INSERT"):
+		// If there was a SELECT before, it was a name, as in "WITH 1 AS select, 1 + select
+		// AS a INSERT INTO t SELECT a".
+		v.verb = "INSERT"
 	case v.verb == "WITH" && v.rules.OnlyQueryAfterWith:
-		switch {
-		case strings.EqualFold(tok, "INTO") && strings.EqualFold(v.prev, "INSERT"):
-			v.verb = "INSERT"
-		case strings.EqualFold(tok, "SELECT") && !isAnyOf(v.prev, "WITH", "RECURSIVE", ",", "AS"):
-			v.verb = "SELECT"
+		if strings.EqualFold(tok, "SELECT") && !isAnyOf(v.prev, "WITH", "RECURSIVE", ",", "AS") {
+			v.verb, v.maybeName = "SELECT", true
 			return true
 		}
 	case v.verb == "WITH":
@@ -1193,6 +1205,20 @@ func (v *verbScanner) token(kind tokenKind, tok string) (isVerb bool) {
 		v.copiesStdin = true
 	}
 	return false
+}
+
+// done returns true if no token that follows can change verb.
+func (v *verbScanner) done() bool {
+	switch {
+	case !v.started, v.verb == "WITH", v.verb == "EXECUTE" && v.rules.ExecuteAs:
+		return false
+	case !v.maybeName:
+		return true
+	default:
+		// After "INSERT INTO", a file can follow. See token.
+		return v.verb == "INSERT" && !strings.EqualFold(v.prev, "INTO") &&
+			(!strings.EqualFold(v.prev, "OUTFILE") || !strings.EqualFold(v.prev2, "INTO"))
+	}
 }
 
 // isAfterUser returns true if tok starts the statement that follows a clause such
