@@ -5,8 +5,8 @@ primary extension points for adding database support. How to write a driver is i
 [DRIVERS.md](./DRIVERS.md); how SLQ is parsed is in [GRAMMAR.md](./GRAMMAR.md).
 
 `sq` supports eleven SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
-`clickhouse`, `oracle`, `databricks`, `cassandra`, `bigquery`) and six document types (`csv`, `tsv`,
-`json`, `jsona`, `jsonl`, `xlsx`). The full set is enumerated in
+`clickhouse`, `oracle`, `databricks`, `cassandra`, `bigquery`) and seven document types (`csv`,
+`tsv`, `json`, `jsona`, `jsonl`, `xlsx`, `parquet`). The full set is enumerated in
 [`libsq/source/drivertype`](../libsq/source/drivertype/drivertype.go).
 
 Code is referenced by file and symbol rather than copied here, so read the source for signatures.
@@ -245,7 +245,7 @@ classDiagram
     note for `run.Run` "CLI execution context with
      all injectable resources"
     note for `postgres.driveri` "One of eleven SQL drivers.
-     Document drivers (csv, json, xlsx)
+     Document drivers (csv, json, xlsx, parquet)
      implement Driver only"
     note for `tablew.recordWriter` "One of the output formats:
      text, json, jsona, jsonl, csv, tsv,
@@ -487,7 +487,8 @@ The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go),
 - **`Grip`** is an open source: its `*sql.DB`, its `SQLDriver` and its metadata. Its `QualifyTable`
   decides the name that a query uses for one of the source's tables. Its `BackingSource` says which
   database holds the data, and whether that's open read-only. For a document source, that's the
-  database that the document was ingested into. `driver.Grips` caches connections by source handle,
+  database that the document was ingested into, or the in-memory DuckDB that reads a Parquet file.
+  `driver.Grips` caches connections by source handle,
   catalog and schema overrides, and access mode. It also manages the scratch databases that document
   drivers ingest into (`OpenIngest`), and those that execute queries, such as cross-source joins
   (`NewScratch`).
@@ -502,7 +503,8 @@ Every driver `sq` ships is registered with the `driver.Registry` in `FinishRunIn
 [`cli/run.go`](../cli/run.go), which is the definitive list. SQL drivers' providers take only a
 logger. Document drivers' providers also take an `Ingester` and `Files`, because they ingest into
 a scratch database rather than querying in place, and each registers a type detector so that
-`sq add` can infer the type from the file. User-defined drivers from config are registered there
+`sq add` can infer the type from the file. Parquet is the exception: it isn't ingested, so its provider
+takes the registry instead of an `Ingester`, to get the DuckDB driver. User-defined drivers from config are registered there
 too. The test harness registers the same providers in [`testh/testh.go`](../testh/testh.go).
 
 ## Query Building & Rendering

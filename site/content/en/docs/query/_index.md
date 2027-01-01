@@ -22,7 +22,8 @@ Behind the scenes, nearly all `sq` queries execute against a SQL database. This 
 [document sources](/docs/source#document-source) such as [CSV](/docs/drivers/csv)
 or [XLSX](/docs/drivers/xlsx). For those document
 sources, `sq` loads the source data into an [ingest database](/docs/source#ingest),
-and executes the query against that database. The main exception is
+and executes the query against that database. For [Parquet](/docs/drivers/parquet), DuckDB queries
+the file directly instead. The main exception is
 [Cassandra](/docs/drivers/cassandra#queries), which doesn't use SQL.
 
 {{< alert icon="👉" >}}
@@ -150,11 +151,11 @@ $ sq --src @sakila/pg --src.schema inventory.public '.products'
 Data piped into `sq` becomes a source with the handle `@stdin`. You don't need to
 [`sq add`](/docs/cmd/add) it, and it isn't saved to your config. Its tables depend on the format:
 
-| Format                         | Tables                            |
-| ------------------------------ | --------------------------------- |
-| CSV, TSV, JSON, JSONA or JSONL | One table, `.data`                |
-| Excel workbook                 | One table per sheet that has data |
-| SQLite or DuckDB database file | The database's own tables         |
+| Format                                  | Tables                            |
+| --------------------------------------- | --------------------------------- |
+| CSV, TSV, JSON, JSONA, JSONL or Parquet | One table, `.data`                |
+| Excel workbook                          | One table per sheet that has data |
+| SQLite or DuckDB database file          | The database's own tables         |
 
 ```shell
 $ cat actor.csv | sq '@stdin.data | .first_name, .last_name | .[0:3]'

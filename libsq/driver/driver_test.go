@@ -600,7 +600,7 @@ func TestSQLDriver_PrepareUpdateStmt(t *testing.T) { //nolint:tparallel
 
 func TestDriver_Ping(t *testing.T) {
 	testCases := sakila.AllHandles()
-	testCases = append(testCases, sakila.CSVActor, sakila.CSVActorHTTP)
+	testCases = append(testCases, sakila.CSVActor, sakila.CSVActorHTTP, sakila.ParquetActor)
 
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
@@ -618,7 +618,7 @@ func TestDriver_Ping(t *testing.T) {
 func TestDriver_Open(t *testing.T) {
 	t.Parallel()
 	testCases := sakila.AllHandles()
-	testCases = append(testCases, sakila.CSVActor, sakila.CSVActorHTTP)
+	testCases = append(testCases, sakila.CSVActor, sakila.CSVActorHTTP, sakila.ParquetActor)
 
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
@@ -657,6 +657,7 @@ var coreDrivers = []drivertype.Type{
 	drivertype.JSONA,
 	drivertype.JSONL,
 	drivertype.XLSX,
+	drivertype.Parquet,
 }
 
 // sqlDrivers is a slice of the SQL driver types.
@@ -682,6 +683,7 @@ var docDrivers = []drivertype.Type{
 	drivertype.JSONA,
 	drivertype.JSONL,
 	drivertype.XLSX,
+	drivertype.Parquet,
 }
 
 func TestRegistry_DriversMetadata_All(t *testing.T) {

@@ -209,12 +209,20 @@ func valueForms(v string) []string {
 		url.PathEscape(v),
 		(&url.URL{Path: v}).EscapedPath(), // Like PathEscape, but it keeps each "/".
 		strings.TrimPrefix(url.UserPassword("", v).String(), ":"),
+		s3Escape(v),
+		strings.ReplaceAll(s3Escape(v), "%2F", "/"), // As in the key of an S3 object.
 	} {
 		forms = append(forms, encoded, lowerHex(encoded))
 	}
 
 	slices.Sort(forms)
 	return slices.Compact(forms)
+}
+
+// s3Escape returns s percent-encoded as in a request to S3, which encodes more than package url does
+// in a path, such as a "+".
+func s3Escape(s string) string {
+	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
 }
 
 // unquoted returns s without its first and last bytes, which are quotes.

@@ -1,0 +1,133 @@
+package parquet
+
+import (
+	"context"
+	"database/sql"
+	"log/slog"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/files"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/metadata"
+)
+
+var _ driver.Grip = (*grip)(nil)
+
+// grip implements driver.Grip for a Parquet source. It wraps an in-memory
+// DuckDB grip that holds a "data" view pointing at read_parquet(<path>).
+// SourceMetadata is rewritten so the source reports as drivertype.Parquet
+// rather than the underlying DuckDB, and the "data" view reports as a table
+// (see asMonotable).
+type grip struct {
+	log    *slog.Logger
+	src    *source.Source
+	files  *files.Files
+	dbGrip driver.Grip
+}
+
+// DB implements driver.Grip.
+func (g *grip) DB(ctx context.Context) (*sql.DB, error) {
+	db, err := g.dbGrip.DB(ctx)
+	return db, errw(err)
+}
+
+// SQLDriver implements driver.Grip.
+func (g *grip) SQLDriver() driver.SQLDriver {
+	return g.dbGrip.SQLDriver()
+}
+
+// Source implements driver.Grip.
+func (g *grip) Source() *source.Source {
+	return g.src
+}
+
+// BackingSource implements driver.Grip.
+func (g *grip) BackingSource() (src *source.Source, readOnly bool) {
+	return g.dbGrip.BackingSource()
+}
+
+// QualifyTable implements driver.Grip.
+func (g *grip) QualifyTable(tblName string) tablefq.T {
+	return g.dbGrip.QualifyTable(tblName)
+}
+
+// SourceMetadata implements driver.Grip.
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
+	md, err := g.dbGrip.SourceMetadata(ctx, noSchema, counts)
+	if err != nil {
+		return nil, errw(err)
+	}
+
+	md.Handle = g.src.Handle
+	md.Driver = drivertype.Parquet
+	md.Location = g.src.Location
+	md.Name = g.src.Location.Short()
+	md.FQName = md.Name
+	for _, tbl := range md.Tables {
+		asMonotable(tbl)
+	}
+	md.RecomputeTableCounts()
+
+	if isRemote(g.src.Location.Reveal()) {
+		// DuckDB's httpfs reads remote files directly, so sq's download cache
+		// never holds them and files.Filesize can't report a size. Leave it nil
+		// rather than make an extra request to find it.
+		md.Size = nil
+		return md, nil
+	}
+
+	size, err := g.files.Filesize(ctx, g.src)
+	if err != nil {
+		return nil, err
+	}
+	md.Size = &size
+	return md, nil
+}
+
+// TableMetadata implements driver.Grip.
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
+	if tblName != source.MonotableName {
+		return nil, errz.Errorf("parquet: table name should be %q, but got: %s",
+			source.MonotableName, tblName)
+	}
+	md, err := g.dbGrip.TableMetadata(ctx, tblName, counts)
+	if err != nil {
+		return nil, errw(err)
+	}
+	asMonotable(md)
+	return md, nil
+}
+
+// asMonotable makes the "data" view that backs a parquet source report as a
+// table, like the monotable of the other document drivers. The view is how
+// the driver reads the file (lazily, with pushdown), not something the user
+// created, so TableType says "table" while DBTableType keeps DuckDB's "VIEW".
+// ViewDefinition is cleared: it holds sq's own read_parquet SQL, and the
+// path or URL in it is already in the source's location.
+func asMonotable(tbl *metadata.Table) {
+	if tbl == nil || tbl.Name != source.MonotableName {
+		return
+	}
+	tbl.TableType = sqlz.TableTypeTable
+	tbl.ViewDefinition = ""
+}
+
+// DBSemver implements driver.Grip.
+func (g *grip) DBSemver(ctx context.Context) (string, error) {
+	ver, err := g.dbGrip.DBSemver(ctx)
+	return ver, errw(err)
+}
+
+// Close implements driver.Grip.
+func (g *grip) Close() error {
+	g.log.Debug(lgm.CloseDB, lga.Handle, g.src.Handle)
+	return errw(g.dbGrip.Close())
+}

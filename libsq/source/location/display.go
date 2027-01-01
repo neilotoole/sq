@@ -125,7 +125,7 @@ func isIPv6(host string) bool {
 // bytes as NUL. The path of a file is as it's typed, even if it's in a SQLite "file:" URI.
 func (p parsed) value(pt part) string {
 	text := p.shape[pt.start:pt.end]
-	if pt.kind == partPath && p.syntax == syntaxFile {
+	if pt.kind == partPath && (p.syntax == syntaxFile || p.objectStore) {
 		return text
 	}
 	switch p.syntax {
@@ -333,8 +333,11 @@ func (p parsed) userTail(user span) span {
 // isTokenUser returns true if the user of a Databricks URL is probably the access token, which
 // should be the password. The user is always "token", so if it's something else and there's no
 // password, the token was typed in its place. The user in the HTTP URL of a file can always be a
-// token.
+// token, other than Azure's "abfss://container@account/file", where it's the container.
 func (p parsed) isTokenUser(user span) bool {
+	if p.objectStore && hasScheme(p.shape, "abfss", true) && p.shape[user.end] == '@' {
+		return false
+	}
 	if p.syntax == syntaxHTTP {
 		name := p.shape[user.start:user.end]
 		return name != "" && !isPlaceholders(name)

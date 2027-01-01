@@ -24,6 +24,7 @@ type urlRules struct {
 	noFragment bool // a "#" with text after it is an error
 	anyCase    bool // the scheme can have upper-case letters
 	semicolons bool // a ";" in a param is ordinary, but net/url drops the param
+	rawPath    bool // a "%" in the path or fragment is ordinary
 }
 
 // urlGrammars has the rules for each driver whose locations are read by parseURL.
@@ -92,7 +93,11 @@ func (p *parsed) parseURL(rules urlRules) *syntaxError {
 	if i := strings.IndexFunc(s[login.start:login.end], isNotLoginRune); i >= 0 {
 		return &syntaxError{"character must be percent-encoded", login.start + i}
 	}
-	for _, sp := range []span{login, path, fragment} {
+	encoded := []span{login, path, fragment}
+	if rules.rawPath {
+		encoded = encoded[:1]
+	}
+	for _, sp := range encoded {
 		if _, err := decodeURL(s, sp, false); err != nil {
 			return err
 		}

@@ -450,7 +450,9 @@ A _document source_ is a source backed by a document or file such as [CSV](/docs
 For example, `sq` doesn't provide a mechanism to [insert](/docs/output#insert) query
 results into an Excel file.
 
-A document source's location can be a local file path, or an HTTP URL. For example:
+A document source's location can be a local file path, or an HTTP URL. A
+[Parquet](/docs/drivers/parquet#s3-and-other-remotes) file can also be in an object store, such as
+S3. For example:
 
 ```shell
 # Local file path
@@ -465,6 +467,9 @@ $ sq add https://sq.io/testdata/actor.csv
 Before `sq` can query a document source, it _ingests_ the data into a local database, the "ingest
 DB". You don't need to manage this database. `sq` creates it, [caches](#cache) it, and uses it again
 the next time. If the document changes on disk, `sq` notices, and ingests it again.
+
+[Parquet](/docs/drivers/parquet) is the exception. [DuckDB](/docs/drivers/duckdb) can query a Parquet
+file directly, so `sq` doesn't ingest, [download](#download) or [cache](#cache) it.
 
 You can also pipe data into `sq`:
 
@@ -511,7 +516,7 @@ You can change this behavior:
 
 ### Cache
 
-Each document source has its own on-disk cache, in a subdirectory of the main `sq`
+Each document source, except [Parquet](/docs/drivers/parquet), has its own on-disk cache, in a subdirectory of the main `sq`
 [cache dir](/docs/cmd/cache-location). It holds the [ingest DB](#ingest) and, for a remote source,
 the [downloaded](#download) document.
 

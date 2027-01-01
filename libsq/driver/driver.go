@@ -504,8 +504,8 @@ type Metadata struct {
 	// ReadOnly is true if sq's own write operations on the driver's sources
 	// return a [FeatureUnavailableError] matching [errors.ErrUnsupported].
 	// See [Metadata.CheckWritable]. The document drivers (CSV, TSV, the JSON
-	// drivers, XLSX and user-defined drivers) are read-only: a write would
-	// change only the source's ingest cache, not the document. The field
+	// drivers, XLSX, Parquet and user-defined drivers) are read-only: a write would
+	// change at most the source's ingest cache, not the document. The field
 	// isn't shown in "sq driver ls" output.
 	ReadOnly bool `json:"-" yaml:"-"`
 

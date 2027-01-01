@@ -90,6 +90,7 @@ with [document source](#document-source).
 A [document source](/docs/source#document-source) is a source backed by a document or file, such as
 [CSV](/docs/drivers/csv) or [XLSX](/docs/drivers/xlsx). Its location can be a local filepath or an
 [HTTP URL](/docs/source#download), and `sq` automatically [ingests](/docs/source#ingest) its data.
+[Parquet](/docs/drivers/parquet) is the exception: `sq` queries the file directly.
 
 Some functionality isn't available for document sources. For example, `sq` can't insert query
 results into a CSV file. Contrast with [SQL source](#sql-source).

@@ -129,12 +129,12 @@ func TestJSONSchema(t *testing.T) {
 	})
 	t.Run("config-options", func(t *testing.T) { testConfigOptionSchemas(t, v) })
 	t.Run("config-theme", func(t *testing.T) { testConfigThemeOutputSchemas(t, v) })
-	for _, h := range append(sakila.AllHandles(), sakila.CSVActor, sakila.TSVActor) {
+	for _, h := range append(sakila.AllHandles(), sakila.CSVActor, sakila.TSVActor, sakila.ParquetActor) {
 		t.Run(h, func(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(h)
 			table := "actor"
-			if h == sakila.CSVActor || h == sakila.TSVActor {
+			if h == sakila.CSVActor || h == sakila.TSVActor || h == sakila.ParquetActor {
 				table = source.MonotableName
 			}
 			for _, mode := range []string{"source", "table", "overview", "dbprops", "catalogs", "schemata"} {

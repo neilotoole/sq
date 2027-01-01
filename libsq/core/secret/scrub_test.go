@@ -30,6 +30,8 @@ func TestScrubber(t *testing.T) {
 		// Encoded and quoted forms.
 		{[]string{"p@ss w#rd"}, "p%40ss+w%23rd p%40ss%20w%23rd p@ss%20w%23rd", "xxxxx xxxxx xxxxx"},
 		{[]string{"a/b:c"}, "a%2Fb%3Ac a%2fb%3ac", "xxxxx xxxxx"},
+		// As in the key of an S3 object.
+		{[]string{"a/b+c d=e"}, "a/b%2Bc%20d%3De a%2Fb%2Bc%20d%3De", "xxxxx xxxxx"},
 		// The path of a URL, where a "/" isn't escaped.
 		{[]string{"/t0k en9/é"}, "http://h/t0k%20en9/%C3%A9?q /t0k%20en9/%c3%a9", "http://hxxxxx?q xxxxx"},
 		{[]string{"tab\there\"q"}, `"tab\there\"q"`, `"xxxxx"`},

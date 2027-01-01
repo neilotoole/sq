@@ -206,6 +206,20 @@ func ParseFields(loc string) (*Fields, error) {
 		return parseHTTP(loc, fields)
 	}
 
+	if scheme, rest, ok := cutObjectStore(loc); ok {
+		// DriverType is left unset, so that the file extension determines the
+		// driver.
+		rest = rest[:indexFrom(rest, 0, "?#")]
+		bucket, key, _ := strings.Cut(rest, "/")
+		if bucket = bucket[strings.LastIndexByte(bucket, '@')+1:]; bucket == "" {
+			return nil, errz.New("parse location: object store URL has no bucket")
+		}
+		fields.Scheme = scheme
+		fields.Hostname = bucket
+		fields.Name, fields.Ext = urlPathNameExt("/" + key)
+		return fields, nil
+	}
+
 	// sqlite3 and duckdb are special cases: they are file-based DBs and their
 	// URIs don't follow the network-URL pattern used by postgres/mysql/etc.
 	const (
@@ -388,9 +402,7 @@ func parseHTTP(loc string, fields *Fields) (*Fields, error) {
 		fields.Port = int(portNumber)
 	}
 
-	name := path.Base(u.Path)
-	fields.Ext = path.Ext(name)
-	fields.Name = strings.TrimSuffix(name, fields.Ext)
+	fields.Name, fields.Ext = urlPathNameExt(u.Path)
 	return fields, nil
 }
 
@@ -541,6 +553,46 @@ func KindOf(loc string) Kind {
 		return KindUnknown
 	}
 	return KindFile
+}
+
+// objectStoreSchemes are the URL schemes of the object stores that DuckDB
+// reads directly: s3, s3a, s3n, gs, gcs, r2 and hf via its httpfs extension,
+// and az, azure and abfss via its azure extension.
+var objectStoreSchemes = map[string]struct{}{
+	"s3": {}, "s3a": {}, "s3n": {}, "gs": {}, "gcs": {}, "r2": {}, "hf": {},
+	"az": {}, "azure": {}, "abfss": {},
+}
+
+// IsObjectStore returns true if loc is an object-store URL, such as s3://bucket/key.parquet. Case
+// doesn't matter in the scheme. Package files can't read such a location: only a driver that gives
+// it to DuckDB can.
+func IsObjectStore(loc string) bool {
+	_, _, ok := cutObjectStore(loc)
+	return ok
+}
+
+// cutObjectStore returns the scheme of an object-store URL in lower case, and what follows its
+// "://". It returns false if loc isn't one. The rest isn't parsed as a URL, because to DuckDB it's a
+// bucket and a key, and a "%" in the key is literal.
+func cutObjectStore(loc string) (scheme, rest string, ok bool) {
+	scheme, rest, ok = strings.Cut(loc, "://")
+	if !ok {
+		return "", "", false
+	}
+	scheme = strings.ToLower(scheme)
+	if _, ok = objectStoreSchemes[scheme]; !ok {
+		return "", "", false
+	}
+	return scheme, rest, true
+}
+
+// urlPathNameExt returns the base name of the URL path p, without its
+// extension, and the extension. For "/path/to/sakila.xlsx" it returns
+// "sakila" and ".xlsx".
+func urlPathNameExt(p string) (name, ext string) {
+	name = path.Base(p)
+	ext = path.Ext(name)
+	return name[:len(name)-len(ext)], ext
 }
 
 // IsURL returns true if t is KindHTTP or KindSQL.

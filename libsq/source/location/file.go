@@ -28,7 +28,8 @@ func isDocument(typ drivertype.Type) bool {
 // be in any form, and more of it is masked.
 func isUnknown(typ drivertype.Type) bool {
 	switch typ { //nolint:exhaustive
-	case drivertype.CSV, drivertype.TSV, drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX:
+	case drivertype.CSV, drivertype.TSV, drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX,
+		drivertype.Parquet:
 		return false
 	default:
 		return !IsServer(typ) && !isFileDB(typ)
@@ -212,7 +213,12 @@ func loginPasswordSpans(text string) [][2]int {
 // shortHTTP returns the last part of the decoded path of text, a file's URL that p was parsed from,
 // or the host if there's no path.
 func (p parsed) shortHTTP(text string) string {
-	base := func(s string) string { return path.Base("/" + decodeEscapes(s)) }
+	base := func(s string) string {
+		if !p.objectStore {
+			s = decodeEscapes(s)
+		}
+		return path.Base("/" + s)
+	}
 	var short string
 	for _, pt := range p.parts {
 		if pt.kind != partHost && pt.kind != partPath {

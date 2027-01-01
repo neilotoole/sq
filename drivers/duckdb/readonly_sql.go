@@ -143,6 +143,29 @@ func isQuery(toks []sqlToken) bool {
 	return i >= 0 && slices.ContainsFunc(queryWords, toks[i].isWord)
 }
 
+// queryPragmas are the pragmas that only return data. Others can change a
+// setting, and some settings name a file that DuckDB then writes, such as
+// profiling_output.
+var queryPragmas = []string{
+	"collations", "database_list", "database_size", "functions", "platform", "show", "show_tables",
+	"show_tables_expanded", "storage_info", "table_info", "user_agent", "version",
+}
+
+// OnlyQueries returns true if each statement in sql, as DuckDB reads it, is a
+// query, an EXPLAIN of one, or a PRAGMA that only returns data.
+//
+// It's for a document that DuckDB reads in place, such as a Parquet file. The
+// database is then an in-memory one, which DuckDB can't open read-only, and a
+// COPY could overwrite the document.
+func OnlyQueries(sql string) bool {
+	return !slices.ContainsFunc(splitSQL(sql), func(toks []sqlToken) bool {
+		toks = explainedStmt(toks)
+		isQueryPragma := len(toks) > 1 && toks[0].isWord("PRAGMA") &&
+			slices.ContainsFunc(queryPragmas, toks[1].isWord)
+		return !isQueryPragma && !isQuery(toks)
+	})
+}
+
 // explainedStmt returns the statement that toks explains, or toks if it isn't an
 // EXPLAIN. That matters because EXPLAIN ANALYZE runs the statement.
 func explainedStmt(toks []sqlToken) []sqlToken {

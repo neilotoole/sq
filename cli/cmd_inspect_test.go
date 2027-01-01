@@ -36,7 +36,7 @@ import (
 )
 
 func TestCmdInspect_DBPropertiesParity(t *testing.T) {
-	for _, handle := range append(sakila.SQLAll(), sakila.CSVActor) {
+	for _, handle := range append(sakila.SQLAll(), sakila.CSVActor, sakila.ParquetActor) {
 		t.Run(handle, func(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(handle)
@@ -379,6 +379,7 @@ func TestCmdInspect_json_yaml(t *testing.T) { //nolint:tparallel
 	}{
 		{sakila.CSVActor, []string{source.MonotableName}},
 		{sakila.TSVActor, []string{source.MonotableName}},
+		{sakila.ParquetActor, []string{source.MonotableName}},
 		{sakila.XLSX, sakila.AllTbls()},
 		{sakila.SL3, sakila.AllTbls()},
 		{sakila.Duck, sakila.AllTbls()},
@@ -502,6 +503,7 @@ func TestCmdInspect_text(t *testing.T) { //nolint:tparallel
 	}{
 		{sakila.CSVActor, []string{source.MonotableName}},
 		{sakila.TSVActor, []string{source.MonotableName}},
+		{sakila.ParquetActor, []string{source.MonotableName}},
 		{sakila.XLSX, sakila.AllTbls()},
 		{sakila.SL3, sakila.AllTbls()},
 		{sakila.Duck, sakila.AllTbls()},

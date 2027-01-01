@@ -23,7 +23,7 @@ const (
 	syntaxODBC     // SQL Server's "odbc:server=db;password={...}"
 	syntaxBigQuery // "bigquery://project/dataset?params"
 	syntaxFile     // the path of a file, which can have params for a database
-	syntaxHTTP     // the "http://" or "https://" URL of a file, or a URL with a scheme that sq doesn't know
+	syntaxHTTP     // the "http://", "https://" or object-store URL of a file, or one with a scheme that sq doesn't know
 )
 
 // partKind is the kind of a part of a location.
@@ -74,6 +74,10 @@ type parsed struct {
 	// password: a param replaces a bad host or port, only some hosts have an "@", or
 	// an "@" in the authority's hosts isn't encoded. For BigQuery, see parseBigQuery.
 	hide bool
+
+	// objectStore is true for the URL of a file in an object store. Its syntax is syntaxHTTP, but a
+	// "%" in the path is literal.
+	objectStore bool
 }
 
 // syntaxError says why a location doesn't parse. It has fixed text, and never
@@ -128,6 +132,9 @@ func (d locData) grammarType() drivertype.Type {
 	if IsPostgresURL(d.text) {
 		return drivertype.Pg
 	}
+	if IsObjectStore(d.text) {
+		return drivertype.Parquet // No other driver can read it.
+	}
 	for _, typ := range []drivertype.Type{drivertype.BigQuery, drivertype.SQLite, drivertype.DuckDB} {
 		if hasScheme(d.text, string(typ), false) {
 			return typ
@@ -149,7 +156,10 @@ func (d locData) grammarType() drivertype.Type {
 // the path if what follows it starts with a slash, or has no "@".
 func (d locData) parse() parsed {
 	p := parsed{typ: d.grammarType()}
+	p.objectStore = p.typ == drivertype.Parquet && IsObjectStore(d.text)
 	switch {
+	case p.objectStore:
+		p.syntax = syntaxHTTP
 	case p.typ == drivertype.None && urlScheme.MatchString(d.text), isDocument(p.typ) && hasHTTPScheme(d.text):
 		p.syntax = syntaxHTTP
 	case p.typ == drivertype.Pg && IsPostgresURL(d.text):
@@ -185,8 +195,9 @@ func (d locData) parse() parsed {
 	case syntaxURL:
 		p.err = p.parseURL(urlGrammars[p.typ])
 	case syntaxHTTP:
-		p.err = p.parseURL(urlRules{needsHost: hasHTTPScheme(d.text)})
-		if !hasHTTPScheme(d.text) {
+		isFile := p.objectStore || hasHTTPScheme(d.text)
+		p.err = p.parseURL(urlRules{needsHost: isFile, rawPath: p.objectStore})
+		if !isFile {
 			// The scheme can be part of the login, as in "token123://pw@h". And there can be params before
 			// the "?", as in "foo://h;token=x".
 			p.hide = p.userinfo || strings.Contains(p.shape[:indexFrom(p.shape, 0, "?#")], "=")

@@ -56,6 +56,7 @@ $ sq add --driver=sqlite3 ./sakila.db --handle @sakila/sl3
 
 `sq` has driver-type detection for [SQLite](/docs/drivers/sqlite),
 [DuckDB](/docs/drivers/duckdb), [Excel](/docs/drivers/xlsx),
+[Parquet](/docs/drivers/parquet),
 the three [JSON](/docs/drivers/json/) variants
 ([JSON](/docs/drivers/json/#json), [JSONA](/docs/drivers/json/#json-array), [JSONL](/docs/drivers/json/#json-lines)),
 and [CSV](/docs/drivers/csv)/[TSV](/docs/drivers/csv).
