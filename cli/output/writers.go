@@ -244,6 +244,47 @@ type ConfigWriter interface {
 	CacheStat(loc string, enabled bool, size int64) error
 }
 
+// TblCopyResult describes the result of "sq tbl copy".
+type TblCopyResult struct {
+	// RowsAffected is the number of rows copied, or nil when data was not
+	// copied or the driver cannot report a row count.
+	RowsAffected *int64
+	// Target is the handle of the source that holds both tables.
+	Target string
+	// FromTable is the name of the table that was copied.
+	FromTable string
+	// ToTable is the name of the new table.
+	ToTable string
+	// DataCopied is true if the table's rows were copied, and false if only
+	// its structure was.
+	DataCopied bool
+}
+
+// TblTruncateResult describes the result of truncating one table in
+// "sq tbl truncate".
+type TblTruncateResult struct {
+	// RowsAffected is the number of rows removed, or nil when the driver
+	// cannot report a row count.
+	RowsAffected *int64
+	// Target is the source handle.
+	Target string
+	// Table is the table name.
+	Table string
+}
+
+// TblWriter outputs the results of "sq tbl copy" and "sq tbl truncate".
+type TblWriter interface {
+	// Copied outputs the result of "sq tbl copy".
+	Copied(result TblCopyResult) error
+	// Truncated reports that "sq tbl truncate" truncated a table. It's called
+	// after each one. The implementation can write the result immediately, or
+	// hold it until TruncateDone.
+	Truncated(result TblTruncateResult) error
+	// TruncateDone is called once after the last call to Truncated, even if
+	// the command failed partway. It writes nothing if there were no results.
+	TruncateDone() error
+}
+
 // Writers is a container for the various output Writers.
 type Writers struct {
 	// PrOut is the printing config for stdout.
@@ -280,6 +321,7 @@ type Writers struct {
 	SQL      SQLWriter
 	Keyring  KeyringWriter
 	Theme    ThemeWriter
+	Tbl      TblWriter
 }
 
 // KeyringRef is one row of "sq config keyring ls" output. Each row
