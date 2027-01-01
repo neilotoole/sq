@@ -41,6 +41,10 @@ type sqliteServer struct {
 	// a non-nil result, that's returned to the client instead of running the query.
 	beforeQuery func(query string) any
 
+	// changeResults, if set, returns the results to send to the client instead of
+	// those for the queries of a request.
+	changeResults func(results []any) []any
+
 	// requests counts the requests to the server.
 	requests atomic.Int64
 
@@ -94,13 +98,16 @@ func (s *sqliteServer) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	results := make([]any, len(stmts))
+	results := make([]any, len(stmts), len(stmts)+1)
 	for i, stmt := range stmts {
 		results[i] = s.query(r.Context(), stmt[0].(string), stmt[1:])
 		if msg, ok := results[i].(requestErr); ok {
 			_ = json.NewEncoder(w).Encode(map[string]any{"results": []any{}, "error": msg})
 			return
 		}
+	}
+	if s.changeResults != nil {
+		results = s.changeResults(results)
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
 }
@@ -430,6 +437,39 @@ func TestMetadata_Unreadable_OtherErrors(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestMetadata_Unreadable_OrdinaryTable verifies that if an ordinary table can't be
+// read, it fails, even with an error that would be expected for a view.
+func TestMetadata_Unreadable_OrdinaryTable(t *testing.T) {
+	s := newSQLiteServer(t, `CREATE TABLE actor (id)`, `CREATE VIEW vw AS SELECT * FROM actor`)
+	s.beforeQuery = func(query string) any {
+		if strings.Contains(query, `COUNT(*) FROM "actor"`) {
+			return codedErrResult("SQL logic error", 1, 1)
+		}
+		return nil
+	}
+	_, err := getAllTableMetadata(t.Context(), s.db, "main", driver.WithRowCounts)
+	require.ErrorContains(t, err, "SQL logic error")
+	_, err = getTableMetadata(t.Context(), s.db, "actor", driver.WithRowCounts)
+	require.ErrorContains(t, err, "SQL logic error")
+}
+
+// TestGetTblRowCounts_WrongResultCount verifies that there's an error, and not a
+// panic or a wrong count, if the server doesn't return a result for each query.
+func TestGetTblRowCounts_WrongResultCount(t *testing.T) {
+	s := newSQLiteServer(t, `CREATE TABLE a (id)`, `CREATE TABLE b (id)`)
+	for name, changeResults := range map[string]func([]any) []any{
+		"none":     func([]any) []any { return []any{} },
+		"too few":  func(results []any) []any { return results[:1] },
+		"too many": func(results []any) []any { return append(results, results[0]) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s.changeResults = changeResults
+			_, err := getTblRowCounts(t.Context(), s.db, []string{"a", "b"})
+			require.ErrorContains(t, err, "expected 2 results")
+		})
 	}
 }
 

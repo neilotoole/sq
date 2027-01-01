@@ -381,8 +381,8 @@ table, with the reason, and prints a warning to `stderr`. This works in the same
 pragma that the server refuses.
 
 Servers older than rqlite v10.6.0 don't return SQLite's error codes. On those, `sq` recognizes only
-an error for something that's missing, such as a table or function. With any other error, `sq inspect`
-of the whole source fails.
+an error for something that's missing, such as a table or function. With any other error,
+`sq inspect` of the whole source fails.
 
 ## Example usage
 
