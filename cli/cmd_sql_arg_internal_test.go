@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/driver"
 )
@@ -124,4 +127,67 @@ func TestCheckInsertOneStmt(t *testing.T) {
 	drvr = scripts{support: driver.ScriptSupport{Rules: sqlsplit.Postgres()}}
 	require.EqualError(t, checkInsertOneStmt(drvr, "COPY t FROM STDIN"), "sql: unterminated COPY data")
 	require.NoError(t, checkInsertOneStmt(noScripts{}, "SELECT 1; SELECT 2"))
+}
+
+// writeDetector is a SQL driver for which a query that starts with DELETE writes.
+type writeDetector struct{ driver.SQLDriver }
+
+// QueryMayWrite implements driver.QueryWriteDetector.
+func (writeDetector) QueryMayWrite(query string, _ bool) bool {
+	return strings.HasPrefix(query, "DELETE")
+}
+
+// detectorGrip is a grip whose driver is a writeDetector.
+type detectorGrip struct{ driver.Grip }
+
+// SQLDriver implements driver.Grip.
+func (detectorGrip) SQLDriver() driver.SQLDriver { return writeDetector{} }
+
+func TestCanceledInsertErr(t *testing.T) {
+	const (
+		sel, del   = "SELECT a FROM s", "DELETE FROM s RETURNING a"
+		maybeSaved = "canceled: the write may have been saved"
+	)
+	canceled := errz.Err(context.Canceled)
+	canceledWrite := driver.NewCanceledWriteError(context.Canceled)
+	partial := func(written int64) error {
+		return errz.Err(&libsq.PartialWriteError{Cause: context.Canceled, Table: "t", Written: written})
+	}
+
+	testCases := []struct {
+		name          string
+		query         string
+		queryErr, err error
+		want          string
+	}{
+		{"select", sel, nil, canceled, "canceled"},
+		{"select_partial", sel, nil, partial(5), "insert @d.t failed: insert into t: 5 rows written: context canceled"},
+		{"completed", del, nil, canceled, maybeSaved},
+		{"completed_none_written", del, nil, partial(0), maybeSaved},
+		{
+			"completed_partial", del, nil, partial(5),
+			"insert @d.t failed: insert into t: 5 rows written; the source may have changed too: context canceled",
+		},
+		{"query_canceled", del, canceledWrite, canceledWrite, maybeSaved},
+		{
+			"query_canceled_partial", del, canceledWrite, partial(5),
+			"insert @d.t failed: insert into t: 5 rows written; the source may have changed too: context canceled",
+		},
+		{"query_undone", del, canceled, canceled, "canceled"},
+		{
+			"query_undone_partial", del, canceled, partial(5),
+			"insert @d.t failed: insert into t: 5 rows written: context canceled",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := canceledInsertErr(detectorGrip{}, tc.query, tc.queryErr, tc.err)
+			require.ErrorIs(t, err, context.Canceled)
+			require.EqualError(t, humanizeError(errz.Wrap(err, "insert @d.t failed")), tc.want)
+		})
+	}
+
+	// It isn't about an error other than the cancellation.
+	err := errz.New("disk full")
+	require.Same(t, err, canceledInsertErr(detectorGrip{}, del, nil, err))
 }
