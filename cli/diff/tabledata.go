@@ -1305,8 +1305,8 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 ) {
 	log := lg.FromContext(ctx)
 
-	if err := rd.exec(ctx, recPairsCh, doc); err != nil {
-		// Something bad happened; propagate err to the doc and bail.
+	// fail propagates err to the doc, when something bad happened.
+	fail := func(err error) {
 		if !errz.IsErrContext(err) {
 			// No need to generate logs for context errors; the cause will be
 			// logged elsewhere.
@@ -1318,6 +1318,10 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 			}
 		}
 		doc.Seal(err)
+	}
+
+	if err := rd.exec(ctx, recPairsCh, doc); err != nil {
+		fail(err)
 		return
 	}
 
@@ -1346,10 +1350,10 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	// reached the cap without finding one (errStopUnchecked). Either way, write
 	// a trailer: the truncation is never silent.
 	if errz.IsContextStop(dbCtx) {
-		if h, hErr := doc.NewHunk(0, 0, 0); hErr == nil {
-			unchecked := errors.Is(context.Cause(dbCtx), errStopUnchecked)
-			_, _ = io.WriteString(h, stopTrailer(rd.cfg.StopAfter, unchecked))
-			h.Seal(nil, nil)
+		unchecked := errors.Is(context.Cause(dbCtx), errStopUnchecked)
+		if err := writeNote(doc, stopTrailer(rd.cfg.StopAfter, unchecked)); err != nil {
+			fail(err)
+			return
 		}
 	}
 
@@ -1361,13 +1365,13 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	// every row is one-sided and nothing can be out of step, so the note is
 	// omitted.
 	if rd.pkColNames == nil && rd.hadDiffs && rd.rows1 > 0 && rd.rows2 > 0 {
-		if h, hErr := doc.NewHunk(0, 0, 0); hErr == nil {
-			note := positionalNote
-			if rd.sorted {
-				note = positionalNoteSorted
-			}
-			_, _ = io.WriteString(h, note)
-			h.Seal(nil, nil)
+		note := positionalNote
+		if rd.sorted {
+			note = positionalNoteSorted
+		}
+		if err := writeNote(doc, note); err != nil {
+			fail(err)
+			return
 		}
 	}
 
@@ -1379,6 +1383,17 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 		log.Error("Record differ: post-execution: error in ctx", lga.Err, err)
 	}
 	doc.Seal(err)
+}
+
+// writeNote adds a hunk to doc that has only the text of note.
+func writeNote(doc *diffdoc.HunkDoc, note string) error {
+	hunk, err := doc.NewHunk(0, 0, 0)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(hunk, note)
+	hunk.Seal(nil, err)
+	return err
 }
 
 // execDataQuery executes query, one side of a table-data diff of table td,
