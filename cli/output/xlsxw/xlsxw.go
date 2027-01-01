@@ -313,10 +313,18 @@ func (w *recordWriter) Close(context.Context) error {
 	return nil
 }
 
-// WriteRecords implements output.RecordWriter.
-func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) error { //nolint:gocognit
+// WriteRecords implements output.RecordWriter. If a record can't be written, the
+// worksheet has the records before it, and none of its values.
+func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) (err error) { //nolint:gocognit
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	defer func() {
+		if err != nil {
+			// With only some of its cells, the row would look like a record that has
+			// NULL for the others.
+			_ = w.book.xfile.RemoveRow(w.sheet, w.nextRow+1)
+		}
+	}()
 
 	for _, rec := range recs {
 		select {
@@ -463,7 +471,11 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 // error if the text is too long.
 func (w *recordWriter) setText(col int, cell, text string) error {
 	if err := checkTextLen(text); err != nil {
-		return errz.Wrapf(err, "excel: column {%s}: cell %s", w.recMeta[col].MungedName(), cell)
+		// The name can be as long as the text: for example, SQLite names an
+		// unaliased column after its expression.
+		const maxNameWidth = 64
+		colName := stringz.Ellipsify(w.recMeta[col].MungedName(), maxNameWidth)
+		return errz.Wrapf(err, "excel: column {%s}: cell %s", colName, cell)
 	}
 	return errw(w.book.xfile.SetCellStr(w.sheet, cell, text))
 }

@@ -396,3 +396,44 @@ func TestRecordWriter_LongColumnName(t *testing.T) {
 	pr.ShowHeader = false
 	require.NoError(t, xlsxw.NewRecordWriter(&bytes.Buffer{}, pr).Open(t.Context(), recMeta))
 }
+
+// TestRecordWriter_LongText_Row verifies that the row of a value that's too long
+// isn't in the worksheet. Its other values would look as if they were the whole row.
+func TestRecordWriter_LongText_Row(t *testing.T) {
+	ctx := t.Context()
+	long := strings.Repeat("x", 32768)
+	buf := &bytes.Buffer{}
+	book := xlsxw.NewWorkbook(buf, output.NewPrinting())
+	w := book.NewRecordWriter()
+	require.NoError(t, w.Open(ctx, newWorkbookMeta(kind.Int, kind.Text, kind.Bool)))
+	require.Error(t, w.WriteRecords(ctx, []record.Record{
+		{int64(1), "a", true},
+		{int64(2), long, true},
+		{int64(3), "c", true},
+	}))
+	require.NoError(t, w.Close(ctx))
+	require.NoError(t, book.Write())
+
+	xl, err := excelize.OpenReader(buf)
+	require.NoError(t, err)
+	rows, err := xl.GetRows("data")
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"int", "text", "bool"}, {"1", "a", "TRUE"}}, rows)
+}
+
+// TestRecordWriter_LongText_LongName verifies that the error doesn't have all of a
+// long column name. For example, SQLite names an unaliased column after its
+// expression, which can be the value itself.
+func TestRecordWriter_LongText_LongName(t *testing.T) {
+	ctx := t.Context()
+	long := strings.Repeat("x", 32768)
+	pr := output.NewPrinting()
+	pr.ShowHeader = false
+	w := xlsxw.NewRecordWriter(&bytes.Buffer{}, pr)
+	recMeta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{Name: long, Kind: kind.Text}, long)}
+	require.NoError(t, w.Open(ctx, recMeta))
+	err := w.WriteRecords(ctx, []record.Record{{long}})
+	require.ErrorContains(t, err, "cell A1: text has 32768 characters, but Excel allows 32767")
+	require.ErrorContains(t, err, "column {xxxxxxxx")
+	require.Less(t, len(err.Error()), 200)
+}

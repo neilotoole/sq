@@ -184,9 +184,7 @@ func TestCmdSQL_XLSX_LongText(t *testing.T) {
 		t.Parallel()
 		tr := newScriptRun(t).Hush()
 		require.EqualError(t, tr.Exec("sql", "--xlsx", long), wantErr)
-		got := readXLSX(t, tr.Out.Bytes())
-		require.Len(t, got, 1)
-		require.Equal(t, []string{"a", "b"}, got[0].rows[0])
+		require.Equal(t, []xlsxSheet{{"data", [][]string{{"a", "b"}}}}, readXLSX(t, tr.Out.Bytes()))
 	})
 
 	t.Run("output_file", func(t *testing.T) {
@@ -202,9 +200,10 @@ func TestCmdSQL_XLSX_LongText(t *testing.T) {
 		err := tr.Exec("sql", "--xlsx", "SELECT 1 AS a; "+long+"; SELECT 3 AS c")
 		require.ErrorContains(t, err, wantErr)
 		require.ErrorContains(t, err, "statement 2")
-		got := readXLSX(t, tr.Out.Bytes())
-		require.Len(t, got, 2)
-		require.Equal(t, xlsxSheet{"data", [][]string{{"a"}, {"1"}}}, got[0])
+		require.Equal(t, []xlsxSheet{
+			{"data", [][]string{{"a"}, {"1"}}},
+			{"data2", [][]string{{"a", "b"}}},
+		}, readXLSX(t, tr.Out.Bytes()))
 	})
 }
 
