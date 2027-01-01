@@ -116,7 +116,7 @@ for breaking changes, which are marked with ☢️. Then use the command for you
 
 The Linux commands are for `sq` installed with the install command. Otherwise:
 
-- If you downloaded a binary, `.deb`, `.rpm` or `.apk` yourself, download the
+- If you downloaded a binary, `.rpm` or `.apk` yourself, download the
   [latest release](https://github.com/neilotoole/sq/releases/latest).
 - If you installed `sq` from [another package source](/docs/install/other#other-packages), such as
   Alpine's, Void's or MacPorts', upgrade it with that package manager. It can lag behind the latest

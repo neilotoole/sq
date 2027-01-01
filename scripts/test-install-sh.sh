@@ -39,9 +39,11 @@ cases=(
   apt-other-sq
   apt-other-sq-unpacked
   apt-repo-down
+  apt-wrong-key
   apt-from-fury
   apt-from-fury-modernized
-  apt-from-fury-repo-down
+  apt-from-fury-disk-full
+  apt-from-fury-interrupted
   yum-fedora
   yum-rocky-9
   yum-rocky-8
@@ -50,7 +52,6 @@ cases=(
   yum-repo-down
   yum-wrong-key
   yum-from-fury
-  yum-from-fury-repo-down
   apk-alpine
   apk-other-sq
   apk-github-down
@@ -125,6 +126,37 @@ install_must_fail() {
   grep -Eq "$1" /tmp/install.log || fail "install.sh failed, but its output doesn'"'"'t match: $1"
   ok "install.sh failed: $(grep -Eo "$1" /tmp/install.log | head -n 1)"
 }
+
+# Print the package repo config, and anything that install.sh left behind, to
+# compare it before and after.
+repo_config() {
+  for f in /etc/apt/sources.list.d/* /etc/apt/preferences.d/* /usr/share/keyrings/* /etc/yum.repos.d/* \
+    /etc/apt/sources.list.d/.sq* /etc/apt/preferences.d/.sq* /usr/share/keyrings/.sq* /etc/yum.repos.d/.sq* /tmp/sq-install.*; do
+    if [ -e "$f" ]; then ls -ld "$f"; fi
+    if [ -f "$f" ]; then cksum "$f"; fi
+  done
+}
+
+# install_must_keep_config PATTERN: install.sh must fail, as for
+# install_must_fail, and leave the package repo config as it was: a working
+# setup must still work, and a first install must not leave a repo that breaks
+# other package manager commands.
+install_must_keep_config() {
+  before=$(repo_config)
+  install_must_fail "$1"
+  [ "$(repo_config)" = "$before" ] || fail "the repo config changed: $(repo_config)"
+  ok "the repo config is unchanged"
+}
+
+# apt can'"'"'t reach pkg.sq.io, but curl can: curl ignores an apt proxy, here on
+# a closed port.
+block_apt() { echo "Acquire::https::Proxy::pkg.sq.io \"http://127.0.0.1:9\";" > /etc/apt/apt.conf.d/99-block-pkg; }
+unblock_apt() { rm /etc/apt/apt.conf.d/99-block-pkg; }
+
+# Nothing can reach pkg.sq.io. Docker mounts /etc/hosts, so it can'"'"'t be
+# replaced, only written to.
+block_hosts() { cp /etc/hosts /tmp/hosts && echo "127.0.0.1 pkg.sq.io" >> /etc/hosts; }
+unblock_hosts() { cat /tmp/hosts > /etc/hosts; }
 '
 
 # The Arch cases: install.sh refuses to run as root, and makepkg needs sudo.
@@ -155,22 +187,6 @@ install_from_fury() {
   /bin/sh -c "$(cat /tmp/install-old.sh)" < /dev/null > /tmp/install-old.log 2>&1 || { cat /tmp/install-old.log; fail "v0.61.0 install.sh: exit $?"; }
   check_sq
   ok "installed from fury.io"
-}
-# Print our package repo config, to compare it before and after.
-repo_config() {
-  for f in /etc/apt/sources.list.d/sq.* /etc/apt/preferences.d/sq /usr/share/keyrings/sq.gpg /etc/yum.repos.d/sq.repo; do
-    if [ -e "$f" ]; then ls -l "$f" && cksum "$f"; fi
-  done
-}
-# install_must_keep_config PATTERN: install.sh must fail, as for
-# install_must_fail, and leave the working setup as it was.
-install_must_keep_config() {
-  before=$(repo_config)
-  install_must_fail "$1"
-  [ "$(repo_config)" = "$before" ] || fail "the repo config changed: $(repo_config)"
-  grep -q "Your earlier package repository setup for sq is unchanged" /tmp/install.log || fail "install.sh didn'"'"'t say that the setup is unchanged"
-  check_sq
-  ok "the setup is unchanged"
 }
 '
 
@@ -258,23 +274,40 @@ ok "Sequoia kept, apt config unchanged"
 '
     ;;
   apt-repo-down)
-    # The key download works, but apt can'"'"'t reach our repo: apt update then
-    # only warns, and Debian'"'"'s own sq (Sequoia) is still installable. An apt
-    # proxy on a closed port blocks pkg.sq.io for apt alone; curl ignores it.
+    # apt can't reach our repo: apt update then only warns, and Debian's own
+    # sq (Sequoia) is still installable.
     image=debian:stable
     script='
-echo "Acquire::https::Proxy::pkg.sq.io \"http://127.0.0.1:9\";" > /etc/apt/apt.conf.d/99-block-pkg
-install_must_fail "The sq package isn.t available from https://pkg.sq.io/apt"
-[ -s /usr/share/keyrings/sq.gpg ] || fail "the key download didn'"'"'t work, so the case tests nothing"
+block_apt
+install_must_keep_config "The sq package isn.t available from https://pkg.sq.io/apt"
 if [ "$(dpkg-query -W -f="\${db:Status-Status}" sq 2> /dev/null || true)" = installed ]; then
   fail "an sq package was installed: $(dpkg-query -W -f="\${Version} \${Homepage}" sq)"
 fi
 ok "no sq package installed"
 '
     ;;
+  apt-wrong-key)
+    # Our repo, checked against the wrong key: apt must reject it, and later apt
+    # commands must still work. install.sh is run with a throwaway key in place
+    # of the one it downloads; nothing else changes.
+    image=debian:stable
+    script='
+apt-get update -qq && apt-get install -y -qq gpg > /dev/null 2>&1
+export GNUPGHOME=/tmp/gnupg
+mkdir -m 700 "$GNUPGHOME"
+gpg -q --batch --pinentry-mode loopback --passphrase "" --quick-gen-key "wrong key <wrong@example.com>" default default never
+gpg -q --armor --export > /tmp/wrong.key
+sed "s|^  curl .* https://pkg.sq.io/apt/gpg.key\$|  cp /tmp/wrong.key \"\$tmp/key\"|" /install.sh > /tmp/install-wrong-key.sh
+grep -q "^  cp /tmp/wrong.key" /tmp/install-wrong-key.sh || fail "can'"'"'t find the line in install.sh that downloads the key"
+run_install() { /bin/sh -c "$(cat /tmp/install-wrong-key.sh)" < /dev/null; }
+install_must_keep_config "https://pkg.sq.io/apt .* is not signed"
+apt-get update -qq || fail "apt-get update: exit $?"
+ok "apt-get update still works"
+'
+    ;;
   apt-from-fury | apt-from-fury-modernized)
-    # install.sh must move the install to pkg.sq.io, and leave nothing that uses
-    # the old address, including the sq.sources that "apt modernize-sources"
+    # install.sh must move the install to pkg.sq.io, or change nothing if that
+    # address doesn't work. After the move, nothing must use the old address, including the sq.sources that "apt modernize-sources"
     # makes from sq.list.
     image=debian:stable
     sq_want=latest
@@ -289,6 +322,14 @@ grep -q apt.fury.io /etc/apt/sources.list.d/sq.sources || fail "no sq.sources, s
 export DEBIAN_FRONTEND=noninteractive
 install_from_fury
 '"$modernize"'
+echo "--- pkg.sq.io is down"
+block_apt
+install_must_keep_config "The sq package isn.t available from https://pkg.sq.io/apt"
+check_sq
+apt-get update -qq
+apt-cache policy sq | grep -q "https://apt.fury.io/neilotoole " || fail "the old address no longer works"
+ok "the old address still works"
+unblock_apt
 install_twice
 apt-get update 2>&1 | tee /tmp/update.log
 if grep -Eq "fury\.io|configured multiple times" /tmp/update.log; then fail "apt still uses the old address, or has our repo twice"; fi
@@ -296,19 +337,100 @@ apt-cache policy sq | grep -q "https://pkg.sq.io/apt " || fail "sq isn'"'"'t fro
 apt-get upgrade -y -qq > /dev/null
 check_sq
 ok "moved to pkg.sq.io"
+echo "--- pkg.sq.io is down, but apt has a copy of its package list"
+block_apt
+install_must_keep_config "The sq package isn.t available from https://pkg.sq.io/apt"
+check_sq
 '
     ;;
-  apt-from-fury-repo-down)
-    # As in apt-repo-down, the key download works, but apt can't reach the repo.
+  apt-from-fury-disk-full)
+    # The disk is full when install.sh writes the config. The directory for the
+    # pin is a tmpfs with room for one file, which v0.61.0's pin takes.
+    image=debian:stable
+    sq_want=latest
+    docker_args=(--tmpfs /etc/apt/preferences.d:size=4k)
+    script="$fury_helpers"'
+install_from_fury
+install_must_keep_config "cp: .*No space left on device"
+check_sq
+apt-get update -qq || fail "apt-get update: exit $?"
+'
+    ;;
+  apt-from-fury-interrupted)
+    # A signal at each step, such as HUP if an SSH connection is lost, or a
+    # command that fails. All the config must be the old one, or all of it the
+    # new one, and apt must work. Wrappers for the commands that install.sh runs
+    # count them. At the Nth, they signal the process group, as a terminal does,
+    # or fail. A failed mv or rm is left out, as only a broken system has those.
     image=debian:stable
     sq_want=latest
     script="$fury_helpers"'
 install_from_fury
-echo "Acquire::https::Proxy::pkg.sq.io \"http://127.0.0.1:9\";" > /etc/apt/apt.conf.d/99-block-pkg
-install_must_keep_config "The sq package isn.t available from https://pkg.sq.io/apt"
+apt-get install -y -qq gpg > /dev/null 2>&1
+# Without the Debian repos, which play no part here, each run takes a second.
+rm -f /etc/apt/sources.list.d/debian.sources
 apt-get update -qq
-apt-cache policy sq | grep -q "https://apt.fury.io/neilotoole " || fail "the old address no longer works"
-ok "the old address still works"
+old=$(repo_config)
+mkdir /old && cp -a /etc/apt /old/apt && cp -a /usr/share/keyrings /old/keyrings
+reset() {
+  rm -rf /etc/apt /usr/share/keyrings
+  cp -a /old/apt /etc/apt && cp -a /old/keyrings /usr/share/keyrings
+}
+for cmd in apt apt-get apt-cache curl gpg cp mv rm; do
+  real=$(command -v "$cmd")
+  cat > "/usr/local/bin/$cmd" <<EOF
+#!/bin/sh
+if [ -s /run/signal ]; then
+  n=\$((\$(cat /run/n) + 1))
+  echo "\$n" > /run/n
+  if [ "\$n" = "\$(cat /run/at)" ]; then
+    echo "$cmd" > /run/hit
+    case "\$(cat /run/signal) $cmd" in
+      "FAIL mv" | "FAIL rm") ;;
+      FAIL*) exit 1 ;;
+      *) kill -s "\$(cat /run/signal)" 0 ;;
+    esac
+  fi
+fi
+exec $real "\$@"
+EOF
+  chmod +x "/usr/local/bin/$cmd"
+done
+
+run_interrupted() { # N SIGNAL, or N FAIL
+  echo 0 > /run/n; echo "$1" > /run/at; echo "$2" > /run/signal; rm -f /run/hit
+  setsid -w /bin/sh -c "$(cat /install.sh)" < /dev/null > /tmp/install.log 2>&1 && st=0 || st=$?
+  rm -f /run/signal
+}
+run_interrupted 0 HUP
+[ "$st" -eq 0 ] || { cat /tmp/install.log; fail "install.sh: exit $st"; }
+steps=$(cat /run/n)
+new=$(repo_config)
+[ "$new" != "$old" ] || fail "install.sh changed nothing, so the case tests nothing"
+# Without the dates, as each run writes the files again.
+undated() { printf "%s\n" "$1" | sed "s/ [A-Z][a-z][a-z] [ 0-9][0-9] [0-9:]* / /"; }
+n=1
+while [ "$n" -le "$steps" ]; do
+  case $((n % 3)) in 0) sig=HUP ;; 1) sig=INT ;; 2) sig=TERM ;; esac
+  for sig in "$sig" FAIL; do
+    reset
+    run_interrupted "$n" "$sig"
+    step="$sig at command $n of $steps, $(cat /run/hit)"
+    got=$(repo_config)
+    case "$(undated "$got")" in
+      "$(undated "$old")") state=old ;;
+      "$(undated "$new")") state=new ;;
+      *) fail "$step: the config is neither the old one nor the new one: $got" ;;
+    esac
+    check_sq > /dev/null
+    apt-get update -qq || fail "$step: apt-get update: exit $?"
+    want=$(dpkg-query -W -f="\${Version}" sq)
+    got=$(apt-cache policy sq | sed -n "s/^  Candidate: //p")
+    [ "$got" = "$want" ] || fail "$step: apt would install sq $got"
+    ok "$step: exit $st, $state config"
+  done
+  n=$((n + 1))
+done
 '
     ;;
   yum-fedora | yum-rocky-9 | yum-rocky-8 | yum-amazonlinux)
@@ -328,6 +450,13 @@ grep -Eq "From +: https://pkg\.sq\.io/yum/gpg\.key" /tmp/install.log || fail "yu
 ok "repo metadata verified with the key from pkg.sq.io"
 if rpm -q sequoia-sq > /dev/null; then fail "sequoia-sq was installed"; fi
 ok "$(rpm -q sq) installed"
+echo "--- pkg.sq.io is down"
+block_hosts
+install_must_keep_config "pkg\.sq\.io"
+check_sq
+yum clean all > /dev/null
+yum makecache || fail "yum makecache: exit $?"
+ok "yum still works for other repos"
 '
     ;;
   yum-other-sq)
@@ -345,7 +474,7 @@ ok "$before kept, yum config unchanged"
     image=fedora:latest
     docker_args=(--add-host pkg.sq.io:127.0.0.1)
     script='
-install_must_fail "Failed to download metadata|No match for argument: sq"
+install_must_keep_config "pkg\.sq\.io"
 for p in sq sequoia-sq; do
   if rpm -q "$p" > /dev/null; then fail "$p was installed"; fi
 done
@@ -365,7 +494,7 @@ gpg -q --armor --export > /tmp/wrong.key
 sed "s|^gpgkey=https://pkg.sq.io/yum/gpg.key\$|gpgkey=file:///tmp/wrong.key|" /install.sh > /tmp/install-wrong-key.sh
 grep -q "^gpgkey=file:///tmp/wrong.key\$" /tmp/install-wrong-key.sh || fail "can'"'"'t find the gpgkey line in install.sh"
 run_install() { /bin/sh -c "$(cat /tmp/install-wrong-key.sh)" < /dev/null; }
-install_must_fail "repomd.xml GPG signature verification error"
+install_must_keep_config "repomd.xml GPG signature verification error"
 for p in sq sequoia-sq; do
   if rpm -q "$p" > /dev/null; then fail "$p was installed"; fi
 done
@@ -373,28 +502,24 @@ ok "no sq package installed"
 '
     ;;
   yum-from-fury)
+    # Fedora skips a repo that's unreachable. As sq is already installed, "yum
+    # install sq" then succeeds, so install.sh must check the address first.
     image=fedora:latest
     sq_want=latest
     script="$fury_helpers"'
 install_from_fury
+echo "--- pkg.sq.io is down"
+block_hosts
+install_must_keep_config "pkg\.sq\.io"
+check_sq
+yum makecache --disablerepo="*" --enablerepo=sq --refresh --setopt=sq.skip_if_unavailable=0 || fail "the old address no longer works"
+ok "the old address still works"
+unblock_hosts
 install_twice
 if grep -r fury.io /etc/yum.repos.d; then fail "yum still uses the old address"; fi
 yum upgrade -y --disablerepo="*" --enablerepo=sq --refresh sq || fail "yum upgrade: exit $?"
 check_sq
 ok "moved to pkg.sq.io"
-'
-    ;;
-  yum-from-fury-repo-down)
-    # Fedora skips a repo that's unreachable. As sq is already installed, yum
-    # would then succeed, and leave sq with an address that doesn't work.
-    image=fedora:latest
-    sq_want=latest
-    docker_args=(--add-host pkg.sq.io:127.0.0.1)
-    script="$fury_helpers"'
-install_from_fury
-install_must_keep_config "pkg\.sq\.io"
-yum makecache --disablerepo="*" --enablerepo=sq --refresh --setopt=sq.skip_if_unavailable=0 || fail "the old address no longer works"
-ok "the old address still works"
 '
     ;;
   apk-alpine)

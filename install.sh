@@ -39,40 +39,47 @@ fail_if_other_sq_owner() {
   exit 1
 }
 
-# Back up the package repo config files that we're about to write, given as
-# arguments. If the script then fails, restore_repo_config puts them back, so
-# that a failed rerun doesn't break a setup that works.
-backup_repo_config() {
-  repo_config_files="$*"
-  repo_config_backup=$(mktemp -d)
-  for f in $repo_config_files; do
-    if [ -e "$f" ]; then cp -p "$f" "$repo_config_backup/"; fi
-  done
-  # Some shells don't run the EXIT trap after Ctrl-C.
+# Make a temporary directory, $tmp, that's removed when the script ends. Some
+# shells don't run the EXIT trap for a signal, such as HUP if an SSH connection
+# is lost, so turn signals into exits. apt downloads as another user, who must be
+# able to read the directory, so don't use $TMPDIR, which can be private.
+make_tmp() {
+  tmp=$(mktemp -d /tmp/sq-install.XXXXXX)
+  new_files=""
+  trap remove_tmp EXIT
+  exit_on_signals
+  chmod 0755 "$tmp"
+}
+# shellcheck disable=SC2317,SC2329 # The trap calls it.
+remove_tmp() {
+  trap '' HUP INT TERM
+  # shellcheck disable=SC2086 # The paths have no spaces.
+  rm -rf "$tmp" $new_files
+}
+exit_on_signals() {
+  trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
 }
 
-# Put the files back as they were, and remove the ones that are new. Without an
-# earlier setup there's nothing to go back to, so then it changes nothing. Call
-# this from an EXIT trap.
-# shellcheck disable=SC2329 # the traps call it
-restore_repo_config() {
-  if [ -z "$repo_config_backup" ]; then return 0; fi
-  if [ -n "$(ls -A "$repo_config_backup")" ]; then
-    for f in $repo_config_files; do
-      backup="$repo_config_backup/$(basename "$f")"
-      if [ -e "$backup" ]; then cp -p "$backup" "$f"; else rm -f "$f"; fi
-    done
-    printf "\nThe install failed. Your earlier package repository setup for sq is unchanged.\n" >&2
-  fi
-  discard_repo_config_backup
+# Replace config files in two steps, so that a full disk or an interruption can't
+# leave a damaged file, or only some of the files. First, stage_file SRC DEST
+# copies each new file to a hidden file next to DEST, which apt and yum ignore.
+# Then install_staged_files moves them all into place, and ignores signals
+# meanwhile.
+stage_file() {
+  new="$(dirname "$2")/.$(basename "$2").new"
+  new_files="$new_files $new"
+  cp "$1" "$new"
+  chmod 0644 "$new"
 }
-
-# Keep the new config. Call this once sq is installed.
-discard_repo_config_backup() {
-  rm -rf "$repo_config_backup"
-  repo_config_backup=""
+install_staged_files() {
+  trap '' HUP INT TERM
+  for new in $new_files; do
+    dest=$(basename "$new" .new)
+    mv -f "$new" "$(dirname "$new")/${dest#.}"
+  done
+  new_files=""
 }
 
 get_distribution
@@ -115,29 +122,36 @@ if [ -r /etc/debian_version ] && command_exists apt; then
   # pkg.sq.io is our own name for our repos, which Gemfury hosts. Before
   # v0.62.0, we used Gemfury's names, apt.fury.io and yum.fury.io. A rerun moves
   # older installs to ours.
+  #
+  # First, try our repo with a temporary config, and change nothing if that fails.
+  # A rerun must not break a setup that works, and a first install must not leave
+  # a repo that makes every apt update fail.
+  make_tmp
+  mkdir -p "$tmp/lists/partial"
+  curl -fsSL -o "$tmp/key" https://pkg.sq.io/apt/gpg.key
+  gpg --dearmor < "$tmp/key" > "$tmp/sq.gpg"
+  chmod 0644 "$tmp/sq.gpg"
+  echo "deb [signed-by=$tmp/sq.gpg] https://pkg.sq.io/apt/ * *" > "$tmp/try.list"
 
-  # Fetch and dearmor the key into temporary files, and replace the keyring
-  # only once both steps succeed: on a rerun, a failed download must not leave
-  # an empty keyring, which would break apt update for our repo. The keyring
-  # must be readable by apt (0644); mv within the directory is atomic.
-  key_tmp=$(mktemp)
-  keyring_tmp=$(mktemp /usr/share/keyrings/.sq.gpg.XXXXXX)
-  repo_config_backup=""
-  trap 'rm -f "$key_tmp" "$keyring_tmp"; restore_repo_config' EXIT
-  backup_repo_config /usr/share/keyrings/sq.gpg /etc/apt/preferences.d/sq \
-    /etc/apt/sources.list.d/sq.list /etc/apt/sources.list.d/sq.sources
-  curl -fsSL -o "$key_tmp" https://pkg.sq.io/apt/gpg.key
-  gpg --dearmor < "$key_tmp" > "$keyring_tmp"
-  chmod 0644 "$keyring_tmp"
-  mv -f "$keyring_tmp" /usr/share/keyrings/sq.gpg
+  # Run an apt command with only our repo, and without what apt has cached.
+  try_apt() {
+    try_cmd=$1
+    shift
+    "$try_cmd" -o Dir::Etc::SourceList="$tmp/try.list" -o Dir::Etc::SourceParts=/dev/null \
+      -o Dir::State::Lists="$tmp/lists" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= "$@"
+  }
 
-  echo "deb [signed-by=/usr/share/keyrings/sq.gpg] https://pkg.sq.io/apt/ * *" > /etc/apt/sources.list.d/sq.list
+  # This fails if the signature is wrong, but only warns if the repo can't be
+  # reached, so check that it has our package. sq_version is the newest version.
+  try_apt apt-get update
+  sq_version=$(try_apt apt-cache madison sq | awk -F'|' 'NR == 1 { gsub(/ /, "", $2); print $2 }')
+  if [ -z "$sq_version" ]; then
+    printf "The sq package isn't available from https://pkg.sq.io/apt\n" >&2
+    exit 1
+  fi
 
-  # "apt modernize-sources" converts sq.list to sq.sources. Don't leave both, or
-  # apt would also keep using the old address.
-  rm -f /etc/apt/sources.list.d/sq.sources
-
-  cat <<EOF > /etc/apt/preferences.d/sq
+  echo "deb [signed-by=/usr/share/keyrings/sq.gpg] https://pkg.sq.io/apt/ * *" > "$tmp/sq.list"
+  cat <<EOF > "$tmp/pin"
 Package: sq
 Pin: origin pkg.sq.io
 Pin-Priority: 501
@@ -148,18 +162,16 @@ Package: sq
 Pin: version *
 Pin-Priority: -1
 EOF
+  stage_file "$tmp/sq.gpg" /usr/share/keyrings/sq.gpg
+  stage_file "$tmp/pin" /etc/apt/preferences.d/sq
+  stage_file "$tmp/sq.list" /etc/apt/sources.list.d/sq.list
+  install_staged_files
+  # "apt modernize-sources" converts sq.list to sq.sources. Don't leave both, or
+  # apt would also keep using the old address.
+  rm -f /etc/apt/sources.list.d/sq.sources
+  exit_on_signals
 
-  # Separate commands, so set -e stops with apt's error if our repo fails
-  # its signature check, instead of going on to "sq: not found".
   apt update -y
-
-  # apt update only warns if pkg.sq.io was unreachable, so check that our
-  # repo's index is there. sq_version is the newest version it has.
-  sq_version=$(apt-cache madison sq | awk -F'|' '$3 ~ /pkg\.sq\.io/ { gsub(/ /, "", $2); print $2; exit }')
-  if [ -z "$sq_version" ]; then
-    printf "The sq package isn't available from https://pkg.sq.io/apt\n" >&2
-    exit 1
-  fi
 
   fail_if_other_sq
   installed_version=""
@@ -175,7 +187,6 @@ EOF
   else
     apt install -y sq
   fi
-  discard_repo_config_backup
 
   printf "\n"
   sq version
@@ -194,13 +205,13 @@ if command_exists yum; then
   sq_owner=$(rpm -qf --qf '%{NAME}\n' /usr/bin/sq 2>/dev/null) || sq_owner=""
   fail_if_other_sq_owner "$sq_owner"
 
-  repo_config_backup=""
-  trap restore_repo_config EXIT
-  backup_repo_config /etc/yum.repos.d/sq.repo
-
   # Gemfury signs the repo metadata, which repo_gpgcheck verifies. The
   # packages themselves aren't signed, so gpgcheck stays off.
-  cat <<EOF > /etc/yum.repos.d/sq.repo
+  # skip_if_unavailable stops an outage of our repo from breaking every other dnf
+  # command, which is the default on some distros.
+  make_tmp
+  mkdir "$tmp/repos"
+  cat <<EOF > "$tmp/repos/sq.repo"
 [sq]
 name=sq
 baseurl=https://pkg.sq.io/yum/
@@ -208,15 +219,24 @@ enabled=1
 gpgcheck=0
 repo_gpgcheck=1
 gpgkey=https://pkg.sq.io/yum/gpg.key
+skip_if_unavailable=1
 EOF
 
-  # Install only from our repo. Fedora's own "sq" (sequoia-sq, an OpenPGP
-  # tool) would otherwise be installed if our repo is unreachable or fails
-  # its signature check. Our package has no dependencies.
-  # Fedora skips a repo that's unreachable, and if sq is already installed, yum
-  # would then succeed: skip_if_unavailable=0 makes it fail instead.
-  yum install -y --disablerepo="*" --enablerepo=sq --setopt=sq.skip_if_unavailable=0 sq
-  discard_repo_config_backup
+  # Use only our repo. Fedora's own "sq" (sequoia-sq, an OpenPGP tool) would
+  # otherwise be installed if our repo is unreachable or fails its signature
+  # check. Our package has no dependencies.
+  yum_sq() { yum "$@" -y --disablerepo="*" --enablerepo=sq --setopt=sq.skip_if_unavailable=0; }
+
+  # First, try our repo with a temporary config, and change nothing if that fails.
+  # A rerun must not break a setup that works. yum install can't tell: if sq is
+  # already installed, it can succeed without reaching the repo.
+  yum_sq makecache --setopt=reposdir="$tmp/repos" --setopt=cachedir="$tmp/cache"
+
+  stage_file "$tmp/repos/sq.repo" /etc/yum.repos.d/sq.repo
+  install_staged_files
+  exit_on_signals
+
+  yum_sq install sq
 
   printf "\n"
   sq version

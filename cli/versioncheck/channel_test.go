@@ -331,10 +331,12 @@ func TestInstallScript(t *testing.T) {
 
 	data, err := os.ReadFile(filepath.Join("..", "..", "install.sh"))
 	require.NoError(t, err)
-	require.Contains(t, string(data), "  echo \""+strings.TrimSpace(aptList)+"\" > /etc/apt/sources.list.d/sq.list\n")
-	require.Contains(t, string(data), " > /etc/yum.repos.d/sq.repo\n")
+	require.Contains(t, string(data), "  echo \""+strings.TrimSpace(aptList)+"\" > \"$tmp/sq.list\"\n")
+	require.Contains(t, string(data), "  stage_file \"$tmp/sq.list\" /etc/apt/sources.list.d/sq.list\n")
+	require.Contains(t, string(data), "  stage_file \"$tmp/pin\" /etc/apt/preferences.d/sq\n")
+	require.Contains(t, string(data), "  stage_file \"$tmp/repos/sq.repo\" /etc/yum.repos.d/sq.repo\n")
 
-	_, pin, ok := strings.Cut(string(data), " > /etc/apt/preferences.d/sq\n")
+	_, pin, ok := strings.Cut(string(data), " > \"$tmp/pin\"\n")
 	require.True(t, ok)
 	pin, _, ok = strings.Cut(pin, "\nEOF\n")
 	require.True(t, ok)
