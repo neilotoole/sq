@@ -58,7 +58,7 @@ These changes affect `sq inspect @sales.orders` and the `tables` array of `sq in
   Before, `sq inspect @sales` described it as a trigger. ([#2490])
 - ☢️ rqlite: both of the changes above for SQLite now apply to rqlite too. Before, a view or virtual
   table that couldn't be read always made `sq inspect @sales` fail. If you need every table to be
-  readable, check for `error`. ([#NNNN])
+  readable, check for `error`. ([#2604])
 
 ### DB props output
 
@@ -513,3 +513,4 @@ each revision.
 [#2583]: https://github.com/neilotoole/sq/pull/2583
 [#2595]: https://github.com/neilotoole/sq/pull/2595
 [#2599]: https://github.com/neilotoole/sq/pull/2599
+[#2604]: https://github.com/neilotoole/sq/pull/2604
