@@ -46,7 +46,10 @@ func (fs *Files) AddDriverDetectors(detectFns ...TypeDetectFunc) {
 // This may result in loading files into the cache. A remote file is downloaded
 // only as far as the detectors read it, and the download ends when DetectType
 // returns: reading the source, or detecting its type again, can make another
-// request.
+// request. But if a reader of the same source, without a type, is still open,
+// the download goes on until that reader closes. Until then, opening the
+// source again without a type, or detecting its type again, can return an
+// error.
 func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype.Type, error) {
 	// Both loc and a handle inferred from it may contain credentials.
 	log := lg.FromContext(ctx).With(lga.Scheme, location.Scheme(loc))

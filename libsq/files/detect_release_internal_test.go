@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -93,4 +94,47 @@ func TestFiles_DetectType_releasesDownload(t *testing.T) {
 			require.Equal(t, int64(len(body)), n)
 		})
 	}
+}
+
+// TestFiles_DetectType_thenPing verifies that a remote source can be pinged
+// after DetectType, as "sq add" does, if its server handles one request at a
+// time: a download that's still open would block the ping.
+func TestFiles_DetectType_thenPing(t *testing.T) {
+	// The body is too big for the connection's buffers, so the handler doesn't
+	// return until the client ends the request.
+	body := strings.Repeat("a,b,c,d\n", 3<<20)
+	var mu sync.Mutex
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method == http.MethodGet {
+			_, _ = io.Copy(w, strings.NewReader(body))
+		}
+	}))
+	t.Cleanup(srvr.Close)
+
+	fs := newInternalFiles(t)
+	fs.AddDriverDetectors(func(ctx context.Context, newRdrFn NewReaderFunc) (drivertype.Type, float32, error) {
+		r, err := newRdrFn(ctx)
+		if err != nil {
+			return drivertype.None, 0, err
+		}
+		_, err = io.ReadFull(r, make([]byte, 1024))
+		if closeErr := r.Close(); err == nil {
+			err = closeErr
+		}
+		return drivertype.CSV, 1, err
+	})
+
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	loc := srvr.URL + "/data"
+	typ, err := fs.DetectType(ctx, "@remote", loc)
+	require.NoError(t, err)
+	require.Equal(t, drivertype.CSV, typ)
+
+	// The timeout only makes the test fail, rather than wait for the HTTP
+	// client's own timeout.
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	require.NoError(t, fs.Ping(pingCtx, &source.Source{Handle: "@remote", Location: location.Parse(typ, loc)}))
 }

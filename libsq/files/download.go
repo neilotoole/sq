@@ -209,10 +209,11 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 // downloader.CacheChecksumOf), as for a response that wasn't stored, or a
 // download that failed, the download on disk, if any, is an earlier one, and
 // the stream's download size is kept, for Files.Filesize. A stream is sealed
-// by its ingesting reader, or when an ingest ends (see Files.EndIngest). A
-// stream that isn't sealed stays registered, so that its readers share the
-// download. retireSealedStream returns an error naming handle if the stream
-// is sealed, but hasn't ended: a reader is still reading it.
+// by its ingesting reader, when an ingest ends (see Files.EndIngest), or when
+// type detection ends (see Files.DetectType). A stream that isn't sealed
+// stays registered, so that its readers share the download.
+// retireSealedStream returns an error naming handle if the stream is sealed,
+// but hasn't ended: a reader is still reading it.
 //
 // The caller must hold fs.mu.
 func (fs *Files) retireSealedStream(dlDir, handle string) error {

@@ -66,9 +66,9 @@ type Files struct {
 	interruptRead map[string]func()
 
 	// sealedStreams holds the streams in Files.streams that newStreamReader
-	// has sealed. It's kept here, under Files.mu, so that retireSealedStream
-	// doesn't need streamcache.Stream.Sealed, which takes the stream's lock:
-	// a reader closing the stream's source holds that lock.
+	// or sealStream has sealed. It's kept here, under Files.mu, so that
+	// retireSealedStream doesn't need streamcache.Stream.Sealed, which takes
+	// the stream's lock: a reader closing the stream's source holds that lock.
 	sealedStreams map[*streamcache.Stream]struct{}
 
 	// refetch holds the download dirs (see Files.downloadPaths) of remote
