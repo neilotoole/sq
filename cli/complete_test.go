@@ -1268,7 +1268,7 @@ func TestCompleteFlagIngestDriver(t *testing.T) {
 			require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
 			for _, want := range []drivertype.Type{
 				drivertype.SQLite, drivertype.DuckDB, drivertype.CSV, drivertype.TSV,
-				drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX,
+				drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX, drivertype.Parquet,
 			} {
 				require.Contains(t, got.values, string(want))
 			}

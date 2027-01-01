@@ -298,7 +298,7 @@ func TestIsServer(t *testing.T) {
 	}
 	for _, typ := range []drivertype.Type{
 		drivertype.None, drivertype.SQLite, drivertype.DuckDB, drivertype.CSV, drivertype.TSV,
-		drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX, "ppl",
+		drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX, drivertype.Parquet, "ppl",
 	} {
 		require.False(t, IsServer(typ), typ)
 	}

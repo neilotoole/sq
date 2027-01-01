@@ -600,7 +600,7 @@ func TestSQLDriver_PrepareUpdateStmt(t *testing.T) { //nolint:tparallel
 
 func TestDriver_Ping(t *testing.T) {
 	testCases := sakila.AllHandles()
-	testCases = append(testCases, sakila.CSVActor, sakila.CSVActorHTTP)
+	testCases = append(testCases, sakila.CSVActor, sakila.CSVActorHTTP, sakila.ParquetActor)
 
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
@@ -618,7 +618,7 @@ func TestDriver_Ping(t *testing.T) {
 func TestDriver_Open(t *testing.T) {
 	t.Parallel()
 	testCases := sakila.AllHandles()
-	testCases = append(testCases, sakila.CSVActor, sakila.CSVActorHTTP)
+	testCases = append(testCases, sakila.CSVActor, sakila.CSVActorHTTP, sakila.ParquetActor)
 
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
