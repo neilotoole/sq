@@ -461,6 +461,9 @@ func encodeTime(buf *bytes.Buffer, f *bigquery.FieldSchema, v any) error {
 		if err := checkTimeText(f, v); err != nil {
 			return err
 		}
+		if f.Type == bigquery.TimeFieldType {
+			v = cutTimeText(v)
+		}
 		return writeJSONScalar(buf, v)
 	case time.Time:
 		if f.Type == bigquery.TimeFieldType {

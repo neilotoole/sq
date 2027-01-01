@@ -305,6 +305,8 @@ func TestRowEncoder(t *testing.T) {
 		{f: fld(tDate), v: int64(20240101), wantErr: "unsupported value type {int64}"},
 		{f: fld(tTime), v: fine, want: `"12:30:00.123456"`},
 		{f: fld(tTime), v: time.Date(0, 1, 1, 4, 5, 6, 0, time.UTC), want: `"04:05:06"`},
+		{f: fld(tTime), v: "12:30:00.123456789", want: `"12:30:00.123456"`},
+		{f: fld(tTime), v: "12:30:00.5", want: `"12:30:00.5"`},
 		{f: fld(tTime), v: "12:30:60", wantErr: "value {12:30:60} has a leap second"},
 		{f: fld(tDate), v: time.Date(2024, 1, 2, 0, 0, 0, 0, east), want: `"2024-01-02"`}, // Its own date.
 		{f: fld(tTime), v: time.Date(2024, 1, 2, 8, 30, 0, 0, east), want: `"08:30:00"`},  // Its own clock.

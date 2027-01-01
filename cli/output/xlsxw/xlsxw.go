@@ -437,20 +437,8 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 						return errw(err)
 					}
 
-					// Excel prefers that time-only values be represented as float, so
-					// we try that first.
-					if timeFloat, err := timeOnlyToExcelFloat(val); err == nil {
-						if err = w.book.xfile.SetCellValue(w.sheet, cellIndex, timeFloat); err != nil {
-							return errw(err)
-						}
-
-						// Success, we can break out of the switch.
-						break
-					}
-
-					// No success with the float approach. Just default to setting
-					// the time.Time value, and let Excel figure it out.
-					if err := w.book.xfile.SetCellValue(w.sheet, cellIndex, val); err != nil {
+					// Excel prefers that time-only values be represented as float.
+					if err := w.book.xfile.SetCellValue(w.sheet, cellIndex, timeOnlyToExcelFloat(val)); err != nil {
 						return errw(err)
 					}
 				}

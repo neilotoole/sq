@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	excelize "github.com/xuri/excelize/v2"
 
@@ -24,9 +25,33 @@ const numFmtNone = 1 << 30
 // has a two-digit year.
 const (
 	isoDateFmt     = "yyyy-mm-dd"
-	isoTimeFmt     = "hh:mm:ss"
+	isoTimeFmt     = `hh:mm:ss.000"` + timeMarker + `"`
 	isoDatetimeFmt = "yyyy-mm-dd hh:mm:ss"
 )
+
+// timeMarker ends the text of each cell that has isoTimeFmt, so that
+// [cellIter] can tell it from a text cell, such as "13:14:15.000". It's a
+// private-use character.
+const timeMarker = "\ue000"
+
+// cellIter is a rowIter for a file that was changed by useCellValues. It removes
+// the marker from each time, and the trailing zeros from its fractional seconds.
+type cellIter struct{ rowIter }
+
+// Columns implements rowIter.
+func (it cellIter) Columns(opts ...excelize.Options) ([]string, error) {
+	cells, err := it.rowIter.Columns(opts...)
+	for i, cell := range cells {
+		s, ok := strings.CutSuffix(cell, timeMarker)
+		if !ok {
+			continue
+		}
+		if t, parseErr := time.Parse("15:04:05.000", s); parseErr == nil {
+			cells[i] = t.Format("15:04:05.999")
+		}
+	}
+	return cells, err
+}
 
 // excelBuiltinDateFmts holds the built-in number formats that show a date or a
 // time, by format ID. The workbook doesn't store their format codes. IDs 27 to
