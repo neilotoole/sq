@@ -155,10 +155,11 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 	case "ANALYZE":
 		var isQuery bool
 		isQuery, err = analyzeIsQuery(stmt)
-		return driver.StmtClass{Query: isQuery}, err
+		return driver.StmtClass{Query: isQuery, Uncounted: !isQuery}, err
 	case "CREATE":
-		// None returns rows, and "CREATE TABLE t AS SELECT 1" has a number of affected rows.
-		return class, nil
+		// "CREATE TABLE t AS SELECT 1" has a number of affected rows. That of "CREATE INDEX"
+		// is the number of rows that MySQL copied to do it.
+		class.ChangesRows, err = createsTable(stmt)
 	case "ALTER":
 		// So can this, but "ALTER TABLE t CHECK PARTITION p" returns rows.
 		var isPartition bool
@@ -166,7 +167,7 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 			return class, err
 		}
 		class.Uncounted = true
-	case "", "SELECT", "WITH", "CALL", "EXECUTE":
+	case "", "WITH", "CALL", "EXECUTE":
 		// The verb of "(SELECT 1) INTO @a" is empty. This is also for a statement that a
 		// SET STATEMENT runs, which libsq.ExecStmt can't see.
 		class.Uncounted = true
@@ -204,6 +205,18 @@ func analyzeIsQuery(stmt sqlsplit.Stmt) (bool, error) {
 	start := toks[1:min(len(toks), 4)]
 	return slices.Contains(start, "TABLE") || slices.Contains(start, "TABLES") ||
 		slices.Equal(start, []string{"FORMAT", "=", "JSON"}), nil
+}
+
+// createsTable returns true if stmt, whose verb is CREATE, is a CREATE TABLE.
+func createsTable(stmt sqlsplit.Stmt) (bool, error) {
+	toks, err := sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(toks, func(tok string) bool {
+		return !slices.Contains([]string{"CREATE", "OR", "REPLACE", "TEMPORARY"}, tok)
+	})
+	return i > 0 && toks[i] == "TABLE", nil
 }
 
 // setStatementFor returns the class of the statement that stmt runs, if stmt is

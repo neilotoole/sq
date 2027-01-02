@@ -16,16 +16,15 @@ var _ driver.Scripter = (*driveri)(nil)
 func (d *driveri) ScriptSupport() driver.ScriptSupport {
 	return driver.ScriptSupport{
 		Rules:    sqlsplit.DuckDB(),
-		Classify: (&stmtClassifier{returnsRows: map[string]bool{}}).classify,
+		Classify: (&stmtClassifier{prepared: map[string]driver.StmtClass{}}).classify,
 		TxOpen:   txOpen,
 	}
 }
 
 // stmtClassifier classifies the statements of one script.
 type stmtClassifier struct {
-	// returnsRows says of each prepared statement whether it returns rows, by its
-	// name in lower case.
-	returnsRows map[string]bool
+	// prepared has the class of each prepared statement, by its name in lower case.
+	prepared map[string]driver.StmtClass
 }
 
 // classify implements driver.ScriptSupport.Classify.
@@ -40,8 +39,7 @@ func (c *stmtClassifier) classify(stmt sqlsplit.Stmt) (class driver.StmtClass, e
 	}
 }
 
-// prepare records whether the statement that stmt, a PREPARE, prepares returns
-// rows.
+// prepare records the class of the statement that stmt, a PREPARE, prepares.
 func (c *stmtClassifier) prepare(stmt sqlsplit.Stmt) error {
 	toks, err := sqlsplit.Tokens(stmt.Text, sqlsplit.DuckDB())
 	if err != nil {
@@ -57,7 +55,7 @@ func (c *stmtClassifier) prepare(stmt sqlsplit.Stmt) error {
 		return nil //nolint:nilerr // DuckDB's error is better.
 	}
 	class, err := classifyStmt(inner)
-	c.returnsRows[stmtName(toks[1])] = class.Query && len(class.NoResultColumns) == 0
+	c.prepared[stmtName(toks[1])] = class
 	return err
 }
 
@@ -68,7 +66,11 @@ func (c *stmtClassifier) classifyExecute(stmt sqlsplit.Stmt) (class driver.StmtC
 	if err != nil || len(toks) < 2 {
 		return class, err
 	}
-	if c.returnsRows[stmtName(toks[1])] {
+	prepared := c.prepared[stmtName(toks[1])]
+	switch {
+	case prepared.ChangesRows:
+		return prepared, nil
+	case prepared.Query && len(prepared.NoResultColumns) == 0:
 		class.NoResultColumns = nil
 	}
 	return class, nil
@@ -96,6 +98,9 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 		class.NoResultColumns = noResultColumns
 		class.Query, err = copyReturnsFiles(stmt)
 		return class, err
+	case "CREATE":
+		// "CREATE TABLE t AS SELECT 1" has a number of affected rows. For others, it's zero.
+		class.ChangesRows = true
 	case "CALL":
 		// A "Count" is from a macro, and not from DuckDB.
 		class.NoResultColumns = noResultColumns[:1]
