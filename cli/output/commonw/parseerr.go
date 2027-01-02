@@ -103,6 +103,9 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 	// Compute span within srcLine, mapping the issue's absolute span
 	// offsets onto this line.
 	start, stop := spanWithinLine(srcLine, lineStart, iss)
+	if n := len([]rune(srcLine)); start > n {
+		start = n
+	}
 
 	srcRunes := []rune(srcLine)
 	showControlChars(srcRunes)

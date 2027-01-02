@@ -57,7 +57,7 @@ func expandLocation(ctx context.Context, ru *run.Run, handle string, loc locatio
 		return location.Loc{}, errz.Wrapf(parseErr, "expand %s", handle)
 	}
 
-	expanded, expandErr := ru.SecretRegistry.Expand(ctx, loc.Reveal())
+	expanded, values, expandErr := ru.SecretRegistry.ExpandValues(ctx, loc.Reveal())
 	if expandErr != nil {
 		if errors.Is(expandErr, context.Canceled) || errors.Is(expandErr, context.DeadlineExceeded) {
 			return location.Loc{}, errz.Err(expandErr)
@@ -73,7 +73,7 @@ func expandLocation(ctx context.Context, ru *run.Run, handle string, loc locatio
 			lga.Err, expandErr)
 		return loc, nil
 	}
-	return location.ParseLiteral(loc.Type(), expanded), nil
+	return location.ParseLiteralMasked(loc.Type(), expanded, loc.URLPathRefValues(values)), nil
 }
 
 // expandSourceLocation expands src.Location in place via expandLocation,

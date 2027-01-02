@@ -247,6 +247,9 @@ func prepareArgs(root *cobra.Command, args []string) ([]string, *cobra.Command, 
 	if err != nil && cmd != root {
 		return args, cmd, err
 	}
+	if pwErr := rejectAttachedPassword(cmd, args); pwErr != nil {
+		return args, cmd, pwErr
+	}
 
 	// An unknown command at the root is a query, as are args that select
 	// the root itself.
@@ -257,6 +260,28 @@ func prepareArgs(root *cobra.Command, args []string) ([]string, *cobra.Command, 
 	}
 	args, err = preprocessFlagArgVars(cmd, args, false)
 	return args, cmd, err
+}
+
+// rejectAttachedPassword returns a safe error when an arg attaches a value to
+// the boolean --password flag, as in "-phunter2". pflag would otherwise take
+// the remaining characters as short flags and echo them in its error.
+func rejectAttachedPassword(cmd *cobra.Command, args []string) error {
+	f := cmd.Flags().ShorthandLookup(flag.PasswordPromptShort)
+	if f == nil || f.Name != flag.PasswordPrompt {
+		return nil
+	}
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if strings.HasPrefix(arg, "--"+flag.PasswordPrompt+"=") ||
+			strings.HasPrefix(arg, "-"+flag.PasswordPromptShort) && !strings.HasPrefix(arg, "--") &&
+				len(arg) > 2 {
+			return errz.Errorf("flag -%s/--%s does not take a value; pipe the password on stdin or omit it to be prompted",
+				flag.PasswordPromptShort, flag.PasswordPrompt)
+		}
+	}
+	return nil
 }
 
 // cobraMu exists because cobra relies upon package-level

@@ -47,11 +47,20 @@ type locData struct {
 	typ  drivertype.Type
 	text string
 
+	// mask holds resolved values that come from placeholders in a URL path,
+	// and that Display, String and Short mask.
+	mask *maskValues
+
 	// marshalText is the text that MarshalAs chose, if marshalChosen.
 	marshalText string
 
 	resolved      bool
 	marshalChosen bool
+}
+
+// maskValues are the values of placeholders in a URL path of a template.
+type maskValues struct {
+	values []string
 }
 
 // newLoc returns the Loc that holds d.
@@ -83,6 +92,42 @@ func ParseLiteral(typ drivertype.Type, text string) Loc {
 	return newLoc(locData{typ: typ, text: text, resolved: true})
 }
 
+// ParseLiteralMasked is like ParseLiteral, and also masks values in Display,
+// String and Short. It's for text resolved from a template, where values are
+// the placeholders' resolved values.
+func ParseLiteralMasked(typ drivertype.Type, text string, values []string) Loc {
+	d := locData{typ: typ, text: text, resolved: true}
+	if len(values) > 0 {
+		d.mask = &maskValues{values: values}
+	}
+	return newLoc(d)
+}
+
+// URLPathRefValues returns the values in values, the resolved values of l's
+// placeholders, that belong to placeholders in the path of an HTTP URL.
+func (l Loc) URLPathRefValues(values []string) []string {
+	d := l.data()
+	p := d.parse()
+	if p.syntax != syntaxHTTP || p.err != nil || len(values) != len(p.refs) {
+		return nil
+	}
+	var out []string
+	for _, pt := range p.parts {
+		if pt.kind != partPath {
+			continue
+		}
+		for i, ref := range p.refs {
+			if i >= len(values) {
+				break
+			}
+			if ref.start >= pt.start && ref.end <= pt.end {
+				out = append(out, values[i]) //nolint:gosec // i is bounded by the check above.
+			}
+		}
+	}
+	return out
+}
+
 // Type returns the driver type, which can be drivertype.None.
 func (l Loc) Type() drivertype.Type {
 	return l.data().typ
@@ -92,7 +137,7 @@ func (l Loc) Type() drivertype.Type {
 // keep the text that MarshalAs chose.
 func (l Loc) WithType(typ drivertype.Type) Loc {
 	d := l.data()
-	return newLoc(locData{typ: typ, text: d.text, resolved: d.resolved})
+	return newLoc(locData{typ: typ, text: d.text, resolved: d.resolved, mask: d.mask})
 }
 
 // WithText returns a Loc of l's type with text, resolved if l is. It doesn't
@@ -255,9 +300,19 @@ func (l Loc) String() string {
 	d := l.data()
 	p := d.parse()
 	if p.syntax == syntaxHTTP && !p.masked() {
-		return httpz.RedactURLString(d.text)
+		return d.maskText(httpz.RedactURLString(d.text))
 	}
-	return p.display(d.text)
+	return d.maskText(p.display(d.text))
+}
+
+// maskText masks d.mask's values in text.
+func (d locData) maskText(text string) string {
+	if d.mask == nil || len(d.mask.values) == 0 {
+		return text
+	}
+	s := &secret.Scrubber{}
+	s.Add(d.mask.values...)
+	return s.Scrub(text)
 }
 
 // Format implements fmt.Formatter. Every verb formats the result of String.
@@ -287,7 +342,7 @@ func (l Loc) LogValue() slog.Value {
 // other secret.
 func (l Loc) Display() string {
 	d := l.data()
-	return d.parse().display(d.text)
+	return d.maskText(d.parse().display(d.text))
 }
 
 // Short returns a short form of the location: the base name of a file, such as
@@ -298,7 +353,7 @@ func (l Loc) Display() string {
 // Short.
 func (l Loc) Short() string {
 	d := l.data()
-	return d.parse().short(d.text)
+	return d.maskText(d.parse().short(d.text))
 }
 
 // Stripped returns the location with each secret removed instead of masked, for

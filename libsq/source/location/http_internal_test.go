@@ -88,3 +88,18 @@ func TestLoc_Stripped_HTTP(t *testing.T) {
 		require.Equal(t, tc.want, Parse(drivertype.CSV, tc.loc).Stripped(), tc.loc)
 	}
 }
+
+func TestParseLiteralMasked_HTTPPath(t *testing.T) {
+	const secret = "s3cr3t-path-token"
+	tmpl := Parse(drivertype.CSV, "https://h/${env:TOKEN}/x.csv")
+	vals := tmpl.URLPathRefValues([]string{secret})
+	loc := ParseLiteralMasked(drivertype.CSV, "https://h/"+secret+"/x.csv", vals)
+	require.Equal(t, "https://h/xxxxx/x.csv", loc.Display())
+	require.NotContains(t, loc.String(), secret)
+	require.Equal(t, "https://h/"+secret+"/x.csv", loc.Reveal())
+	require.NoError(t, loc.Err())
+
+	// A placeholder in the userinfo or query isn't a path value.
+	other := Parse(drivertype.CSV, "https://${env:USER}@h/x.csv?token=${env:TOKEN}")
+	require.Empty(t, other.URLPathRefValues([]string{"u", "t"}))
+}
