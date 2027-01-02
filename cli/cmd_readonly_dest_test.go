@@ -73,7 +73,9 @@ func useReadOnlyDriver(t *testing.T, tr *testrun.TestRun) *testrun.TestRun {
 // destination whose driver is read-only before opening it: the error matches
 // errors.ErrUnsupported, and nothing connects to the destination's host,
 // which is a local listener that counts connections.
-func TestCmd_ReadOnlyDestNoConnect(t *testing.T) {
+func TestCmd_ReadOnlyDestNoConnect(t *testing.T) { //nolint:tparallel // The subtests share conns.
+	t.Parallel()
+
 	roSrc, conns := newReadOnlySource(t)
 	roHandle := roSrc.Handle
 	wantMsg := roHandle + ": driver {" + string(testh.ReadOnlyType) + "} is read-only"
@@ -149,7 +151,9 @@ func TestCmd_ReadOnlyDestNoConnect(t *testing.T) {
 // TestCmdTbl_ReadOnlyCheckedFirst verifies that "tbl drop" and
 // "tbl truncate" check every table's source before they modify any: a
 // writable table named before a table on a read-only source is left as is.
-func TestCmdTbl_ReadOnlyCheckedFirst(t *testing.T) {
+func TestCmdTbl_ReadOnlyCheckedFirst(t *testing.T) { //nolint:tparallel // The subtests share conns.
+	t.Parallel()
+
 	roSrc, conns := newReadOnlySource(t)
 
 	for _, cmdName := range []string{"drop", "truncate"} {

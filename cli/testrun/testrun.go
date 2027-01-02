@@ -112,6 +112,7 @@ func newRun(ctx context.Context, tb testing.TB,
 		cfgStore = &yamlstore.Store{
 			Path:            filepath.Join(cfgDir, "sq.yml"),
 			OptionsRegistry: optsReg,
+			NoFlush:         true, // Otherwise, tests spend much of their time waiting for the disk.
 		}
 		cfg = config.New()
 		require.NoError(tb, cfgStore.Save(ctx, cfg))

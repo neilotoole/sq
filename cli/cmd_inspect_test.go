@@ -877,6 +877,8 @@ func TestCmdInspect_OutputFlag(t *testing.T) {
 }
 
 func TestCmdInspect_smoke(t *testing.T) {
+	t.Parallel()
+
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
 

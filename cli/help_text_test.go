@@ -165,6 +165,8 @@ func TestCmdHelp_invalidThemeName(t *testing.T) {
 }
 
 func TestCmdHelp_overview(t *testing.T) {
+	t.Parallel()
+
 	run := func(args ...string) string {
 		t.Helper()
 		tr := testrun.New(t.Context(), t, nil).Hush()
@@ -253,6 +255,8 @@ Exit codes:
 }
 
 func TestCmdHelp_textTopics(t *testing.T) {
+	t.Parallel()
+
 	for _, arg := range []string{"--json", "--jsonschema", "--format=json"} {
 		tr := testrun.New(t.Context(), t, nil).Hush()
 		require.ErrorContains(t, tr.Exec("help", "inspect", "--all", arg), "--all requires text help")
@@ -283,6 +287,8 @@ func TestCmdHelp_textTopics(t *testing.T) {
 }
 
 func TestCmdHelp_subcommands(t *testing.T) {
+	t.Parallel()
+
 	run := func(args string) string {
 		t.Helper()
 		tr := testrun.New(t.Context(), t, nil).Hush()

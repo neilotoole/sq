@@ -551,6 +551,7 @@ func TestCompleteAllCobraRequestCmds(t *testing.T) {
 					th.Context = options.NewContext(th.Context, options.Options{cli.OptShellCompletionLog.Key(): true})
 					tr := testrun.New(th.Context, t, nil)
 					tr.Add(*th.Source(sakila.SL3))
+					setCompletionTimeout(t, tr)
 
 					args := append([]string{cobraCmd}, tc.args...)
 					err := tr.Exec(args...)
@@ -769,6 +770,7 @@ func TestCompleteFlagValues_afterPositional(t *testing.T) {
 			th := testh.New(t)
 			tr := testrun.New(th.Context, t, nil)
 			tr.Add(*th.Source(sakila.Pg))
+			setCompletionTimeout(t, tr)
 
 			got := testComplete(t, tr, tc.args...)
 			assert.Equal(t, tc.wantDirective, got.result,
@@ -900,6 +902,7 @@ func TestComplete_argValue(t *testing.T) {
 
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3))
+	setCompletionTimeout(t, tr)
 	want := testComplete(t, tr, "--arg", "name:-M", "@")
 	require.Contains(t, want.values, sakila.SL3)
 
@@ -1024,6 +1027,7 @@ func TestComplete_leadingFlags(t *testing.T) {
 			th := testh.New(t)
 			tr := testrun.New(th.Context, t, nil)
 			tr.Add(*th.Source(sakila.SL3))
+			setCompletionTimeout(t, tr)
 
 			want := testComplete(t, tr, tc.args...)
 			for _, prefix := range tc.wantPrefixes {
@@ -1099,6 +1103,7 @@ func TestComplete_leadingQueryFlags(t *testing.T) {
 			th := testh.New(t)
 			tr := testrun.New(th.Context, t, nil)
 			tr.Add(*th.Source(sakila.SL3))
+			setCompletionTimeout(t, tr)
 
 			for _, flags := range leadingFlags {
 				args := append(slices.Clone(flags), word)
@@ -1114,6 +1119,7 @@ func TestComplete_leadingQueryFlags(t *testing.T) {
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
 	tr.Add(*th.Source(sakila.SL3))
+	setCompletionTimeout(t, tr)
 	got := testComplete(t, tr, "--json", "")
 	require.Contains(t, got.values, ".actor")
 	require.NotContains(t, got.values, "inspect")

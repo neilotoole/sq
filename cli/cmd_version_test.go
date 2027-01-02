@@ -32,6 +32,8 @@ func TestOSQuery(t *testing.T) {
 }
 
 func TestCmdVersion(t *testing.T) {
+	t.Parallel()
+
 	bi := buildinfo.Get()
 	ctx := context.Background()
 	tr := testrun.New(ctx, t, nil)

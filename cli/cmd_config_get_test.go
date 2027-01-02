@@ -20,6 +20,8 @@ import (
 // "sq config set KEY [VAL|-D] -v" report is_set correctly in JSON and YAML,
 // for both base config and source config. See #2102.
 func TestCmdConfigGetVerboseIsSet(t *testing.T) {
+	t.Parallel()
+
 	type verboseOpt struct {
 		Value        any `json:"value"         yaml:"value"`
 		DefaultValue any `json:"default_value" yaml:"default_value"`
@@ -41,6 +43,8 @@ func TestCmdConfigGetVerboseIsSet(t *testing.T) {
 	for _, tc := range testCases {
 		for _, format := range []string{"json", "yaml"} {
 			t.Run(tc.name+"/"+format, func(t *testing.T) {
+				t.Parallel()
+
 				ctx := context.Background()
 				key := tc.opt.Key()
 				wantDefault := fmt.Sprint(tc.opt.GetAny(nil))

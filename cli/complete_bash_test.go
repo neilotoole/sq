@@ -57,6 +57,8 @@ done
 // bash" returns only the part of each suggestion that bash inserts. Bash
 // splits words at ":" and "=", and a location can have both.
 func TestCompletionBash_WordBreaks(t *testing.T) {
+	t.Parallel()
+
 	if runtime.GOOS == "windows" {
 		t.Skip("On Windows, bash may be WSL's, which can't be relied on")
 	}
@@ -361,6 +363,8 @@ func TestCompletionBash_WordBreaks(t *testing.T) {
 
 	for i, tc := range testCases {
 		t.Run(tu.Name(i, tc.name), func(t *testing.T) {
+			t.Parallel()
+
 			if tc.notBash3 && isBash3 {
 				t.Skip("Cobra's part of the script fails in bash 3.2")
 			}

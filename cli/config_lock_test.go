@@ -28,6 +28,8 @@ import (
 // reload, change and save config under the config lock. Otherwise they could
 // overwrite a change saved by a concurrent sq process.
 func TestCmdSrcGroup_ConfigLock(t *testing.T) {
+	t.Parallel()
+
 	const password = "p_ssW0rd"
 
 	devSrc := source.Source{
@@ -58,6 +60,8 @@ func TestCmdSrcGroup_ConfigLock(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.cmd, func(t *testing.T) {
+			t.Parallel()
+
 			// With no lock timeout, a command that needs the lock fails at once
 			// if it's busy.
 			ctx := options.NewContext(t.Context(), options.Options{

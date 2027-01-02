@@ -48,6 +48,8 @@ func checkConfigLockScope(t *testing.T, tr *testrun.TestRun) *lockCheckStore {
 // under the config lock, and releases the lock before it writes output, which
 // can block on a secret. See #2206.
 func TestCmdMv_ConfigLock(t *testing.T) {
+	t.Parallel()
+
 	newSrc := source.Source{
 		Handle: "@prod/new", Location: location.Parse(drivertype.Pg, "postgres://localhost/new"),
 	}
@@ -71,6 +73,8 @@ func TestCmdMv_ConfigLock(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			ctx := noLockWaitContext(t)
 			src := source.Source{
 				Handle: tc.handle, Location: location.Parse(drivertype.Pg, "postgres://localhost/dev"),

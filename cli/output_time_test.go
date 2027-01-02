@@ -96,7 +96,9 @@ func TestFormatTime_CSV(t *testing.T) {
 
 // TestFormatTime_Text_Diff verifies that sq diff applies format.time to a time
 // that the driver returns as text, and prints it in full if it isn't set.
-func TestFormatTime_Text_Diff(t *testing.T) {
+func TestFormatTime_Text_Diff(t *testing.T) { //nolint:tparallel // The subtests share a config.
+	t.Parallel()
+
 	dir := tu.TempDir(t)
 	c1, c2 := filepath.Join(dir, "c1.csv"), filepath.Join(dir, "c2.csv")
 	require.NoError(t, os.WriteFile(c1, []byte("id,t\n1,13:14:15\n2,14:15:16\n"), 0o600))

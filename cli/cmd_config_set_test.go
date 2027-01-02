@@ -167,6 +167,8 @@ func TestConfigSetBaseOptOnSourceIsError(t *testing.T) {
 
 // TestSourceOptOverridesBaseOpt tests that source-specific opts override base opts.
 func TestSourceOptOverridesBaseOpt(t *testing.T) {
+	t.Parallel()
+
 	const handle = "@actor"
 
 	opt := driver.OptIngestColRename
@@ -183,6 +185,8 @@ func TestSourceOptOverridesBaseOpt(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.fp, func(t *testing.T) {
+			t.Parallel()
+
 			ctx := context.Background()
 			tr := testrun.New(ctx, t, nil).Hush()
 

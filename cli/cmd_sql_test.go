@@ -1512,6 +1512,8 @@ func TestCmdInsert_ErrorPrefix(t *testing.T) {
 // destination table exists. If the input is a statement such as DELETE, the
 // source is unchanged (#2234).
 func TestCmdSQL_Insert_NotQuery(t *testing.T) {
+	t.Parallel()
+
 	testCases := []struct {
 		name         string
 		query        string
@@ -1565,6 +1567,8 @@ func TestCmdSQL_Insert_NotQuery(t *testing.T) {
 	for _, tc := range testCases {
 		for _, destExists := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/dest_exists_%v", tc.name, destExists), func(t *testing.T) {
+				t.Parallel()
+
 				th := testh.New(t)
 				newSrc := func(name string) source.Source {
 					return source.Source{
@@ -1604,6 +1608,8 @@ func TestCmdSQL_Insert_NotQuery(t *testing.T) {
 // TestCmdSQL_Insert_ReturnsRows verifies that "sq sql --insert" accepts input
 // that returns rows, even though its first word isn't that of a query.
 func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
+	t.Parallel()
+
 	const setup = "CREATE TABLE data (id INTEGER); INSERT INTO data VALUES (1), (2), (3)"
 
 	testCases := []struct {
@@ -1645,6 +1651,8 @@ func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.typ.String()+"/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			th := testh.New(t)
 			dir := tu.TempDir(t)
 			src := source.Source{
@@ -1733,6 +1741,8 @@ func TestCmdSQL_Insert_SelfMissingFile(t *testing.T) {
 // TestCmd_SQLiteModeRO verifies that commands that write can't change a
 // SQLite source whose location has mode=ro (#2209).
 func TestCmd_SQLiteModeRO(t *testing.T) {
+	t.Parallel()
+
 	const h = "@ro"
 	for _, tc := range []struct {
 		name string
@@ -1748,6 +1758,8 @@ func TestCmd_SQLiteModeRO(t *testing.T) {
 		{"tbl_copy", []string{"tbl", "copy", h + ".t", h + ".t2"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			th := testh.New(t)
 			src := source.Source{
 				Handle:   h,
@@ -1772,6 +1784,8 @@ func TestCmd_SQLiteModeRO(t *testing.T) {
 // source but not write to it, or to a file that the SQL attaches, whatever the
 // location's params say (#2037).
 func TestSQL_ReadOnly_SQLite(t *testing.T) {
+	t.Parallel()
+
 	const (
 		errReadOnly = "attempt to write a readonly database"
 		errNotAuth  = "not authorized"
@@ -1781,6 +1795,8 @@ func TestSQL_ReadOnly_SQLite(t *testing.T) {
 		"?_journal_mode=WAL", "?_journal=WAL",
 	} {
 		t.Run(params, func(t *testing.T) {
+			t.Parallel()
+
 			th := testh.New(t)
 			dir := tu.TempDir(t)
 			path := filepath.ToSlash(filepath.Join(dir, "test.db"))

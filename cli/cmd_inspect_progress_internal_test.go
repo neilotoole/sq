@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -64,17 +65,19 @@ func (w funcMetadataWriter) SourceMetadata(*metadata.Source, bool) error {
 func TestWriteSourceMetadata_progress(t *testing.T) {
 	for _, fm := range []format.Format{format.PNGERD, format.SVGERD} {
 		t.Run(string(fm), func(t *testing.T) {
-			screen := &syncBuffer{}
-			prog := progress.New(context.Background(), screen, progress.DefaultMaxBars, time.Millisecond, nil)
-			defer prog.Stop()
-			ctx := progress.NewContext(context.Background(), prog)
+			synctest.Test(t, func(t *testing.T) {
+				screen := &syncBuffer{}
+				prog := progress.New(context.Background(), screen, progress.DefaultMaxBars, time.Millisecond, nil)
+				defer prog.Stop()
+				ctx := progress.NewContext(context.Background(), prog)
 
-			w := funcMetadataWriter{fn: func() {
-				require.Eventually(t, func() bool { return strings.Contains(screen.String(), "Draw diagram") },
-					10*time.Second, 10*time.Millisecond)
-			}}
-			ru := &run.Run{Writers: &output.Writers{Metadata: w}}
-			require.NoError(t, writeSourceMetadata(ctx, ru, &source.Source{Handle: "@test"}, emptyGrip{}, fm, false))
+				w := funcMetadataWriter{fn: func() {
+					require.Eventually(t, func() bool { return strings.Contains(screen.String(), "Draw diagram") },
+						10*time.Second, 10*time.Millisecond)
+				}}
+				ru := &run.Run{Writers: &output.Writers{Metadata: w}}
+				require.NoError(t, writeSourceMetadata(ctx, ru, &source.Source{Handle: "@test"}, emptyGrip{}, fm, false))
+			})
 		})
 	}
 }
@@ -114,33 +117,35 @@ func TestDiagramWarning_progress(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1") // Otherwise, the bar's escape sequences are left out.
 	for _, fm := range []format.Format{format.PNGERD, format.SVGERD} {
 		t.Run(string(fm), func(t *testing.T) {
-			screen := &syncBuffer{}
-			waitForBar := func() {
-				n := strings.Count(screen.String(), msg)
-				require.Eventually(t, func() bool { return strings.Count(screen.String(), msg) > n },
-					10*time.Second, 10*time.Millisecond)
-			}
-			ru := &run.Run{
-				Cmd: &cobra.Command{}, Stdout: funcWriter(waitForBar), Stderr: screen, Cleanup: cleanup.New(),
-				SecretRegistry: secret.NewRegistry(),
-			}
-			ru.Cmd.SetContext(context.Background())
-			ru.Writers, _ = newWriters(ru, options.Options{
-				OptFormat.Key(): fm, debugz.OptProgressDebugForce.Key(): true, OptProgressDelay.Key(): time.Second,
+			synctest.Test(t, func(t *testing.T) {
+				screen := &syncBuffer{}
+				waitForBar := func() {
+					n := strings.Count(screen.String(), msg)
+					require.Eventually(t, func() bool { return strings.Count(screen.String(), msg) > n },
+						10*time.Second, 10*time.Millisecond)
+				}
+				ru := &run.Run{
+					Cmd: &cobra.Command{}, Stdout: funcWriter(waitForBar), Stderr: screen, Cleanup: cleanup.New(),
+					SecretRegistry: secret.NewRegistry(),
+				}
+				ru.Cmd.SetContext(context.Background())
+				ru.Writers, _ = newWriters(ru, options.Options{
+					OptFormat.Key(): fm, debugz.OptProgressDebugForce.Key(): true, OptProgressDelay.Key(): time.Second,
+				})
+
+				bar := newDrawBar(ru.Cmd.Context(), fm)
+				require.NoError(t, ru.Writers.Metadata.TableMetadata(&metadata.Table{
+					Name:    "a\u0378", // There's no such character, so no font has it.
+					Columns: []*metadata.Column{{Name: "id", ColumnType: "INTEGER"}},
+				}))
+				bar.Stop()
+				require.NoError(t, ru.Cleanup.Run()) // Waits for the last frame.
+
+				_, after, ok := strings.Cut(screen.String(), "sq: warning: the diagram is missing some characters")
+				require.True(t, ok, screen.String())
+				require.Contains(t, screen.String(), "\x1b[")
+				require.NotContains(t, after, "\x1b[", "the bar erased the warning")
 			})
-
-			bar := newDrawBar(ru.Cmd.Context(), fm)
-			require.NoError(t, ru.Writers.Metadata.TableMetadata(&metadata.Table{
-				Name:    "a\u0378", // There's no such character, so no font has it.
-				Columns: []*metadata.Column{{Name: "id", ColumnType: "INTEGER"}},
-			}))
-			bar.Stop()
-			require.NoError(t, ru.Cleanup.Run()) // Waits for the last frame.
-
-			_, after, ok := strings.Cut(screen.String(), "sq: warning: the diagram is missing some characters")
-			require.True(t, ok, screen.String())
-			require.Contains(t, screen.String(), "\x1b[")
-			require.NotContains(t, after, "\x1b[", "the bar erased the warning")
 		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -136,19 +137,21 @@ func TestInitShutdownNotify(t *testing.T) {
 		{format.JSON, ""},
 	} {
 		t.Run(string(tc.errFormat), func(t *testing.T) {
-			var stderr bytes.Buffer
-			ru := &run.Run{ErrOut: &stderr, Shutdown: shutdown.New()}
-			initShutdownNotify(t.Context(), ru, options.Options{OptErrorFormat.Key(): tc.errFormat})
+			synctest.Test(t, func(t *testing.T) {
+				var stderr bytes.Buffer
+				ru := &run.Run{ErrOut: &stderr, Shutdown: shutdown.New()}
+				initShutdownNotify(t.Context(), ru, options.Options{OptErrorFormat.Key(): tc.errFormat})
 
-			release := ru.Shutdown.Hold("Waiting for x")
-			force := make(chan os.Signal, 1)
-			waited := make(chan error, 1)
-			go func() { waited <- ru.Shutdown.Wait(force) }()
-			time.Sleep(time.Second)
-			release() // It waits for the message.
-			force <- os.Interrupt
-			require.Error(t, <-waited)
-			require.Equal(t, tc.want, stderr.String())
+				release := ru.Shutdown.Hold("Waiting for x")
+				force := make(chan os.Signal, 1)
+				waited := make(chan error, 1)
+				go func() { waited <- ru.Shutdown.Wait(force) }()
+				time.Sleep(time.Second)
+				release() // It waits for the message.
+				force <- os.Interrupt
+				require.Error(t, <-waited)
+				require.Equal(t, tc.want, stderr.String())
+			})
 		})
 	}
 }

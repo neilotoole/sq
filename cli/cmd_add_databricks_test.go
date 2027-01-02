@@ -56,6 +56,8 @@ func TestCmdAdd_DatabricksRejectsQueryToken(t *testing.T) {
 // TestCmdAdd_DatabricksForms verifies that sq add stores each accepted
 // Databricks location form in canonical form, with the expected handle.
 func TestCmdAdd_DatabricksForms(t *testing.T) {
+	t.Parallel()
+
 	testCases := []struct {
 		name       string
 		in         string
@@ -99,6 +101,8 @@ func TestCmdAdd_DatabricksForms(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			tr := testrun.New(context.Background(), t, nil)
 			require.NoError(t, tr.Exec("add", tc.in, "--skip-verify"))
 			requireNoDBXSecret(t, tr)

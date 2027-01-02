@@ -184,6 +184,13 @@ func WriteFileAtomic(fp string, data []byte, mode os.FileMode) error {
 	return errz.Err(maybe.WriteFile(fp, data, mode))
 }
 
+// WriteFileNoFlush is like [WriteFileAtomic], but it doesn't wait for the data to reach the
+// disk, so a crash or power failure can leave an empty or partial file. It's for tests: a flush
+// can take several milliseconds, and flushes don't run in parallel.
+func WriteFileNoFlush(fp string, data []byte, mode os.FileMode) error {
+	return errz.Err(writeFileNoFlush(fp, data, mode))
+}
+
 // WriteFilePrivate is like [WriteFileAtomic], but the file's permissions are always
 // [RWPerms], even if it exists with others. Windows ignores them.
 func WriteFilePrivate(fp string, data []byte) error {
