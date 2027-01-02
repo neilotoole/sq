@@ -13,7 +13,7 @@ func TestModel(t *testing.T) {
 	m, err := Default()
 	require.NoError(t, err)
 	require.Equal(t, 0.5, m.Threshold)
-	require.Len(t, m.Trees, 300)
+	require.Len(t, m.Trees, 400)
 	require.Len(t, m.names, 1000)
 	for name := range m.names {
 		require.Equal(t, strings.ToLower(name), name)
@@ -49,20 +49,20 @@ func TestScore(t *testing.T) {
 		ev   Evidence
 		want float64
 	}{
-		{"names", "id,name,joined/1,Alice,2024-01-02/2,Bob,2024-02-03/3,Cara,2024-03-04", OtherKind, 0.9996795},
-		{"record", "1,Alice,2024-01-02/2,Bob,2024-02-03/3,Cara,2024-03-04", SameKinds, 0.0012513},
-		{"blank_name", "name,,note/Alice,12,x/Bob,7,/Cara,5,z", SameKinds, 0.8368100},
+		{"names", "id,name,joined/1,Alice,2024-01-02/2,Bob,2024-02-03/3,Cara,2024-03-04", OtherKind, 0.9999330},
+		{"record", "1,Alice,2024-01-02/2,Bob,2024-02-03/3,Cara,2024-03-04", SameKinds, 0.0010681},
+		{"blank_name", "name,,note/Alice,12,x/Bob,7,/Cara,5,z", SameKinds, 0.9754472},
 		{
 			"text_names", "First Name,City,Status/Alice Smith,Paris,active/Bob Jones,Oslo,inactive/" +
-				"Cara Lee,Rome,active/Dan Wu,Lima,active", AllText, 0.9974015,
+				"Cara Lee,Rome,active/Dan Wu,Lima,active", AllText, 0.9982054,
 		},
 		{
 			"text_record", "Alice Smith,Paris,active/Bob Jones,Oslo,inactive/Cara Lee,Rome,active/" +
-				"Dan Wu,Lima,active/Eve Roy,Kyiv,inactive", Repeats, 0.0036338,
+				"Dan Wu,Lima,active/Eve Roy,Kyiv,inactive", Repeats, 0.0013687,
 		},
 		{
 			"text_chinese", "姓名,城市,状态/王伟,北京,启用/李娜,上海,停用/张敏,广州,启用/" +
-				"刘洋,深圳,启用/陈静,杭州,停用", AllText, 0.5450786,
+				"刘洋,深圳,启用/陈静,杭州,停用", AllText, 0.5060256,
 		},
 	}
 	m, err := Default()

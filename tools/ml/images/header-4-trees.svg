@@ -15,7 +15,7 @@
 <path d="M534.3 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="548.8" y="24" width="149.6" height="66" rx="12" fill="#3a78e7" stroke="#3a78e7" stroke-width="1"/>
 <text x="562.8" y="51" font-size="15.5" fill="#ffffff" font-weight="600" text-anchor="start" xml:space="preserve">4  Trees</text>
-<text x="562.8" y="73" font-size="12.5" fill="#dce9ff" font-weight="400" text-anchor="start" xml:space="preserve">300 small votes</text>
+<text x="562.8" y="73" font-size="12.5" fill="#dce9ff" font-weight="400" text-anchor="start" xml:space="preserve">400 small votes</text>
 <path d="M707.9 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="722.4" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
 <text x="736.4" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">5  Score</text>
@@ -25,11 +25,11 @@
 <text x="474" y="138" font-size="11.5" fill="#a3b2cc" font-weight="700" text-anchor="start" xml:space="preserve">OUT</text>
 <path d="M446 145 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="28" y="163" font-size="14.5" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">the 47 numbers</text>
-<text x="474" y="163" font-size="14.5" fill="#9dc4ff" font-weight="500" text-anchor="start" xml:space="preserve">300 small numbers, one from each tree</text>
+<text x="474" y="163" font-size="14.5" fill="#9dc4ff" font-weight="500" text-anchor="start" xml:space="preserve">400 small numbers, one from each tree</text>
 <line x1="28" y1="184" x2="872" y2="184" stroke="#2d3d5e" stroke-width="1.5"/>
-<text x="28" y="212" font-size="14" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">Tree 1 of 300, and the way people.csv goes through it</text>
-<path d="M133.5 446 C133.5 466 80.75 464 80.75 484" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
-<path d="M133.5 446 C133.5 466 186.25 464 186.25 484" fill="none" stroke="#3a78e7" stroke-width="3"/>
+<text x="28" y="212" font-size="14" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">Tree 1 of 400, and the way people.csv goes through it</text>
+<path d="M133.5 446 C133.5 466 80.75 464 80.75 484" fill="none" stroke="#3a78e7" stroke-width="3"/>
+<path d="M133.5 446 C133.5 466 186.25 464 186.25 484" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
 <path d="M344.5 446 C344.5 466 291.75 464 291.75 484" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
 <path d="M344.5 446 C344.5 466 397.25 464 397.25 484" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
 <path d="M239 362 C239 382 133.5 380 133.5 400" fill="none" stroke="#3a78e7" stroke-width="3"/>
@@ -42,15 +42,15 @@
 <path d="M700.562 362 C700.562 382 819.25 380 819.25 400" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
 <path d="M469.781 278 C469.781 298 239 296 239 316" fill="none" stroke="#3a78e7" stroke-width="3"/>
 <path d="M469.781 278 C469.781 298 700.562 296 700.562 316" fill="none" stroke="#2d3d5e" stroke-width="1.5"/>
-<rect x="48.75" y="484" width="64" height="30" rx="15" fill="#0d1420" stroke="#2d3d5e" stroke-width="1"/>
-<text x="80.75" y="504" font-size="13.5" fill="#ff7f93" font-weight="500" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">-0.16</text>
-<rect x="154.25" y="484" width="64" height="30" rx="15" fill="#1c3157" stroke="#3a78e7" stroke-width="2"/>
-<text x="186.25" y="504" font-size="13.5" fill="#4fd18b" font-weight="700" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">+0.14</text>
-<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="107.125" y="469" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">no</text>
-<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="159.875" y="469" font-size="12" fill="#9dc4ff" font-weight="600" text-anchor="middle" xml:space="preserve">yes</text>
+<rect x="48.75" y="484" width="64" height="30" rx="15" fill="#1c3157" stroke="#3a78e7" stroke-width="2"/>
+<text x="80.75" y="504" font-size="13.5" fill="#4fd18b" font-weight="700" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">+0.14</text>
+<rect x="154.25" y="484" width="64" height="30" rx="15" fill="#0d1420" stroke="#2d3d5e" stroke-width="1"/>
+<text x="186.25" y="504" font-size="13.5" fill="#ff7f93" font-weight="500" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">-0.03</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="107.125" y="469" font-size="12" fill="#9dc4ff" font-weight="600" text-anchor="middle" xml:space="preserve">no</text>
+<text paint-order="stroke" stroke="#0d1420" stroke-width="7" stroke-linejoin="round" x="159.875" y="469" font-size="12" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">yes</text>
 <rect x="59.5" y="400" width="148" height="46" rx="10" fill="#1c3157" stroke="#3a78e7" stroke-width="2"/>
-<text x="133.5" y="419" font-size="12" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">Are all its</text>
-<text x="133.5" y="435" font-size="12" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">values different?</text>
+<text x="133.5" y="419" font-size="12" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">Did the rules see</text>
+<text x="133.5" y="435" font-size="12" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">an odd name?</text>
 <rect x="259.75" y="484" width="64" height="30" rx="15" fill="#0d1420" stroke="#2d3d5e" stroke-width="1"/>
 <text x="291.75" y="504" font-size="13.5" fill="#ff7f93" font-weight="500" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">-0.14</text>
 <rect x="365.25" y="484" width="64" height="30" rx="15" fill="#0d1420" stroke="#2d3d5e" stroke-width="1"/>

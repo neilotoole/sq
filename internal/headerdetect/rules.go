@@ -305,6 +305,45 @@ func hasPercentNames(rows [][]string) bool {
 	return false
 }
 
+// minDateNames is how many dates, times or months above numbers are sure to be
+// names. A single one can also be a value that only the first record has.
+const minDateNames = 2
+
+// hasDateNames reports whether at least minDateNames columns of numbers have a
+// date, a time or a month in the first row. A table with a column per day, hour
+// or month has such names.
+func hasDateNames(rows [][]string) bool {
+	var found int
+	for c, v := range rows[0] {
+		if !isDateName(v) || !hasValueBelow(rows, c) {
+			continue
+		}
+		if k, err := columnKind(rows[1:], c); err != nil || k != kind.Float {
+			continue
+		}
+		if found++; found >= minDateNames {
+			return true
+		}
+	}
+	return false
+}
+
+// isDateName reports whether s is a date, with or without a year, a time, or a
+// month with its year. A number, such as "4.54" or "20240102", isn't one, although it can be a date.
+func isDateName(s string) bool {
+	s = plainSpaces(s)
+	if _, err := strconv.ParseFloat(plainNumber(s), 64); err == nil {
+		return false
+	}
+	if dateRegex.MatchString(s) || shortDateRegex.MatchString(s) {
+		return true
+	}
+	d := kind.NewHeaderDetector()
+	d.Sample(s)
+	k, _, err := d.Detect()
+	return err == nil && (k == kind.Date || k == kind.Datetime || k == kind.Time)
+}
+
 // maxHeaderNameLen is the length in characters above which textEvidence takes
 // a value for data rather than a column name.
 const maxHeaderNameLen = 100
@@ -370,7 +409,18 @@ var (
 	// one of them: it's a column name in what DESCRIBE prints in MySQL.
 	nullRegex = regexp.MustCompile(`^(NULL|null|N/A|n/a|\\N)$`)
 	dateRegex = newDateRegex()
+	// shortDateRegex matches a month with its year, such as "2024-01", "01/2024" or
+	// "Jan 2024", and a date without a year or a day, such as "1/31" or "7/24".
+	shortDateRegex = regexp.MustCompile(`^(?i:` +
+		`(19|20)\d{2}[-/.](0?[1-9]|1[0-2])|(0?[1-9]|1[0-2])[-/.](19|20)\d{2}|` +
+		monthName + `[ /-]*((19|20)\d{2}|'?\d{2})|` +
+		`(0?[1-9]|[12]\d|3[01])/(0?[1-9]|[1-9]\d)` +
+		`)$`)
 )
+
+// monthName is a regex for the English name of a month.
+const monthName = `(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|` +
+	`sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?`
 
 // newDateRegex returns a regex for dates and times that contain letters, in
 // layouts that the kind detector doesn't know, and so takes for text.
@@ -383,11 +433,10 @@ var (
 func newDateRegex() *regexp.Regexp {
 	const (
 		weekday = `((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?[ ,]+)?`
-		month   = `(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|` +
-			`sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?`
-		day  = `\d{1,2}(st|nd|rd|th)?`
-		year = `(\d{4}|\d{2})`
-		date = `(` +
+		month   = monthName
+		day     = `\d{1,2}(st|nd|rd|th)?`
+		year    = `(\d{4}|\d{2})`
+		date    = `(` +
 			`\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|` + // 01/02/2024
 			day + `[ ./-]*` + month + `[ ,/-]*` + year + `|` + // 1 Jan 2024, 02JAN24
 			month + `[ /-]+` + day + `[ ,/-]+` + year + `|` + // January 2, 2024

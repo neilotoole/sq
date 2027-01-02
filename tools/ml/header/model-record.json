@@ -26,10 +26,10 @@
     "max_names": 1000,
     "min_publishers": 5,
     "trees": {
-      "max_iter": 300,
+      "max_iter": 400,
       "max_leaf_nodes": 8,
       "learning_rate": 0.08,
-      "min_samples_leaf": 40,
+      "min_samples_leaf": 400,
       "l2_regularization": 1,
       "early_stopping": false,
       "random_state": 0
@@ -48,27 +48,27 @@
   "crossval": {
     "real words": [
       104469,
-      565,
+      554,
       104469,
-      554
+      557
     ],
     "latin": [
       104469,
-      1839,
+      1771,
       104469,
-      435
+      439
     ],
     "arabic": [
       104469,
-      1143,
+      1131,
       104469,
-      1715
+      1809
     ],
     "han": [
       104469,
-      2581,
+      2380,
       104469,
-      1948
+      2053
     ]
   }
 }

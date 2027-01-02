@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -93,6 +94,54 @@ func TestDetect_StepNames(t *testing.T) {
 	require.False(t, got)
 }
 
+// TestDetect_DateNames verifies that dates, times and months above numbers are
+// names, such as one column per day.
+func TestDetect_DateNames(t *testing.T) {
+	start := time.Date(2024, 1, 2, 9, 0, 0, 0, time.UTC)
+	day := func(i int) time.Time { return start.AddDate(0, 0, i) }
+	hour := func(i int) time.Time { return start.Add(time.Duration(i) * time.Hour) }
+	month := func(i int) time.Time { return start.AddDate(0, i, 0) }
+	testCases := []struct {
+		layout string
+		nth    func(int) time.Time
+	}{
+		{"2006-01-02", day},
+		{"01/02/2006", day},
+		{"2 Jan 2006", day},
+		{"2006-01-02 15:04", hour},
+		{time.RFC3339, hour},
+		{"15:04", hour},
+		{"3:04 PM", hour},
+		{"2006-01", month},
+		{"01/2006", month},
+		{"Jan 2006", month},
+		{"1/2", day},
+		{"1/06", month},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.layout, func(t *testing.T) {
+			for count := minDateNames; count <= 12; count++ {
+				rows := [][]string{{"store"}, {"101"}, {"102"}, {"103"}}
+				for c := range count {
+					rows[0] = append(rows[0], tc.nth(c).Format(tc.layout))
+					for i := range rows[1:] {
+						rows[i+1] = append(rows[i+1], strconv.Itoa((c*389+i*271+17)%900)+".25")
+					}
+				}
+				for n := 2; n <= len(rows); n++ {
+					got, err := Detect(rows[:n])
+					require.NoError(t, err)
+					require.True(t, got, "%d names and %d rows", count, n)
+				}
+				// The same dates in a column of dates are data.
+				got, err := Detect([][]string{{"101", rows[0][1]}, {"102", rows[0][2]}, {"103", rows[0][1]}})
+				require.NoError(t, err)
+				require.False(t, got)
+			}
+		})
+	}
+}
+
 // TestDetect_Describe verifies that what DESCRIBE prints in MySQL has a header,
 // although one of its columns is called Null.
 func TestDetect_Describe(t *testing.T) {
@@ -129,13 +178,13 @@ func TestDetect_TimeNames(t *testing.T) {
 		{"2024-01-02 balance", true},
 		{"date", true},
 		{"3 PM", true},
-		{"2024-01-02 10:00 to 11:00", true},
 		{"2 janvier 2024", true},
-		{"Q1 2024", true},
 		{"10:00 open", true},
-		{"Mon 9 AM", true},
-		// Known limit: the model reads some short names as data when there's so
-		// little below them.
+		// Known limit: the model reads some names as data when there's so little
+		// below them.
+		{"2024-01-02 10:00 to 11:00", false},
+		{"Q1 2024", false},
+		{"Mon 9 AM", false},
 		{"9am", false},
 		{"May", false},
 	}

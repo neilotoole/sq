@@ -217,6 +217,43 @@ func TestHasPercentNames(t *testing.T) {
 	}
 }
 
+func TestHasDateNames(t *testing.T) {
+	testCases := []struct {
+		name string
+		rows string
+		want bool
+	}{
+		{"days", "store|2024-01-01|2024-01-02;A|800.26|163.07;B|696.14|256.03", true},
+		{"days_us", "01/02/2024|01/03/2024;8|16;6|25", true},
+		{"days_words", "store|1 Jan 2024|2 Jan 2024;A|8|16", true},
+		{"hours", "store|09:00|10:00;A|8|16", true},
+		{"timestamps", "store|2024-01-01 09:00:00|2024-01-01 10:00:00;A|8|16", true},
+		{"months", "store|2024-01|2024-02;A|8|16", true},
+		{"months_year_last", "store|01/2024|02/2024;A|8|16", true},
+		{"months_words", "store|Jan 2024|Feb-24;A|8|16", true},
+		{"months_two_digits", "store|7/13|8/13;A|8|16", true},
+		{"no_year", "store|1/30|1/31;A|8|16", true},
+		{"apart", "store|2024-01-01|note|2024-01-02;A|8|x|16", true},
+		{"over_money", "store|2024-01-01|2024-01-02;A|$8.50|1,163", true},
+		{"one", "store|2024-01-01|total;A|8|16", false},
+		{"one_over_text", "store|2024-01-01|2024-01-02;A|8|x", false},
+		{"over_dates", "1|2024-01-01|2024-01-02;2|2024-01-03|2024-01-04", false},
+		{"over_blanks", "1|2024-01-01|2024-01-02;2||", false},
+		{"numbers", "store|4.54|5.25|20240102;A|8|16|9", false},
+		{"not_dates", "store|2024-13|13/2024|1899-01|May|0/5|45/2;A|8|16|9|7|3|4", false},
+		{"ranges", "state|0-17|18-25|65+;A|8|16|9", false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var rows [][]string
+			for row := range strings.SplitSeq(tc.rows, ";") {
+				rows = append(rows, strings.Split(row, "|"))
+			}
+			require.Equal(t, tc.want, hasDateNames(rows))
+		})
+	}
+}
+
 func TestHasStepNames(t *testing.T) {
 	testCases := []struct {
 		names string
