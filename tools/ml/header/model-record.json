@@ -26,9 +26,9 @@
     "max_names": 1000,
     "min_publishers": 5,
     "trees": {
-      "max_iter": 600,
+      "max_iter": 300,
       "max_leaf_nodes": 8,
-      "learning_rate": 0.04,
+      "learning_rate": 0.08,
       "min_samples_leaf": 40,
       "l2_regularization": 1,
       "early_stopping": false,
@@ -48,27 +48,27 @@
   "crossval": {
     "real words": [
       104469,
-      591,
+      565,
       104469,
-      531
+      554
     ],
     "latin": [
       104469,
-      1860,
+      1839,
       104469,
-      415
+      435
     ],
     "arabic": [
       104469,
-      1175,
+      1143,
       104469,
-      1757
+      1715
     ],
     "han": [
       104469,
-      2400,
+      2581,
       104469,
-      2050
+      1948
     ]
   }
 }

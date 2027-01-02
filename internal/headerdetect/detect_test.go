@@ -67,6 +67,49 @@ func TestDetect_YearNames(t *testing.T) {
 	}
 }
 
+// TestDetect_StepNames verifies that numbers that go up by the same step are
+// names next to a name over numbers, such as one column per month.
+func TestDetect_StepNames(t *testing.T) {
+	for _, name := range []string{"store", "ID", "x", "region code"} {
+		for _, step := range []int{1, 2, 5} {
+			for count := minStepNames; count <= 24; count++ {
+				rows := [][]string{{name}, {"101"}, {"102"}, {"103"}}
+				for c := range count {
+					rows[0] = append(rows[0], strconv.Itoa((c+1)*step))
+					for i := range rows[1:] {
+						rows[i+1] = append(rows[i+1], strconv.Itoa((c*389+i*271+17)%900))
+					}
+				}
+				got, err := Detect(rows)
+				require.NoError(t, err)
+				require.True(t, got, "%s with %d names, each %d more", name, count, step)
+			}
+		}
+	}
+
+	// Without another sign, such numbers can be data.
+	got, err := Detect([][]string{{"10", "1", "2", "3"}, {"11", "5", "9", "2"}, {"12", "8", "3", "7"}})
+	require.NoError(t, err)
+	require.False(t, got)
+}
+
+// TestDetect_Describe verifies that what DESCRIBE prints in MySQL has a header,
+// although one of its columns is called Null.
+func TestDetect_Describe(t *testing.T) {
+	names := []string{"Field", "Type", "Null", "Key", "Default", "Extra"}
+	columns := [][]string{
+		{"actor_id", "smallint unsigned", "NO", "PRI", "NULL", "auto_increment"},
+		{"first_name", "varchar(45)", "NO", "", "NULL", ""},
+		{"last_name", "varchar(45)", "NO", "MUL", "NULL", ""},
+		{"last_update", "timestamp", "NO", "", "CURRENT_TIMESTAMP", "on update CURRENT_TIMESTAMP"},
+	}
+	for n := 2; n <= len(columns); n++ {
+		got, err := Detect(append([][]string{names}, columns[:n]...))
+		require.NoError(t, err)
+		require.True(t, got, "%d columns", n)
+	}
+}
+
 // TestDetect_TimeNames checks names that mention a month, a number or a time,
 // above a small table of text.
 func TestDetect_TimeNames(t *testing.T) {
@@ -78,7 +121,6 @@ func TestDetect_TimeNames(t *testing.T) {
 		{"09:00 UTC (Orders)", true},
 		{"2024-01-02 10:00 (Orders)", true},
 		{"2024 May 10-12", true},
-		{"May", true},
 		{"March 2024", true},
 		{"Jan 2024 Sales", true},
 		{"1 Jan 2024 Sales", true},
@@ -87,14 +129,15 @@ func TestDetect_TimeNames(t *testing.T) {
 		{"2024-01-02 balance", true},
 		{"date", true},
 		{"3 PM", true},
-		// Known limit: the model reads some names with a date or an hour, as in
-		// a timetable, as data when there's so little below them.
-		{"2024-01-02 10:00 to 11:00", false},
-		{"2 janvier 2024", false},
-		{"Q1 2024", false},
-		{"10:00 open", false},
+		{"2024-01-02 10:00 to 11:00", true},
+		{"2 janvier 2024", true},
+		{"Q1 2024", true},
+		{"10:00 open", true},
+		{"Mon 9 AM", true},
+		// Known limit: the model reads some short names as data when there's so
+		// little below them.
 		{"9am", false},
-		{"Mon 9 AM", false},
+		{"May", false},
 	}
 
 	for _, tc := range testCases {

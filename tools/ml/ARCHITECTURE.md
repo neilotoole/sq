@@ -34,10 +34,10 @@ Every file goes through the same steps:
 1. [Read](#step-1-read-the-first-rows) the first rows.
 2. [Rules](#step-2-let-the-rules-settle-the-clear-cases) settle the clear cases.
 3. [Measure](#step-3-measure-the-table) the table, which gives 47 numbers.
-4. [Trees](#step-4-ask-the-trees) turn those into 600 small votes.
+4. [Trees](#step-4-ask-the-trees) turn those into 300 small votes.
 5. [Score](#step-5-add-up-the-votes) the votes, and decide.
 
-It all happens in plain Go inside `sq`. Loading the model takes about 2 milliseconds, and a typical
+It all happens in plain Go inside `sq`. Loading the model takes about a millisecond, and a typical
 file well under one. Nothing is sent over the network, and nothing is random: the same rows always
 get the same answer.
 
@@ -50,7 +50,7 @@ is text, even `34`.
 
 ### Step 2: let the rules settle the clear cases
 
-![Step 2. Rules answer header, data, or not sure. Row numbers under a blank name, three or more years in a row, and two or more percentages over numbers mean a header. Nothing below the first row, a date, email or URL in a table of text, and a null marker mean data. Everything else goes to the model.](images/header-2-rules.svg)
+![Step 2. Rules answer header, data, or not sure. Row numbers under a blank name, three or more years in a row, two or more percentages over numbers, and numbers such as 1, 2, 3 next to a name that's clear mean a header. Nothing below the first row, a date, email or URL in a table of text, and a null marker mean data. Everything else goes to the model.](images/header-2-rules.svg)
 
 Some first rows leave no doubt. An email address is hardly ever a column name, and a blank name
 above `0, 1, 2, 3` is how pandas and R write row numbers. A rule answers those, and the model is
@@ -90,7 +90,7 @@ first row differs from the rest. The measurements are in
 
 ### Step 4: ask the trees
 
-![Step 4. The first tree of 600. It asks whether the first row has the same pattern as the values below: no. Whether it has the same words: no. Whether the rules saw an odd name: no. That ends at plus 0.07, a small vote for a header.](images/header-4-trees.svg)
+![Step 4. The first tree of 300. It asks whether the first row has the same pattern as the values below: no. Whether it has the same words: no. Whether all its values are different: yes. That ends at plus 0.14, a small vote for a header.](images/header-4-trees.svg)
 
 A **decision tree** is a short list of yes-or-no questions, where each answer leads to the next
 question. It's like a flowchart. Each question compares one of the 47 numbers with a limit. At the
@@ -102,13 +102,12 @@ The picture is the first tree in `sq`, drawn from the model file. The blue line 
 1. Do the values in the first row have the same pattern as the values below them? `name`, `city` and
    `age` don't: **no**.
 2. Do they have words that also appear below them? **No**.
-3. Did the rules see something odd for a name, such as a blank or a number, above a table of text?
-   **No**.
+3. Are they all different? They are: **yes**.
 
-It ends at +0.07, a small vote for a header. Without its first row, the file goes the other way at
-the first question, because `Alice` looks like `Bob`. It ends at -0.09, a small vote for data.
+It ends at +0.14, a small vote for a header. Without its first row, the file goes the other way at
+the first question, because `Alice` looks like `Bob`. It ends at -0.18, a small vote for data.
 
-One tree asks at most a few questions, so it's often wrong. That's why there are 600. Each has 8
+One tree asks at most a few questions, so it's often wrong. That's why there are 300. Each has 8
 ends, and each looks at the table in its own way. Their votes are small, so that no single tree can
 decide.
 
@@ -116,16 +115,16 @@ decide.
 
 ![Step 5. A line from 0, surely data, to 1, surely a header, with the cutoff at 0.5. The file people.csv scores 0.999, so it has a header. Without its first row it scores 0.004, so it's data.](images/header-5-score.svg)
 
-`sq` adds up the 600 votes. This is how the sum grows for the two files:
+`sq` adds up the 300 votes. This is how the sum grows for the two files:
 
 | Trees counted | `people.csv`: sum | Score | Without its first row: sum | Score |
 | ------------- | ----------------- | ----- | -------------------------- | ----- |
-| 1             | 0.29              | 0.57  | 0.14                       | 0.53  |
-| 10            | 0.82              | 0.69  | -0.51                      | 0.38  |
-| 50            | 2.30              | 0.91  | -2.13                      | 0.11  |
-| 100           | 3.81              | 0.98  | -3.53                      | 0.03  |
-| 300           | 6.02              | 0.998 | -5.25                      | 0.005 |
-| 600           | 7.34              | 0.999 | -5.49                      | 0.004 |
+| 1             | 0.36              | 0.59  | 0.05                       | 0.51  |
+| 10            | 1.27              | 0.78  | -1.07                      | 0.26  |
+| 50            | 3.81              | 0.98  | -3.60                      | 0.03  |
+| 100           | 5.46              | 0.996 | -5.00                      | 0.007 |
+| 200           | 6.87              | 0.999 | -5.22                      | 0.005 |
+| 300           | 7.46              | 0.999 | -5.59                      | 0.004 |
 
 The sum can be any number, so the last step squeezes it into a **score** between 0 and 1. A sum of
 zero becomes 0.5, a large sum gets close to 1, and a very negative one gets close to 0. Read the
@@ -155,7 +154,7 @@ Its score is 0.07, so the model is quite sure, and wrong. To overrule `sq`, set 
 No one wrote the questions in the trees. A program found them, from examples where the right answer
 is known. That's what **training** means.
 
-![How the model learns, in five stages: collect 7,514 public CSV files, copy each with and without its header, disguise the words, grow 600 trees in turn, and test on unseen files. The bars show the mistakes going down as trees are added: 3,493 with 10 trees, 2,401 with 30, 1,519 with 100, 1,195 with 300 and 1,122 with 600.](images/header-training.svg)
+![How the model learns, in five stages: collect 7,514 public CSV files, copy each with and without its header, disguise the words, grow 300 trees in turn, and test on unseen files. The bars show the mistakes going down as trees are added: 2,822 with 10 trees, 1,880 with 30, 1,284 with 100, 1,178 with 200 and 1,119 with 300.](images/header-training.svg)
 
 1. **Collect.** The examples are 7,514 CSV files from [Data.gov](https://catalog.data.gov), where US
    federal, state and local governments publish their data.
@@ -195,9 +194,9 @@ that a model didn't train on. They're at the top of [`header/train.py`](header/t
 
 | Setting            | Value        | What it does                                                               |
 | ------------------ | ------------ | -------------------------------------------------------------------------- |
-| `max_iter`         | 600          | How many trees there are. More trees can learn more, and take more space.  |
+| `max_iter`         | 300          | How many trees there are. More trees can learn more, and take more space.  |
 | `max_leaf_nodes`   | 8            | How many ends a tree can have, which limits its questions.                 |
-| `learning_rate`    | 0.04         | How much of the remaining mistakes one tree may correct.                   |
+| `learning_rate`    | 0.08         | How much of the remaining mistakes one tree may correct.                   |
 | `min_samples_leaf` | 40           | The fewest examples that an end must have, so that none is about one file. |
 | `LANGUAGES`        | 0.04 to 0.07 | How much a copy with made-up words counts, next to 1 for the real one.     |
 
@@ -206,12 +205,12 @@ obvious answer, which are rare among the examples.
 
 ## What ends up in `sq`
 
-Training writes one file, [`model.json`](../../internal/headerdetect/model.json). It's 271 KB, and
+Training writes one file, [`model.json`](../../internal/headerdetect/model.json). It's 139 KB, and
 it's built into the `sq` binary. It has:
 
 - `names`: the 1,000 words that column names often have
 - `bias`: where the sum starts
-- `trees`: the 600 trees, with the question or the number at each point
+- `trees`: the 300 trees, with the question or the number at each point
 - `threshold`: the score from which `sq` says header, 0.5
 
 [`model.go`](../../internal/headerdetect/model.go) reads that file and walks through the trees. It's
