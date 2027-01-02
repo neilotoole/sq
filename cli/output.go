@@ -66,7 +66,8 @@ such as "text" or "csv".`,
 sq's commands. If the specified format is not available for a particular
 command, sq falls back to "text". Available formats:
 
-  text, csv, tsv, xlsx,
+  text, vertical,
+  csv, tsv, xlsx,
   json, jsona, jsonl,
   markdown, html, xml, yaml, raw`,
 	)
@@ -535,6 +536,9 @@ func writeResultSeparator(out io.Writer, fm format.Format) error {
 	case format.Markdown:
 		// Without this, the second table would be more rows of the first.
 		sep = "\n"
+	case format.Vertical:
+		// Without this, the second result would be part of the first's last record.
+		sep = "\n"
 	default:
 		return nil
 	}
@@ -588,6 +592,8 @@ func getRecordWriterFunc(f format.Format, o options.Options) output.NewRecordWri
 	switch f {
 	case format.Text:
 		return tablew.NewRecordWriter
+	case format.Vertical:
+		return tablew.NewVerticalRecordWriter
 	case format.CSV:
 		return csvw.NewCommaRecordWriter
 	case format.TSV:
@@ -947,6 +953,8 @@ func getFormat(cmd *cobra.Command, o options.Options) format.Format {
 		fm = format.Markdown
 	case cmdFlagChanged(cmd, flag.Text):
 		fm = format.Text
+	case cmdFlagChanged(cmd, flag.Vertical):
+		fm = format.Vertical
 	case cmdFlagChanged(cmd, flag.JSONL):
 		fm = format.JSONL
 	case cmdFlagChanged(cmd, flag.JSONA):

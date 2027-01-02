@@ -14,7 +14,7 @@ func (f *Format) UnmarshalText(text []byte) error {
 		return errz.Errorf("unknown output format {%s}", string(text))
 	case JSON, JSONA, JSONL, Text, Raw,
 		HTML, Markdown, MermaidERD, PNGERD, SVGERD, XLSX, XML,
-		CSV, TSV, YAML:
+		CSV, TSV, YAML, Vertical:
 	case "table":
 		// Legacy: the "text" format used to be named "table".
 		text = []byte(Text)
@@ -54,6 +54,10 @@ const (
 	TSV    Format = "tsv"
 	Raw    Format = "raw"
 	YAML   Format = "yaml"
+	// Vertical prints one column per line, which is easier to read than Text if
+	// there are many columns. It's only for records: other output falls back to
+	// Text.
+	Vertical Format = "vertical"
 )
 
 // All returns a new slice containing all format.Format values.
@@ -64,6 +68,7 @@ const (
 func All() []Format {
 	return []Format{
 		Text,
+		Vertical,
 		JSON,
 		JSONL,
 		JSONA,

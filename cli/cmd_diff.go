@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"slices"
 	"time"
 
@@ -72,7 +73,8 @@ var OptDiffDataFormat = format.NewOpt(
 
 Available formats:
 
-  text, csv, tsv,
+  text, vertical,
+  csv, tsv,
   json, jsona, jsonl,
   markdown, html, xml, yaml`,
 )
@@ -81,7 +83,7 @@ Available formats:
 // That's because some of them are not text-based, e.g. XLSX,
 // and thus cause trouble with the text/line-based diff functionality.
 var diffFormats = []format.Format{
-	format.Text, format.CSV, format.TSV,
+	format.Text, format.Vertical, format.CSV, format.TSV,
 	format.JSON, format.JSONA, format.JSONL,
 	format.Markdown, format.HTML, format.XML, format.YAML,
 }
@@ -448,6 +450,16 @@ func getDiffRecordWriter(
 	if recWriterFn == nil {
 		// Shouldn't happen
 		return nil, errz.Errorf("no diff record writer impl for format: %s", f)
+	}
+
+	if f == format.Vertical {
+		// The adapter turns off the header, which for this format is the column
+		// names. Without them, there'd be no way to tell which value changed.
+		recWriterFn = func(out io.Writer, pr *output.Printing) output.RecordWriter {
+			pr = pr.Clone()
+			pr.ShowHeader = true
+			return tablew.NewVerticalRecordWriter(out, pr)
+		}
 	}
 
 	// JSONL and JSONA print one line per row and nothing else, so the line

@@ -146,7 +146,8 @@ func showCommandFlag(cmd *cobra.Command, f *pflag.Flag) bool {
 		return false
 	case "compact":
 		return cmd.Parent().Name() == "jsonschema"
-	case flag.JSONA, flag.JSONL, flag.TSV, flag.HTML, flag.Markdown, flag.Raw, flag.XLSX, flag.XML:
+	case flag.JSONA, flag.JSONL, flag.TSV, flag.HTML, flag.Markdown, flag.Raw, flag.Vertical,
+		flag.XLSX, flag.XML:
 		return cmd.Name() != "sql"
 	default:
 		return true

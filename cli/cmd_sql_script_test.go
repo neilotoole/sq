@@ -206,6 +206,7 @@ func TestCmdSQL_Script_Results(t *testing.T) {
 	}{
 		{"--csv", "x\n1\nz\n2\n", "3 statements executed, 0 rows affected\n"},
 		{"--text", "x\n1\nz\n2\n", "3 statements executed, 0 rows affected\n"},
+		{"--vertical", "x  1\n\nz  2\n", "3 statements executed, 0 rows affected\n"},
 		{"--tsv", "x\n1\nz\n2\n", "3 statements executed, 0 rows affected\n"},
 		{"--raw", "12", "3 statements executed, 0 rows affected\n"},
 		{"--jsona", "[1]\n[2]\n", "3 statements executed, 0 rows affected\n"},
@@ -260,7 +261,8 @@ func TestCmdSQL_Script_ResultDocs(t *testing.T) {
 func TestCmdSQL_Script_OutputFails(t *testing.T) {
 	t.Parallel()
 	for _, format := range []string{
-		"--text", "--csv", "--tsv", "--json", "--jsona", "--jsonl", "--yaml", "--markdown", "--html", "--xml", "--raw",
+		"--text", "--vertical", "--csv", "--tsv", "--json", "--jsona", "--jsonl", "--yaml", "--markdown", "--html",
+		"--xml", "--raw",
 	} {
 		t.Run(format, func(t *testing.T) {
 			t.Parallel()

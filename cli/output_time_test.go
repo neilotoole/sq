@@ -42,6 +42,7 @@ func TestFormatTime_Text(t *testing.T) {
 		want   string
 	}{
 		{"--text", "1   13h14\n2   100:00:00\n3   NULL\n"},
+		{"--vertical", "t   13h14\n\nid  2\nt   100:00:00\n\nid  3\nt   NULL\n"},
 		{"--csv", "1,13h14\n2,100:00:00\n3,\n"},
 		{"--tsv", "1\t13h14\n2\t100:00:00\n3\t\n"},
 		{"--jsonl", `{"id": 1, "t": "13h14"}` + "\n" + `{"id": 2, "t": "100:00:00"}` + "\n" + `{"id": 3, "t": null}` + "\n"},
