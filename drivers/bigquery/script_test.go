@@ -267,8 +267,10 @@ func TestLive_ExecScript_Cancel(t *testing.T) {
 	t.Parallel()
 	th, grip := openSakila(t)
 
-	const slow = "SELECT COUNT(*) FROM UNNEST(GENERATE_ARRAY(1, 200000)) a JOIN UNNEST(GENERATE_ARRAY(1, 200000)) b " +
-		"ON MOD(a, 7) = MOD(b, 5)"
+	// The number differs in each run, or BigQuery could return a cached result at once. It
+	// has one if an earlier run was killed before it could cancel the query.
+	slow := fmt.Sprintf("SELECT COUNT(*) + %d FROM UNNEST(GENERATE_ARRAY(1, 200000)) a "+
+		"JOIN UNNEST(GENERATE_ARRAY(1, 200000)) b ON MOD(a, 7) = MOD(b, 5)", time.Now().UnixNano())
 	for name, script := range map[string]string{
 		"query": slow + ";",
 		"exec":  "DECLARE a INT64; SET a = (" + slow + ");",
@@ -283,6 +285,7 @@ func TestLive_ExecScript_Cancel(t *testing.T) {
 				cancel()
 			})
 			_, _, err := execScript(ctx, grip, script)
+			require.NotZero(t, canceled.Load(), "the script ended before it was canceled: %v", err)
 			require.ErrorIs(t, err, context.Canceled)
 			// The limit in main.go is 2 seconds.
 			took := time.Since(time.UnixMilli(canceled.Load()))
