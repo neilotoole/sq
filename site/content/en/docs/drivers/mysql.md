@@ -90,6 +90,7 @@ faster still to put many rows in each `INSERT`, as `mysqldump` does.
 
 If you stop a write with `Ctrl-C`, `sq` sends a `KILL QUERY` to the server over a new connection, and
 waits for up to 8 seconds to find out whether the write was saved. Usually, the server answers at once.
+If it doesn't, `sq` sends the `KILL QUERY` again every half second, because the server can miss one.
 Press `Ctrl-C` again to exit without waiting.
 
 ```shell

@@ -250,6 +250,27 @@ func TestCancel_Rows(t *testing.T) {
 	}
 }
 
+// TestCancel_Resend verifies that the driver asks again if the server loses the request to stop a
+// statement, and that the connection can then be used.
+func TestCancel_Resend(t *testing.T) {
+	t.Parallel()
+	srvr, _, g := openCancel(t, losesFirst, longLimit, "")
+	withConn(t, g, func(c *cancelConn) {
+		start := time.Now()
+		_, err := c.ExecContext(srvr.cancelWhenRunning(t), insert, nil)
+		require.Less(t, time.Since(start), longLimit/2)
+		require.ErrorIs(t, err, context.Canceled)
+		require.False(t, errz.Has[*driver.CanceledWriteError](err))
+
+		// The server may have got the last request after the statement had ended.
+		require.Equal(t, int64(1), srvr.absorbs.Load())
+		require.True(t, c.IsValid())
+		_, err = c.ExecContext(t.Context(), "SET a = 1", nil)
+		require.NoError(t, err)
+	})
+	require.GreaterOrEqual(t, srvr.kills.Load(), int64(2))
+}
+
 // TestCancel_Deadline verifies that the driver doesn't wait for the server when the
 // context's deadline passes.
 func TestCancel_Deadline(t *testing.T) {
@@ -669,6 +690,9 @@ const (
 	// send the KILL.
 	completesFirst onCancel = "completes_first"
 
+	// losesFirst is like stops, but the first KILL has no effect, although the server confirms it.
+	losesFirst onCancel = "loses_first"
+
 	// completesSilently is like completes, but the KILL gets no response.
 	completesSilently onCancel = "completes_silently"
 )
@@ -872,7 +896,14 @@ func (s *cancelServer) serve(ctx context.Context, conn *packetConn) {
 				conn.send(errPacket(1095, "HY000", "You are not owner of thread"))
 				continue
 			}
-			s.killed <- struct{}{}
+			if s.on == losesFirst && s.kills.Load() == 1 {
+				conn.send(okPacket(0))
+				continue
+			}
+			select {
+			case s.killed <- struct{}{}:
+			default: // There's a request already.
+			}
 			if s.on == completesSilently {
 				<-ctx.Done()
 				return
@@ -918,7 +949,7 @@ func (s *cancelServer) run(ctx context.Context, conn *packetConn) bool {
 		return false
 	case isReadOnly:
 		conn.send(errPacket(1290, "HY000", "The server is running with the --read-only option"))
-	case stops, refuses, hasNoID, isOther, isProxy: // The last four don't get here.
+	case stops, losesFirst, refuses, hasNoID, isOther, isProxy: // The last four don't get here.
 		conn.send(errPacket(errNumQueryInterrupted, "70100", "Query execution was interrupted"))
 	}
 	return true
