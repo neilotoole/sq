@@ -1,0 +1,592 @@
+{
+ "version": 1,
+ "checkedAt": "2027-01-02T20:44:50.597Z",
+ "cards": {
+  "clickhouse/clickhouse#53482": {
+   "type": "issue",
+   "state": "closed",
+   "title": "MySQL compatibility: BLOB vs TEXT for String types",
+   "author": "slvrtrn",
+   "date": "2023-10-18T08:57:20Z"
+  },
+  "neilotoole/sq#86": {
+   "type": "issue",
+   "state": "open",
+   "title": "Spatialite support",
+   "author": "chapmanjacobd",
+   "date": "2021-03-05T22:04:40Z"
+  },
+  "neilotoole/sq#254": {
+   "type": "issue",
+   "state": "closed",
+   "title": "\"WHERE\" clause needs an explicit function",
+   "author": "neilotoole",
+   "date": "2023-06-19T15:19:35Z"
+  },
+  "neilotoole/sq#544": {
+   "type": "issue",
+   "state": "open",
+   "title": "ClickHouse: type roundtrip issues (kind.Time, kind.Bytes)",
+   "author": "neilotoole",
+   "date": "2026-02-15T11:05:49Z"
+  },
+  "neilotoole/sq#545": {
+   "type": "issue",
+   "state": "open",
+   "title": "Return arrays and other composite values as JSON (ClickHouse, DuckDB)",
+   "author": "neilotoole",
+   "date": "2026-02-15T11:20:36Z"
+  },
+  "neilotoole/sq#609": {
+   "type": "issue",
+   "state": "duplicate",
+   "title": "duckdb: project composite types (LIST/STRUCT/MAP/UNION) as JSON via to_json()",
+   "author": "neilotoole",
+   "date": "2026-12-27T19:24:57Z"
+  },
+  "neilotoole/sq#681": {
+   "type": "issue",
+   "state": "open",
+   "title": "core: model interval/duration semantics (consider kind.Interval, kind.Duration)",
+   "author": "neilotoole",
+   "date": "2026-05-25T20:20:20Z"
+  },
+  "neilotoole/sq#698": {
+   "type": "issue",
+   "state": "closed",
+   "title": "drivers: add a Databricks driver",
+   "author": "neilotoole",
+   "date": "2026-12-27T18:34:38Z"
+  },
+  "neilotoole/sq#745": {
+   "type": "issue",
+   "state": "open",
+   "title": "Keep column types, keys, defaults and constraints when copying a table",
+   "author": "neilotoole",
+   "date": "2026-06-07T04:34:16Z"
+  },
+  "neilotoole/sq#1002": {
+   "type": "pr",
+   "state": "merged",
+   "title": "diff: align --data rows by primary key (#947)",
+   "author": "neilotoole",
+   "date": "2026-12-03T04:18:03Z",
+   "additions": 3383,
+   "deletions": 174
+  },
+  "neilotoole/sq#1364": {
+   "type": "pr",
+   "state": "merged",
+   "title": "fix: report accurate SQL Server column types",
+   "author": "Gorkem-Taha",
+   "date": "2026-12-09T06:27:11Z",
+   "additions": 165,
+   "deletions": 90
+  },
+  "neilotoole/sq#1385": {
+   "type": "issue",
+   "state": "open",
+   "title": "sqlite: misspelled column name returns the name as a string instead of an error",
+   "author": "neilotoole",
+   "date": "2026-11-19T02:36:42Z"
+  },
+  "neilotoole/sq#1432": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Match table names regardless of case on SQLite and rqlite",
+   "author": "neilotoole",
+   "date": "2026-12-24T17:22:53Z",
+   "additions": 3950,
+   "deletions": 1385
+  },
+  "neilotoole/sq#1488": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Add uuid kind for native UUID columns, with ingest detection",
+   "author": "neilotoole",
+   "date": "2026-12-05T02:07:12Z",
+   "additions": 4245,
+   "deletions": 244
+  },
+  "neilotoole/sq#1526": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Add type_params, type_schema and underlying_type to inspect column metadata (groundwork for #1365)",
+   "author": "neilotoole",
+   "date": "2026-12-08T07:30:56Z",
+   "additions": 832,
+   "deletions": 51
+  },
+  "neilotoole/sq#1605": {
+   "type": "issue",
+   "state": "open",
+   "title": "SQL Server: unique followed by a row range fails with error 145",
+   "author": "neilotoole",
+   "date": "2026-12-08T17:15:05Z"
+  },
+  "neilotoole/sq#1616": {
+   "type": "issue",
+   "state": "open",
+   "title": "SLQ: specify pipeline semantics and test them",
+   "author": "neilotoole",
+   "date": "2026-12-08T18:37:32Z"
+  },
+  "neilotoole/sq#1619": {
+   "type": "issue",
+   "state": "duplicate",
+   "title": "SLQ: preserve row ordering across pipeline stages",
+   "author": "neilotoole",
+   "date": "2026-12-27T19:45:42Z"
+  },
+  "neilotoole/sq#1622": {
+   "type": "issue",
+   "state": "open",
+   "title": "SLQ: apply segments in pipeline order (tracking)",
+   "author": "neilotoole",
+   "date": "2026-12-08T18:37:59Z"
+  },
+  "neilotoole/sq#1631": {
+   "type": "issue",
+   "state": "open",
+   "title": "SLQ: implement rownum() as a portable pipeline stage",
+   "author": "neilotoole",
+   "date": "2026-12-08T19:47:11Z"
+  },
+  "neilotoole/sq#1642": {
+   "type": "pr",
+   "state": "merged",
+   "title": "inspect: count sqlite and rqlite column positions from 1",
+   "author": "vivanpoddar",
+   "date": "2026-12-12T16:00:27Z",
+   "additions": 43,
+   "deletions": 20
+  },
+  "neilotoole/sq#1645": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Report ClickHouse sort order and partitioning in sq inspect",
+   "author": "neilotoole",
+   "date": "2026-12-09T08:30:31Z",
+   "additions": 1993,
+   "deletions": 5
+  },
+  "neilotoole/sq#1666": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Report SQL Server type_params and alias types in sq inspect",
+   "author": "neilotoole",
+   "date": "2026-12-10T15:09:12Z",
+   "additions": 453,
+   "deletions": 106
+  },
+  "neilotoole/sq#1728": {
+   "type": "issue",
+   "state": "open",
+   "title": "sq inspect: metadata completeness and robustness (tracking)",
+   "author": "neilotoole",
+   "date": "2026-12-10T05:46:20Z"
+  },
+  "neilotoole/sq#1745": {
+   "type": "pr",
+   "state": "merged",
+   "title": "oracle: report DB_NAME as the catalog in every inspect mode",
+   "author": "neilotoole",
+   "date": "2026-12-10T11:39:28Z",
+   "additions": 256,
+   "deletions": 92
+  },
+  "neilotoole/sq#1747": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Add a Databricks driver (beta), with reads and writes (gh698)",
+   "author": "neilotoole",
+   "date": "2026-12-12T09:22:59Z",
+   "additions": 16902,
+   "deletions": 567
+  },
+  "neilotoole/sq#1750": {
+   "type": "issue",
+   "state": "duplicate",
+   "title": "clickhouse: clickhouse-go panics in rows.Next on some column types (Map of Int128, arrays of tuples)",
+   "author": "neilotoole",
+   "date": "2026-12-27T19:24:57Z"
+  },
+  "neilotoole/sq#1756": {
+   "type": "issue",
+   "state": "duplicate",
+   "title": "SLQ: rownum() over an order_by on a non-deterministic column",
+   "author": "neilotoole",
+   "date": "2026-12-27T19:45:47Z"
+  },
+  "neilotoole/sq#1836": {
+   "type": "issue",
+   "state": "open",
+   "title": "inspect: report enum labels, interval fields and collection types in the type fields",
+   "author": "neilotoole",
+   "date": "2026-12-12T07:26:06Z"
+  },
+  "neilotoole/sq#1857": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Show full Postgres column types and qualified defaults in sq inspect",
+   "author": "neilotoole",
+   "date": "2026-12-14T18:57:48Z",
+   "additions": 1626,
+   "deletions": 419
+  },
+  "neilotoole/sq#1884": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Show full SQLite and rqlite column types and defaults in sq inspect",
+   "author": "neilotoole",
+   "date": "2026-12-15T00:27:22Z",
+   "additions": 1341,
+   "deletions": 175
+  },
+  "neilotoole/sq#1888": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Report MySQL and MariaDB type fields, TINYINT(1) as bool, and DDL-ready defaults",
+   "author": "neilotoole",
+   "date": "2026-12-15T04:55:35Z",
+   "additions": 4753,
+   "deletions": 300
+  },
+  "neilotoole/sq#1892": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Show full column types in verbose inspect output",
+   "author": "neilotoole",
+   "date": "2026-12-14T21:20:02Z",
+   "additions": 50,
+   "deletions": 2
+  },
+  "neilotoole/sq#1906": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Report ClickHouse column types and defaults in sq inspect",
+   "author": "neilotoole",
+   "date": "2026-12-15T02:44:27Z",
+   "additions": 678,
+   "deletions": 420
+  },
+  "neilotoole/sq#1907": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Report Oracle column types and defaults in sq inspect",
+   "author": "neilotoole",
+   "date": "2026-12-15T02:44:51Z",
+   "additions": 673,
+   "deletions": 181
+  },
+  "neilotoole/sq#1936": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Report a time zone clause or name under type_params.time_zone in sq inspect",
+   "author": "neilotoole",
+   "date": "2026-12-17T23:34:37Z",
+   "additions": 300,
+   "deletions": 89
+  },
+  "neilotoole/sq#1938": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Report the default catalog in sq inspect --catalogs on SQLite and rqlite",
+   "author": "arturbordignon",
+   "date": "2026-12-26T03:01:49Z",
+   "additions": 93,
+   "deletions": 48
+  },
+  "neilotoole/sq#1946": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Make a DuckDB schema override the session's current schema",
+   "author": "arturbordignon",
+   "date": "2026-12-22T08:00:57Z",
+   "additions": 140,
+   "deletions": 1
+  },
+  "neilotoole/sq#1949": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Read piped data in sq inspect when it's given an argument",
+   "author": "arturbordignon",
+   "date": "2026-12-22T08:52:03Z",
+   "additions": 144,
+   "deletions": 9
+  },
+  "neilotoole/sq#1984": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Shorten the `UNIQUE CONSTRAINTS` heading to `UNIQUE` in `sq inspect -v`",
+   "author": "neilotoole",
+   "date": "2026-12-17T03:26:07Z",
+   "additions": 26,
+   "deletions": 38
+  },
+  "neilotoole/sq#2055": {
+   "type": "issue",
+   "state": "open",
+   "title": "Honor read-only access mode in every driver, and use it for testh.OptReadOnly",
+   "author": "neilotoole",
+   "date": "2026-12-18T21:25:03Z"
+  },
+  "neilotoole/sq#2058": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Honor source schema overrides in table listings and metadata",
+   "author": "stan270",
+   "date": "2026-12-24T17:31:07Z",
+   "additions": 654,
+   "deletions": 448
+  },
+  "neilotoole/sq#2137": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Preserve decimal precision when ingesting CSV and JSON files",
+   "author": "neilotoole",
+   "date": "2026-12-22T07:11:54Z",
+   "additions": 1372,
+   "deletions": 399
+  },
+  "neilotoole/sq#2182": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Populate incoming foreign keys, unique constraints, and indexes in rqlite metadata",
+   "author": "yuga-hashimoto",
+   "date": "2026-12-24T14:33:34Z",
+   "additions": 386,
+   "deletions": 13
+  },
+  "neilotoole/sq#2236": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Open the ingest cache read-only",
+   "author": "neilotoole",
+   "date": "2026-12-24T12:03:56Z",
+   "additions": 895,
+   "deletions": 407
+  },
+  "neilotoole/sq#2237": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Follow foreign keys and highlight preview rows in `sq explore`",
+   "author": "neilotoole",
+   "date": "2026-12-24T16:11:52Z",
+   "additions": 1316,
+   "deletions": 244
+  },
+  "neilotoole/sq#2255": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Fix sq inspect on SQLite foreign keys without target columns",
+   "author": "neilotoole",
+   "date": "2026-12-24T15:43:59Z",
+   "additions": 196,
+   "deletions": 39
+  },
+  "neilotoole/sq#2278": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Use the schema override in ClickHouse source inspect and --schemata",
+   "author": "neilotoole",
+   "date": "2026-12-24T18:36:18Z",
+   "additions": 166,
+   "deletions": 6
+  },
+  "neilotoole/sq#2288": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Handle restricted logins and partitioned indexes in SQL Server inspect",
+   "author": "neilotoole",
+   "date": "2026-12-25T04:03:51Z",
+   "additions": 325,
+   "deletions": 39
+  },
+  "neilotoole/sq#2319": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Report unknown row count for uncountable SQL Server views",
+   "author": "helmipradita",
+   "date": "2026-12-27T13:53:00Z",
+   "additions": 234,
+   "deletions": 8
+  },
+  "neilotoole/sq#2351": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Apply --src.schema to the session on Oracle and ClickHouse",
+   "author": "neilotoole",
+   "date": "2026-12-27T14:47:04Z",
+   "additions": 502,
+   "deletions": 65
+  },
+  "neilotoole/sq#2357": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Align database properties across drivers in sq inspect",
+   "author": "neilotoole",
+   "date": "2026-12-28T15:07:55Z",
+   "additions": 1745,
+   "deletions": 465
+  },
+  "neilotoole/sq#2409": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Hide the secrets in a source's location by default",
+   "author": "neilotoole",
+   "date": "2026-12-28T05:18:06Z",
+   "additions": 4372,
+   "deletions": 2766
+  },
+  "neilotoole/sq#2426": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Read Postgres locations as pgx does, and show only the safe parts",
+   "author": "neilotoole",
+   "date": "2026-12-28T11:06:43Z",
+   "additions": 3801,
+   "deletions": 461
+  },
+  "neilotoole/sq#2458": {
+   "type": "issue",
+   "state": "closed",
+   "title": "CSV and XLSX: the header row isn't detected if every column is text",
+   "author": "neilotoole",
+   "date": "2026-12-29T03:14:50Z"
+  },
+  "neilotoole/sq#2474": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Inspect SQLite sources that have unreadable virtual tables",
+   "author": "neilotoole",
+   "date": "2026-12-28T20:17:24Z",
+   "additions": 924,
+   "deletions": 16
+  },
+  "neilotoole/sq#2490": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Report unreadable SQLite views and uncountable virtual tables",
+   "author": "ump45nose",
+   "date": "2027-01-01T00:38:20Z",
+   "additions": 1258,
+   "deletions": 343
+  },
+  "neilotoole/sq#2493": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Read SQL Server, MySQL, ClickHouse and Oracle locations as their drivers do",
+   "author": "neilotoole",
+   "date": "2026-12-29T00:26:06Z",
+   "additions": 6121,
+   "deletions": 1099
+  },
+  "neilotoole/sq#2496": {
+   "type": "issue",
+   "state": "open",
+   "title": "More secret providers (tracking)",
+   "author": "neilotoole",
+   "date": "2026-12-29T00:14:31Z"
+  },
+  "neilotoole/sq#2506": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Read the locations of the other drivers, and of files, by a grammar",
+   "author": "neilotoole",
+   "date": "2026-12-29T05:03:04Z",
+   "additions": 3719,
+   "deletions": 949
+  },
+  "neilotoole/sq#2510": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Keep only a location's secrets in the keyring",
+   "author": "neilotoole",
+   "date": "2026-12-29T08:33:31Z",
+   "additions": 1707,
+   "deletions": 1171
+  },
+  "neilotoole/sq#2533": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Report an unknown row count on ClickHouse as unknown, not zero",
+   "author": "neilotoole",
+   "date": "2026-12-30T00:57:30Z",
+   "additions": 125,
+   "deletions": 17
+  },
+  "neilotoole/sq#2537": {
+   "type": "pr",
+   "state": "merged",
+   "title": "List Postgres materialized views and foreign tables",
+   "author": "neilotoole",
+   "date": "2026-12-30T02:57:16Z",
+   "additions": 661,
+   "deletions": 94
+  },
+  "neilotoole/sq#2582": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Draw ERD images with zuzu instead of go-graphviz",
+   "author": "neilotoole",
+   "date": "2027-01-01T00:12:54Z",
+   "additions": 1704,
+   "deletions": 496
+  },
+  "neilotoole/sq#2583": {
+   "type": "pr",
+   "state": "merged",
+   "title": "List a Postgres view or foreign table that reads a missing table",
+   "author": "neilotoole",
+   "date": "2026-12-31T21:17:25Z",
+   "additions": 293,
+   "deletions": 92
+  },
+  "neilotoole/sq#2595": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Leave on-demand modules out of SQLite's module_list",
+   "author": "neilotoole",
+   "date": "2027-01-01T01:59:30Z",
+   "additions": 84,
+   "deletions": 58
+  },
+  "neilotoole/sq#2599": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Fix false synchronous and table_list differences in sq diff",
+   "author": "neilotoole",
+   "date": "2027-01-01T03:08:55Z",
+   "additions": 147,
+   "deletions": 58
+  },
+  "neilotoole/sq#2603": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Fix SQLite's column counts for valid views if another view is broken",
+   "author": "neilotoole",
+   "date": "2027-01-01T17:27:06Z",
+   "additions": 553,
+   "deletions": 7
+  },
+  "neilotoole/sq#2604": {
+   "type": "pr",
+   "state": "merged",
+   "title": "List unreadable rqlite views and virtual tables",
+   "author": "neilotoole",
+   "date": "2027-01-01T17:02:45Z",
+   "additions": 1359,
+   "deletions": 374
+  },
+  "neilotoole/sq#2629": {
+   "type": "pr",
+   "state": "merged",
+   "title": "Output null instead of -1 for unknown counts",
+   "author": "neilotoole",
+   "date": "2027-01-02T03:34:24Z",
+   "additions": 686,
+   "deletions": 448
+  }
+ }
+}
