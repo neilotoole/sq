@@ -22,8 +22,9 @@ it. For other changes to `sq`, see the
 
 ## v0.62.0 {#v0-62-0}
 
-Postgres, SQLite and rqlite now list some tables and views that `sq` can't read or count. Some
-database properties and the SVG diagrams also changed.
+On Postgres, SQLite and rqlite, broken views and tables, such as a view that depends on a dropped
+table, are now listed with a `row_count` of `-1`. Some `--dbprops` values changed for SQLite, rqlite
+and files such as CSV, and SVG diagrams have a new structure.
 
 </summary>
 
@@ -127,8 +128,9 @@ The [JSON Schemas](/docs/jsonschema) haven't changed. This release still uses
 
 ## v0.60.0 {#v0-60-0}
 
-Many database properties changed, and rqlite's version fields now describe the server. More of
-`location` is masked, and more CSV, TSV and Excel files have their header row detected.
+`--dbprops` changed on ClickHouse, Oracle, rqlite, SQLite and DuckDB, and rqlite's version fields now
+describe the server. More of `location` is masked, and more CSV, TSV and Excel files have their header
+row detected.
 
 </summary>
 
