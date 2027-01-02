@@ -31,6 +31,7 @@ import (
 	"github.com/neilotoole/sq/drivers/bigquery/internal/opentrace"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -779,7 +780,7 @@ func TestChildrenAffected(t *testing.T) {
 				return
 			}
 			c.waits.retry = 3 * time.Second // Enough for the first page.
-			require.Zero(t, c.childrenAffected(ctx, job))
+			require.Equal(t, dialect.RowsAffectedUnsupported, c.childrenAffected(ctx, job))
 			require.Contains(t, log.String(), "Can't tell how many rows BigQuery job changed")
 		})
 	}

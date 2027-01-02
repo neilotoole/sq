@@ -536,13 +536,13 @@ func TestExecScript_DuckDB(t *testing.T) {
 		{
 			"no_result",
 			"PRAGMA threads=2; PRAGMA enable_object_cache; CALL enable_logging(); SET threads=2; LOAD json; PRAGMA version;",
-			libsq.ScriptResult{Stmts: 6, Results: 1},
+			libsq.ScriptResult{Stmts: 6, Results: 1, Affected: dialect.RowsAffectedUnsupported},
 			[]int{1},
 		},
 		{
 			"prepared",
 			"CREATE TABLE t(a INT); PREPARE i AS INSERT INTO t VALUES ($1); PREPARE q AS FROM t; EXECUTE i(5); EXECUTE q;",
-			libsq.ScriptResult{Stmts: 5, Results: 1},
+			libsq.ScriptResult{Stmts: 5, Results: 1, Affected: 1},
 			[]int{1},
 		},
 		{
@@ -552,7 +552,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 				"EXECUTE r; PREPARE i AS INSERT INTO t VALUES ($1) RETURNING a AS Count; EXECUTE i(5); " +
 				"PREPARE i AS INSERT INTO t VALUES ($1); EXECUTE i(6); " +
 				"WITH x AS (FROM t) (SELECT a FROM x) ORDER BY a;",
-			libsq.ScriptResult{Stmts: 10, Results: 4},
+			libsq.ScriptResult{Stmts: 10, Results: 4, Affected: 2},
 			[]int{1, 1, 1, 2},
 		},
 		{
@@ -577,7 +577,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 		{
 			"call_macro",
 			"CREATE MACRO m() AS TABLE SELECT count(*) AS \"Count\" FROM range(3); CALL m(); CALL enable_logging();",
-			libsq.ScriptResult{Stmts: 3, Results: 1},
+			libsq.ScriptResult{Stmts: 3, Results: 1, Affected: dialect.RowsAffectedUnsupported},
 			[]int{1},
 		},
 		{
@@ -616,11 +616,11 @@ func TestExecScript_DuckDB(t *testing.T) {
 			[]int{1, 1},
 		},
 		{
-			// A COPY to a file, and a CREATE TABLE AS, report a count too.
+			// A COPY to a file reports a count too, but it isn't of changed rows.
 			"copy_and_truncate",
 			"CREATE TABLE t AS FROM range(3); COPY t TO '" + csv + "'; COPY (SELECT 1 FROM t) TO '" + csv + ".2'; " +
 				"COPY t(range) FROM '" + csv + "'; TRUNCATE t;",
-			libsq.ScriptResult{Stmts: 5, Affected: 9},
+			libsq.ScriptResult{Stmts: 5, Affected: 12},
 			nil,
 		},
 		{

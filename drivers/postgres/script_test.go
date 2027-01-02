@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -93,7 +94,7 @@ func TestExecScript(t *testing.T) {
 		{
 			"no_result", "",
 			"DO $$ BEGIN PERFORM 1; END $$; SELECT 1 AS a INTO t; CREATE TABLE u AS SELECT 1; ANALYZE t; VACUUM t;",
-			libsq.ScriptResult{Stmts: 5},
+			libsq.ScriptResult{Stmts: 5, Affected: 2},
 			nil,
 		},
 		{
@@ -110,7 +111,7 @@ func TestExecScript(t *testing.T) {
 			"prepared", "",
 			"CREATE TABLE t(a INT); PREPARE i AS INSERT INTO t VALUES ($1); PREPARE q AS SELECT a FROM t; " +
 				"EXECUTE i(5); EXECUTE q;",
-			libsq.ScriptResult{Stmts: 5, Results: 1},
+			libsq.ScriptResult{Stmts: 5, Results: 1, Affected: dialect.RowsAffectedUnsupported},
 			[]int{1},
 		},
 		{
@@ -124,7 +125,7 @@ func TestExecScript(t *testing.T) {
 			"procedure", "v14.0.0",
 			"CREATE PROCEDURE p() LANGUAGE plpgsql AS $$ BEGIN COMMIT; END; $$; CALL p(); " +
 				"CREATE PROCEDURE q(OUT x int) LANGUAGE plpgsql AS $$ BEGIN x := 3; END; $$; CALL q(NULL);",
-			libsq.ScriptResult{Stmts: 4, Results: 1},
+			libsq.ScriptResult{Stmts: 4, Results: 1, Affected: dialect.RowsAffectedUnsupported},
 			[]int{1},
 		},
 		{
@@ -134,7 +135,7 @@ func TestExecScript(t *testing.T) {
 				"INSERT INTO t SELECT CASE WHEN true THEN 2 END; END; " +
 				"CREATE OR REPLACE FUNCTION f() RETURNS bigint BEGIN ATOMIC SELECT 1; SELECT count(*) FROM t; " +
 				"END; CALL p(); TABLE t; SELECT f();",
-			libsq.ScriptResult{Stmts: 6, Results: 2},
+			libsq.ScriptResult{Stmts: 6, Results: 2, Affected: dialect.RowsAffectedUnsupported},
 			[]int{2, 1},
 		},
 		{
@@ -220,6 +221,25 @@ func TestExecScript(t *testing.T) {
 				"COPY t FROM STDIN;\n\\.\n",
 			libsq.ScriptResult{Stmts: 8, Results: 1, Affected: 4},
 			[]int{3},
+		},
+		{
+			"create_as", "",
+			"CREATE TABLE t AS SELECT 1 AS a UNION SELECT 2; SELECT a INTO u FROM t; DROP TABLE t; DROP TABLE u;",
+			libsq.ScriptResult{Stmts: 4, Affected: 4},
+			nil,
+		},
+		{
+			"uncounted", "v11.0.0",
+			"CREATE TABLE t(a INT); CREATE PROCEDURE p() LANGUAGE sql AS 'INSERT INTO t VALUES (1), (2)'; CALL p(); CALL p();",
+			libsq.ScriptResult{Stmts: 4, Affected: dialect.RowsAffectedUnsupported},
+			nil,
+		},
+		{
+			// The sum is of what Postgres reports, and the block isn't in it.
+			"partly_counted", "",
+			"CREATE TABLE t(a INT); INSERT INTO t VALUES (1); DO $$ BEGIN INSERT INTO t VALUES (1), (2); END $$;",
+			libsq.ScriptResult{Stmts: 3, Affected: 1},
+			nil,
 		},
 	}
 
@@ -531,6 +551,7 @@ func TestExecStmt(t *testing.T) {
 		{"SELECT a AS \"into\" INTO tbl4 FROM tbl", 2, nil},
 		{"SELECT a AS \"into\" FROM tbl", 0, []int{2}},
 		{"COPY tbl FROM STDIN;\n7\n8\n\\.\n", 2, nil},
+		{"DO $$ BEGIN INSERT INTO tbl VALUES (1); END $$", dialect.RowsAffectedUnsupported, nil},
 		{"BEGIN", 0, nil},
 	} {
 		got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.schema+".t"))
@@ -542,7 +563,7 @@ func TestExecStmt(t *testing.T) {
 		}
 		require.Equal(t, tc.wantRecs, recs, tc.stmt)
 	}
-	require.Equal(t, int64(4), st.rowCount(t))
+	require.Equal(t, int64(5), st.rowCount(t))
 }
 
 // TestExecScript_NoImplicitTx verifies that each statement commits by itself. If the

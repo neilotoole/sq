@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
 var _ driver.Scripter = (*driveri)(nil)
@@ -34,12 +35,24 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 				// go-mssqldb would send "?" instead of each invalid byte.
 				return driver.StmtClass{}, errz.Err(errNotUTF8)
 			}
+			switch stmt.Verb {
+			case "DELETE", "EXEC", "EXECUTE", "INSERT", "MERGE", "UPDATE":
+				batch.changesRows = true
+			default:
+				batch.changesRows = false
+			}
 			return driver.StmtClass{Query: true, ChangesRows: true, QueryArgs: true}, nil
 		},
 		TxOpen:    txOpen,
 		QueryArgs: func(*sql.Conn) ([]any, error) { return []any{batch}, nil },
-		Affected:  func() int64 { return batch.affected },
-		ErrLine:   scriptErrLine,
+		Affected: func() int64 {
+			if batch.changesRows && !batch.counted {
+				// For example, a procedure has "SET NOCOUNT ON".
+				return dialect.RowsAffectedUnsupported
+			}
+			return batch.affected
+		},
+		ErrLine: scriptErrLine,
 	}
 }
 

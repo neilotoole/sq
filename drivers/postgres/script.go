@@ -32,9 +32,17 @@ func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 	if s := stmt.Verb; s == "SELECT" && len(stmt.Text) >= len(s) && strings.EqualFold(stmt.Text[:len(s)], s) {
 		// After a WITH, which this isn't for, an INTO could be that of an INSERT.
 		isInto, err := isSelectInto(stmt)
-		return driver.StmtClass{Query: !isInto}, err
+		return driver.StmtClass{Query: !isInto, ChangesRows: isInto}, err
 	}
-	if stmt.Verb != "COPY" {
+	switch stmt.Verb {
+	case "COPY":
+	case "CREATE":
+		// "CREATE TABLE t AS SELECT 1" has a number of affected rows. For others, it's zero.
+		return driver.StmtClass{ChangesRows: true}, nil
+	case "DO":
+		// It's a block, and Postgres doesn't count the rows that it changes.
+		return driver.StmtClass{Uncounted: true}, nil
+	default:
 		return driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor), nil
 	}
 	intoTable, toStdout, err := sqlsplit.CopyTarget(stmt, sqlsplit.Postgres())

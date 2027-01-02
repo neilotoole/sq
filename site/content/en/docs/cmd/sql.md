@@ -162,8 +162,10 @@ What separates the results depends on the [format](/docs/output):
 | `--html` or `--xml` | Each is a document of its own                           |
 | `--xlsx`            | Each is a worksheet: `data`, `data2`, `data3` and so on |
 
-The number of affected rows is what the database reports. It includes rows that the script then
-rolls back. On most databases, it leaves out the rows that a procedure changes.
+The number of affected rows is the sum of what the database reports for each statement. It includes
+rows that the script then rolls back. Most databases don't report the rows that a procedure or a
+block changes, so the sum leaves those out. If a statement like that is the only one that changed
+rows, the number is unknown: the summary leaves it out, or has `"rows_affected": null` in JSON.
 
 If you pipe the output to a command that exits early, such as `head`, the script stops when it next
 has output to write. Statements without output still run until then.

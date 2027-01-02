@@ -26,12 +26,12 @@ func TestClassifyStmt(t *testing.T) {
 		"SET STATEMENT x=1, y=2 FOR DELETE FROM t RETURNING a": {Query: true, ChangesRows: true},
 		"SET STATEMENT x=1 FOR SELECT a FROM t FOR UPDATE":     {Query: true, Uncounted: true},
 		"SET STATEMENT x=SUBSTRING('60' FROM 1 FOR 2)+0 FOR INSERT INTO t VALUES (1)": {ChangesRows: true},
-		"ANALYZE DELETE FROM t":                           {},
-		"ANALYZE SELECT a FROM t":                         {},
+		"ANALYZE DELETE FROM t":                           {Uncounted: true},
+		"ANALYZE SELECT a FROM t":                         {Uncounted: true},
 		"ANALYZE FORMAT=JSON SELECT a FROM t":             {Query: true},
-		"ANALYZE FORMAT = traditional DELETE FROM t":      {},
+		"ANALYZE FORMAT = traditional DELETE FROM t":      {Uncounted: true},
 		"ANALYZE LOCAL TABLE t":                           {Query: true},
-		"CREATE TABLE t AS SELECT 1":                      {},
+		"CREATE TABLE t AS SELECT 1":                      {ChangesRows: true},
 		"ALTER TABLE t ADD a INT":                         {},
 		"ALTER TABLE t CHECK PARTITION ALL":               {Query: true, Uncounted: true},
 		"ANALYZE TABLE t UPDATE HISTOGRAM ON a":           {Query: true},
@@ -63,7 +63,7 @@ func TestClassifyStmt(t *testing.T) {
 		"SET STATEMENT x=1 FOR (SELECT 1) INTO @a":                          {Query: true, Uncounted: true},
 		"SELECT 1 INTO @a":                                                  {Query: true, Uncounted: true},
 		"SET STATEMENT x=1 FOR SET @a = ';'":                                {Query: true},
-		"SET STATEMENT x=1 FOR CREATE TABLE t AS SELECT ';' AS a":           {},
+		"SET STATEMENT x=1 FOR CREATE TABLE t AS SELECT ';' AS a":           {ChangesRows: true},
 	} {
 		s, err := sqlsplit.New(strings.NewReader(stmt), sqlsplit.MySQL()).Next()
 		require.NoError(t, err, stmt)

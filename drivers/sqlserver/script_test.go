@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -203,6 +204,22 @@ func TestExecScript(t *testing.T) {
 				"AND @@DATEFIRST = 3 AND @@OPTIONS & 256 = 256", // QUOTED_IDENTIFIER
 			libsq.ScriptResult{Stmts: 4, Results: 2},
 			[]int{0, 1},
+		},
+		{
+			// With NOCOUNT, the server doesn't say how many rows a statement changed.
+			"uncounted", "\nGO\nSET NOCOUNT ON\nGO\nINSERT INTO #t VALUES (1)\nGO\nEXEC('DELETE FROM #t')",
+			libsq.ScriptResult{Stmts: 4, Affected: dialect.RowsAffectedUnsupported},
+			nil,
+		},
+		{
+			"partly_counted", "\nGO\nINSERT INTO #t VALUES (1)\nGO\nEXEC('SET NOCOUNT ON; DELETE FROM #t')",
+			libsq.ScriptResult{Stmts: 3, Affected: 1},
+			nil,
+		},
+		{
+			"counted_zero", "\nGO\nUPDATE #t SET a = 2 WHERE a = 1\nGO\nEXEC('DELETE FROM #t')",
+			libsq.ScriptResult{Stmts: 3},
+			nil,
 		},
 	}
 
@@ -688,6 +705,9 @@ func TestExecStmt(t *testing.T) {
 		{"DELETE FROM tbl OUTPUT deleted.a WHERE a = 3", 1, []int{1}},
 		{"(SELECT 1 AS x)", 0, []int{1}},
 		{"RETURN", 0, nil},
+		{"EXEC('INSERT INTO tbl VALUES (3)')", 1, nil},
+		{"EXEC('SET NOCOUNT ON; INSERT INTO tbl VALUES (3)')", dialect.RowsAffectedUnsupported, nil},
+		{"UPDATE tbl SET a = 4 WHERE a = 99", 0, nil},
 	} {
 		got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.name+".dbo.t"))
 		require.NoError(t, err, tc.stmt)
@@ -698,5 +718,5 @@ func TestExecStmt(t *testing.T) {
 		}
 		require.Equal(t, tc.wantRecs, recs, tc.stmt)
 	}
-	require.Equal(t, int64(2), st.rowCount(t))
+	require.Equal(t, int64(4), st.rowCount(t))
 }

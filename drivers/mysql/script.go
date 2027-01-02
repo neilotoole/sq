@@ -155,9 +155,11 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 	case "ANALYZE":
 		var isQuery bool
 		isQuery, err = analyzeIsQuery(stmt)
-		return driver.StmtClass{Query: isQuery}, err
+		return driver.StmtClass{Query: isQuery, Uncounted: !isQuery}, err
 	case "CREATE":
-		// None returns rows, and "CREATE TABLE t AS SELECT 1" has a number of affected rows.
+		// None returns rows. "CREATE TABLE t AS SELECT 1" has a number of affected rows. For
+		// others, it's zero.
+		class.ChangesRows = true
 		return class, nil
 	case "ALTER":
 		// So can this, but "ALTER TABLE t CHECK PARTITION p" returns rows.

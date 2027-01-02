@@ -66,8 +66,8 @@ type ScriptSupport struct {
 
 	// Affected, if non-nil, returns the number of rows that the last query changed.
 	// It's for a database in which one query can both change rows and return others.
-	// It's called once the query has completed. Without Start, it can return
-	// dialect.RowsAffectedUnsupported, if the number isn't known.
+	// It's called once the query has completed. It returns
+	// dialect.RowsAffectedUnsupported if the number isn't known.
 	Affected func() int64
 
 	// ErrLine, if non-nil, returns the line of the script where stmt failed with err,
@@ -91,12 +91,13 @@ type StmtClass struct {
 	Query bool
 
 	// ChangesRows is true if the statement inserts, updates or deletes rows, which
-	// then count as affected. Databases can also report a count for other
-	// statements, but it means something else, or nothing. For a Query, it's the
+	// then count as affected. That includes the rows of a new table, as in "CREATE
+	// TABLE t AS SELECT 1", if the database reports them. Databases can also report a
+	// count for other statements, but it means something else, or nothing. For a Query, it's the
 	// rows that it returns that count, unless there's a ScriptSupport.Affected.
 	ChangesRows bool
 
-	// Uncounted is true for a Query that isn't ChangesRows, but that can change rows
+	// Uncounted is true for a statement that isn't ChangesRows, but that can change rows
 	// all the same, without a count of them. For example, it runs other code, such as
 	// a block. It's not needed for the kinds of statement that libsq.ExecStmt knows.
 	Uncounted bool
