@@ -27,7 +27,7 @@ which adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
 ### Changed
 
 - **[`sq inspect`](https://sq.io/docs/inspect)**. If you have a script that reads `sq inspect`
-  output, see the [output changelog](https://sq.io/docs/inspect/changelog/#v0-62-0).
+  output, see the [inspect changelog](https://sq.io/docs/inspect/changelog/#v0-62-0).
   - ☢️ [#2490], [#2583], [#2604]: On Postgres, SQLite and rqlite, some views and tables that `sq`
     can't read or count are now listed, with a row count of `-1`.
     (🫡: [@ump45nose](https://github.com/ump45nose))

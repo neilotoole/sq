@@ -194,7 +194,7 @@ rev4
 ```
 
 If the revision is the same as before the upgrade, so are the JSON Schemas. If it's different, check
-the fields that your script uses. For `sq inspect`, the [output changelog](/docs/inspect/changelog)
+the fields that your script uses. For `sq inspect`, the [inspect changelog](/docs/inspect/changelog)
 lists what changed and how to update a script. It also covers changes that a JSON Schema can't show,
 such as how drivers quote SQL defaults.
 
