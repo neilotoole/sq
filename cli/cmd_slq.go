@@ -387,7 +387,7 @@ func execSLQPrint(ctx context.Context, ru *run.Run, mArgs map[string]any) error 
 //     is syntax-highlighted via chroma using sq's palette.
 //   - json, jsonl, yaml: structured payload (see [output.SQLPayload]).
 //
-// Any other format (csv, tsv, html, markdown, xml, xlsx, jsona) falls
+// Any other format (vertical, csv, tsv, html, markdown, xml, xlsx, jsona) falls
 // back to the text writer. The fallback is deliberate — those formats
 // don't have a natural representation for a single rendered statement —
 // but a log.Warn is emitted so the substitution is discoverable to

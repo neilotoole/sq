@@ -63,10 +63,10 @@ query td2 ──> rs2.recCh ─┘     (pairs)                      (hunks)     
 
 ### Rows in hunk headers
 
-In the text, csv, tsv, jsonl and jsona formats, the numbers in a hunk header count rows. In jsonl and
-jsona, each row is one line. In text, csv and tsv, a value with a newline takes several lines, but
-the diff writers still count it as one row. In the others (vertical, json, yaml, markdown, html and xml), the
-numbers aren't row numbers, so the header also gives the table rows
+In the text, csv, tsv, jsonl and jsona formats, the numbers in a hunk header count rows. In jsonl
+and jsona, each row is one line. In text, csv and tsv, a value with a newline takes several lines,
+but the diff writers still count it as one row. In the others (vertical, json, yaml, markdown, html
+and xml), the numbers aren't row numbers, so the header also gives the table rows
 ([#1855](https://github.com/neilotoole/sq/issues/1855)):
 
 | Header                                            | Meaning                                                |

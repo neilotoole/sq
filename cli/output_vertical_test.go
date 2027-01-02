@@ -88,3 +88,16 @@ func TestVertical_Fallback(t *testing.T) {
 	require.NoError(t, tr.Reset().Exec("inspect", ".actor"))
 	require.Equal(t, want, tr.Out.String())
 }
+
+// TestVertical_Script verifies the output for columns with the same name, and
+// for a script in which a result has no rows.
+func TestVertical_Script(t *testing.T) {
+	t.Parallel()
+	tr := newScriptRun(t)
+	require.NoError(t, tr.Exec("sql", "--vertical", "SELECT 1 AS a, 2 AS a"))
+	require.Equal(t, "a    1\na_1  2\n", tr.Out.String())
+
+	require.NoError(t, tr.Reset().Exec("sql", "--vertical",
+		"SELECT 1 AS a; SELECT 2 AS b WHERE false; SELECT 3 AS c"))
+	require.Equal(t, "a  1\n\n\nc  3\n", tr.Out.String())
+}

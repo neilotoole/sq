@@ -128,10 +128,11 @@ specify the stop limit. The default is 3.
 
 Use --format with --data to specify the format to render the diff records.
 Line-based formats (e.g. "text" or "jsonl") are often the most ergonomic,
-although "yaml" may be preferable for comparing column values. The available
-formats are:
+although "vertical" or "yaml" may be preferable for comparing column values. The
+available formats are:
 
-  text, csv, tsv,
+  text, vertical,
+  csv, tsv,
   json, jsona, jsonl,
   markdown, html, xml, yaml
 

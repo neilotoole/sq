@@ -94,7 +94,7 @@ last_update  2006-02-15T04:57:20Z
 It's like `\G` in MySQL, or `\x` in `psql`. Values look the same as in [`text`](#text). To use it in a
 script, choose a format such as [`json`](#json), which is easier to parse.
 
-With [`sq diff --data`](/docs/diff#--format), it shows only the columns that changed.
+With [`sq diff --data`](/docs/diff#--format), it marks the values that changed, instead of whole rows.
 
 ### json
 
