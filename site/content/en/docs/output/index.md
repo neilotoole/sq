@@ -368,7 +368,8 @@ If you've turned the header off in the [config](/docs/config#header), `--header`
 
 ### Compact output
 
-`--compact` (`-c`) removes line breaks and extra spaces. It's mostly used with JSON:
+`--compact` (`-c`) removes line breaks and extra spaces from JSON and XML. It doesn't change the other
+formats:
 
 ```shell {output=json}
 $ sq '.actor | .[0:2] | .actor_id, .first_name' --json --compact

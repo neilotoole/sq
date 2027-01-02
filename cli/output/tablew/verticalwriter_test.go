@@ -186,6 +186,13 @@ func TestVerticalRecordWriter_Flush(t *testing.T) {
 	require.Equal(t, "a  x\n\na  y\n", buf.String())
 }
 
+// TestVerticalRecordWriter_NoColumns checks that rows with no columns print
+// nothing. Postgres has them for "SELECT FROM actor".
+func TestVerticalRecordWriter_NoColumns(t *testing.T) {
+	got := renderVertical(t, output.NewPrinting(), record.Meta{}, []record.Record{{}, {}, {}})
+	require.Empty(t, got)
+}
+
 // TestVerticalRecordWriter_FlushThreshold checks that a large batch is written
 // in parts, and not held until the end.
 func TestVerticalRecordWriter_FlushThreshold(t *testing.T) {

@@ -489,9 +489,15 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	}
 	scriptRecwFn := func() output.RecordWriter { return recwFn(outCfg.out, outCfg.outPr) }
 	w.ScriptDone = func() error { return nil }
-	if fm == format.XLSX {
+	switch fm { //nolint:exhaustive
+	case format.XLSX:
 		book := xlsxw.NewWorkbook(outCfg.out, outCfg.outPr)
 		scriptRecwFn, w.ScriptDone = book.NewRecordWriter, book.Write
+	case format.Vertical:
+		// These separate the results themselves, because a result with no rows
+		// prints nothing, and doesn't need a separator.
+		scriptRecwFn = tablew.NewVerticalScriptWriters(outCfg.out, outCfg.outPr)
+	default:
 	}
 	w.ScriptRecord = func(n int) (output.RecordWriter, error) {
 		if n > 1 {
@@ -526,7 +532,8 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 
 // writeResultSeparator writes what goes between two results of a script in
 // format fm, if anything. In most formats, a reader can tell where the next
-// result starts, or there's no way to show it.
+// result starts, or there's no way to show it. For format.Vertical, see
+// tablew.NewVerticalScriptWriters.
 func writeResultSeparator(out io.Writer, fm format.Format) error {
 	var sep string
 	switch fm { //nolint:exhaustive
@@ -535,9 +542,6 @@ func writeResultSeparator(out io.Writer, fm format.Format) error {
 		sep = "---\n"
 	case format.Markdown:
 		// Without this, the second table would be more rows of the first.
-		sep = "\n"
-	case format.Vertical:
-		// Without this, the second result would be part of the first's last record.
 		sep = "\n"
 	default:
 		return nil

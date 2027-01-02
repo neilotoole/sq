@@ -54,16 +54,31 @@ type verticalWriter struct {
 	// pads has the spaces between each name and its value.
 	pads []string
 
-	kinds      []kind.Kind
-	buf        bytes.Buffer
-	mu         sync.Mutex
-	hasRecords bool
+	// hasRecords is true if there's a record before the next one, which then needs
+	// a blank line. The writers for the results of a script share it.
+	hasRecords *bool
+
+	kinds []kind.Kind
+	buf   bytes.Buffer
+	mu    sync.Mutex
 }
 
 // NewVerticalRecordWriter returns a RecordWriter that prints one column per
 // line.
 func NewVerticalRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
-	return &verticalWriter{out: out, tbl: &table{pr: pr.Scoped(theme.ScopeTable)}}
+	return NewVerticalScriptWriters(out, pr)()
+}
+
+// NewVerticalScriptWriters returns a function that returns a RecordWriter for
+// each result of a script. A blank line goes between the results, as it does
+// between records. A result with no rows prints nothing. Close each writer
+// before getting the next.
+func NewVerticalScriptWriters(out io.Writer, pr *output.Printing) func() output.RecordWriter {
+	tbl := &table{pr: pr.Scoped(theme.ScopeTable)}
+	hasRecords := new(bool)
+	return func() output.RecordWriter {
+		return &verticalWriter{out: out, tbl: tbl, hasRecords: hasRecords}
+	}
 }
 
 // Open implements output.RecordWriter.
@@ -96,15 +111,21 @@ func (w *verticalWriter) WriteRecords(ctx context.Context, recs []record.Record)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
+	if len(w.names) == 0 {
+		// Postgres allows a query with no columns. Without this, each row would
+		// print a blank line.
+		return nil
+	}
+
 	for _, rec := range recs {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 
-		if w.hasRecords {
+		if *w.hasRecords {
 			w.buf.WriteByte('\n')
 		}
-		w.hasRecords = true
+		*w.hasRecords = true
 
 		for i, val := range rec {
 			w.writeField(i, val)
