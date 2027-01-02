@@ -60,12 +60,20 @@ export BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_function
 # link with "ld: unknown option", which broke the MacPorts port (it builds sq
 # via this Makefile) on macOS 12 and 13 (#1500). So add the flag only if a
 # trivial link accepts it, using the compiler and linker flags the build will
-# use: the CGO_LDFLAGS go would otherwise use (the caller's, or go's default),
-# and a CC given on the make command line, which make exports to the recipes
-# but $(shell) doesn't see (GNU Make 3.81); otherwise go's own CC. Append to
-# those CGO_LDFLAGS rather than replacing them, and don't $(strip) them, which
-# would collapse spaces inside a quoted argument. A CGO_LDFLAGS given on the
-# make command line overrides this export, so the flag isn't added then.
+# use: go's CGO_LDFLAGS (the caller's, or go's default), and a CC given on the
+# make command line, which make exports to the recipes but $(shell) doesn't see
+# (GNU Make 3.81); otherwise go's own CC. $(shell) doesn't see a CGO_LDFLAGS
+# given on the make command line either, so the flag isn't added then.
+#
+# Pass the flag with -extldflags, which only affects the final link, and not in
+# CGO_LDFLAGS. That is part of the build cache key of every cgo package, so
+# setting it here made go compile SQLite, and each package that imports it, once
+# for make and again for a plain `go build` or `go test`.
+#
+# GOFLAGS carries it to every go command the recipes run, including those in
+# scripts. Append to the caller's GOFLAGS (or the `go env -w` value), unless it
+# sets -ldflags, which this would replace. A -ldflags on the command line, as in
+# build and install, replaces the one in GOFLAGS, so LDFLAGS needs the flag too.
 #
 # The probe's shell would expand or act on some characters in CC or
 # CGO_LDFLAGS (dollar signs, backslashes, globs, operators) that go passes
@@ -73,8 +81,10 @@ export BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_function
 # arguments than the build uses. So if either contains any of them, skip the
 # probe and leave the flag out: it only hides a warning.
 NO_WARN_DUP_LIBS := -Wl,-no_warn_duplicate_libraries
+EXTLDFLAGS_ARG := -extldflags=$(NO_WARN_DUP_LIBS)
 NOT_LITERAL_IN_SHELL := $$ ` \ * ? [ ] ~ { } ; & | < > ( ) ! \#
 ifeq ($(shell uname -s),Darwin)
+ifeq ($(filter command line override,$(origin CGO_LDFLAGS)),)
 ifneq ($(filter command line override,$(origin CC)),)
 PROBE_CC := $(CC)
 else
@@ -83,7 +93,12 @@ endif
 BASE_CGO_LDFLAGS := $(shell go env CGO_LDFLAGS)
 ifeq ($(strip $(foreach c,$(NOT_LITERAL_IN_SHELL),$(findstring $(c),$(PROBE_CC) $(BASE_CGO_LDFLAGS)))),)
 ifneq ($(shell tmp=$$(mktemp) && printf 'int main(void){return 0;}\n' | $(PROBE_CC) -x c - $(BASE_CGO_LDFLAGS) $(NO_WARN_DUP_LIBS) -o "$$tmp" 2>/dev/null && echo ok; rm -f "$$tmp"),)
-export CGO_LDFLAGS := $(BASE_CGO_LDFLAGS) $(NO_WARN_DUP_LIBS)
+LDFLAGS += $(EXTLDFLAGS_ARG)
+BASE_GOFLAGS := $(shell go env GOFLAGS)
+ifeq ($(findstring -ldflags,$(BASE_GOFLAGS)),)
+export GOFLAGS := $(BASE_GOFLAGS) -ldflags=$(EXTLDFLAGS_ARG)
+endif
+endif
 endif
 endif
 endif
@@ -125,8 +140,11 @@ fuzz: ## Fuzz each libsq fuzz target for FUZZTIME (default 1m), as the weekly CI
 
 .PHONY: build
 build: ## Build the sq binary for the local platform to dist/sq.
+	@# -w leaves out DWARF debug info, which more than halves the link time. Stack
+	@# traces don't need it, but debuggers do: see docs/DEVELOPER.md#debugging.
+	@# install keeps it, since packagers use that target.
 	@mkdir -p dist
-	@go build -ldflags "$(LDFLAGS)" -tags "$(BUILD_TAGS)" -o dist/sq
+	@go build -ldflags "$(LDFLAGS) -w" -tags "$(BUILD_TAGS)" -o dist/sq
 
 .PHONY: install
 install: ## Build and install sq into the Go bin dir (GOBIN/GOPATH/bin).
@@ -236,17 +254,18 @@ lint: jsonschema-lint lint-shell ## Run linters: golangci-lint, shellcheck, dpri
 	@# CI. `run` accepts some values that `config verify` rejects.
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint config verify
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint run --output.tab.path stdout
-	@bash scripts/build-db-matrix_test.sh
-	@bash scripts/dedup-db-matrix_test.sh
-	@bash scripts/release-notes_test.sh
-	@bash scripts/release-checks_test.sh
-	@bash scripts/docker-publish_test.sh
-	@bash scripts/publish-clickhouse-source_test.sh
-	@bash scripts/docker-sbom_test.sh
-	@bash scripts/repology-check_test.sh
-	@bash scripts/cpe-check_test.sh
-	@bash scripts/assert-go-test-leaves_test.sh
-	@bash scripts/go-test-shard_test.sh
+	@bash scripts/run-script-tests.sh \
+		scripts/build-db-matrix_test.sh \
+		scripts/dedup-db-matrix_test.sh \
+		scripts/release-notes_test.sh \
+		scripts/release-checks_test.sh \
+		scripts/docker-publish_test.sh \
+		scripts/publish-clickhouse-source_test.sh \
+		scripts/docker-sbom_test.sh \
+		scripts/repology-check_test.sh \
+		scripts/cpe-check_test.sh \
+		scripts/assert-go-test-leaves_test.sh \
+		scripts/go-test-shard_test.sh
 	@bash scripts/check-duckdb-pin.sh
 	@# Repo-wide formatting gate (markdown, JSON, YAML, TOML, SCSS, Go, JS).
 	@bunx dprint check
@@ -304,6 +323,7 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/release-verify.sh \
 		scripts/repology-check.sh \
 		scripts/repology-check_test.sh \
+		scripts/run-script-tests.sh \
 		scripts/test-install-sh.sh \
 		scripts/verify-docker-release.sh \
 		scripts/verify-schema-asset.sh \
