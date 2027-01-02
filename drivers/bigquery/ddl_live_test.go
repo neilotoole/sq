@@ -146,7 +146,7 @@ func TestLive_CreateTable(t *testing.T) {
 	l.insert(tbl, tblDef.ColNames(), rec)
 
 	md := l.metadata(tbl)
-	require.Equal(t, int64(1), md.RowCount)
+	require.Equal(t, new(int64(1)), md.RowCount)
 	require.Len(t, md.PKCols(), 1)
 	require.Equal(t, "id", md.PKCols()[0].Name)
 	for i, c := range cols {

@@ -43,7 +43,7 @@ INSERT INTO only_temp VALUES (1), (2)`)
 	for tbl, wantCount := range map[string]int64{"only_temp": 2, "shadowed": 3} {
 		md, err := getTableMetadata(ctx, conn, "main", tbl, `"`+tbl+`"`, driver.WithRowCounts)
 		require.NoError(t, err, tbl)
-		require.Equal(t, wantCount, md.RowCount, tbl)
+		require.Equal(t, new(wantCount), md.RowCount, tbl)
 	}
 
 	tables, err := getSchemaTableMetadata(ctx, conn, "main", driver.WithRowCounts)
@@ -52,7 +52,7 @@ INSERT INTO only_temp VALUES (1), (2)`)
 	for _, tbl := range tables {
 		if tbl.Name == "only_temp" {
 			found = true
-			require.Equal(t, int64(2), tbl.RowCount)
+			require.Equal(t, new(int64(2)), tbl.RowCount)
 		}
 	}
 	require.True(t, found)
@@ -79,7 +79,7 @@ CREATE VIEW main.attachcase AS SELECT 1 AS id`)
 	md, err := getTableMetadata(ctx, conn, "main", "attachcase", `"attachcase"`, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "VIEW", md.DBTableType)
-	require.Equal(t, int64(1), md.RowCount)
+	require.Equal(t, new(int64(1)), md.RowCount)
 }
 
 // TestTableExists_OtherDatabase verifies that a table in another attached

@@ -127,8 +127,8 @@ func (d *details) tableFacts(t *metadata.Table) {
 	}
 	d.field("Type", t.TableType, pr.Name)
 	d.field("Error", t.Error, pr.Error)
-	if t.RowCount >= 0 {
-		d.field("Rows", strconv.FormatInt(t.RowCount, 10), pr.Number)
+	if t.RowCount != nil {
+		d.field("Rows", strconv.FormatInt(*t.RowCount, 10), pr.Number)
 	}
 	if t.Size != nil {
 		d.field("Size", stringz.FormatSize(t.Size), pr.Number)

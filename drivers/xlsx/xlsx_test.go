@@ -702,7 +702,7 @@ func TestIngestSampleSizeOne(t *testing.T) {
 	require.NoError(t, tr.Exec("inspect", "--json", "@actor_s1.actor"))
 	tblMeta := &metadata.Table{}
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
-	require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+	require.Equal(t, new(int64(sakila.TblActorCount)), tblMeta.RowCount)
 	actorID := tblMeta.Column("actor_id")
 	require.NotNil(t, actorID)
 	require.Equal(t, kind.Int, actorID.Kind)
@@ -885,7 +885,7 @@ func TestIngestSampleSizeMax(t *testing.T) {
 	require.NoError(t, tr.Exec("inspect", "--json", "@actor_max.actor"))
 	tblMeta := &metadata.Table{}
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
-	require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+	require.Equal(t, new(int64(sakila.TblActorCount)), tblMeta.RowCount)
 	actorID := tblMeta.Column("actor_id")
 	require.NotNil(t, actorID)
 	require.Equal(t, kind.Int, actorID.Kind)
@@ -979,7 +979,7 @@ func TestIngestLeadingBlankRows(t *testing.T) {
 			require.NoError(t, tr.Exec("inspect", "--json", "@lead."+sheet))
 			tblMeta := &metadata.Table{}
 			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
-			require.Equal(t, int64(2), tblMeta.RowCount)
+			require.Equal(t, new(int64(2)), tblMeta.RowCount)
 			age := tblMeta.Column("age")
 			require.NotNil(t, age)
 			require.Equal(t, kind.Int, age.Kind)

@@ -597,7 +597,7 @@ AND t.table_name = $1`
 	return tblMeta, relation{schema: pgTbl.tableSchema, name: tblName, oid: pgTbl.oid}, nil
 }
 
-// getRowCount returns the number of rows in rel, or -1 (unknown) if rel exists,
+// getRowCount returns the number of rows in rel, or nil (unknown) if rel exists,
 // but can't be read:
 //
 //   - The database isn't in a state in which it can read rel (see
@@ -615,12 +615,12 @@ AND t.table_name = $1`
 // (#945). The name is qualified with the schema, because a same-named pg_temp
 // relation would shadow an unqualified one.
 //
-// If counts is driver.NoRowCounts, it returns -1 without a query. So a table
+// If counts is driver.NoRowCounts, it returns nil without a query. So a table
 // that can't be counted, such as a foreign table whose server isn't available,
 // still has metadata.
-func getRowCount(ctx context.Context, db sqlz.DB, rel relation, counts driver.RowCounts) (int64, error) {
+func getRowCount(ctx context.Context, db sqlz.DB, rel relation, counts driver.RowCounts) (*int64, error) {
 	if counts == driver.NoRowCounts {
-		return -1, nil
+		return nil, nil //nolint:nilnil
 	}
 
 	var count int64
@@ -628,18 +628,18 @@ func getRowCount(ctx context.Context, db sqlz.DB, rel relation, counts driver.Ro
 	err := db.QueryRowContext(ctx, query).Scan(&count)
 	switch {
 	case err == nil:
-		return count, nil
+		return &count, nil
 	case isErrNotInPrerequisiteState(err):
 	case isErrRelationNotExist(err):
 		if existErr := checkRelationExists(ctx, db, rel, err); existErr != nil {
-			return 0, existErr
+			return nil, existErr
 		}
 	default:
-		return 0, errw(err)
+		return nil, errw(err)
 	}
 
 	lg.FromContext(ctx).Warn("Row count is unknown", lga.Table, rel.name, lga.Err, err)
-	return -1, nil
+	return nil, nil //nolint:nilnil
 }
 
 // checkRelationExists checks whether rel still exists, after a query of it

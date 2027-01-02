@@ -45,14 +45,14 @@ func TestMetadataWriter_escaping(t *testing.T) {
 
 func newTestSource() *metadata.Source {
 	actor := &metadata.Table{
-		Name: "actor", TableType: "table", RowCount: 200,
+		Name: "actor", TableType: "table", RowCount: new(int64(200)),
 		Columns: []*metadata.Column{
 			{Name: "actor_id", Position: 1, PrimaryKey: true, ColumnType: "INTEGER"},
 			{Name: "first_name", Position: 2, ColumnType: "TEXT"},
 		},
 	}
 	filmActor := &metadata.Table{
-		Name: "film_actor", TableType: "table", RowCount: 5462,
+		Name: "film_actor", TableType: "table", RowCount: new(int64(5462)),
 		Columns: []*metadata.Column{
 			{Name: "actor_id", Position: 1, PrimaryKey: true, ColumnType: "INTEGER"},
 			{Name: "film_id", Position: 2, PrimaryKey: true, ColumnType: "INTEGER"},
@@ -184,7 +184,7 @@ func TestMetadataWriter_DBSemver(t *testing.T) {
 // unique constraints render as <table> elements with the expected columns.
 func TestMetadataWriter_indexesAndUniqueConstraints(t *testing.T) {
 	tbl := &metadata.Table{
-		Name: "t", TableType: "table", RowCount: 1,
+		Name: "t", TableType: "table", RowCount: new(int64(1)),
 		Columns: []*metadata.Column{{Name: "id", ColumnType: "int"}},
 		Indexes: []*metadata.Index{
 			{Name: "t_pkey", Columns: []string{"id"}, Unique: true, Primary: true, Type: "BTREE"},
@@ -289,7 +289,7 @@ func TestMetadataWriter_InspectEnrichment(t *testing.T) {
 	enriched := &metadata.Table{
 		Name:      "enriched",
 		TableType: "table",
-		RowCount:  42,
+		RowCount:  new(int64(42)),
 		Columns: []*metadata.Column{
 			{Name: "id", Position: 1, PrimaryKey: true, ColumnType: "INTEGER", Identity: true},
 			{Name: "name", Position: 2, ColumnType: "TEXT", Collation: "utf8_bin"},
@@ -348,7 +348,7 @@ func TestMetadataWriter_InspectEnrichment(t *testing.T) {
 	view := &metadata.Table{
 		Name:           "v_enriched",
 		TableType:      "view",
-		RowCount:       0,
+		RowCount:       new(int64(0)),
 		ViewDefinition: "SELECT id, name FROM enriched WHERE id > 0",
 		Columns: []*metadata.Column{
 			{Name: "id", Position: 1, ColumnType: "INTEGER"},
@@ -366,7 +366,7 @@ func TestMetadataWriter_InspectEnrichment(t *testing.T) {
 	plain := &metadata.Table{
 		Name:      "plain",
 		TableType: "table",
-		RowCount:  1,
+		RowCount:  new(int64(1)),
 		Columns: []*metadata.Column{
 			{Name: "id", ColumnType: "INTEGER", PrimaryKey: true},
 		},
@@ -384,13 +384,13 @@ func TestMetadataWriter_InspectEnrichment(t *testing.T) {
 	require.NotContains(t, plainGot, "<pre><code>")
 }
 
-// TestHTMLERD_UnknownRowCount checks that a row count of -1, which means
+// TestHTMLERD_UnknownRowCount checks that a row count of nil, which means
 // unknown, omits the row-count phrase from the table summary, while a known
 // zero is still shown.
 func TestHTMLERD_UnknownRowCount(t *testing.T) {
 	var size int64 = 2048
 	tbl := &metadata.Table{
-		Name: "t", TableType: "table", RowCount: -1,
+		Name: "t", TableType: "table", RowCount: nil,
 		Columns: []*metadata.Column{{Name: "a", ColumnType: "int"}},
 	}
 
@@ -407,7 +407,7 @@ func TestHTMLERD_UnknownRowCount(t *testing.T) {
 	require.Contains(t, buf.String(), `<p class="summary">table · 2.0KB</p>`)
 
 	buf.Reset()
-	tbl.Size, tbl.RowCount = nil, 0
+	tbl.Size, tbl.RowCount = nil, new(int64(0))
 	require.NoError(t, w.TableMetadata(tbl))
 	require.Contains(t, buf.String(), `<p class="summary">table · 0 rows</p>`)
 }
@@ -415,7 +415,7 @@ func TestHTMLERD_UnknownRowCount(t *testing.T) {
 // TestMetadataWriter_tableError verifies that a table with an Error shows
 // the error under its heading, in both source and single-table output.
 func TestMetadataWriter_tableError(t *testing.T) {
-	bad := &metadata.Table{Name: "bad", TableType: "virtual", RowCount: -1, Error: "no such module: <sq_missing>"}
+	bad := &metadata.Table{Name: "bad", TableType: "virtual", RowCount: nil, Error: "no such module: <sq_missing>"}
 	ok := &metadata.Table{
 		Name: "ok", TableType: "table",
 		Columns: []*metadata.Column{{Name: "id", ColumnType: "INTEGER"}},

@@ -532,7 +532,7 @@ func getReadableTableMetadata(ctx context.Context, db sqlz.DB, tblName string, c
 		// The count is never run, but SQLite still looks up the table, so the
 		// query fails in the same way if the table doesn't exist, or if it's a
 		// view of a table that doesn't.
-		countExpr = "CASE WHEN 0 THEN " + countExpr + " ELSE -1 END"
+		countExpr = "CASE WHEN 0 THEN " + countExpr + " ELSE NULL END"
 	}
 
 	var catalogName, dbTableType sql.NullString
@@ -1054,7 +1054,7 @@ ORDER BY m.name, p.cid
 // that can't be read is replaced by the metadata of an unreadable table. Arg ddls
 // has the declaration of each table, by name.
 //
-// If counts is driver.NoRowCounts, it sets each count to -1, and tests only
+// If counts is driver.NoRowCounts, it leaves each count nil, and tests only
 // whether the virtual tables and views can be opened, if there are any. Another
 // table that vanished isn't noticed then, and is returned as it was read.
 func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, ddls map[string]string,
@@ -1064,7 +1064,6 @@ func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table
 	if counts == driver.NoRowCounts {
 		query, tested = openTables, nil
 		for _, tblMeta := range tblMetas {
-			tblMeta.RowCount = -1
 			if tblMeta.TableType != sqlz.TableTypeTable {
 				tested = append(tested, tblMeta)
 			}
@@ -1085,7 +1084,9 @@ func setTblRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table
 		tblErr := results[i].err
 		switch {
 		case tblErr == nil:
-			tblMeta.RowCount = results[i].val
+			if counts == driver.WithRowCounts {
+				tblMeta.RowCount = &results[i].val
+			}
 		case isVanished(tblMeta, tblErr):
 			vanished[tblMeta] = true
 		case canBeUnreadable(tblMeta, tblErr):

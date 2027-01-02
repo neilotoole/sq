@@ -316,7 +316,7 @@ func newTable(keyspace string, tbl *tableRow, cols []*columnRow, indexes []*inde
 		TableType:   tbl.tableType,
 		DBTableType: tbl.dbTableType,
 		Comment:     tbl.comment,
-		RowCount:    -1, // Counting the rows would read the whole table.
+		RowCount:    nil, // Counting the rows would read the whole table.
 		Columns:     make([]*metadata.Column, len(cols)),
 		Indexes:     lo.Map(indexes, func(idx *indexRow, _ int) *metadata.Index { return idx.Index }),
 		Layout: &metadata.Layout{

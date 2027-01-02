@@ -404,7 +404,7 @@ The `PK` column of `sq inspect -v`, and `primary_key` in YAML and JSON, mark bot
 but don't tell them apart.
 
 - **Row counts** are unknown, since Cassandra can only count by reading the table: `ROWS` is empty,
-  and `row_count` is `-1` in JSON and YAML.
+  and `row_count` is `null` in JSON and YAML.
 - **Columns** are in Cassandra's order: the primary key, then static columns, then the rest by name.
 - **Materialized views** are listed as views.
 - `sq inspect --dbprops` shows the cluster, data center, partitioner, and the keyspace's

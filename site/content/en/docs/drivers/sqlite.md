@@ -260,7 +260,7 @@ functions, and the database file itself.
 
 | Field        | Source                                                                                 |
 | ------------ | -------------------------------------------------------------------------------------- |
-| `row_count`  | live `SELECT COUNT(*) FROM "tbl"`; `-1` if the table has an `error`                    |
+| `row_count`  | live `SELECT COUNT(*) FROM "tbl"`; `null` if the table has an `error`                  |
 | `size`       | not reported: SQLite does not expose per-table storage                                 |
 | `error`      | SQLite's error, for a [table or view](#unreadable-tables-and-views) that can't be read |
 | `definition` | `sql` from `sqlite_master`, only if the table has an `error`                           |

@@ -253,7 +253,7 @@ func TestInspect_UnreadableView_SQLServer(t *testing.T) {
 		)
 		require.NoError(t, err, name)
 		for _, md := range []*metadata.Table{fromSrc, fromTbl} {
-			require.Equal(t, int64(-1), md.RowCount, name)
+			require.Nil(t, md.RowCount, name)
 			require.NotEmpty(t, md.Columns, name)
 		}
 	}
@@ -293,11 +293,11 @@ func TestInspect_ViewCountError_SQLServer(t *testing.T) {
 	require.NoError(t, err)
 	fromSrc := srcMeta.Table(viewName)
 	require.NotNil(t, fromSrc, "view must appear in source metadata")
-	require.Equal(t, int64(-1), fromSrc.RowCount, "unknown row count for an uncountable view")
+	require.Nil(t, fromSrc.RowCount, "unknown row count for an uncountable view")
 
 	fromTbl, err := grip.TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err)
-	require.Equal(t, int64(-1), fromTbl.RowCount, "unknown row count for an uncountable view")
+	require.Nil(t, fromTbl.RowCount, "unknown row count for an uncountable view")
 }
 
 // TestInspect_PartitionedIndexColumns_SQLServer checks that an index on a

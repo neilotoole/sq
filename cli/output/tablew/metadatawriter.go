@@ -727,10 +727,10 @@ func (w *mdWriter) Schemata(currentSchema string, schemas []*metadata.Schema) er
 }
 
 // formatRowCount returns the ROWS cell for rowCount: empty for an unknown
-// count (-1), as documented on [metadata.Table.RowCount].
-func formatRowCount(rowCount int64) string {
-	if rowCount < 0 {
+// count (nil), as documented on [metadata.Table.RowCount].
+func formatRowCount(rowCount *int64) string {
+	if rowCount == nil {
 		return ""
 	}
-	return strconv.FormatInt(rowCount, 10)
+	return strconv.FormatInt(*rowCount, 10)
 }
