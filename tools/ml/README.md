@@ -55,7 +55,7 @@ This installs the packages, downloads the data and checks it against the checksu
 [`header/data.json`](header/data.json), trains, and writes
 `internal/headerdetect/model.json`. It also writes [`header/model-record.json`](header/model-record.json),
 which records the data, the settings, and the errors on publishers that a model didn't train on.
-It takes about a minute and a half, plus the download the first time.
+It takes a little over a minute, plus the download the first time.
 
 Before you commit a new model:
 
@@ -66,10 +66,10 @@ Before you commit a new model:
 
 On an Apple Silicon Mac, the same data and settings give the same `model.json`, byte for byte.
 Other machines may differ in the last digits. A change to the data moves the errors more: on whole
-files, the model in `sq` has 71 errors on the GitTables test files and 29 on the Wiki ones. Four models
-trained without a random 1% of the training files have 69 to 74, and 21 to 27.
+files, the model in `sq` has 72 errors on the GitTables test files and 23 on the Wiki ones. Four models
+trained without a random 1% of the training files have 69 to 77, and 20 to 27.
 
-Count a retrained model as about as good if it has no more than 25% above 71 and 29 on either, and look
+Count a retrained model as about as good if it has no more than 25% above 72 and 23 on either, and look
 into it if it does.
 
 ## Evaluate a model

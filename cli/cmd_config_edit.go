@@ -67,10 +67,7 @@ func execConfigEditOptions(cmd *cobra.Command, _ []string) error {
 	}
 	verbose := OptVerbose.Get(cmdOpts)
 
-	optsText, err := getOptionsEditableText(ru.OptionsRegistry, ru.Config.Options, verbose)
-	if err != nil {
-		return err
-	}
+	optsText := getOptionsEditableText(ru.OptionsRegistry, ru.Config.Options, verbose)
 	before := []byte(config.SchemaDirectivePrefix + buildinfo.ConfigSchemaURL() + "#/$defs/Options\n" + optsText)
 
 	return configEdit{
@@ -189,10 +186,7 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *op
 	}
 	sb.WriteString("options:\n")
 
-	optionsText, err := getOptionsEditableText(reg, src.Options, verbose)
-	if err != nil {
-		return nil, err
-	}
+	optionsText := getOptionsEditableText(reg, src.Options, verbose)
 
 	// Options saved on the source that allReg has but reg doesn't don't apply
 	// to it, such as another driver's. They're shown, so that saving an
@@ -370,7 +364,9 @@ func checkEditedSourceOptions(reg *options.Registry, handle string, shown, after
 	return nil
 }
 
-func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bool) (string, error) {
+// getOptionsEditableText returns the text that sq config edit opens for o. Each
+// option is on one line, so that its value can't absorb the lines that follow.
+func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bool) string {
 	sb := strings.Builder{}
 	if verbose {
 		for i, opt := range reg.VisibleOpts(o) {
@@ -384,15 +380,10 @@ func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bo
 				sb.WriteString("#")
 			}
 
-			b, err := ioz.MarshalYAML(map[string]any{opt.Key(): opt.GetAny(o)})
-			if err != nil {
-				return "", err
-			}
-
-			sb.Write(b)
+			sb.WriteString(optionLine(opt.Key(), opt.GetAny(o)))
 		}
 
-		return sb.String(), nil
+		return sb.String()
 	}
 
 	// Not verbose
@@ -402,12 +393,7 @@ func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bo
 			continue
 		}
 
-		b, err := ioz.MarshalYAML(map[string]any{opt.Key(): opt.GetAny(o)})
-		if err != nil {
-			return "", err
-		}
-
-		sb.Write(b)
+		sb.WriteString(optionLine(opt.Key(), opt.GetAny(o)))
 	}
 
 	if len(o) > 0 && len(o) != len(reg.VisibleOpts(o)) {
@@ -421,13 +407,8 @@ func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bo
 		}
 
 		sb.WriteString("#")
-		b, err := ioz.MarshalYAML(map[string]any{opt.Key(): opt.GetAny(o)})
-		if err != nil {
-			return "", err
-		}
-
-		sb.Write(b)
+		sb.WriteString(optionLine(opt.Key(), opt.GetAny(o)))
 	}
 
-	return sb.String(), nil
+	return sb.String()
 }

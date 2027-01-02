@@ -127,6 +127,61 @@ nav.docs-links {
   }
 }
 
+// Each release is a collapsible box. Its summary has the version heading and a
+// sentence on what changed, which stay visible when the box is closed.
+.inspect-changelog details {
+  margin: 1rem 0;
+
+  // Keep the target of a link clear of the sticky header.
+  h2,
+  h3,
+  h4 {
+    scroll-margin-top: 5.5rem;
+  }
+
+  > summary {
+    position: relative;
+    padding: 0.75rem 1rem 0.75rem 2.25rem;
+    cursor: pointer;
+
+    &::before {
+      position: absolute;
+      top: 0.95rem;
+      left: 0.9rem;
+    }
+
+    h2 {
+      margin: 0;
+      border-bottom: 0;
+      font-size: 1.35rem;
+    }
+
+    p {
+      margin: 0.25rem 0 0;
+    }
+  }
+
+  &:not([open]) {
+    padding-bottom: 0.01rem;
+  }
+
+  h3 {
+    margin-top: 2rem;
+  }
+
+  h4 {
+    margin-top: 1.5rem;
+  }
+
+  li {
+    margin-bottom: 0.75rem;
+
+    table {
+      margin-bottom: 1rem;
+    }
+  }
+}
+
 // Keep commands together. On phones, stack each command and its link.
 .jsonschema-catalog {
   margin-top: 1rem;
@@ -201,6 +256,8 @@ main nav.d-xl-none {
 table > code,
 p > code,
 li > code,
+li > strong > code,
+li > p > strong > code,
 a > code,
 td > code,
 small > code,

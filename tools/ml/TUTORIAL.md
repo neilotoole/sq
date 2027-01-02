@@ -122,7 +122,7 @@ The two warnings are fine: the next command takes care of both. Train the model:
 make header-train
 ```
 
-This takes about a minute and a half, plus the download. A progress bar or a spinner shows what it's
+This takes a little over a minute, plus the download. A progress bar or a spinner shows what it's
 doing, and each step leaves a line when it's done:
 
 1. It installs Python and the packages, builds the tools, and downloads the data from a
@@ -138,19 +138,19 @@ doing, and each step leaves a line when it's done:
 It ends with the errors of the eight, and the files that it writes:
 
 ```text
-   ✔  Trained 9 models  33s
+   ✔  Trained 9 models  19s
 
    Errors on publishers that a model didn't train on
    104,469 copies with a header, and 104,469 without
 
    Words             Headers missed           Data read as header
    ─────────────────────────────────────────────────────────────────────
-   Real words                   591   0.6%                    531   0.5%
-   Made-up Latin              1,860   1.8%                    415   0.4%
-   Made-up Arabic             1,175   1.1%                  1,757   1.7%
-   Made-up Chinese            2,400   2.3%                  2,050   2.0%
+   Real words                   565   0.5%                    554   0.5%
+   Made-up Latin              1,839   1.8%                    435   0.4%
+   Made-up Arabic             1,143   1.1%                  1,715   1.6%
+   Made-up Chinese            2,581   2.5%                  1,948   1.9%
 
-   ✔  sq computes the same scores  14,886 copies, within 2e-07
+   ✔  sq computes the same scores  14,886 copies, within 9e-07
    ✔  Wrote internal/headerdetect/model.json
    ✔  Wrote tools/ml/header/model-record.json
 
@@ -158,8 +158,8 @@ It ends with the errors of the eight, and the files that it writes:
     Compare it with the committed one: make header-eval
 ```
 
-With real words, the models miss 591 of 104,469 headers, which is 0.6%. Made-up Chinese words are the
-hardest, with 2.3% missed.
+With real words, the models miss 565 of 104,469 headers, which is 0.5%. Made-up Chinese words are the
+hardest, with 2.5% missed.
 
 ## Step 4: see whether the model changed
 
@@ -189,8 +189,8 @@ two test sets. This is the start of the first:
                                  Errors                  Headers missed          Data read as header
    Test                          HEAD  working  change   HEAD  working  change   HEAD  working  change
    ───────────────────────────────────────────────────────────────────────────────────────────────────
-   Whole files                     71       71    same     36       36    same     35       35    same
-   Cut to 2 rows                  128      128    same     55       55    same     73       73    same
+   Whole files                     72       72    same     34       34    same     38       38    same
+   Cut to 2 rows                  120      120    same     47       47    same     73       73    same
 ```
 
 To read it:
@@ -199,11 +199,11 @@ To read it:
 - **Change** compares your model with the committed one, for each kind. Fewer errors or the same
   number is green, and more is red.
 - **Headers missed** is out of the tables with a header, and **Data read as header** is out of those
-  without. Here, both models miss 36 of 2,007 headers.
+  without. Here, both models miss 34 of 2,007 headers.
 - **Cut to 2 rows** is harder than **Whole files**, because there's only one row to compare the
   first one with.
 
-For whole files, expect 71 errors in `gittables-test` and 29 in `wiki-test`, and no change anywhere,
+For whole files, expect 72 errors in `gittables-test` and 23 in `wiki-test`, and no change anywhere,
 because the two models are the same. The table is useful once you change something, which you do at
 the end of this tutorial.
 
@@ -235,9 +235,9 @@ What the model looks at is in [`features.go`](../../internal/headerdetect/featur
 change that, save the numbers of errors, as [Evaluate a model](README.md#evaluate-a-model) explains.
 The model in the last commit can't be measured with other features than those that it learned.
 
-For example, the model is made of 600 small decision trees. Set `max_iter` to 30 in `train.py`, and
-it has only 30. That makes it worse: the errors on whole files go from 71 to 140 in `gittables-test`,
-and from 29 to 359 in `wiki-test`. To undo it, run this from `tools/ml`:
+For example, the model is made of 300 small decision trees. Set `max_iter` to 30 in `train.py`, and
+it has only 30. That makes it worse: the errors on whole files go from 72 to 110 in `gittables-test`,
+and from 23 to 175 in `wiki-test`. To undo it, run this from `tools/ml`:
 
 ```bash
 git restore header/train.py ../../internal/headerdetect/model.json header/model-record.json

@@ -90,7 +90,9 @@ func TestIsSureData(t *testing.T) {
 		{"NULL", true},
 		{"n/a", true},
 		{`\N`, true},
+		{"n/a ", true},
 		{"nullable", false},
+		{"Null", false}, // A column name in what DESCRIBE prints in MySQL.
 	}
 
 	for _, tc := range testCases {
@@ -211,6 +213,33 @@ func TestHasPercentNames(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, hasPercentNames(tc.rows))
+		})
+	}
+}
+
+func TestHasStepNames(t *testing.T) {
+	testCases := []struct {
+		names string
+		want  bool
+	}{
+		{"store,1,2,3", true},
+		{"store,0,5,10", true},
+		{"1,2,3,total", true},
+		{"store, 1 , 2 , 3 ", true},
+		{"1,2,3", true},
+		{"store,7,1,2,3", false}, // Another number, so the run can be chance.
+		{"store,1,2,3,7", false},
+		{"store,1,2,3,4.54", false},
+		{"store,1,2", false},
+		{"store,1,2,total,3", false},
+		{"store,1,2,4,5,7", false},
+		{"store,3,2,1", false},
+		{"store,5,5,5", false},
+		{"store,1.5,2.5,3.5", false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.names, func(t *testing.T) {
+			require.Equal(t, tc.want, hasStepNames([][]string{strings.Split(tc.names, ",")}))
 		})
 	}
 }

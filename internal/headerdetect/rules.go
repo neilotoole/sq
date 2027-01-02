@@ -277,6 +277,43 @@ func hasYearNames(rows [][]string) bool {
 	return false
 }
 
+// minStepNames is how many numbers in the first row that go up by the same step
+// are sure to be names, if something else stands out too.
+const minStepNames = 3
+
+// hasStepNames reports whether the first row has at least minStepNames whole
+// numbers in neighboring columns that go up by the same step, such as 1, 2, 3 or
+// 5, 10, 15, and no other number. A table with a column per month, week or hour
+// has such names. They can also be values, so this is only sure if ev is
+// OtherKind. In a row of data with more numbers, such a run is often chance.
+func hasStepNames(rows [][]string) bool {
+	var nums []int
+	lastCol := -1
+	for c, v := range rows[0] {
+		v = strings.TrimSpace(v)
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			if _, err = strconv.ParseFloat(v, 64); err == nil {
+				return false
+			}
+			continue
+		}
+		if len(nums) > 0 && c != lastCol+1 {
+			return false
+		}
+		nums, lastCol = append(nums, n), c
+	}
+	if len(nums) < minStepNames || nums[1] <= nums[0] {
+		return false
+	}
+	for i := 2; i < len(nums); i++ {
+		if nums[i]-nums[i-1] != nums[1]-nums[0] {
+			return false
+		}
+	}
+	return true
+}
+
 // minPercentNames is how many values that end in "%" are sure to be names. A
 // single one can also be a value that only the first record has written so.
 const minPercentNames = 2
@@ -361,8 +398,9 @@ var (
 	// expNumRegex matches a number with an exponent. The kind detector returns
 	// text for one that overflows float64, such as "1e309".
 	expNumRegex = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)[eE][+-]?\d+$`)
-	// nullRegex matches the ways that exports commonly write a null.
-	nullRegex = regexp.MustCompile(`^(?i:null|n/a|\\n)$`)
+	// nullRegex matches the ways that exports commonly write a null. "Null" isn't
+	// one of them: it's a column name in what DESCRIBE prints in MySQL.
+	nullRegex = regexp.MustCompile(`^(NULL|null|N/A|n/a|\\N)$`)
 	dateRegex = newDateRegex()
 )
 

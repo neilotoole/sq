@@ -15,7 +15,7 @@
 <path d="M534.3 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="548.8" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
 <text x="562.8" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">4  Trees</text>
-<text x="562.8" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">600 small votes</text>
+<text x="562.8" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">300 small votes</text>
 <path d="M707.9 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="722.4" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
 <text x="736.4" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">5  Score</text>

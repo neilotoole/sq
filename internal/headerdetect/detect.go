@@ -3,7 +3,7 @@
 // through driver.DetectHeaderRow. The tools in tools/ml/header use it too, to
 // train the model and to measure it, so that they can't differ from what sq does.
 //
-// The model is 600 decision trees in model.json, which runs in plain Go, without
+// The model is 300 decision trees in model.json, which runs in plain Go, without
 // a network or any dependency. It looks at how the first row differs from the
 // rows below it: the length of values, their share of digits and capitals,
 // whether they repeat, and how many of their words are among 1,000 that column
@@ -36,6 +36,10 @@ const (
 	// "%", such as "25%" and "50%" for quartiles, over numbers that don't. It's
 	// a header row.
 	RulePercents Rule = "percents"
+	// RuleSteps means that the only numbers in the first row are three or more that
+	// go up by the same step, such as 1, 2, 3, and that another value in it is of a
+	// different kind from those below it. It's a header row.
+	RuleSteps Rule = "steps"
 	// RuleSureData means that the first row has a value that isn't a column name:
 	// a date or an email address, say, if every column is text, or a null marker
 	// such as "N/A", if no other value stands out. See isSureData. There's no
@@ -77,6 +81,8 @@ func Analyze(rows [][]string) (Analysis, error) {
 		return Analysis{Rule: RuleYears, Header: true}, nil
 	case hasPercentNames(rows):
 		return Analysis{Rule: RulePercents, Header: true}, nil
+	case ev == OtherKind && hasStepNames(rows):
+		return Analysis{Rule: RuleSteps, Header: true}, nil
 	case ev == SameKinds && slices.ContainsFunc(rows[0], isNullMarker):
 		return Analysis{Rule: RuleSureData}, nil
 	}
@@ -93,7 +99,9 @@ func Analyze(rows [][]string) (Analysis, error) {
 // value in it is of a different kind from those below it. It is a header row if
 // only its first value is blank, over a column that counts up by one from 0 or 1,
 // or if it has three or more consecutive years as names, or two or more names that
-// end in "%"; see hasRowNumbers, hasYearNames and hasPercentNames.
+// end in "%"; see hasRowNumbers, hasYearNames and hasPercentNames. So it is if its
+// only numbers are three or more that go up by the same step, such as 1, 2, 3, and
+// another value is of a different kind from those below it; see hasStepNames.
 //
 // Otherwise the model decides, from how the first row differs from the rows
 // below it, and from what headerEvidence finds.
