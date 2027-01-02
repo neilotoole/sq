@@ -1,6 +1,13 @@
 version: "2"
 run:
   tests: true
+  # The Makefile's BUILD_TAGS. They cover files that need a tag, and let the
+  # linter reuse the packages that make has already compiled.
+  build-tags:
+    - sqlite_vtable
+    - sqlite_stat4
+    - sqlite_fts5
+    - sqlite_math_functions
 linters:
   default: none
   enable:
