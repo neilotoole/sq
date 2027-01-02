@@ -9,9 +9,9 @@ upgrade.
 ## Unreleased
 
 Every command now starts faster, and [diagrams](https://sq.io/docs/inspect/diagrams) have a new
-look. If `sq` doesn't know a count, such as a table's number of rows, JSON output now has `null`, not
-`-1`. There's also a new revision (`rev6`) of the [JSON Schemas](https://sq.io/docs/jsonschema), which
-has that change, and adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
+look. In JSON output, a count that `sq` doesn't know is now `null`, not `-1`. The
+[JSON Schemas](https://sq.io/docs/jsonschema) have a new revision (`rev6`), which also adds
+[`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
 [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate).
 
 > [!IMPORTANT]
@@ -27,14 +27,10 @@ has that change, and adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
 
 ### Changed
 
-- ☢️ [#2629], [#2634]: **Unknown counts are now `null`**. If your script looks for `-1` in JSON or YAML
-  output, look for `null` instead.
-  - [`sq inspect`](https://sq.io/docs/inspect): this is the `row_count` of a table or view.
-  - [`sq sql`](https://sq.io/docs/cmd/sql#results): this is `rows_affected`. For a script, it's the sum
-    of what the database reports. If that's zero, but the script also did something that the database
-    doesn't count, such as call a procedure, it's now `null`. Before, it was `0`. On Postgres and SQL
-    Server, that's also so for a `TRUNCATE`.
-  - Scripts now count the rows of `CREATE TABLE AS` on Postgres, MySQL and DuckDB.
+- ☢️ [#2629], [#2634]: **Unknown counts are now `null`** in JSON and YAML output, not `-1` or, in
+  some cases, `0`. This could affect `row_count` in [`sq inspect`](https://sq.io/docs/inspect) and
+  `rows_affected` in [`sq sql`](https://sq.io/docs/cmd/sql#results). If your script looks for `-1`,
+  look for `null` instead.
 - **[`sq inspect`](https://sq.io/docs/inspect)**. If you have a script that reads `sq inspect`
   output, see the [inspect changelog](https://sq.io/docs/inspect/changelog/#v0-62-0).
   - ☢️ [#2490], [#2583], [#2604]: On Postgres, SQLite and rqlite, some views and tables that `sq`
