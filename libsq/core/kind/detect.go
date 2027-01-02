@@ -424,9 +424,9 @@ func newTimeMungeFunc(k Kind, layout string) MungeFunc {
 }
 
 // zoneOffsets holds the offsets, in hours, of the time zone abbreviations that
-// parseTime knows: those of RFC 822, and UTC. Others are left out because many
-// of them are used for more than one zone. For example, IST can be the time in
-// India, Ireland or Israel.
+// parseTime knows: UTC, and GMT and the US zones, whose offsets RFC 822 defines.
+// Don't add others: many are used for more than one zone. For example, IST can
+// be the time in India, Ireland or Israel.
 var zoneOffsets = map[string]int{
 	"UTC": 0,
 	"GMT": 0,
@@ -463,7 +463,11 @@ func parseTime(layout, s string) (time.Time, error) {
 	zone, _ := t.Zone()
 	hours, ok := zoneOffsets[zone]
 	if !ok {
-		if hours, err = strconv.Atoi(strings.TrimPrefix(zone, "GMT")); err != nil {
+		offset := strings.TrimPrefix(zone, "GMT")
+		hours, err = strconv.Atoi(offset)
+		if err != nil || (hours != 0 && len(offset) > len("+03")) {
+			// Go also takes "+0020" for an abbreviation, but it's 20 minutes.
+			// The layouts that have "-0700" parse it.
 			return time.Time{}, errUnknownZone
 		}
 	}

@@ -351,6 +351,12 @@ func TestDetector(t *testing.T) {
 // abbreviation is read with that zone's offset, whatever the time zone of the
 // machine, and that one with an unknown abbreviation is text.
 func TestDetector_TimeZoneAbbreviation(t *testing.T) {
+	// In the Philippines, PST is UTC+8. time.Local is global, so this test
+	// can't run in parallel with others.
+	orig := time.Local
+	t.Cleanup(func() { time.Local = orig })
+	time.Local = time.FixedZone("PST", 8*60*60)
+
 	testCases := []struct {
 		zone string
 		want string // Empty if the value is text.
@@ -455,6 +461,14 @@ func TestDetector_TimeZoneAbbreviation_Mixed(t *testing.T) {
 
 	k, _ = detect(kind.NewDetector(), est, ist)
 	require.Equal(t, kind.Text.String(), k.String())
+
+	// An offset of less than an hour isn't taken for hours.
+	const offset16m = "Thu Jan 02 13:14:15 -0016 1908"
+	k, mungeFn = detect(kind.NewDetector(), offset16m)
+	require.Equal(t, kind.Datetime.String(), k.String())
+	got, err = mungeFn(offset16m)
+	require.NoError(t, err)
+	require.Equal(t, "1908-01-02T13:14:15-00:16", got.(time.Time).Format(time.RFC3339))
 
 	// A header detector only needs to know that the value is a date.
 	k, _ = detect(kind.NewHeaderDetector(), ist, est)

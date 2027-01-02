@@ -626,11 +626,6 @@ func TestIngest_LateValue(t *testing.T) {
 			[]kind.Kind{kind.Datetime},
 			nil,
 		},
-		{
-			"datetime_zones", "a\n02 Jan 20 13:14 EST\n02 Jan 20 13:14 PST\n",
-			[]kind.Kind{kind.Datetime},
-			nil,
-		},
 		// The first value, inserted while the column was datetime, keeps its
 		// offset. IST isn't a known abbreviation.
 		{
@@ -1204,6 +1199,20 @@ func TestIngest_BOM_ExcelExport(t *testing.T) {
 	tr = testrun.New(ctx, t, tr).Hush()
 	require.NoError(t, tr.Exec("--csv", "--no-header", ".data | .actor_id | .[0:2]"))
 	require.Equal(t, [][]string{{"1"}, {"2"}}, tr.BindCSV())
+}
+
+// TestIngest_TimeZoneAbbreviation verifies that datetimes with a time zone
+// abbreviation are ingested with that zone's offset, both in the sample and
+// after it.
+func TestIngest_TimeZoneAbbreviation(t *testing.T) {
+	const input = "a\n02 Jan 20 13:14 EST\n02 Jan 20 13:14 PST\n02 Jan 20 13:14 GMT\n"
+	want := [][]string{{"2020-01-02T13:14:00-05:00"}, {"2020-01-02T13:14:00-08:00"}, {"2020-01-02T13:14:00Z"}}
+
+	for _, sampleSize := range []int{0, 1} {
+		kinds, data := ingestCSVKindsData(t, input, sampleSize)
+		require.Equal(t, []kind.Kind{kind.Datetime}, kinds)
+		require.Equal(t, want, data)
+	}
 }
 
 func TestIngest_Kind_Timestamp(t *testing.T) {
