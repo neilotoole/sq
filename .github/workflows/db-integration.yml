@@ -279,6 +279,7 @@ jobs:
         shell: bash
         env:
           ENGINE: ${{ matrix.engine }}
+          SQ_TEST_ORACLE_SERVER_TZ: ${{ matrix.engine == 'oracle' && matrix.container_env.TZ || '' }}
           ENV_NAME: ${{ matrix.env }}
           COVERAGE: ${{ inputs.coverage }}
         run: |
