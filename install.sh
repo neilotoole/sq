@@ -39,6 +39,27 @@ fail_if_other_sq_owner() {
   exit 1
 }
 
+# Make a temporary directory, $tmp, that's removed when the script ends. apt
+# downloads as another user, who must be able to read the directory, so don't use
+# $TMPDIR, which can be private.
+make_tmp() {
+  umask 022
+  tmp=$(mktemp -d /tmp/sq-install.XXXXXX)
+  trap 'rm -rf "$tmp"' EXIT
+  chmod 0755 "$tmp"
+}
+
+# replace_file SRC DEST copies SRC next to DEST, then moves it into place, so that
+# a full disk or an interruption can't leave a damaged file. apt and yum ignore
+# the temporary name.
+replace_file() {
+  new="$(dirname "$2")/.$(basename "$2").new"
+  if ! { cp "$1" "$new" && mv -f "$new" "$2"; }; then
+    rm -f "$new"
+    return 1
+  fi
+}
+
 get_distribution
 
 # Void Linux / xbps
@@ -74,23 +95,48 @@ if [ -r /etc/debian_version ] && command_exists apt; then
   }
   fail_if_other_sq
 
-  apt update -y && apt install -y --no-upgrade curl gpg
+  # apt update also fails if another repo on this system is broken. Go on, because
+  # apt can still install from the others.
+  apt update -y || true
+  apt install -y --no-upgrade ca-certificates curl gpg
 
-  # Fetch and dearmor the key into temporary files, and replace the keyring
-  # only once both steps succeed: on a rerun, a failed download must not leave
-  # an empty keyring, which would break apt update for our repo. The keyring
-  # must be readable by apt (0644); mv within the directory is atomic.
-  key_tmp=$(mktemp)
-  keyring_tmp=$(mktemp /usr/share/keyrings/.sq.gpg.XXXXXX)
-  trap 'rm -f "$key_tmp" "$keyring_tmp"' EXIT
-  curl -fsSL -o "$key_tmp" https://apt.fury.io/neilotoole/gpg.key
-  gpg --dearmor < "$key_tmp" > "$keyring_tmp"
-  chmod 0644 "$keyring_tmp"
-  mv -f "$keyring_tmp" /usr/share/keyrings/sq.gpg
+  # pkg.sq.io is our own name for our repos, which Gemfury hosts. Before
+  # v0.62.0, we used Gemfury's names, apt.fury.io and yum.fury.io. A rerun moves
+  # older installs to ours.
+  #
+  # First, try our repo with a temporary config, and change nothing if that fails.
+  # A rerun must not break a setup that works, and a first install must not leave
+  # a repo that makes every apt update fail.
+  make_tmp
+  mkdir -p "$tmp/lists/partial"
+  curl -fsSL -o "$tmp/key" https://pkg.sq.io/apt/gpg.key
+  gpg --dearmor < "$tmp/key" > "$tmp/sq.gpg"
+  echo "deb [signed-by=$tmp/sq.gpg] https://pkg.sq.io/apt/ * *" > "$tmp/try.list"
 
-  echo "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *" > /etc/apt/sources.list.d/sq.list
+  # Run an apt command with only our repo, and without what apt has cached.
+  try_apt() {
+    try_cmd=$1
+    shift
+    "$try_cmd" -o Dir::Etc::SourceList="$tmp/try.list" -o Dir::Etc::SourceParts=/dev/null \
+      -o Dir::State::Lists="$tmp/lists" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= "$@"
+  }
 
-  cat <<EOF > /etc/apt/preferences.d/sq
+  # This fails if the signature is wrong, but only warns if the repo can't be
+  # reached, so check that it has our package. sq_version is the newest version.
+  try_apt apt-get update
+  sq_version=$(try_apt apt-cache madison sq | awk -F'|' 'NR == 1 { gsub(/ /, "", $2); print $2 }')
+  if [ -z "$sq_version" ]; then
+    printf "The sq package isn't available from https://pkg.sq.io/apt\n" >&2
+    exit 1
+  fi
+
+  echo "deb [signed-by=/usr/share/keyrings/sq.gpg] https://pkg.sq.io/apt/ * *" > "$tmp/sq.list"
+  cat <<EOF > "$tmp/pin"
+Package: sq
+Pin: origin pkg.sq.io
+Pin-Priority: 501
+
+Explanation: The address that install.sh used before sq v0.62.0.
 Package: sq
 Pin: origin apt.fury.io
 Pin-Priority: 501
@@ -102,17 +148,31 @@ Pin: version *
 Pin-Priority: -1
 EOF
 
-  # Separate commands, so set -e stops with apt's error if our repo fails
-  # its signature check, instead of going on to "sq: not found".
-  apt update -y
+  # The pin names both addresses, and comes first, so sq keeps getting updates if
+  # the script stops between any of these steps. A rerun then finishes the job.
+  replace_file "$tmp/pin" /etc/apt/preferences.d/sq
+  replace_file "$tmp/sq.gpg" /usr/share/keyrings/sq.gpg
+  replace_file "$tmp/sq.list" /etc/apt/sources.list.d/sq.list
 
-  # apt update only warns if apt.fury.io was unreachable, so check that our
-  # repo's index is there. sq_version is the newest version it has.
-  sq_version=$(apt-cache madison sq | awk -F'|' '$3 ~ /apt\.fury\.io/ { gsub(/ /, "", $2); print $2; exit }')
-  if [ -z "$sq_version" ]; then
-    printf "The sq package isn't available from https://apt.fury.io/neilotoole\n" >&2
-    exit 1
+  # "apt modernize-sources" converts sq.list to sq.sources. Don't leave our repo in
+  # both, or apt would also keep using the old address. Keep any other repo that
+  # the user added to the file.
+  sources=/etc/apt/sources.list.d/sq.sources
+  if [ -e "$sources" ]; then
+    awk -v RS= -v ORS='\n\n' '
+      !/(^|\n)[Uu][Rr][Ii][Ss]:[ \t]*https:\/\/(pkg\.sq\.io\/apt|apt\.fury\.io\/neilotoole)\/?[ \t]*(\n[^ \t]|$)/
+    ' "$sources" > "$tmp/sq.sources"
+    if grep -qi '^uris:' "$tmp/sq.sources"; then
+      replace_file "$tmp/sq.sources" "$sources"
+    else
+      rm -f "$sources"
+    fi
   fi
+
+  # Go on if this fails, as above. Our repo works, so another one can be broken, or
+  # another program can have the lock. apt install then uses apt's old package
+  # list, so name the version below: it fails if the list doesn't have that.
+  apt update -y || true
 
   fail_if_other_sq
   installed_version=""
@@ -126,7 +186,7 @@ EOF
   if [ -n "$installed_version" ] && dpkg --compare-versions "$installed_version" ge "$sq_version"; then
     printf "sq %s is already installed\n" "$installed_version"
   else
-    apt install -y sq
+    apt install -y "sq=$sq_version"
   fi
 
   printf "\n"
@@ -146,22 +206,36 @@ if command_exists yum; then
   sq_owner=$(rpm -qf --qf '%{NAME}\n' /usr/bin/sq 2>/dev/null) || sq_owner=""
   fail_if_other_sq_owner "$sq_owner"
 
-  # fury.io signs the repo metadata, which repo_gpgcheck verifies. The
+  # Gemfury signs the repo metadata, which repo_gpgcheck verifies. The
   # packages themselves aren't signed, so gpgcheck stays off.
-  cat <<EOF > /etc/yum.repos.d/sq.repo
+  # skip_if_unavailable stops an outage of our repo from breaking every other dnf
+  # command, which is the default on some distros.
+  make_tmp
+  mkdir "$tmp/repos"
+  cat <<EOF > "$tmp/repos/sq.repo"
 [sq]
 name=sq
-baseurl=https://yum.fury.io/neilotoole/
+baseurl=https://pkg.sq.io/yum/
 enabled=1
 gpgcheck=0
 repo_gpgcheck=1
-gpgkey=https://yum.fury.io/neilotoole/gpg.key
+gpgkey=https://pkg.sq.io/yum/gpg.key
+skip_if_unavailable=1
 EOF
 
-  # Install only from our repo. Fedora's own "sq" (sequoia-sq, an OpenPGP
-  # tool) would otherwise be installed if our repo is unreachable or fails
-  # its signature check. Our package has no dependencies.
-  yum install -y --disablerepo="*" --enablerepo=sq sq
+  # Use only our repo. Fedora's own "sq" (sequoia-sq, an OpenPGP tool) would
+  # otherwise be installed if our repo is unreachable or fails its signature
+  # check. Our package has no dependencies.
+  yum_sq() { yum "$@" -y --disablerepo="*" --enablerepo=sq --setopt=sq.skip_if_unavailable=0; }
+
+  # First, try our repo with a temporary config, and change nothing if that fails.
+  # A rerun must not break a setup that works. yum install can't tell: if sq is
+  # already installed, it can succeed without reaching the repo.
+  yum_sq makecache --setopt=reposdir="$tmp/repos" --setopt=cachedir="$tmp/cache"
+
+  replace_file "$tmp/repos/sq.repo" /etc/yum.repos.d/sq.repo
+
+  yum_sq install sq
 
   printf "\n"
   sq version
