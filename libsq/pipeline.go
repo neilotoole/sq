@@ -516,12 +516,13 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 
 	rndr := fromGrip.SQLDriver().Renderer()
 	p.rc = &render.Context{
-		Renderer:   rndr,
-		Args:       p.qc.Args,
-		TableNames: p.tableNames,
-		Schema:     src.Schema,
-		Dialect:    fromGrip.SQLDriver().Dialect(),
-		DBSemver:   p.tableDBSemver(ctx, fromGrip),
+		Renderer:    rndr,
+		Args:        p.qc.Args,
+		TableNames:  p.tableNames,
+		Schema:      src.Schema,
+		SortClauses: p.qc.SortClauses,
+		Dialect:     fromGrip.SQLDriver().Dialect(),
+		DBSemver:    p.tableDBSemver(ctx, fromGrip),
 	}
 
 	fromClause, err = rndr.FromTable(p.rc, tblSel)

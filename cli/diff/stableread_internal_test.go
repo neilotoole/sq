@@ -714,3 +714,49 @@ func TestOrderedDataQuery(t *testing.T) {
 	terms := []orderTerm{{col: "b", desc: true}, {col: "a"}, {col: "my-col", desc: true}}
 	require.Equal(t, `@ch."t" | order_by(."b"-, ."a", ."my-col"-)`, orderedDataQuery(td, terms))
 }
+
+// TestOrderPair verifies when a side's read is ordered, per its
+// dialect.StableRead.OrderPair.
+func TestOrderPair(t *testing.T) {
+	table, view := &metadata.Table{DBTableType: "TABLE"}, &metadata.Table{DBTableType: "VIEW"}
+	always := dialect.StableRead{OrderByColumns: true}
+	withView := dialect.StableRead{
+		OrderByColumns: true,
+		OrderPair:      func(a, b string) bool { return a == "VIEW" || b == "VIEW" },
+	}
+
+	testCases := []struct {
+		name     string
+		sr       dialect.StableRead
+		sameType bool
+		md1, md2 *metadata.Table
+		want     bool
+	}{
+		{"not_ordered", dialect.StableRead{OrderPair: withView.OrderPair}, true, view, view, false},
+		{"no_order_pair", always, false, table, nil, true},
+		{"two_tables", withView, true, table, table, false},
+		{"view_and_table", withView, true, table, view, true},
+		{"other_database_type", withView, false, view, view, false},
+		{"no_metadata", withView, true, view, nil, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, orderPair(tc.sr, tc.sameType, tc.md1, tc.md2))
+		})
+	}
+}
+
+// TestSortClauses verifies that an ascending term has the SQL that
+// dialect.StableRead.SortClause gives for its column's type, and that a
+// descending term has none.
+func TestSortClauses(t *testing.T) {
+	require.Nil(t, sortClauses(ascTerms([]string{"a"})))
+
+	sr := dialect.StableRead{SortClause: func(colType string) string { return "ASC /* " + colType + " */" }}
+	terms := []orderTerm{
+		newOrderTerm(sr, "a", "INT", false),
+		newOrderTerm(sr, "b", "INT", true),
+		newOrderTerm(sr, "rowid", "", false),
+	}
+	require.Equal(t, map[string]string{"a": "ASC /* INT */", "rowid": "ASC /*  */"}, sortClauses(terms))
+}

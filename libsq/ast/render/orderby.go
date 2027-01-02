@@ -11,7 +11,8 @@ import (
 // doOrderBy renders the ORDER BY clause of ob. A term whose reference in
 // rc.ColRefs is empty is left out: the result is empty if no term remains.
 // So is a term of rc.OrderSkip, and a term that renders as an earlier term
-// does, whatever its direction: it sorts on the same column.
+// does, whatever its direction: it sorts on the same column. A term whose
+// column is in rc.SortClauses is followed by that SQL instead of its direction.
 func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 	if ob == nil {
 		return "", nil
@@ -28,7 +29,7 @@ func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 		if rc.OrderSkip[term] {
 			continue
 		}
-		var sel string
+		var sel, sortClause string
 		if pos := rc.OrderByPositions[term]; pos > 0 {
 			sel = strconv.Itoa(pos)
 		} else {
@@ -36,6 +37,7 @@ func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 				if ref, isRef := rc.ColRefs[col.ColName()]; isRef && ref == "" {
 					continue
 				}
+				sortClause = rc.SortClauses[col.ColName()]
 			}
 			var err error
 			if sel, err = renderSelectorNode(rc, term.Selector()); err != nil {
@@ -47,10 +49,12 @@ func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 		}
 		seen[sel] = true
 
-		switch term.Direction() { //nolint:exhaustive
-		case ast.OrderByDirectionAsc:
+		switch {
+		case sortClause != "":
+			sel += " " + sortClause
+		case term.Direction() == ast.OrderByDirectionAsc:
 			sel += " ASC"
-		case ast.OrderByDirectionDesc:
+		case term.Direction() == ast.OrderByDirectionDesc:
 			sel += " DESC"
 		default:
 		}

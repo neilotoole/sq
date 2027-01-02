@@ -100,6 +100,11 @@ type Context struct {
 	// It is set only for the outer ORDER BY of a SELECT, outside any window.
 	OrderByPositions map[*ast.OrderByTermNode]int
 
+	// SortClauses, if non-nil, maps a column name to the SQL that follows a
+	// selector of that name, without a table, in ORDER BY, in place of the
+	// term's direction. See dialect.StableRead.SortClause.
+	SortClauses map[string]string
+
 	// RowNumRefs, if non-nil, is the ColRefs for the window of rownum(),
 	// which sorts on the query's ordering, in a query that reads from
 	// tables. A window doesn't see the query's result columns, other than on
