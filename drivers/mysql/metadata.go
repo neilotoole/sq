@@ -1209,10 +1209,11 @@ func getTableRowCounts(ctx context.Context, db sqlz.DB, tblNames []string) (map[
 		var qb strings.Builder
 		for i := 0; i < len(tblNames); i++ {
 			if i > 0 {
-				qb.WriteString("\nUNION\n")
+				qb.WriteString("\nUNION ALL\n")
 			}
-			fmt.Fprintf(&qb, "SELECT %s AS tn, COUNT(*) AS rc FROM %s",
-				stringz.SingleQuote(tblNames[i]), stringz.BacktickQuote(tblNames[i]))
+			// Use the index, because MySQL could return the name changed: a backslash in a
+			// string is an escape.
+			fmt.Fprintf(&qb, "SELECT %d AS i, COUNT(*) AS rc FROM %s", i, stringz.BacktickQuote(tblNames[i]))
 		}
 
 		query := qb.String()
@@ -1242,18 +1243,18 @@ func getTableRowCounts(ctx context.Context, db sqlz.DB, tblNames []string) (map[
 	defer sqlz.CloseRows(log, rows)
 
 	var (
-		m       = make(map[string]int64, len(tblNames))
-		count   int64
-		tblName string
+		m     = make(map[string]int64, len(tblNames))
+		i     int
+		count int64
 	)
 	for rows.Next() {
-		if err = rows.Scan(&tblName, &count); err != nil {
+		if err = rows.Scan(&i, &count); err != nil {
 			return nil, errw(err)
 		}
 		progress.Incr(ctx, 1)
 		debugz.DebugSleep(ctx)
 
-		m[tblName] = count
+		m[tblNames[i]] = count
 	}
 
 	if err = rows.Err(); err != nil {

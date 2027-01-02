@@ -539,6 +539,7 @@ func TestTable_Clone(t *testing.T) {
 		require.Equal(t, tbl.TableType, got.TableType)
 		require.Equal(t, tbl.DBTableType, got.DBTableType)
 		require.Equal(t, tbl.RowCount, got.RowCount)
+		require.NotSame(t, tbl.RowCount, got.RowCount, "RowCount must be a deep copy, not a shared pointer")
 		require.Equal(t, tbl.Size, got.Size)
 		require.NotSame(t, tbl.Size, got.Size, "Size must be a deep copy, not a shared pointer")
 		require.Equal(t, tbl.Comment, got.Comment)

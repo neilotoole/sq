@@ -159,7 +159,7 @@ script, or an argument with several statements, prints an object with `target`, 
 `rows_affected`. If it has queries, stdout has one array for each, and that object goes to stderr.
 
 A count that `sq` doesn't know is `null`: `rows_affected`, and `row_count` in `sq inspect`. Don't take
-it for zero. In v0.62.0 and earlier, `row_count` is `-1` instead, and `rows_affected` is `-1`, or
+it for zero. In v0.61.0 and earlier, `row_count` is `-1` instead, and `rows_affected` is `-1`, or
 absent for a script.
 
 From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,

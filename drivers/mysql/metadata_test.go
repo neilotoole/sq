@@ -153,6 +153,39 @@ func TestGetTableRowCounts(t *testing.T) {
 	}
 }
 
+// TestGetTableRowCounts_Names verifies that each table gets its own count, if the names
+// of two tables differ only in case, or if a name has a backslash.
+func TestGetTableRowCounts_Names(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			st := newScriptTest(t, handle)
+			conn, err := st.th.OpenDB(st.th.Source(handle)).Conn(st.th.Context)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+
+			names := []string{"Sales", "sales", `a\b`}
+			for _, stmt := range []string{
+				"USE " + st.schema,
+				"CREATE TABLE `Sales` AS SELECT 1 AS id UNION ALL SELECT 2",
+				"CREATE TABLE `sales` AS SELECT 1 AS id UNION ALL SELECT 2",
+				"CREATE TABLE `a\\b` AS SELECT 1 AS id",
+			} {
+				_, err = conn.ExecContext(st.th.Context, stmt)
+				require.NoError(t, err)
+			}
+
+			counts, err := mysql.GetTableRowCountsBatch(st.th.Context, conn, names)
+			require.NoError(t, err)
+			require.Equal(t, map[string]int64{"Sales": 2, "sales": 2, `a\b`: 1}, counts)
+		})
+	}
+}
+
 // TestIndexes_ExpressionArity_MySQL verifies that MySQL 8 functional
 // index keys (COLUMN_NAME NULL in INFORMATION_SCHEMA.STATISTICS) are
 // preserved as empty-string sentinels, keeping composite arity/position.
