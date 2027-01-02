@@ -205,81 +205,41 @@ To keep both, [download a binary](#binaries) of this project's `sq`, and give it
 
 ## The `sqio` package on Debian and Ubuntu {#sqio}
 
-Starting with v0.63.0, this project's `.deb` package is called `sqio` instead of `sq`. Only the name
-of the package is different. The command is still `sq`, your config and data sources don't change,
-and the packages for other systems are still called `sq`.
+Since v0.63.0, our `.deb` package is called `sqio`, because Debian and Ubuntu have an unrelated
+package called `sq`: [Sequoia PGP](https://sequoia-pgp.org/), an encryption tool. The command is
+still `sq`.
 
-We renamed it because Debian and Ubuntu have their own package called `sq`: an encryption tool that
-has nothing to do with this project. It's part of [Sequoia PGP](https://sequoia-pgp.org/), which is
-also unrelated to the macOS version called Sequoia. `apt` couldn't tell the two `sq` packages apart,
-and an upgrade could replace ours with theirs.
+To switch, remove the old package, then run the install command again. Your config and data sources
+stay as they are:
 
-If you installed `sq` with the [install script](#install-script), switch to `sqio` in two steps.
-Your config and data sources stay as they are:
+```shell
+$ sudo apt remove sq
+$ sudo /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+```
 
-1. Remove the old package:
-
-   ```shell
-   $ sudo apt remove sq
-   ```
-
-2. Run the install command again:
-
-   ```shell
-   $ sudo /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
-   ```
-
-If you skip the first step, the install script leaves your `sq` as it is, prints these steps, and
-exits with an error.
-
-After you switch, use the name `sqio` with `apt`. Because both packages have a command called `sq`,
-you can't have both: `apt install sq` removes `sqio`, and installs the encryption tool, if your
-system's repositories have it. To use both programs, see [other programs named `sq`](#sequoia).
-
-Switch before you upgrade Debian or Ubuntu to a new release. That usually turns off other
-repositories, including ours. If you last ran the install command before v0.58.0, the upgrade can
-then replace our package with the encryption tool, even if `apt upgrade` already installed `sqio`.
-
-`sudo apt update && sudo apt upgrade` also installs `sqio`, but `apt-get upgrade` doesn't. You then
-have an empty package called `sq` as well, so upgrading `sq` no longer updates the command. Upgrade
-`sqio` instead. To get rid of the empty package, follow both steps above. After only the first, `sq`
-still works, but `apt autoremove` would remove it. If `apt upgrade` was interrupted and `sq` is
-gone, run `sudo apt --fix-broken install`.
-
-If you downloaded the `.deb`, install the new one, which replaces the old one:
+If you downloaded the `.deb`, install the new one instead:
 
 ```shell
 $ sudo apt install ./sqio_0.63.0_linux_amd64.deb
 ```
 
-If you have the encryption tool, `apt` asks before it removes it. Don't use `dpkg -i`, which can
-replace that tool without asking, or refuse to replace the old `sq`.
+- `sudo apt upgrade` also installs `sqio`, but leaves an empty package called `sq`. To remove it, run
+  the two commands above.
+- Don't run `apt install sq` after you switch. It replaces `sqio` with the encryption tool.
+- If you last ran the install command before v0.58.0, switch before you upgrade Debian or Ubuntu to a
+  new release. Otherwise, their `sq` can replace ours.
 
 ### Older versions
 
-Before v0.63.0, the `.deb` was called `sq`, so on Debian 13, Ubuntu 26.04 and later, `apt upgrade`
-can replace it with Sequoia. If you need an older version, put the package on hold after you install
-it:
+Before v0.63.0, the package was called `sq`. If you install an older version, put it on hold, so that
+`apt upgrade` doesn't replace it:
 
 ```shell
 $ sudo apt install ./sq_0.62.0_linux_amd64.deb
 $ sudo apt-mark hold sq
 ```
 
-If you install another version with `dpkg -i`, put it on hold again, because that removes the hold.
-
-The same goes for an older version from our `apt` repository, where it still has the old name:
-
-```shell
-$ sudo apt install sq=0.62.0
-$ sudo apt-mark hold sq
-```
-
-To switch to `sqio` later, remove the hold first:
-
-```shell
-$ sudo apt-mark unhold sq
-```
+Before you switch to `sqio`, run `sudo apt-mark unhold sq`.
 
 ## Homebrew and Scoop notes
 
