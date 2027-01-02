@@ -936,6 +936,8 @@ jobs:
       - db-release
       - db-release-databricks
       - db-release-bigquery
+    # Has the .rpm signing key. Only jobs that run on a v* tag can use it.
+    environment: release
     permissions:
       contents: read
       id-token: write # cosign keyless signing of checksums.txt (.goreleaser.yml signs:).
@@ -999,6 +1001,15 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: bash scripts/release-verify.sh "$VERSION"
 
+      # .goreleaser.yml takes the path of the key, not its content.
+      - name: Write the .rpm signing key
+        env:
+          SQ_RPM_SIGNING_KEY: ${{ secrets.SQ_RPM_SIGNING_KEY }}
+        run: |
+          [ -n "$SQ_RPM_SIGNING_KEY" ] || { echo "::error::SQ_RPM_SIGNING_KEY isn't set"; exit 1; }
+          umask 077
+          printf '%s\n' "$SQ_RPM_SIGNING_KEY" > "$RUNNER_TEMP/rpm-signing-key.asc"
+
       - name: GoReleaser (publish)
         env:
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
@@ -1006,6 +1017,8 @@ jobs:
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
           FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
           AUR_PRIVATE_KEY: ${{ secrets.AUR_PRIVATE_KEY }}
+          SQ_RPM_SIGNING_KEY_FILE: ${{ runner.temp }}/rpm-signing-key.asc
+          NFPM_DEFAULT_RPM_PASSPHRASE: ${{ secrets.SQ_RPM_SIGNING_PASSPHRASE }}
         run: |
           bash scripts/check-release-tag.sh "$GORELEASER_CURRENT_TAG" &&
             exec goreleaser release -f .goreleaser.yml --release-notes "$RUNNER_TEMP/release-notes.md"

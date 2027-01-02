@@ -281,8 +281,9 @@ if command_exists yum; then
   sq_owner=$(rpm -qf --qf '%{NAME}\n' /usr/bin/sq 2>/dev/null) || sq_owner=""
   fail_if_other_sq_owner "$sq_owner"
 
-  # Gemfury signs the repo metadata, which repo_gpgcheck verifies. The
-  # packages themselves aren't signed, so gpgcheck stays off.
+  # Gemfury signs the repo metadata, which repo_gpgcheck verifies. gpgcheck, which
+  # verifies the packages themselves, stays off for now: they're signed with
+  # another key, and only since v0.64.0 (#2630).
   # skip_if_unavailable stops an outage of our repo from breaking every other dnf
   # command, which is the default on some distros.
   make_tmp

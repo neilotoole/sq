@@ -2,3 +2,5 @@
 # See "What gates what" in docs/CI.md.
 *       @neilotoole
 /site/  @neilotoole @drluckyspin
+# The public key that users verify our .rpm packages with.
+/site/static/package-signing-key.asc  @neilotoole

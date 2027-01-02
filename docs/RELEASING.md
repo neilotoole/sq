@@ -522,6 +522,56 @@ lost, create a new team key with the **Developer** role on the App Store Connect
 `MACOS_NOTARY_KEY` (the `.p8` file, base64-encoded), `MACOS_NOTARY_KEY_ID` and
 `MACOS_NOTARY_ISSUER_ID`, and then revoke the old key.
 
+### The .rpm signing key
+
+Since v0.64.0, the release job signs the `.rpm` packages with a GPG key of our own
+([#2630](https://github.com/neilotoole/sq/issues/2630)). Without a signature, `rpm -i` refuses the
+package on Fedora 45 and later. The `.deb` packages aren't signed, because `apt` only checks the
+signature of the repo.
+
+| What                       | Where                                                                                                                                        |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fingerprint                | `0F498F79EAE1DCC08BAE025F2EED1528503DD05F`                                                                                                   |
+| Public key                 | [`site/static/package-signing-key.asc`](../site/static/package-signing-key.asc), served at `https://sq.io/package-signing-key.asc`           |
+| Private key and passphrase | `SQ_RPM_SIGNING_KEY` and `SQ_RPM_SIGNING_PASSPHRASE`, in the `release` [environment](https://github.com/neilotoole/sq/settings/environments) |
+| Backup                     | The repo owner's password manager, with the revocation certificate                                                                           |
+
+**Treat the address of the public key as permanent.** People import the key from there. It's on
+`sq.io`, not `pkg.sq.io`, which points to the host of our repos: anyone who broke into that host could
+otherwise replace both the packages and the key. For the same reason, never give the host the private
+key. The file name doesn't mention `.rpm`, so that the key can also sign our repos if we ever host
+them ourselves.
+
+The key doesn't expire, so there's nothing to renew. Only replace it if it's lost or someone else may
+have it. Everyone who imported the old key then has to import the new one. The repo owner:
+
+1. Creates the key in a new, empty folder, away from their own GPG keys. It must be RSA: Rocky Linux
+   8 and Amazon Linux 2 can't install packages signed with an Ed25519 key. `gpg` prompts for a
+   passphrase:
+
+   ```shell
+   export GNUPGHOME="$(mktemp -d)" GPG_TTY="$(tty)"
+   gpg --quick-generate-key "sq package signing key (https://sq.io)" rsa4096 sign never
+   gpg --armor --export > "$GNUPGHOME/public.asc"
+   gpg --armor --export-secret-keys > "$GNUPGHOME/private.asc"
+   ```
+
+2. Backs up the passphrase, `private.asc` and the `.rev` file in `openpgp-revocs.d`.
+3. Updates the secrets. The second command prompts for the passphrase:
+
+   ```shell
+   gh secret set SQ_RPM_SIGNING_KEY -R neilotoole/sq --env release < "$GNUPGHOME/private.asc" &&
+     gh secret set SQ_RPM_SIGNING_PASSPHRASE -R neilotoole/sq --env release
+   ```
+
+4. Replaces the public key in `site/static`, and the fingerprint in
+   [`scripts/check-rpm-signature.sh`](../scripts/check-rpm-signature.sh) and its test, above, and in
+   the [install docs](../site/content/en/docs/install/other.md).
+5. Deletes the folder: `rm -r "$GNUPGHOME"`, then `unset GNUPGHOME`.
+
+Packages that are already out keep the old signature, so the daily
+[check of our repos](./CI.md#package-repos) fails until the next release.
+
 ### `install.sh`
 
 [sq.io/install.sh](https://sq.io/install.sh) redirects

@@ -276,8 +276,9 @@ SCRIPT_TESTS := \
 	scripts/cpe-check_test.sh \
 	scripts/assert-go-test-leaves_test.sh \
 	scripts/go-test-shard_test.sh \
+	scripts/check-rpm-signature_test.sh \
 	scripts/run-script-tests_test.sh
-SCRIPT_TEST_INPUTS := scripts .github packages/docker Makefile
+SCRIPT_TEST_INPUTS := scripts .github packages/docker site/static/package-signing-key.asc Makefile
 
 .PHONY: lint-script-tests
 lint-script-tests: ## Run all the shell script tests, changed or not.
@@ -310,6 +311,8 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/check-duckdb-pin.sh \
 		scripts/check-pkg-repos.sh \
 		scripts/check-release-tag.sh \
+		scripts/check-rpm-signature.sh \
+		scripts/check-rpm-signature_test.sh \
 		scripts/compat/build-bundle.sh \
 		scripts/compat/features.sh \
 		scripts/compat/run-gotests.sh \
