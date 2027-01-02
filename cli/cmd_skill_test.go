@@ -20,6 +20,8 @@ import (
 )
 
 func TestCmdSkill(t *testing.T) {
+	t.Parallel()
+
 	const src = "../plugins/sq/skills/sq"
 	overview := tu.ReadFileToString(t, src+"/SKILL.md")
 	for _, args := range [][]string{{"skill"}, {"skill", "overview"}, {"skill", "SKILL.md"}} {
@@ -51,6 +53,8 @@ func TestCmdSkill(t *testing.T) {
 }
 
 func TestCmdSkillLs(t *testing.T) {
+	t.Parallel()
+
 	const src = "../plugins/sq/skills/sq"
 	refs, err := fs.Glob(os.DirFS(src), "references/*.md")
 	require.NoError(t, err)

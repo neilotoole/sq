@@ -16,6 +16,8 @@ import (
 // TestLocationArg_OmitsPassword tests commands that take the name of a source, group or table, when
 // the user types a location instead. Neither the error nor the log can have its password.
 func TestLocationArg_OmitsPassword(t *testing.T) {
+	t.Parallel()
+
 	for _, loc := range []string{
 		"rqlite://alice:hunter2@h:1",
 		"postgres://alice:hunter2@db.example.com/sakila",
@@ -63,6 +65,8 @@ func TestLocationArg_OmitsPassword(t *testing.T) {
 			{"add", "--driver", loc, "foo://h/d"},
 		} {
 			t.Run(args[0], func(t *testing.T) { // The log has the name of the test.
+				t.Parallel()
+
 				var log bytes.Buffer
 				ctx := lg.NewContext(t.Context(),
 					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
@@ -80,6 +84,8 @@ func TestLocationArg_OmitsPassword(t *testing.T) {
 // TestLocationArg_SchemaFlag is like TestLocationArg_OmitsPassword, for --src.schema. A command reads
 // that only if there's a source.
 func TestLocationArg_SchemaFlag(t *testing.T) {
+	t.Parallel()
+
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
 	for _, loc := range []string{

@@ -267,6 +267,8 @@ func TestCheckEditedSourceOptions(t *testing.T) {
 // invalid one, such as one that adds an option that doesn't apply to the
 // source, is rejected, leaving the config unchanged. See #2150.
 func TestApplySourceEdit(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	reg := &options.Registry{}
 	RegisterDefaultOpts(reg)
@@ -358,6 +360,8 @@ func TestApplySourceEdit(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			cfgPath := filepath.Join(tu.TempDir(t), "sq.yml")
 			store := &yamlstore.Store{Path: cfgPath, OptionsRegistry: reg}
 			cfg := config.New()

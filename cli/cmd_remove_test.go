@@ -41,12 +41,16 @@ func TestCmdRemove(t *testing.T) {
 }
 
 func TestCmdRemoveOutput(t *testing.T) {
+	t.Parallel()
+
 	const loc = "postgres://user:example_password@localhost/demo"
 	src := func(handle string) source.Source {
 		return source.Source{Handle: handle, Location: location.Parse(drivertype.Pg, loc)}
 	}
 	for _, format := range []string{"--json", "--yaml"} {
 		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+
 			for _, verbose := range []string{"--verbose=false", "--verbose"} {
 				t.Run(verbose, func(t *testing.T) {
 					tr := testrun.New(t.Context(), t, nil).Hush().Add(src("@solo"), src("@prod/sub/db"), src("@prod/pg"))

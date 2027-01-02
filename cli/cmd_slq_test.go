@@ -73,6 +73,8 @@ func TestCmdSLQ_Insert_Create(t *testing.T) {
 // a query with no handle when the destination is the active source
 // (gh1811). sq sql likewise applies flags only to the source it queries.
 func TestCmdSLQ_Insert_FlagsNotAppliedToDest(t *testing.T) {
+	t.Parallel()
+
 	ansiMode := databricks.OptAnsiMode
 	flagArg := "--" + ansiMode.Flag().Name + "=false"
 	active := source.ActiveHandle
@@ -117,6 +119,8 @@ func TestCmdSLQ_Insert_FlagsNotAppliedToDest(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			th := testh.New(t)
 			origin, dest := th.Source(sakila.SL3), th.Source(sakila.Duck)
 			destTbl := stringz.UniqSuffix("copy")
@@ -1344,6 +1348,8 @@ func TestCmdSLQ_RenderSQL_ArgSubstitution(t *testing.T) {
 }
 
 func TestCmdSLQ_ArgLogging(t *testing.T) {
+	t.Parallel()
+
 	const (
 		canary = "slq_arg_log_canary"
 		value  = canary + " O'Brien"
@@ -1359,6 +1365,8 @@ func TestCmdSLQ_ArgLogging(t *testing.T) {
 	} {
 		handle := tc.handle
 		t.Run(handle+tc.flag, func(t *testing.T) {
+			t.Parallel()
+
 			th := testh.New(t)
 			src := th.Source(handle)
 			query := src.Handle + ".actor | .[0] | "
@@ -2044,7 +2052,9 @@ var slqHandleTestModes = map[string]func(src *source.Source) []string{
 
 // TestCmdSLQ_UnknownHandle verifies that an unknown handle is an error
 // wherever it appears in the query, in every query mode.
-func TestCmdSLQ_UnknownHandle(t *testing.T) {
+func TestCmdSLQ_UnknownHandle(t *testing.T) { //nolint:tparallel // The subtests share src.
+	t.Parallel()
+
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
 
@@ -2093,7 +2103,9 @@ func TestCmdSLQ_UnknownHandle_ReportsFirst(t *testing.T) {
 
 // TestCmdSLQ_MalformedHandle verifies that a malformed handle at the start
 // of a query is a syntax error, not an unknown source.
-func TestCmdSLQ_MalformedHandle(t *testing.T) {
+func TestCmdSLQ_MalformedHandle(t *testing.T) { //nolint:tparallel // The subtests share src.
+	t.Parallel()
+
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
 
@@ -2249,6 +2261,8 @@ func TestCmdSLQ_Insert_SelfMissingFile(t *testing.T) {
 // that connection cached when the insert opens it read-write (#779). The same
 // goes for a query that names the source as @active.
 func TestCmdSLQ_Insert_Self(t *testing.T) {
+	t.Parallel()
+
 	const (
 		single = ".actor | .[0:1]"
 		cross  = ".actor | join(" + sakila.CSVActor + ".data, .actor_id) | .actor.actor_id | .[0:1]"
@@ -2258,6 +2272,8 @@ func TestCmdSLQ_Insert_Self(t *testing.T) {
 		for _, queryHandle := range []string{handle, source.ActiveHandle} {
 			for name, query := range map[string]string{"single": single, "cross": cross} {
 				t.Run(tu.Name(handle, queryHandle, name), func(t *testing.T) {
+					t.Parallel()
+
 					th := testh.New(t)
 					src := th.Source(handle)
 					destTbl := stringz.UniqSuffix("copy")

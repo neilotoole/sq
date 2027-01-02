@@ -1347,6 +1347,8 @@ func TestCmdAdd_PostgresKeywordsOmitPassword(t *testing.T) {
 // TestCmdAdd_HandleOmitsPassword checks that for each driver whose locations sq can parse, the
 // handle has no password in it, and sq add stores the location as it was typed.
 func TestCmdAdd_HandleOmitsPassword(t *testing.T) {
+	t.Parallel()
+
 	const placeholderURL = "${env:BASE}?user=alice&password=hunter2"
 	for _, tc := range []struct{ driver, loc, want string }{
 		{"postgres", placeholderURL, "@source"},
@@ -1376,6 +1378,8 @@ func TestCmdAdd_HandleOmitsPassword(t *testing.T) {
 		{"mysql", "${env:SAKILA}", "@sakila"},
 	} {
 		t.Run(tu.Name(tc.driver, tc.loc), func(t *testing.T) {
+			t.Parallel()
+
 			tr := testrun.New(t.Context(), t, nil).Hush()
 			require.NoError(t, tr.Exec("add", "--skip-verify", "--driver", tc.driver, tc.loc))
 			src, err := tr.Run.Config.Collection.Get(tc.want)
@@ -1996,6 +2000,8 @@ func TestCmdAdd_CwdDollarDir_FileDB(t *testing.T) {
 // the CSV driver options, which the TSV driver honors (#2100). An option of
 // another driver is an error, and no source is added (#2103).
 func TestCmdAdd_DriverOptions(t *testing.T) {
+	t.Parallel()
+
 	const pipeData = "a|b\n1|2\n"
 
 	testCases := []struct {
@@ -2056,6 +2062,8 @@ func TestCmdAdd_DriverOptions(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			data := tc.data
 			if data == "" {
 				data = pipeData

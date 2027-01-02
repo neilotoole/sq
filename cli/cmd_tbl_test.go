@@ -270,6 +270,8 @@ func TestCmdTbl_SchemaOverride(t *testing.T) {
 // DuckDB. The database has the same name as the schema, and so SCHEMA.TABLE is
 // ambiguous. See #2355.
 func TestCmdTbl_SchemaOverride_DuckDB(t *testing.T) {
+	t.Parallel()
+
 	th := testh.New(t)
 	src := source.Source{
 		Handle:   "@duck",
@@ -340,6 +342,8 @@ func TestCmdTbl_SchemaOverride_DuckDB(t *testing.T) {
 // can't resolve "sales"."t" then. It also verifies that sq ignores the case of
 // names, as DuckDB does. See #2365 and #2368.
 func TestDuckDB_SchemaNamedLikeDatabase(t *testing.T) {
+	t.Parallel()
+
 	th := testh.New(t)
 	dir := tu.TempDir(t)
 	newSrc := func(handle, name string) source.Source {
@@ -688,6 +692,8 @@ func TestCmdTblTruncateJSON(t *testing.T) {
 // the command still reports the tables that it truncated before that one on
 // stdout, and prints the error to stderr.
 func TestCmdTblTruncate_PartialFailure(t *testing.T) {
+	t.Parallel()
+
 	const missingTbl = "no_such_table"
 
 	testCases := []struct {
@@ -740,6 +746,8 @@ func TestCmdTblTruncate_PartialFailure(t *testing.T) {
 	}
 
 	t.Run("first_table_fails", func(t *testing.T) {
+		t.Parallel()
+
 		th := testh.New(t)
 		src := th.Source(sakila.SL3)
 		tr := testrun.New(th.Context, t, nil).Add(*src)

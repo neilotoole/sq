@@ -280,14 +280,38 @@ func TestWriteToFile_requireDirFails(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestWriteFileAtomic verifies that WriteFileNoFlush differs from WriteFileAtomic only in
+// the flush.
 func TestWriteFileAtomic(t *testing.T) {
-	fp := filepath.Join(tu.TempDir(t), "atomic.txt")
-	const content = "atomic write"
-	require.NoError(t, ioz.WriteFileAtomic(fp, []byte(content), ioz.RWPerms))
+	for name, writeFile := range map[string]func(string, []byte, os.FileMode) error{
+		"atomic": ioz.WriteFileAtomic, "no_flush": ioz.WriteFileNoFlush,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			fp := filepath.Join(dir, "atomic.txt")
+			check := func(want string, perms os.FileMode) {
+				t.Helper()
+				got, err := os.ReadFile(fp)
+				require.NoError(t, err)
+				require.Equal(t, want, string(got))
+				if runtime.GOOS != "windows" {
+					require.Equal(t, perms, tu.MustStat(t, fp).Mode().Perm())
+				}
+				entries, err := os.ReadDir(dir)
+				require.NoError(t, err)
+				require.Len(t, entries, 1, "no temp file is left behind")
+			}
 
-	got, err := os.ReadFile(fp)
-	require.NoError(t, err)
-	require.Equal(t, content, string(got))
+			require.NoError(t, writeFile(fp, []byte("old and longer"), ioz.RWPerms))
+			check("old and longer", ioz.RWPerms)
+
+			require.NoError(t, os.Chmod(fp, 0o640))
+			require.NoError(t, writeFile(fp, []byte("new"), ioz.RWPerms))
+			check("new", 0o640) // An existing file keeps its permissions.
+
+			require.Error(t, writeFile(filepath.Join(dir, "missing", "x.txt"), []byte("x"), ioz.RWPerms))
+		})
+	}
 }
 
 // TestWriteFilePrivate verifies that only the user can read the file, even if it

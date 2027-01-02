@@ -21,6 +21,8 @@ import (
 // set show for the CSV delimiter. A TSV source lists the CSV options, with a
 // default delimiter of "tab". See #2100.
 func TestCmdConfig_SrcDriverOptions(t *testing.T) {
+	t.Parallel()
+
 	type optJSON struct {
 		DefaultValue any  `json:"default_value"`
 		Value        any  `json:"value"`
@@ -67,6 +69,8 @@ func TestCmdConfig_SrcDriverOptions(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			ctx := context.Background()
 
 			// savedOpts returns the options of @src as saved in the config

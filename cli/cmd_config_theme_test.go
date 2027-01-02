@@ -744,6 +744,8 @@ func TestCmdConfigTheme_mixedColors(t *testing.T) {
 // theme commands and --theme: a path or a file name is called out as such.
 // "sq config set" reports it as an invalid value of the theme option.
 func TestThemeName_invalid(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	const name = "/tmp/x.yml"
 	for arg, want := range map[string]string{

@@ -54,6 +54,11 @@ type Store struct {
 
 	// ExtPaths holds locations of potential ext config, both dirs and files (with suffix ".sq.yml")
 	ExtPaths []string
+
+	// NoFlush means that Save doesn't wait for the config to reach the disk. Only
+	// tests set it, because a crash could then lose the user's config. See
+	// ioz.WriteFileNoFlush.
+	NoFlush bool
 }
 
 // Lockfile implements Store.Lockfile.
@@ -470,7 +475,11 @@ func (fs *Store) write(ctx context.Context, data []byte) error {
 		return config.WrapDirErr(err, dir, "failed to make parent dir of config file: "+dir)
 	}
 
-	if err := ioz.WriteFileAtomic(fs.Path, data, ioz.RWPerms); err != nil {
+	writeFile := ioz.WriteFileAtomic
+	if fs.NoFlush {
+		writeFile = ioz.WriteFileNoFlush
+	}
+	if err := writeFile(fs.Path, data, ioz.RWPerms); err != nil {
 		return config.WrapDirErr(err, dir, "failed to save config file")
 	}
 
