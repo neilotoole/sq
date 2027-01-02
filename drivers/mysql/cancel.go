@@ -31,6 +31,11 @@ import (
 // statement that was canceled. It must be less than shutdown.HoldLimit.
 const defaultCancelLimit = 8 * time.Second
 
+// resendInterval is how often the driver asks the server again to stop a statement. The server
+// can lose a request that comes just as a statement starts, although it confirms it. MySQL does
+// that when a procedure gets to its next statement (seen in 5.6, 5.7 and 9).
+const resendInterval = 500 * time.Millisecond
+
 var _ sqldriver.Connector = (*connector)(nil)
 
 // connector is a sqldriver.Connector whose connections ask the server to stop a
@@ -422,6 +427,9 @@ type watch struct {
 	// pending is true if it got the request, but didn't confirm it. They can be read when
 	// handled is closed.
 	killed, pending bool
+
+	// resent is true if there was more than one request. It can be read when handled is closed.
+	resent bool
 }
 
 // watch starts to look out for the end of ctx, which is that of a statement. The caller
@@ -458,8 +466,8 @@ func (w *watch) finish(err error) {
 	switch {
 	case w.pending:
 		_ = w.conn.Close()
-	case w.killed && !hasErrCode(err, errNumQueryInterrupted):
-		// The statement may have ended before the server got the request. MySQL 5.6 then
+	case w.killed && (w.resent || !hasErrCode(err, errNumQueryInterrupted)):
+		// The statement may have ended before the server got the last request. MySQL 5.6 then
 		// stops the next one, so give it one.
 		release := w.hold()
 		defer release()
@@ -522,7 +530,9 @@ func (w *watch) handleCancel(ctx context.Context) {
 }
 
 // kill asks the server to stop the statement, unless it ends first. That takes another
-// connection, because the server doesn't read from this one while the statement runs.
+// connection, because the server doesn't read from this one while the statement runs. Once the
+// server has confirmed the request, kill repeats it until the statement ends or starts to return
+// rows, or ctx is done.
 func (w *watch) kill(ctx context.Context) error {
 	want := w.conn.sess
 	if want.id == 0 {
@@ -557,11 +567,38 @@ func (w *watch) kill(ctx context.Context) error {
 			conn.sess.server, want.server)
 	}
 
-	_, err = conn.implConn.ExecContext(ctx, "KILL QUERY "+strconv.FormatUint(want.id, 10), nil)
-	_, refused := errors.AsType[*mysql.MySQLError](err)
-	w.killed = err == nil
-	w.pending = err != nil && !refused
-	return err
+	query := "KILL QUERY " + strconv.FormatUint(want.id, 10)
+	send := func() (confirmed bool) { // It sets err.
+		_, err = conn.implConn.ExecContext(ctx, query, nil)
+		_, refused := errors.AsType[*mysql.MySQLError](err)
+		w.killed = w.killed || err == nil
+		w.pending = err != nil && !refused
+		return err == nil
+	}
+	if !send() {
+		return err
+	}
+
+	ticker := time.NewTicker(resendInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-w.finished:
+			return nil
+		case <-w.streaming:
+			return nil
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+		w.resent = true
+		if !send() {
+			// The server confirmed an earlier request, so the statement can still end.
+			w.conn.connector.log.Debug("Failed to ask "+w.conn.sess.product()+" again to cancel the statement",
+				lga.Err, err)
+			return nil
+		}
+	}
 }
 
 // implStmt has the methods of go-sql-driver's prepared statement that database/sql uses.
