@@ -50,7 +50,7 @@ LANGUAGE_NAMES = {"latin": "Latin", "arabic": "Arabic", "han": "Chinese"}
 MAX_NAMES, MIN_PUBLISHERS = 1000, 5
 # The features that don't depend on the list of names, and those that do. See headerdetect.Features.
 SHARED_FEATURES, NAME_FEATURES = 43, 4
-TREES = dict(max_iter=300, max_leaf_nodes=8, learning_rate=0.08, min_samples_leaf=40, l2_regularization=1,
+TREES = dict(max_iter=400, max_leaf_nodes=8, learning_rate=0.08, min_samples_leaf=400, l2_regularization=1,
              early_stopping=False, random_state=0)
 
 

@@ -11,15 +11,16 @@ A CSV file doesn't say whether its first row is a header. `driver.DetectHeaderRo
 user docs are at [Header row](https://sq.io/docs/detect#header-row).
 
 1. **Rules** settle what's clear. It's a header if only the first name is blank, over a column that
-   counts up by one from 0 or 1 in at least two rows, as pandas and R write row numbers, if the names
-   have three or more consecutive years, or if two or more of them end in `%`, over numbers that
-   don't. It's also a header if its only numbers are three or more that go up by the same step, such
-   as 1, 2, 3, and another name is over a column of a different kind. It's data if every column is
-   text and the first row has a date, email address, URL, null marker or number with an exponent,
-   even if it also has consecutive years. It's also data if it has a null marker and no other value
-   in it is of a different kind from those below it. The null markers are `NULL`, `null`, `N/A`,
-   `n/a` and `\N`. `Null` isn't one, as `DESCRIBE` in MySQL has a column with that name.
-2. **A model** decides the rest: 300 small decision trees in
+   counts up by one from 0 or 1 in at least two rows, as pandas and R write row numbers, if the
+   names have three or more consecutive years, or if two or more of them end in `%`, over numbers
+   that don't, or are dates, times or months over numbers. It's also a header if its only numbers
+   are three or more that go up by the same step, such as 1, 2, 3, and another name is over a column
+   of a different kind. It's data if every column is text and the first row has a date, email
+   address, URL, null marker or number with an exponent, even if it also has consecutive years. It's
+   also data if it has a null marker and no other value in it is of a different kind from those
+   below it. The null markers are `NULL`, `null`, `N/A`, `n/a` and `\N`. `Null` isn't one, as
+   `DESCRIBE` in MySQL has a column with that name.
+2. **A model** decides the rest: 400 small decision trees in
    [`internal/headerdetect`](../../internal/headerdetect). It looks at how the
    first row differs from the rows below it. The strongest sign is a value that doesn't fit its column,
    such as `actor_id` above numbers. Others are the length of the values, their share of digits and
@@ -30,7 +31,7 @@ The hard case is a file where every column is text, as then every value fits its
 
 ### The model
 
-- The model is in `model.json`, which is 139 KB and part of the `sq` binary. It runs in plain Go.
+- The model is in `model.json`, which is 184 KB and part of the `sq` binary. It runs in plain Go.
   Loading it takes about 1 ms, and a sample of 256 rows by 12 columns then takes about a third of a
   millisecond.
 - It was trained on 7,514 CSV files from [Data.gov][datagov], each with its header and without its
@@ -52,17 +53,17 @@ its first three rows, where it has enough rows.
 
 | Files cut to | Errors, v0.61.0 | Errors, model |
 | ------------ | --------------- | ------------- |
-| 2 rows       | 418             | 120           |
+| 2 rows       | 418             | 104           |
 | 3 rows       | 377             | 104           |
-| 6 rows       | 347             | 82            |
-| Whole        | 337             | 72            |
+| 6 rows       | 347             | 77            |
+| Whole        | 337             | 70            |
 
 - An AI labeled which of these files have a header. It didn't read those where the rule and the
   first version of the model agreed, so mistakes that they share are missing from the table, and the
   real difference is smaller.
-- With every word replaced by a made-up one, the errors on whole files went from 339 to 72 in Latin
-  letters, from 342 to 101 in Arabic letters, and from 375 to 123 in Chinese characters.
-- The [CSV files of WikiDBs-10k](https://zenodo.org/records/8227452), 42,472 of them, have 23 errors
+- With every word replaced by a made-up one, the errors on whole files went from 339 to 75 in Latin
+  letters, from 342 to 101 in Arabic letters, and from 375 to 120 in Chinese characters.
+- The [CSV files of WikiDBs-10k](https://zenodo.org/records/8227452), 42,472 of them, have 27 errors
   on whole files, where the rule had 1,097.
 
 #### Files where every column is text
@@ -72,18 +73,18 @@ rows:
 
 | Errors, by rows of data | Headers missed: v0.61.0, model | Data read as a header: v0.61.0, model |
 | ----------------------- | ------------------------------ | ------------------------------------- |
-| 1                       | 167, 136 of 1,945              | 838, 212 of 2,859                     |
-| 10                      | 163, 117 of 1,595              | 647, 131 of 2,467                     |
-| Up to 255               | 227, 157 of 1,967              | 576, 111 of 2,895                     |
+| 1                       | 167, 126 of 1,945              | 838, 208 of 2,859                     |
+| 10                      | 163, 111 of 1,595              | 647, 136 of 2,467                     |
+| Up to 255               | 227, 154 of 1,967              | 576, 109 of 2,895                     |
 
 The model knows English words, so the mix changes for other words. With every word replaced by a
 made-up one, on only the text columns of the Wiki files:
 
 | Errors, by rows of data | Headers missed: v0.61.0, model | Data read as a header: v0.61.0, model |
 | ----------------------- | ------------------------------ | ------------------------------------- |
-| 1                       | 33, 228 of 42,472              | 2,925, 269 of 42,472                  |
-| 10                      | 169, 31 of 34,690              | 776, 60 of 34,690                     |
-| Up to 255               | 826, 68 of 42,472              | 705, 23 of 42,472                     |
+| 1                       | 33, 408 of 42,472              | 2,925, 278 of 42,472                  |
+| 10                      | 169, 26 of 34,690              | 776, 61 of 34,690                     |
+| Up to 255               | 826, 56 of 42,472              | 705, 25 of 42,472                     |
 
 So with a single row of data, if the names aren't English words, the model misses more headers than
 the rule did, and takes far less data for a header. A missed header keeps every row, and the opposite
@@ -95,10 +96,11 @@ as `Vorname,Stadt,Beruf` or `fruit,hue`.
 #### The threshold
 
 The model gives a score, and a score of 0.5 or more means a header. On the GitTables files, 0.35
-misses fewer headers, but takes more data for a header than it saves headers: on whole files it finds
-6 more headers and costs 13 more files their first row, and on only their text columns it finds 15
-and costs 38. 0.65 makes as many errors on whole files, but misses more headers: 12 more on whole files, and 151 instead of 36 on the Wiki files with made-up Chinese words. The threshold wasn't tuned on any
-of these files.
+misses fewer headers, but takes more data for a header than it saves headers: on whole files it
+finds 5 more headers and costs 8 more files their first row, and on only their text columns it finds
+9 and costs 34. 0.65 makes about as many errors on whole files, but misses more headers: 8 more on
+whole files, and 58 instead of 3 on the Wiki files with made-up Chinese words. The threshold wasn't
+tuned on any of these files.
 
 ### Research
 

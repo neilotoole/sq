@@ -102,7 +102,9 @@ clear enough for a rule. The first row is a header if:
   as in many files that pandas and R write,
 - it has three or more consecutive years, such as `2022`, `2023` and `2024`, above columns of
   something else,
-- two or more of its values end in `%`, such as `25%` and `50%`, above numbers that don't, or
+- two or more of its values end in `%`, such as `25%` and `50%`, above numbers that don't,
+- two or more of its values are dates, times or months, such as `2024-01-01`, `09:00` or `Jan 2024`,
+  above numbers, or
 - its only numbers are three or more that go up by the same step, such as `1`, `2` and `3`, and
   another of its values is of a different kind from those below it, as `store` is above numbers.
 
