@@ -1,0 +1,10 @@
+{{- /*
+  Returns the page's table of contents as a <ul>, or "" if it has none. A page can set tocStartLevel
+  and tocEndLevel.
+*/ -}}
+{{- $toc := "" -}}
+{{- if ne .Params.toc false -}}
+  {{- $toc = .Fragments.ToHTML (.Params.tocStartLevel | default 2) (.Params.tocEndLevel | default 3) false -}}
+  {{- $toc = $toc | replaceRE `(?s)^<nav id="TableOfContents">\s*(.*?)\s*</nav>$` "$1" -}}
+{{- end -}}
+{{- return $toc -}}

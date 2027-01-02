@@ -1,0 +1,192 @@
+/*
+ * Tokens. Every color in the theme comes from here.
+ *
+ * Two attributes on <html> set the look:
+ *   data-accent = "green" | "red" | "blue" | "black"   from `accent` in config/_default/params.toml
+ *   data-dark-mode                                     present in the dark theme (see darkmode-init.js)
+ *
+ * Colors use light-dark(), so the theme is just color-scheme. A custom property keeps light-dark()
+ * unresolved until something uses it, so an element that sets color-scheme: dark, such as a code
+ * block, gets the dark colors even on a light page.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Type. Each role has one size, everywhere on the site. */
+  --sq-font-sans:
+    "Geist",
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    sans-serif;
+  --sq-font-mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  --sq-text-h1: clamp(2.125rem, 1.6rem + 2vw, 2.875rem);
+  --sq-text-h2: 1.5rem;
+  --sq-text-h3: 1.1875rem;
+  --sq-text-lead: 1.125rem;
+  --sq-text-body: 1rem;
+  --sq-text-small: 0.875rem;
+  --sq-text-code: 0.84375rem;
+
+  /* Shape: boxes, controls and small tags. */
+  --sq-r-box: 12px;
+  --sq-r-control: 8px;
+  --sq-r-tag: 5px;
+
+  /* Layout */
+  --sq-container: 80rem;
+  --sq-gutter: clamp(20px, 4vw, 32px);
+  --sq-topbar-h: 60px;
+  --sq-text-w: 50rem;
+  --sq-rail-w: 16rem;
+
+  /* Motion */
+  --sq-ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --sq-dur-fast: 140ms;
+  --sq-dur: 240ms;
+
+  /* Status: the same meanings in every accent. For states, never for decoration. */
+  --sq-ok: light-dark(#047857, #34d399);
+  --sq-warn: light-dark(#92400e, #fbbf24);
+  --sq-bad: light-dark(#b91c1c, #f87171);
+  --sq-info: light-dark(#1d4ed8, #60a5fa);
+}
+
+:root[data-dark-mode] {
+  color-scheme: dark;
+}
+
+/* Green: mint on deep teal. */
+:root,
+[data-accent="green"] {
+  --sq-page: light-dark(#f6fbfa, #03100f);
+  --sq-ground-a: light-dark(#ffffff, #082623);
+  --sq-ground-b: light-dark(#effaf7, #03100f);
+  --sq-ground-c: light-dark(#e2f3ee, #020a09);
+  --sq-glow-a: light-dark(rgb(0 168 150 / 0.09), rgb(13 235 184 / 0.12));
+  --sq-glow-b: light-dark(rgb(0 133 132 / 0.08), rgb(0 133 132 / 0.24));
+  --sq-surface: light-dark(rgb(255 255 255 / 0.78), rgb(255 255 255 / 0.075));
+  --sq-surface-hover: light-dark(rgb(255 255 255 / 0.96), rgb(255 255 255 / 0.12));
+  --sq-raised: light-dark(#ffffff, #0a2421);
+  --sq-terminal: #061a18;
+  --sq-terminal-accent: #0debb8;
+  --sq-subtle: light-dark(rgb(0 90 80 / 0.045), rgb(255 255 255 / 0.06));
+  --sq-ink: light-dark(#05221e, #f2fbf9);
+  --sq-muted: light-dark(#476964, #a3bab7);
+  --sq-dim: light-dark(#4c6b66, #8ca5a1);
+  --sq-edge: light-dark(rgb(0 105 92 / 0.16), rgb(155 230 220 / 0.22));
+  --sq-coreline: light-dark(rgb(0 140 115 / 0.45), rgb(13 235 184 / 0.55));
+  --sq-accent: light-dark(#006e59, #0debb8);
+  --sq-accent-fill: light-dark(#007a63, #0debb8);
+  --sq-accent-hover: light-dark(#00634f, #29ffd3);
+  --sq-on-accent: light-dark(#ffffff, #052421);
+  --sq-tint: light-dark(rgb(0 140 115 / 0.08), rgb(13 235 184 / 0.1));
+  --sq-tint-strong: light-dark(rgb(0 140 115 / 0.13), rgb(13 235 184 / 0.18));
+  --sq-glow: light-dark(rgb(0 140 115 / 0.28), rgb(13 235 184 / 0.45));
+  --sq-veil: light-dark(rgb(246 251 250 / 0.95), rgb(4 22 20 / 0.92));
+  --sq-shadow: light-dark(rgb(0 60 50 / 0.16), rgb(0 0 0 / 0.5));
+}
+
+/* Red */
+[data-accent="red"] {
+  --sq-page: light-dark(#fffbfa, #0b0506);
+  --sq-ground-a: light-dark(#ffffff, #1f0a0f);
+  --sq-ground-b: light-dark(#fff6f5, #0b0506);
+  --sq-ground-c: light-dark(#fcecea, #070203);
+  --sq-glow-a: light-dark(rgb(204 0 0 / 0.085), rgb(204 0 0 / 0.17));
+  --sq-glow-b: light-dark(rgb(204 0 0 / 0.075), rgb(127 0 0 / 0.32));
+  --sq-surface: light-dark(rgb(255 255 255 / 0.78), rgb(255 255 255 / 0.055));
+  --sq-surface-hover: light-dark(rgb(255 255 255 / 0.96), rgb(255 255 255 / 0.09));
+  --sq-raised: light-dark(#ffffff, #1d0d11);
+  --sq-terminal: #170a0d;
+  --sq-terminal-accent: #ff5c5c;
+  --sq-subtle: light-dark(rgb(153 27 27 / 0.045), rgb(255 255 255 / 0.06));
+  --sq-ink: light-dark(#2a0b10, #fff4f4);
+  --sq-muted: light-dark(#7d5358, #c4abae);
+  --sq-dim: light-dark(#80575d, #9a8689);
+  --sq-edge: light-dark(rgb(153 27 27 / 0.15), rgb(255 226 228 / 0.14));
+  --sq-coreline: light-dark(rgb(204 0 0 / 0.42), rgb(255 92 92 / 0.5));
+  --sq-accent: light-dark(#cc0000, #ff5c5c);
+  --sq-accent-fill: #cc0000;
+  --sq-accent-hover: light-dark(#a30000, #e01b1b);
+  --sq-on-accent: #ffffff;
+  --sq-tint: light-dark(rgb(204 0 0 / 0.07), rgb(255 70 70 / 0.12));
+  --sq-tint-strong: light-dark(rgb(204 0 0 / 0.12), rgb(230 30 30 / 0.22));
+  --sq-glow: light-dark(rgb(204 0 0 / 0.3), rgb(230 30 30 / 0.5));
+  --sq-veil: light-dark(rgb(255 251 250 / 0.95), rgb(22 9 12 / 0.92));
+  --sq-shadow: light-dark(rgb(120 10 20 / 0.18), rgb(0 0 0 / 0.5));
+}
+
+/* Blue: cobalt on navy. */
+[data-accent="blue"] {
+  --sq-page: light-dark(#f7f9fe, #040b1c);
+  --sq-ground-a: light-dark(#ffffff, #0d1d42);
+  --sq-ground-b: light-dark(#f1f5fd, #060f26);
+  --sq-ground-c: light-dark(#e5ecfa, #030817);
+  --sq-glow-a: light-dark(rgb(37 99 235 / 0.08), rgb(59 130 246 / 0.18));
+  --sq-glow-b: light-dark(rgb(30 64 175 / 0.07), rgb(30 58 138 / 0.42));
+  --sq-surface: light-dark(rgb(255 255 255 / 0.8), rgb(255 255 255 / 0.06));
+  --sq-surface-hover: light-dark(rgb(255 255 255 / 0.97), rgb(255 255 255 / 0.1));
+  --sq-raised: light-dark(#ffffff, #0c1733);
+  --sq-terminal: #081128;
+  --sq-terminal-accent: #7cacff;
+  --sq-subtle: light-dark(rgb(30 58 138 / 0.045), rgb(255 255 255 / 0.06));
+  --sq-ink: light-dark(#0a1a3f, #f1f5ff);
+  --sq-muted: light-dark(#48597c, #a7b6d3);
+  --sq-dim: light-dark(#506186, #8c9cbd);
+  --sq-edge: light-dark(rgb(30 58 138 / 0.15), rgb(200 220 255 / 0.15));
+  --sq-coreline: light-dark(rgb(29 78 216 / 0.42), rgb(96 165 250 / 0.52));
+  --sq-accent: light-dark(#1d4ed8, #7cacff);
+  --sq-accent-fill: light-dark(#1d4ed8, #2563eb);
+  --sq-accent-hover: light-dark(#1e3a8a, #1d4ed8);
+  --sq-on-accent: #ffffff;
+  --sq-tint: light-dark(rgb(29 78 216 / 0.07), rgb(96 165 250 / 0.12));
+  --sq-tint-strong: light-dark(rgb(29 78 216 / 0.12), rgb(59 130 246 / 0.22));
+  --sq-glow: light-dark(rgb(29 78 216 / 0.28), rgb(37 99 235 / 0.5));
+  --sq-veil: light-dark(rgb(247 249 254 / 0.95), rgb(6 13 32 / 0.92));
+  --sq-shadow: light-dark(rgb(15 30 80 / 0.16), rgb(0 0 0 / 0.55));
+}
+
+/* Black: graphite. The accent is the text color itself. */
+[data-accent="black"] {
+  --sq-page: light-dark(#fafafa, #09090b);
+  --sq-ground-a: light-dark(#ffffff, #1c1c20);
+  --sq-ground-b: light-dark(#f4f4f5, #0c0c0e);
+  --sq-ground-c: light-dark(#e9e9ec, #050506);
+  --sq-glow-a: light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.08));
+  --sq-glow-b: light-dark(rgb(0 0 0 / 0.04), rgb(113 113 122 / 0.18));
+  --sq-surface: light-dark(rgb(255 255 255 / 0.82), rgb(255 255 255 / 0.05));
+  --sq-surface-hover: light-dark(rgb(255 255 255 / 0.98), rgb(255 255 255 / 0.085));
+  --sq-raised: light-dark(#ffffff, #18181b);
+  --sq-terminal: #111113;
+  --sq-terminal-accent: #ffffff;
+  --sq-subtle: light-dark(rgb(0 0 0 / 0.04), rgb(255 255 255 / 0.06));
+  --sq-ink: light-dark(#0a0a0b, #fafafa);
+  --sq-muted: light-dark(#55555e, #a1a1aa);
+  --sq-dim: light-dark(#62626b, #96969f);
+  --sq-edge: light-dark(rgb(9 9 11 / 0.12), rgb(255 255 255 / 0.11));
+  --sq-coreline: light-dark(rgb(9 9 11 / 0.5), rgb(255 255 255 / 0.42));
+  --sq-accent: light-dark(#000000, #ffffff);
+  --sq-accent-fill: light-dark(#0a0a0b, #fafafa);
+  --sq-accent-hover: light-dark(#27272a, #e4e4e7);
+  --sq-on-accent: light-dark(#ffffff, #0a0a0b);
+  --sq-tint: light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.08));
+  --sq-tint-strong: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.14));
+  --sq-glow: light-dark(rgb(0 0 0 / 0.2), rgb(255 255 255 / 0.16));
+  --sq-veil: light-dark(rgb(250 250 250 / 0.95), rgb(16 16 18 / 0.92));
+  --sq-shadow: light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.55));
+}
+
+/* Built from the colors above. Declared wherever an accent is, so that each accent gets its own. */
+:root,
+[data-accent] {
+  --sq-field:
+    radial-gradient(90% 70% at 12% -10%, var(--sq-glow-a), transparent 60%),
+    radial-gradient(70% 60% at 100% 0%, var(--sq-glow-b), transparent 65%),
+    linear-gradient(180deg, var(--sq-ground-a) 0%, var(--sq-ground-b) 100%);
+  --sq-shadow-dialog: 0 32px 80px -24px var(--sq-shadow);
+}

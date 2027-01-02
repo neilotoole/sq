@@ -7,13 +7,13 @@ Conventions specific to the sq.io website under `site/`. Repo-wide rules in
 
 This is the source for the sq.io website under `site/` in the
 [sq](https://github.com/neilotoole/sq) monorepo. It is a Hugo-based documentation site
-for the `sq` CLI tool, uses the Doks theme and Bun tooling, and is deployed on Netlify.
+for the `sq` CLI tool, with its own theme and Bun tooling, and is deployed on Netlify.
 
 **Tech Stack:**
 
 - Hugo 0.139.2+ (extended version) - static site generator
 - Bun 1.4+ - JavaScript runtime and package manager
-- Doks theme (Hugo theme for documentation sites)
+- Its own theme, in plain CSS. See [Theme](README.md#theme)
 - Netlify for hosting and CI/CD
 
 ## Development Commands
@@ -54,7 +54,7 @@ bun run lint:links:internal   # the internal check directly
 ```
 
 Formatting and JS linting are handled **repo-wide**, not by site scripts.
-Markdown, JSON, YAML, TOML, SCSS/CSS, Go, and site JS are formatted by
+Markdown, JSON, YAML, TOML, CSS, Go, and site JS are formatted by
 **dprint**, and site JS is linted by **Biome**. Run these from the repo root:
 
 ```bash
@@ -70,9 +70,6 @@ The repo-root [`Format`](../.github/workflows/format.yml) workflow gates this.
 # Regenerate sq command help documentation
 # Requires sq CLI to be installed and in PATH
 bun run gen:cmd-help
-
-# Regenerate syntax highlighting CSS (Chroma themes)
-bun run gen:syntax-css
 
 # Regenerate the full sq inspect output in examples/inspect/
 # Requires sq and the sakiladb containers
@@ -103,7 +100,7 @@ when adding a release.
   - `inspect/` - Inspect command docs
   - `config/` - Configuration docs
   - `query/` - Query Guide, joins, functions and segment order
-  - `_index.md` (the Overview page, at `/docs`), `install/` - Key landing pages
+  - `_index.md` (the front page of the docs, at `/docs`), `install/` - Key landing pages
 
 **Hugo modules:**
 
@@ -136,7 +133,8 @@ The `content/en/docs/cmd/` directory contains auto-generated help text for sq co
 
 ### Assets Pipeline
 
-- `assets/scss/` - SCSS stylesheets compiled by Hugo Pipes
+- `assets/css/theme/` - Plain CSS, joined in filename order. Use the variables in `10-tokens.css`
+  for colors, type sizes and radii, instead of new values. See [Theme](README.md#theme)
 - `assets/js/` - JavaScript bundled with esbuild
 - `static/` - Static assets served as-is
   - `static/casts/` - Asciinema terminal recordings (.cast files)
@@ -155,10 +153,8 @@ Hugo configuration is split by environment:
 
 Uses Hugo's built-in Chroma (not highlight.js):
 
-- Themes: Nord (light and dark modes)
-- Generation: `generate-syntax-css.sh` creates SCSS files
-- Output: `assets/scss/components/_syntax.scss` and `_syntax-dark.scss`
-- Overrides: `assets/scss/common/_custom.scss`, because the generator overwrites its output files
+- Colors: the "Syntax colors" rules in `assets/css/theme/50-code.css`. Edit them by hand.
+- Code blocks are dark in both the light and the dark theme
 
 ### Link Checking
 
@@ -287,7 +283,7 @@ already matches it.
 
 Groups are optional, so don't suggest that a handle needs one. Use a single name, such as
 `@sales_db`, in an example that introduces handles or adds a first source, and throughout the
-Overview and Tutorial pages.
+Tutorial page.
 
 Elsewhere, group related sources under one name, with the database after the slash: `@sakila/pg`,
 `@sakila/my`, `@sakila/sl3`. Use a standalone handle such as `@actor` for an independent file. Don't
@@ -332,13 +328,9 @@ In prose, put `stdin`, `stdout` and `stderr` in code format.
 
 ### Right-hand TOC
 
-Every docs page shows the right-hand "On this page" TOC, so the layout is the same from
-page to page. Set `toc: true` in the front matter of a new page, even a short one such as a
-command page whose only heading is "Reference". Don't set `toc: false`.
-
-Section pages (`_index.md`) render through `layouts/docs/list.html`, which shows the TOC only
-when the page sets `toc: true`. Set it on any section page with headings, such as
-`/docs/drivers`.
+A docs page with two or more sections shows the right-hand "On this page" rail. A page with fewer,
+such as a command page whose only heading is "Reference", has no rail. This is automatic, for section pages (`_index.md`) too, so a new page doesn't need
+`toc: true`. Don't set `toc: false`, which hides the rail.
 
 ### Mermaid diagrams
 
@@ -371,7 +363,7 @@ where the data comes from.
 Include terminal recordings using the asciicast shortcode:
 
 ```gotemplate
-{{< asciicast src="/casts/filename.cast" theme="monokai" poster="npt:0:20" rows="10" speed="1.5" idleTimeLimit="3" >}}
+{{< asciicast src="/casts/filename.cast" poster="npt:0:20" rows=10 speed=1.5 idleTimeLimit=3 >}}
 ```
 
 - Store casts in `static/casts/`

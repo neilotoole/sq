@@ -1,0 +1,203 @@
+/* Base: elements, before any component. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-padding-top: calc(var(--sq-topbar-h) + 24px);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  font-family: var(--sq-font-sans);
+  font-size: var(--sq-text-body);
+  line-height: 1.65;
+  color: var(--sq-ink);
+  background-color: var(--sq-page);
+  accent-color: var(--sq-accent-fill);
+  caret-color: var(--sq-accent);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* A little color at the top of the window, behind everything. It stays put while the page scrolls. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--sq-field);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--sq-accent-fill) 28%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--sq-accent);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: var(--sq-text-h1);
+  font-weight: 620;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+}
+
+h2 {
+  font-size: var(--sq-text-h2);
+  letter-spacing: -0.025em;
+}
+
+h3 {
+  font-size: var(--sq-text-h3);
+}
+
+h4,
+h5,
+h6 {
+  font-size: var(--sq-text-body);
+  letter-spacing: -0.005em;
+}
+
+p,
+ul,
+ol,
+dl,
+figure,
+blockquote,
+pre {
+  margin: 0;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+b,
+strong {
+  font-weight: 600;
+}
+
+a {
+  color: var(--sq-accent);
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+  transition: text-decoration-color var(--sq-dur-fast) var(--sq-ease);
+}
+
+a:hover {
+  text-decoration-color: currentColor;
+}
+
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--sq-font-mono);
+  font-size: 0.9em;
+  font-variant-ligatures: none;
+}
+
+:not(pre) > code {
+  padding: 0.12em 0.34em;
+  border-radius: var(--sq-r-tag);
+  background: var(--sq-tint);
+  overflow-wrap: break-word;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Code in a heading has the heading's color and no box. Only the font sets it apart. */
+.sq-option {
+  white-space: nowrap;
+}
+
+:is(h1, h2, h3, h4, h5, h6) > code {
+  padding: 0;
+  background: none;
+  font-size: 0.94em;
+  letter-spacing: -0.04em;
+}
+
+kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.6em;
+  height: 1.6em;
+  padding-inline: 0.4em;
+  border: 1px solid var(--sq-edge);
+  border-radius: var(--sq-r-tag);
+  color: var(--sq-muted);
+  font-family: var(--sq-font-sans);
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+img,
+video,
+svg {
+  max-width: 100%;
+}
+
+img,
+video {
+  height: auto;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+hr {
+  height: 1px;
+  margin: 2.5rem 0;
+  border: 0;
+  background: var(--sq-edge);
+}
+
+/* The # link that render-heading.html adds to each heading. */
+.anchor {
+  color: var(--sq-dim);
+  font-weight: 400;
+  text-decoration: none;
+  opacity: 0;
+  transition: opacity var(--sq-dur-fast) var(--sq-ease);
+}
+
+:is(h1, h2, h3, h4, h5, h6):hover > .anchor {
+  opacity: 1;
+}
+
+[hidden] {
+  display: none !important;
+}

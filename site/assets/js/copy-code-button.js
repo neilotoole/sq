@@ -1,16 +1,8 @@
-// This script adds a "Copy" button to syntax highlight blocks.
-// It was necessary to implement this because the base Doks
-// theme uses highlight.js and clipboard.js. This site is
-// instead using Chroma for syntax highlighting. This
-// code below implements the Copy button.
+// Add a Copy button to each highlighted code block. It copies the code element's data-copy attribute if
+// it has one, and otherwise the text of the block.
 //
-// This impl is mostly lifted from:
-//   https://digitaldrummerj.me/hugo-add-copy-code-snippet-button/
-//
-// However, this impl uses "btn btn-copy" classes to take advantage
-// of the styling already available in the theme.
-//
-// See also: /assets/scss/components/_buttons.scss
+// See also: /assets/css/theme/50-code.css
+//           /layouts/_default/_markup/render-codeblock-shell.html
 function createCopyButton(highlightDiv) {
   const chromaDiv = highlightDiv.querySelector("pre.chroma");
   if (!chromaDiv) {

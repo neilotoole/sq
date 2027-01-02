@@ -1,0 +1,10 @@
+{{- /* An icon, by name. They're from Feather, drawn at 24px with a 2px line. */ -}}
+{{- $icons := dict
+  "search" `<circle cx="11" cy="11" r="7"/><path d="m20 20-3.9-3.9"/>`
+  "moon" `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>`
+  "sun" `<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>`
+  "list" `<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>`
+  "menu" `<path d="M4 7h16M4 12h16M4 17h16"/>`
+-}}
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ index $icons . | safeHTML }}</svg>
+{{- /* no newline */ -}}

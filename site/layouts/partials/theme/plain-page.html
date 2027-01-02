@@ -1,0 +1,8 @@
+{{- /*
+  A page with only a title and text, such as the 404 page or the privacy policy. Call with
+  (dict "title" "..." "content" "...").
+*/ -}}
+<main id="content" class="sq-main sq-container sq-plain">
+  <h1>{{ .title }}</h1>
+  <div class="sq-prose">{{ .content }}</div>
+</main>

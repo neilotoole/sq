@@ -1,0 +1,281 @@
+/*
+ * Code blocks and terminal recordings: the same box, with the same type. They're dark in both themes, like
+ * a terminal. color-scheme switches every token inside to its dark value.
+ */
+
+pre.chroma,
+.sq-cast {
+  position: relative;
+  color-scheme: dark;
+  border-radius: var(--sq-r-box);
+  background: var(--sq-terminal);
+  box-shadow: inset 0 0 0 1px var(--sq-edge);
+  color: var(--sq-ink);
+  font-family: var(--sq-font-mono);
+  font-size: var(--sq-text-code);
+  line-height: 1.6;
+}
+
+.highlight {
+  position: relative;
+}
+
+pre.chroma > code {
+  display: block;
+  padding: 16px 20px;
+  overflow-x: auto;
+  font-size: inherit;
+  /* A line that's too long fades at the edge, to show that there's more. */
+  mask-image: linear-gradient(to left, transparent, #000 28px);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--sq-muted) 45%, transparent) transparent;
+}
+
+/* The space after a line keeps its end clear of the fade, once it's scrolled into view. */
+pre.chroma .line {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  padding-right: 12px;
+}
+
+/* A command and its output, from render-codeblock-shell.html. The output is softer, under a faint line. */
+pre.chroma .transcript {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+
+pre.chroma .transcript > span[class^="language-"] {
+  display: block;
+  color: var(--sq-muted);
+}
+
+pre.chroma .transcript > span[class^="language-"]:not(:first-child) {
+  margin-top: 0.6em;
+  padding-top: 0.6em;
+  border-top: 1px solid var(--sq-edge);
+}
+
+pre.chroma .language-text,
+pre.chroma .language-yaml {
+  color: var(--sq-muted);
+}
+
+/* Syntax colors */
+.chroma .gp {
+  color: var(--sq-accent);
+  font-weight: 700;
+  user-select: none;
+}
+
+.chroma :is(.c, .ch, .cm, .c1, .cs, .cp, .cpf, .sd) {
+  color: #ab9c7c;
+}
+
+.chroma :is(.k, .kd, .kn, .kp, .kr, .kt, .nb, .o, .ow, .nt) {
+  color: #8fb4dc;
+}
+
+.chroma :is(.na, .nc, .no, .nl, .nn, .nf, .gh, .gu) {
+  color: #88c0d0;
+}
+
+.chroma
+  :is(.s, .sa, .sb, .sc, .dl, .s2, .sh, .si, .sx, .s1, .ss, .gi, .language-yaml .l, .language-yaml
+    .ld) {
+  color: #b2cf98;
+}
+
+.chroma :is(.kc, .se, .sr) {
+  color: #ebcb8b;
+}
+
+.chroma :is(.m, .mb, .mf, .mh, .mi, .il, .mo) {
+  color: #cfa5c6;
+}
+
+.chroma :is(.nd, .ni) {
+  color: #d99a83;
+}
+
+.chroma :is(.gd, .gr, .gt, .ne, .err) {
+  color: #e39aa1;
+}
+
+.chroma :is(.language-yaml, .language-json) .p {
+  color: var(--sq-muted);
+}
+
+/* A shell builtin's name can be an sq command too, as in "sq help", so don't color it. "..." in a
+   command's output stands for lines left out, so it isn't an error. */
+.chroma .language-shell > .line .nb,
+.chroma .language-shell > .transcript > .line .nb,
+.chroma .language-shell .err {
+  color: inherit;
+}
+
+/* The copy button, from copy-code-button.js. */
+pre.chroma .btn-copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--sq-r-control);
+  background: var(--sq-raised);
+  color: var(--sq-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--sq-dur-fast) var(--sq-ease), color var(--sq-dur-fast) var(--sq-ease);
+}
+
+pre.chroma .btn-copy::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  mask: var(--sq-icon-copy) center / contain no-repeat;
+}
+
+pre.chroma .btn-copy:hover {
+  color: var(--sq-ink);
+}
+
+pre.chroma .btn-copy.copied {
+  color: var(--sq-ok);
+}
+
+pre.chroma .btn-copy.copied::before {
+  mask-image: var(--sq-icon-check);
+}
+
+pre.chroma:hover .btn-copy,
+pre.chroma .btn-copy:is(:focus-visible, .copied) {
+  opacity: 1;
+}
+
+/* A touch screen can't hover, so the button always shows. Leave room for it after the first line. */
+@media (hover: none), (pointer: coarse) {
+  pre.chroma .btn-copy {
+    opacity: 1;
+  }
+
+  pre.chroma .line:first-child {
+    padding-right: 48px;
+  }
+}
+
+.copyable-text-area {
+  position: absolute;
+  height: 0;
+  opacity: 0;
+}
+
+:root {
+  --sq-icon-copy: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linejoin='round'%3e%3crect x='5.5' y='5.5' width='8' height='8' rx='1.5'/%3e%3cpath d='M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2'/%3e%3c/svg%3e");
+  --sq-icon-check: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='M2.5 8.5l3.5 3.5 7.5-8'/%3e%3c/svg%3e");
+}
+
+/*
+ * Terminal recordings. casts.js puts the player inside .sq-cast, and this turns off the player's own box.
+ * A recording that's wider than the box scrolls, so that its type stays the same size.
+ */
+.sq-cast {
+  /* The height of the terminal, so that the page doesn't move when the player loads. */
+  min-height: calc(var(--rows) * 1.6em + 32px);
+  overflow: hidden;
+}
+
+.sq-cast-fallback {
+  padding: 16px 20px;
+  color: var(--sq-muted);
+}
+
+.sq-cast .ap-wrapper {
+  justify-content: flex-start;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sq-cast {
+  container-type: inline-size;
+}
+
+.sq-cast .ap-player.ap-player.ap-player {
+  /*
+   * The colors that a recording can use, matched to the code blocks: 3 is a quoted string, and 6 is the
+   * prompt. The player draws on a canvas, which can only use plain hex values.
+   */
+  --term-color-foreground: #eef6f4;
+  --term-color-background: var(--sq-terminal);
+  --term-color-0: #3b4a52;
+  --term-color-1: #e39aa1;
+  --term-color-2: #b2cf98;
+  --term-color-3: #b2cf98;
+  --term-color-4: #8fb4dc;
+  --term-color-5: #cfa5c6;
+  --term-color-6: var(--sq-terminal-accent);
+  --term-color-7: #eceff4;
+  --term-color-8: #7f9894;
+  min-width: 100%;
+  max-width: none;
+  border-radius: 0;
+  background: none;
+  font-size: inherit;
+}
+
+.sq-cast .ap-term.ap-term {
+  border-width: 16px 20px;
+  border-color: transparent;
+}
+
+.sq-cast .ap-control-bar.ap-control-bar.ap-control-bar {
+  border-top: 0;
+  background: var(--sq-terminal);
+}
+
+/* The play button is in the corner, where it doesn't cover the command. The overlay is as wide as the
+   box, even when the terminal is wider. */
+.sq-cast .ap-overlay-start.ap-overlay-start {
+  right: auto;
+  width: 100cqw;
+}
+
+.sq-cast .ap-overlay-start .ap-play-button.ap-play-button {
+  top: auto;
+  right: 16px;
+  bottom: 16px;
+  left: auto;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  max-height: none;
+  border-radius: 50%;
+  background: var(--sq-accent);
+  box-shadow: 0 8px 24px -8px rgb(0 0 0 / 0.6);
+  transition: transform var(--sq-dur) var(--sq-ease);
+}
+
+.sq-cast .ap-play-button.ap-play-button > * {
+  display: none;
+}
+
+.sq-cast .ap-overlay-start .ap-play-button::before {
+  content: "";
+  width: 15px;
+  height: 17px;
+  margin-left: 4px;
+  background: var(--sq-on-accent);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.sq-cast .ap-overlay-start:hover .ap-play-button {
+  transform: scale(1.08);
+}

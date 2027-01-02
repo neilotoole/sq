@@ -1,0 +1,26 @@
+{{- /*
+  The top of the home page: the sq mark (assets/images/sq.svg) and its tagline, with two columns of text
+  under them. The "next column" comment goes between the columns.
+
+    {{% hero %}}
+    What sq is.
+
+    <!-- next column -->
+
+    How to install it.
+    {{% /hero %}}
+*/ -}}
+{{- $columns := split .Inner "<!-- next column -->" -}}
+{{- if ne (len $columns) 2 }}{{ errorf "hero shortcode: needs one <!-- next column --> comment: %s" .Position }}{{ end -}}
+<section class="sq-hero">
+<h1 class="sq-cover" aria-label="sq .wrangle | .data">{{ (resources.Get "images/sq.svg").Content | safeHTML }}<span>.wrangle <b>|</b> .data</span></h1>
+<div class="sq-hero-body">
+{{ range $columns -}}
+<div class="sq-hero-text">
+
+{{ partial "theme/shortcode-inner.html" . }}
+
+</div>
+{{ end -}}
+</div>
+</section>

@@ -1,0 +1,28 @@
+{{- /*
+  One feature on the home page. The text before the "demo" comment goes on the left, and the rest goes
+  on the right:
+
+    {{% feature %}}
+    ### Diff database tables
+
+    Use the diff command.
+
+    <!-- demo -->
+
+    {{< asciicast src="/casts/table-cmds.cast" >}}
+    {{% /feature %}}
+*/ -}}
+{{- $parts := split .Inner "<!-- demo -->" -}}
+{{- if ne (len $parts) 2 }}{{ errorf "feature shortcode: needs one <!-- demo --> comment: %s" .Position }}{{ end -}}
+<div class="sq-row">
+<div class="sq-row-text">
+
+{{ partial "theme/shortcode-inner.html" (index $parts 0) }}
+
+</div>
+<div class="sq-row-demo">
+
+{{ partial "theme/shortcode-inner.html" (index $parts 1) }}
+
+</div>
+</div>

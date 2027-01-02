@@ -72,12 +72,12 @@ reason = "Site build tooling only, via Puppeteer, from @netlify/plugin-lighthous
 [[IgnoredVulns]]
 id = "GHSA-c6wh-w8c3-cv3g"
 effectiveUntil = 2027-03-17
-reason = "Site build tooling only (netlify-cli via @vercel/nft, and purgecss-whitelister and rimraf). The advisories need attacker-controlled patterns or paths; these tools glob only the repo's own files with patterns from their own code and config. Fixed in glob 14, outside the range these packages accept."
+reason = "Site build tooling only (netlify-cli via @vercel/nft, and rimraf). The advisories need attacker-controlled patterns or paths; these tools glob only the repo's own files with patterns from their own code and config. Fixed in glob 14, outside the range these packages accept."
 
 [[IgnoredVulns]]
 id = "GHSA-qxr8-q827-836c"
 effectiveUntil = 2027-03-17
-reason = "Site build tooling only (netlify-cli via @vercel/nft, and purgecss-whitelister and rimraf). The advisories need attacker-controlled patterns or paths; these tools glob only the repo's own files with patterns from their own code and config. Fixed in glob 14, outside the range these packages accept."
+reason = "Site build tooling only (netlify-cli via @vercel/nft, and rimraf). The advisories need attacker-controlled patterns or paths; these tools glob only the repo's own files with patterns from their own code and config. Fixed in glob 14, outside the range these packages accept."
 
 # minimatch@10.2.6
 

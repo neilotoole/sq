@@ -26,9 +26,7 @@
   "files": {
     "includes": [
       "site/assets/js/**/*.js",
-      "!site/assets/js/vendor",
-      "!site/assets/js/index.js",
-      "!site/assets/js/katex.js"
+      "!site/assets/js/vendor"
     ]
   }
 }

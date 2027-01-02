@@ -1,0 +1,46 @@
+{{- /*
+  A docs page. The templates in layouts/docs call it with (dict "page" .), plus:
+    after    HTML to put after the page's content, such as a list of the pages under it
+    toc      the table of contents as a <ul>, if it isn't made from the page's own headings
+
+  The rail on the right lists the sections of this page, if it has more than one. docs-rail.js follows
+  the reader down the page. The search dialog (palette.html) lists every page.
+*/ -}}
+{{- $page := .page -}}
+{{- $toc := .toc | default (partial "theme/toc-list.html" $page) -}}
+{{- if lt (strings.Count "<li" $toc) 2 }}{{ $toc = "" }}{{ end -}}
+<div class="sq-main sq-container sq-docs">
+  <main id="content" class="sq-docs-main">
+    <header class="sq-docs-head">
+      {{ partial "main/docs-breadcrumb.html" $page }}
+      <h1>{{ $page.Title }}</h1>
+      {{ with $page.Params.lead -}}
+      <div class="sq-lead">{{ $page.RenderString (dict "display" "block") . }}</div>
+      {{- end }}
+      {{ partial "theme/section-tabs.html" $page }}
+    </header>
+    {{ with $toc -}}
+    <details class="sq-toc-inline">
+      <summary>{{ i18n "on-this-page" }}</summary>
+      {{ . | safeHTML }}
+    </details>
+    {{- end }}
+    <div class="sq-prose">
+      {{- /* A line can break after a hyphen, which would split an option such as --ingest.driver. */ -}}
+      {{ $page.Content | replaceRE `<code>(-[^\s<]+)</code>` `<code class="sq-option">$1</code>` | safeHTML }}
+      {{ .after | safeHTML }}
+    </div>
+    <footer class="sq-docs-foot">
+      {{ partial "main/last-modified.html" $page }}
+      {{ partial "main/edit-page.html" $page }}
+    </footer>
+  </main>
+  {{ with $toc -}}
+  <aside class="sq-rail">
+    <nav aria-label="{{ i18n "on-this-page" }}">
+      <a class="sq-rail-top" href="#content">{{ i18n "on-this-page" }}</a>
+      {{ . | safeHTML }}
+    </nav>
+  </aside>
+  {{- end }}
+</div>

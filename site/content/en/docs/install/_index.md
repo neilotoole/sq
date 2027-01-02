@@ -1,18 +1,14 @@
 ---
 title: "Install"
 description: "Install sq on macOS, Linux, Windows or Docker"
-lead: ""
+lead: "Choose your platform. If it isn't listed, see [other ways to install](#other-ways-to-install)."
 draft: false
 images: []
 weight: 1020
 toc: true
 url: /docs/install
 sidebar_skip: true
-docs_navigation: true
-card_list: false
 ---
-
-Choose your platform. If it isn't listed, see [other ways to install](#other-ways-to-install).
 
 ## macOS
 
@@ -145,3 +141,8 @@ These are on a [separate page](/docs/install/other):
 - [MacPorts, FreeBSD, Alpine, Void and Chimera](/docs/install/other#other-packages)
 - [Docker variants and Kubernetes](/docs/install/other#docker)
 - [Build from source](/docs/install/other#source)
+
+## Next steps
+
+Follow the [tutorial](/docs/tutorial) to add a source and run your first queries. It takes three small
+files, and no database server.

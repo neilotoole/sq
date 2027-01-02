@@ -1,0 +1,163 @@
+/* Components that any page can use. */
+
+.sq-container {
+  width: 100%;
+  max-width: var(--sq-container);
+  margin-inline: auto;
+  padding-inline: var(--sq-gutter);
+}
+
+.sq-lead {
+  max-width: 44rem;
+  font-size: var(--sq-text-lead);
+  line-height: 1.55;
+  color: var(--sq-muted);
+}
+
+/* A round button with only an icon in it. */
+.sq-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--sq-r-control);
+  background: none;
+  color: var(--sq-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--sq-dur-fast) var(--sq-ease),
+    color var(--sq-dur-fast) var(--sq-ease);
+}
+
+.sq-icon-btn:hover {
+  background: var(--sq-tint);
+  color: var(--sq-ink);
+}
+
+.sq-icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* A box that opens: the details shortcode, and "On this page" on a phone. */
+details {
+  border: 1px solid var(--sq-edge);
+  border-radius: var(--sq-r-box);
+}
+
+summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 16px;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: solid var(--sq-accent);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform var(--sq-dur) var(--sq-ease);
+}
+
+details[open] > summary::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+
+details > :not(summary) {
+  margin-inline: 16px;
+}
+
+details > :last-child:not(summary) {
+  margin-bottom: 16px;
+}
+
+/* The card on a link to a GitHub issue or PR (link-hovercard). Its styles are in a shadow root, so the
+   theme can set only these. */
+:root {
+  --link-hovercard-bg: var(--sq-raised);
+  --link-hovercard-border: var(--sq-edge);
+  --link-hovercard-text: var(--sq-ink);
+  --link-hovercard-muted: var(--sq-muted);
+}
+
+/* The alert shortcode: a note, tinted by how serious it is. */
+.alert {
+  --sq-alert: var(--sq-accent);
+  display: flex;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: var(--sq-r-box);
+  background: color-mix(in srgb, var(--sq-alert) 9%, transparent);
+}
+
+.alert > .w-100 {
+  flex: 1;
+  min-width: 0;
+}
+
+.alert .w-100 > * + * {
+  margin-top: 0.8em;
+}
+
+.alert-warning {
+  --sq-alert: var(--sq-warn);
+}
+
+.alert-danger {
+  --sq-alert: var(--sq-bad);
+}
+
+.alert-success {
+  --sq-alert: var(--sq-ok);
+}
+
+.alert-info {
+  --sq-alert: var(--sq-info);
+}
+
+/* The tabs shortcode. tabs.js switches the panels. */
+.sq-tablist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--sq-edge);
+}
+
+.sq-tablist button {
+  margin-bottom: -1px;
+  padding: 6px 0 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color var(--sq-dur-fast) var(--sq-ease),
+    color var(--sq-dur-fast) var(--sq-ease);
+}
+
+.sq-tablist button:hover {
+  color: var(--sq-ink);
+}
+
+.sq-tablist button[aria-selected="true"] {
+  border-color: var(--sq-accent);
+  color: var(--sq-ink);
+}

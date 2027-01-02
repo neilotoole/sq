@@ -1,6 +1,6 @@
 ---
 title: "Commands"
-description: "sq command reference"
+description: Every sq command, with its flags and examples.
 lead: ""
 date: 2020-10-06T08:49:15+00:00
 lastmod: 2020-10-06T08:49:15+00:00
@@ -10,8 +10,6 @@ weight: 1510
 url: /docs/cmd
 layout: cmd-index
 sidebar_skip: true
-docs_navigation: true
-docs_navigation_own: true
 ---
 
 `sq` provides commands for querying data, managing sources, and configuring

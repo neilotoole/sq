@@ -1,0 +1,14 @@
+{{- /* The site's scripts, as one file. Mermaid, the player for recordings and the cards for GitHub links load only where they're used. */ -}}
+{{ $js := slice -}}
+{{ range slice "darkmode" "palette" "docs-rail" "tabs" "roll" "copy-code-button" "scrollable" "open-details" "casts" "instant.page" -}}
+  {{ $js = $js | append (resources.Get (printf "js/%s.js" .) | js.Build (dict "format" "iife")) -}}
+{{ end -}}
+{{ $js = $js | resources.Concat "main.js" -}}
+{{ if hugo.IsDevelopment -}}
+<script src="{{ $js.RelPermalink }}" defer></script>
+{{ else -}}
+{{ $js = $js | minify | fingerprint "sha512" -}}
+<script src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}" crossorigin="anonymous" defer></script>
+{{ end -}}
+{{ partial "footer/mermaid.html" . }}
+{{ partial "footer/link-cards.html" . }}

@@ -1,0 +1,283 @@
+/* The shell: top bar, menu and footer. Every page has these. */
+
+/* For a keyboard, a way past the top bar. It shows when it has the focus. */
+.sq-skip {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 60;
+  padding: 8px 14px;
+  border-radius: var(--sq-r-control);
+  background: var(--sq-accent-fill);
+  color: var(--sq-on-accent);
+  transform: translateY(-200%);
+}
+
+.sq-skip:focus {
+  transform: none;
+}
+
+.sq-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  border-bottom: 1px solid var(--sq-edge);
+  background: var(--sq-veil);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+}
+
+.sq-topbar-inner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--sq-topbar-h);
+}
+
+.sq-brand {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.sq-brand-name {
+  color: var(--sq-ink);
+  line-height: 1;
+}
+
+/* The version sits on the letters' baseline, and the q goes below it. */
+.sq-brand-name svg {
+  width: 35px;
+  vertical-align: -6.4px;
+}
+
+.sq-brand-version {
+  color: var(--sq-muted);
+  font-family: var(--sq-font-mono);
+  font-size: 0.75rem;
+  text-decoration: none;
+}
+
+.sq-brand-version:hover {
+  color: var(--sq-accent);
+}
+
+.sq-topnav ul {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  list-style: none;
+}
+
+.sq-topnav a,
+.sq-menu a {
+  border-radius: var(--sq-r-control);
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.sq-topnav a {
+  padding: 6px 11px;
+}
+
+.sq-topnav a:hover,
+.sq-menu a:hover {
+  background: var(--sq-tint);
+  color: var(--sq-ink);
+}
+
+.sq-topnav a.is-active,
+.sq-menu a.is-active {
+  color: var(--sq-accent);
+}
+
+.sq-topbar-end {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sq-github {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.sq-github:hover {
+  color: var(--sq-ink);
+}
+
+/* The theme toggle: a moon in the light theme and a sun in the dark one. darkmode.js keeps its label right. */
+#mode .toggle-light,
+[data-dark-mode] #mode .toggle-dark {
+  display: none;
+}
+
+#mode .toggle-dark,
+[data-dark-mode] #mode .toggle-light {
+  display: grid;
+}
+
+/* Opens the search dialog, so it looks like a search box. */
+.sq-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  width: 15rem;
+  height: 36px;
+  padding: 0 7px 0 12px;
+  border-radius: var(--sq-r-control);
+  background: var(--sq-tint);
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  text-decoration: none;
+  transition:
+    background-color var(--sq-dur-fast) var(--sq-ease),
+    color var(--sq-dur-fast) var(--sq-ease);
+}
+
+.sq-search:hover {
+  background: var(--sq-tint-strong);
+  color: var(--sq-ink);
+}
+
+.sq-search svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.sq-search kbd {
+  margin-left: auto;
+}
+
+/* The menu on narrow screens: a popover, so Esc and a click outside close it. */
+.sq-menu {
+  border: 1px solid var(--sq-edge);
+  border-radius: var(--sq-r-box);
+  background: var(--sq-raised);
+  color: var(--sq-ink);
+  box-shadow: var(--sq-shadow-dialog);
+  position: fixed;
+  inset: calc(var(--sq-topbar-h) + 8px) var(--sq-gutter) auto auto;
+  width: min(20rem, calc(100vw - 2 * var(--sq-gutter)));
+  max-height: calc(100dvh - var(--sq-topbar-h) - 24px);
+  margin: 0;
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.sq-menu ul {
+  padding: 0;
+  list-style: none;
+}
+
+.sq-menu ul + ul {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sq-edge);
+}
+
+.sq-menu a {
+  display: block;
+  padding: 8px 14px;
+}
+
+.sq-menu-btn {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .sq-topnav,
+  .sq-github,
+  .sq-brand-version {
+    display: none;
+  }
+
+  .sq-menu-btn {
+    display: inline-grid;
+  }
+
+  /* Only the icon, like the buttons next to it. */
+  .sq-search {
+    justify-content: center;
+    width: 36px;
+    padding: 0;
+    background: none;
+  }
+
+  .sq-search kbd {
+    display: none;
+  }
+
+  /* Out of sight, but still the link's name for a screen reader. */
+  .sq-search span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .sq-search svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+.sq-main {
+  flex: 1;
+  width: 100%;
+}
+
+.sq-footer {
+  margin-top: 112px;
+  padding-block: 36px;
+  border-top: 1px solid var(--sq-edge);
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+}
+
+.sq-footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.sq-footer ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding: 0;
+  list-style: none;
+}
+
+.sq-footer a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.sq-footer a:hover {
+  color: var(--sq-ink);
+}
+
+.sq-footer img {
+  display: block;
+}
+
+[data-dark-mode] .netlify-badge-light,
+:root:not([data-dark-mode]) .netlify-badge-dark {
+  display: none;
+}

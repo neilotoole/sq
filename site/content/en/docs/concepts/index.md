@@ -1,6 +1,6 @@
 ---
 title: "Concepts"
-description: "Concepts & Terminology"
+description: What sq means by a source, handle, driver, schema and catalog.
 lead: ""
 draft: false
 images: []

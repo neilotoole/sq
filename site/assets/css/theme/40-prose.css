@@ -1,0 +1,149 @@
+/* Prose: rendered Markdown. */
+
+.sq-prose > * + * {
+  margin-top: 1.15rem;
+}
+
+.sq-prose h2 {
+  margin-top: 3.25rem;
+}
+
+.sq-prose h3 {
+  margin-top: 2.25rem;
+}
+
+.sq-prose :is(h4, h5) {
+  margin-top: 1.75rem;
+}
+
+.sq-prose :is(h2, h3, h4, h5) + * {
+  margin-top: 0.75rem;
+}
+
+.sq-prose > :first-child {
+  margin-top: 0;
+}
+
+.sq-prose :is(ul, ol) {
+  padding-left: 1.35em;
+}
+
+.sq-prose li + li,
+.sq-prose li > :is(ul, ol) {
+  margin-top: 0.4em;
+}
+
+.sq-prose li > * + :is(p, .highlight) {
+  margin-top: 0.8em;
+}
+
+.sq-prose li > .highlight + * {
+  margin-top: 0.8em;
+}
+
+.sq-prose li::marker {
+  color: var(--sq-dim);
+}
+
+.sq-prose blockquote {
+  padding-left: 1.35em;
+  color: var(--sq-muted);
+}
+
+.sq-prose blockquote > * + * {
+  margin-top: 0.8em;
+}
+
+/* Screenshots. Some have a margin and a shadow of their own, so don't frame them. */
+.sq-prose img {
+  display: block;
+}
+
+.sq-prose figcaption {
+  margin-top: 0.6em;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+}
+
+/* The releases on /docs/inspect/changelog. Each is a box that opens. Its summary has the version's
+   heading and a sentence on what changed, which stay visible when the box is closed. */
+.inspect-changelog details {
+  margin-block: 16px;
+}
+
+.inspect-changelog summary {
+  display: block;
+  position: relative;
+  padding: 16px 20px 16px 44px;
+  font-weight: inherit;
+}
+
+.inspect-changelog summary::before {
+  position: absolute;
+  top: 27px;
+  left: 20px;
+}
+
+.inspect-changelog summary h2 {
+  margin: 0;
+  font-size: 1.375rem;
+}
+
+.inspect-changelog summary p {
+  margin: 4px 0 0;
+}
+
+.inspect-changelog details > :not(summary) {
+  margin-inline: 20px;
+}
+
+.inspect-changelog details > summary + * {
+  margin-top: 1rem;
+}
+
+.inspect-changelog details > p + * {
+  margin-top: 1.15rem;
+}
+
+.inspect-changelog details > p + :is(h3, h4) {
+  margin-top: 2.25rem;
+}
+
+/* Tables: lines between the rows, and no box. */
+.sq-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.sq-prose :is(th, td) {
+  padding: 10px 24px 10px 0;
+  border-bottom: 1px solid var(--sq-edge);
+  text-align: left;
+  vertical-align: top;
+}
+
+.sq-prose :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.sq-prose th {
+  padding-top: 0;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  font-weight: 500;
+}
+
+/* On a phone, a wide table scrolls in its own box, so that the page doesn't scroll sideways. */
+@media (max-width: 760px) {
+  .sq-prose table {
+    display: block;
+    overflow-x: auto;
+  }
+
+  .sq-prose td {
+    min-width: 8.5rem;
+  }
+}

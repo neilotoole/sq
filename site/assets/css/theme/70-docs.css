@@ -1,0 +1,404 @@
+/* Docs pages: a column of text, and a rail on the right with the page's sections, together in the middle. */
+
+.sq-docs {
+  display: grid;
+  grid-template-columns: minmax(0, var(--sq-text-w)) var(--sq-rail-w);
+  justify-content: center;
+  gap: clamp(40px, 5vw, 68px);
+}
+
+/* A short page has no rail. */
+.sq-docs:not(:has(.sq-rail)) {
+  grid-template-columns: minmax(0, var(--sq-text-w));
+}
+
+.sq-docs-main {
+  min-width: 0;
+  padding-top: clamp(36px, 5vw, 56px);
+}
+
+.sq-docs-head {
+  margin-bottom: 40px;
+}
+
+.sq-docs-head h1 {
+  overflow-wrap: break-word;
+}
+
+.sq-docs-head .sq-lead {
+  margin-top: 14px;
+}
+
+.breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 0;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  list-style: none;
+}
+
+.breadcrumb a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.breadcrumb a:hover {
+  color: var(--sq-accent);
+}
+
+.breadcrumb-item + .breadcrumb-item::before {
+  content: "/";
+  padding-inline: 8px;
+  color: var(--sq-dim);
+}
+
+/* The pages of a section, such as the inspect guide. */
+.sq-section-tabs {
+  margin-top: 24px;
+  border-bottom: 1px solid var(--sq-edge);
+}
+
+.sq-section-tabs ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 22px;
+  padding: 0;
+  list-style: none;
+}
+
+.sq-section-tabs a {
+  display: block;
+  margin-bottom: -1px;
+  padding: 6px 0 9px;
+  border-bottom: 2px solid transparent;
+  color: var(--sq-muted);
+  font-size: var(--sq-text-small);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.sq-section-tabs a:hover {
+  color: var(--sq-ink);
+}
+
+.sq-section-tabs a[aria-current="page"] {
+  border-color: var(--sq-accent);
+  color: var(--sq-ink);
+}
+
+/* On a phone, the tabs stay on one line and scroll. */
+@media (max-width: 600px) {
+  .sq-section-tabs ul {
+    flex-wrap: nowrap;
+    margin-right: calc(-1 * var(--sq-gutter));
+    padding-right: var(--sq-gutter);
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+  }
+
+  .sq-section-tabs a {
+    margin-bottom: 0;
+  }
+}
+
+/*
+ * The rail. docs-rail.js marks the section in view and sets data-distance on every link, by how far it is
+ * from that one. --near turns the distance into how much to magnify the link: its size, weight, color, line
+ * and height all follow it, so the list bulges around the current section and fades toward its ends.
+ */
+.sq-rail {
+  position: sticky;
+  top: var(--sq-topbar-h);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: calc(100vh - var(--sq-topbar-h));
+  padding-block: 20px;
+}
+
+.sq-rail nav {
+  min-height: 0;
+  padding-block: 28px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(transparent, #000 36px calc(100% - 36px), transparent);
+}
+
+.sq-rail nav::-webkit-scrollbar {
+  display: none;
+}
+
+.sq-rail ul {
+  padding: 0;
+  list-style: none;
+}
+
+.sq-rail nav a {
+  --near: 0;
+  --indent: 0px;
+  /* As faint as it can be and still have enough contrast to read. */
+  --far: light-dark(
+    color-mix(in srgb, var(--sq-dim) 93%, var(--sq-page)),
+    color-mix(in srgb, var(--sq-dim) 86%, var(--sq-page))
+  );
+  position: relative;
+  display: block;
+  height: calc(26px + 12px * var(--near));
+  padding-left: calc(20px + 18px * var(--near) + var(--indent));
+  overflow: hidden;
+  color: color-mix(in oklab, var(--sq-ink) calc(100% * var(--near)), var(--far));
+  font-size: calc(0.75rem + 0.25rem * var(--near));
+  font-weight: calc(360 + 300 * var(--near));
+  line-height: calc(26px + 12px * var(--near));
+  letter-spacing: -0.005em;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: all 320ms var(--sq-ease);
+}
+
+.sq-rail nav a[data-distance="0"] {
+  --near: 1;
+}
+
+.sq-rail nav a[data-distance="1"] {
+  --near: 0.62;
+}
+
+.sq-rail nav a[data-distance="2"] {
+  --near: 0.36;
+}
+
+.sq-rail nav a[data-distance="3"] {
+  --near: 0.16;
+}
+
+.sq-rail nav a[data-distance="4"] {
+  --near: 0.06;
+}
+
+.sq-rail nav ul ul a {
+  --indent: 13px;
+}
+
+/* A short line for every section, which grows and lights up near the current one. */
+.sq-rail nav a::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: calc(8px + 20px * var(--near));
+  height: 2px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--sq-accent) calc(100% * var(--near)), var(--sq-edge));
+  translate: 0 -50%;
+  transition: all 320ms var(--sq-ease);
+}
+
+.sq-rail nav ul ul a:not([aria-current])::before {
+  width: calc(5px + 16px * var(--near));
+}
+
+/* While the reader looks for a section to go to, every link is easy to read. */
+.sq-rail nav:is(:hover, :focus-within) a:not([data-distance="0"], [data-distance="1"]) {
+  color: var(--sq-muted);
+}
+
+.sq-rail nav a:is(:hover, :focus-visible):not([data-distance="0"]) {
+  color: var(--sq-accent);
+}
+
+.sq-rail code {
+  padding: 0;
+  background: none;
+}
+
+/* "On this page", above the text when there's no room for the rail. */
+.sq-toc-inline {
+  display: none;
+  margin-bottom: 36px;
+}
+
+.sq-toc-inline ul {
+  padding: 0;
+  list-style: none;
+}
+
+.sq-toc-inline ul ul {
+  padding-left: 16px;
+}
+
+.sq-toc-inline a {
+  display: block;
+  padding: 5px 0;
+  color: var(--sq-muted);
+  text-decoration: none;
+}
+
+.sq-toc-inline a:hover {
+  color: var(--sq-accent);
+}
+
+/* On a wide window, a long name can go past the rail, into the space beside it. */
+@media (min-width: 1280px) {
+  .sq-rail {
+    margin-right: -44px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .sq-docs {
+    grid-template-columns: minmax(0, var(--sq-text-w));
+    justify-content: center;
+  }
+
+  .sq-rail {
+    display: none;
+  }
+
+  .sq-toc-inline {
+    display: block;
+  }
+}
+
+/* The end of a page: when it changed, and how to edit it. */
+.sq-docs-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin-top: 72px;
+  font-size: var(--sq-text-small);
+}
+
+.sq-docs-foot a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sq-muted);
+  text-decoration: none;
+}
+
+.sq-docs-foot a:hover {
+  color: var(--sq-accent);
+}
+
+/* /docs: a row for each group of pages. */
+.sq-docs-home {
+  padding-top: clamp(48px, 7vw, 88px);
+}
+
+.sq-docs-home > header {
+  max-width: 46rem;
+  margin-bottom: 56px;
+}
+
+.sq-docs-home .sq-lead {
+  margin-top: 20px;
+}
+
+.sq-docs-home .sq-lead p + p {
+  margin-top: 0.8em;
+}
+
+.sq-docs-group {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  gap: 20px 40px;
+  padding-block: 36px;
+  border-top: 1px solid var(--sq-edge);
+}
+
+.sq-docs-group h2 {
+  font-size: var(--sq-text-h3);
+}
+
+.sq-docs-group ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 24px 36px;
+  padding: 0;
+  list-style: none;
+}
+
+.sq-docs-group a {
+  color: var(--sq-ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.sq-docs-group a:hover {
+  color: var(--sq-accent);
+}
+
+.sq-docs-group p {
+  margin-top: 3px;
+  color: var(--sq-muted);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.sq-docs-group .sq-docs-drivers {
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 18px 24px;
+}
+
+.sq-docs-drivers a {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sq-docs-drivers svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  overflow: visible;
+}
+
+.sq-docs-help {
+  padding-top: 28px;
+  border-top: 1px solid var(--sq-edge);
+  color: var(--sq-muted);
+}
+
+@media (max-width: 860px) {
+  .sq-docs-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The list of commands, on /docs/cmd. */
+.cmd-index-table td:first-child {
+  width: 17rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  /* The description goes under the command. */
+  .sq-prose .cmd-index-table :is(tbody, tr, td) {
+    display: block;
+    width: auto;
+  }
+
+  .sq-prose .cmd-index-table td:first-child {
+    padding-bottom: 2px;
+    border-bottom: 0;
+  }
+}
+
+/* A page outside the docs with only a title and text. */
+.sq-plain {
+  padding-top: clamp(48px, 7vw, 96px);
+}
+
+.sq-plain .sq-prose {
+  max-width: var(--sq-text-w);
+}
+
+.sq-plain h1 {
+  margin-bottom: 28px;
+}

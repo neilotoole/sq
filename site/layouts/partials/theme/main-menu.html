@@ -1,0 +1,13 @@
+{{- /* The links of the main menu, with the current section marked. */ -}}
+{{ $page := . -}}
+{{ $current := slice -}}
+{{ range site.Menus.main -}}
+  {{ if hasPrefix $page.RelPermalink (printf "%s/" .URL) }}{{ $current = $current | append .URL }}{{ end -}}
+{{ end -}}
+{{- /* /docs/install is in /docs too, so mark only the longest match. */ -}}
+{{ $longest := "" -}}
+{{ range $current }}{{ if gt (len .) (len $longest) }}{{ $longest = . }}{{ end }}{{ end -}}
+{{ range site.Menus.main -}}
+{{ $active := and $longest (eq .URL $longest) -}}
+<li><a href="{{ .URL }}"{{ if $active }} class="is-active"{{ end }}>{{ .Name }}</a></li>
+{{ end -}}

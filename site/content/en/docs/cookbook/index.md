@@ -1,6 +1,6 @@
 ---
 title: "Cookbook"
-description: "Recipes for various tasks"
+description: Ready-made recipes for common tasks.
 draft: false
 images: []
 weight: 1040

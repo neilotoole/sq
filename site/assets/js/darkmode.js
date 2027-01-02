@@ -1,27 +1,24 @@
 const mode = document.getElementById("mode");
 
 if (mode !== null) {
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
-    if (event.matches) {
-      localStorage.setItem("theme", "dark");
-      document.documentElement.setAttribute("data-dark-mode", "");
-    } else {
-      localStorage.setItem("theme", "light");
-      document.documentElement.removeAttribute("data-dark-mode");
-    }
-  });
+  const root = document.documentElement;
 
-  mode.addEventListener("click", () => {
-    document.documentElement.toggleAttribute("data-dark-mode");
-    localStorage.setItem(
-      "theme",
-      document.documentElement.hasAttribute("data-dark-mode") ? "dark" : "light",
-    );
-  });
+  // The button's label says what a click does.
+  const setDark = (dark) => {
+    root.toggleAttribute("data-dark-mode", dark);
+    mode.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+  };
 
-  if (localStorage.getItem("theme") === "dark") {
-    document.documentElement.setAttribute("data-dark-mode", "");
-  } else {
-    document.documentElement.removeAttribute("data-dark-mode");
-  }
+  const saveDark = (dark) => {
+    localStorage.setItem("theme", dark ? "dark" : "light");
+    setDark(dark);
+  };
+
+  window
+    .matchMedia("(prefers-color-scheme: dark)")
+    .addEventListener("change", (event) => saveDark(event.matches));
+
+  mode.addEventListener("click", () => saveDark(!root.hasAttribute("data-dark-mode")));
+
+  setDark(localStorage.getItem("theme") === "dark");
 }

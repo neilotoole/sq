@@ -1,14 +1,11 @@
 ---
 title: "Drivers"
-description: "Drivers"
+description: The databases and file formats that sq works with.
 draft: false
 images: []
 weight: 1120
 url: /docs/drivers
 sidebar_skip: true
-docs_navigation: true
-docs_navigation_own: true
-card_list: false
 toc: true
 ---
 

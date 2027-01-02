@@ -1,0 +1,25 @@
+/* Motion: transitions only, and none for a reader who asks for less. */
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
+
+@media print {
+  body::before,
+  .sq-topbar,
+  .sq-rail,
+  .sq-footer {
+    display: none;
+  }
+}

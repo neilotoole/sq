@@ -22,29 +22,29 @@ pass() {
 [[ -d "${PUBLIC_DIR}" ]] || fail "directory not found: ${PUBLIC_DIR}"
 [[ -f "${INDEX}" ]] || fail "public/index.html missing (run make site-build first)"
 
-BODY=$(cat "${INDEX}")
-
-if echo "${BODY}" | grep -q 'gh-stars\.min'; then
+# Search the file itself. With pipefail, `echo ... | grep -q` fails on a large page: grep exits at the first
+# match, while echo is still writing.
+if grep -q 'gh-stars\.min' "${INDEX}"; then
 	fail "index.html references gh-stars.min.js"
 fi
 pass "no legacy gh-stars.min.js"
 
-if echo "${BODY}" | grep -q 'sq-version\.min'; then
+if grep -q 'sq-version\.min' "${INDEX}"; then
 	fail "index.html references sq-version.min.js"
 fi
 pass "no legacy sq-version.min.js"
 
-if echo "${BODY}" | grep -q 'api\.github\.com'; then
+if grep -q 'api\.github\.com' "${INDEX}"; then
 	fail "index.html references api.github.com (runtime fetch should be gone)"
 fi
 pass "no api.github.com in homepage HTML"
 
-if ! echo "${BODY}" | grep -qE 'navbar-version[^>]*>v[0-9]+\.[0-9]+\.[0-9]+'; then
+if ! grep -qE 'navbar-version[^>]*>v[0-9]+\.[0-9]+\.[0-9]+' "${INDEX}"; then
 	fail "version badge (navbar-version > vX.Y.Z) not found in index.html"
 fi
 pass "baked version badge present"
 
-if ! echo "${BODY}" | grep -qE 'gh-stars-count[^>]*>[0-9][0-9.]*k?'; then
+if ! grep -qE 'gh-stars-count[^>]*>[0-9][0-9.]*k?' "${INDEX}"; then
 	fail "star count (gh-stars-count) not found in index.html"
 fi
 pass "baked star count present"

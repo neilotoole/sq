@@ -1,0 +1,20 @@
+{{- /*
+  The search dialog. With nothing typed, it's a list of all the docs, in groups. palette.js fills it from
+  data-index the first time it opens. A link with data-palette opens it, and so do Cmd-K, Ctrl-K and /.
+*/ -}}
+<dialog id="sq-palette" class="sq-palette" aria-label="Search the docs" data-index="{{ partialCached "theme/search-index.html" . }}">
+  <div class="sq-palette-bar">
+    {{ partial "theme/icon.html" "search" }}
+    <input type="text" role="combobox" aria-expanded="true" aria-controls="sq-palette-list" aria-autocomplete="list" aria-label="Search the docs" placeholder="Search the docs" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+    <button type="button" class="sq-palette-close">Esc</button>
+  </div>
+  <div class="sq-palette-body">
+    <div class="sq-palette-groups" role="tablist" aria-label="Groups"></div>
+    <div class="sq-palette-list" id="sq-palette-list" role="listbox" aria-label="Pages"></div>
+  </div>
+  <div class="sq-palette-keys" aria-hidden="true">
+    <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+    <span class="sq-palette-browse-key"><kbd>←</kbd><kbd>→</kbd> change group</span>
+    <span><kbd>↵</kbd> open</span>
+  </div>
+</dialog>

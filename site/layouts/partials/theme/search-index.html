@@ -1,0 +1,23 @@
+{{- /*
+  Returns the URL of the JSON file that the search dialog reads. It has the docs in groups, to browse,
+  and the text of each page in sections, to search. A page's first section is the text before its first
+  heading. Call it with partialCached, because the file is the same for every page.
+*/ -}}
+{{- $pages := slice -}}
+{{- range where site.Pages "Section" "docs" -}}
+  {{- /* Mark where each heading starts, and where its id and its text end. render-heading.html writes them. */ -}}
+  {{- $html := .Content | replaceRE `(?s)<h[2-4] id="([^"]*)">(.*?)<a href="[^"]*" class="anchor".*?</h[2-4]>` "␞$1␟$2␟" -}}
+  {{- $sections := slice -}}
+  {{- range $i, $part := split $html "␞" -}}
+    {{- $fields := split $part "␟" -}}
+    {{- $text := index (last 1 $fields) 0 | plainify | htmlUnescape | replaceRE `\s+` " " | strings.TrimSpace -}}
+    {{- if $i -}}
+      {{- $sections = $sections | append (dict "id" (index $fields 0) "title" (index $fields 1 | plainify | htmlUnescape | strings.TrimSpace) "text" $text) -}}
+    {{- else -}}
+      {{- $sections = $sections | append (dict "id" "" "title" "" "text" $text) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $pages = $pages | append (dict "url" (strings.TrimSuffix "/" .RelPermalink) "title" .Title "text" (.Description | plainify | htmlUnescape) "sections" $sections) -}}
+{{- end -}}
+{{- $json := dict "groups" (partialCached "theme/docs-groups.html" .) "pages" $pages | jsonify -}}
+{{- return (resources.FromString "search.json" $json | fingerprint).RelPermalink -}}

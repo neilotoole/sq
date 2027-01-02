@@ -1,0 +1,57 @@
+# The docs, in groups, for the search dialog (layouts/partials/theme/palette.html) and the list on /docs.
+#
+# A link with pages = true is followed by the pages in its section. A link can set name to replace the
+# page's title. The build fails if a url isn't a page, and prints a warning for a docs page that no
+# group has.
+
+[[groups]]
+title = "Get started"
+links = [
+  { url = "/docs", name = "Docs home" },
+  { url = "/docs/install", pages = true },
+  { url = "/docs/tutorial" },
+  { url = "/docs/cookbook" },
+  { url = "/docs/concepts" },
+]
+
+[[groups]]
+title = "Sources"
+links = [
+  { url = "/docs/source", pages = true },
+  { url = "/docs/secrets" },
+]
+
+[[groups]]
+title = "Drivers"
+links = [
+  { url = "/docs/drivers", name = "All drivers", pages = true },
+]
+
+[[groups]]
+title = "Query"
+links = [
+  { url = "/docs/query", pages = true },
+  { url = "/docs/diff" },
+  { url = "/docs/output" },
+  { url = "/docs/jsonschema" },
+  { url = "/docs/errors" },
+]
+
+[[groups]]
+title = "Inspect"
+links = [
+  { url = "/docs/inspect", pages = true },
+]
+
+[[groups]]
+title = "Configure"
+links = [
+  { url = "/docs/config", pages = true },
+  { url = "/docs/agent-skills" },
+]
+
+[[groups]]
+title = "Commands"
+links = [
+  { url = "/docs/cmd", name = "All commands", pages = true },
+]

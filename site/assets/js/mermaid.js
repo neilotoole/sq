@@ -21,6 +21,8 @@ async function draw(mermaid) {
     // On a syntax error, throw without also adding an error diagram to the page.
     suppressErrorRendering: true,
     theme: root.hasAttribute("data-dark-mode") ? "dark" : "default",
+    // The dark theme's own label background is too light to read the label on.
+    themeVariables: root.hasAttribute("data-dark-mode") ? { edgeLabelBackground: "#333" } : {},
     fontFamily,
   });
 

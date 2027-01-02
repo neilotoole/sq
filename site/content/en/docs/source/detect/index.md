@@ -1,6 +1,6 @@
 ---
 title: Detect
-description: Detect driver type, headers, and column kinds
+description: How sq works out a file's type, header row and column kinds.
 lead: ""
 draft: false
 images: []
