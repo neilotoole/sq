@@ -45,7 +45,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | CodeQL site                 | `codeql-site.yml`           | every PR, push on `site/**` or its CodeQL files, Fri 11:00 UTC                    | JavaScript security analysis for the site                                                    | nothing                                            |
 | Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                         | Installs the published release on each channel                                               | nothing (post-publish canary)                      |
 | Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, its GoReleaser configs, workflow or scripts; dispatch | Builds both image variants for both platforms and smoke-tests them                           | nothing                                            |
-| Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                      | Runs the checked-out `install.sh` in containers, one job per case                            | nothing                                            |
+| Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh`, `.deb` config or tests, Wed 08:41 UTC, dispatch          | Runs the checked-out `install.sh` in containers, one job per case                            | nothing                                            |
 | Repology check              | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch                               | Reports downstream packages behind the latest release                                        | nothing                                            |
 | Package repos               | `pkg-repos.yml`             | PR on its script or workflow, daily 08:29 UTC, dispatch                           | Checks that `pkg.sq.io`, the address of the apt and yum repos, works                         | nothing                                            |
 | Site CI                     | `site-ci.yml`               | push/PR on `site/**` or `jsonschema/**`                                           | Lint and build the site (`make ci`)                                                          | nothing                                            |
@@ -83,7 +83,7 @@ flowchart TD
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
   PR -->|".devcontainer/** or Makefile"| dc[Dev Container]
   PR -->|"site/** or jsonschema/**"| site[Site CI]
-  PR -->|"install.sh or its test"| tis[Test install.sh]
+  PR -->|"install.sh, the .deb config or their tests"| tis[Test install.sh]
   PR -->|"packages/docker/**, the image's GoReleaser configs, or the workflow and its scripts"| dsm[Docker Smoke]
   PR -->|"Repology check or its config"| rep["Repology check<br/>report only"]
 ```
@@ -277,9 +277,10 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   [signs and notarizes](#macos-signing-and-notarization) its binaries.
 - `release-verify`: on `v*` tags. It first generates the [release notes](#release-notes), so a bad
   CHANGELOG section fails within seconds, then runs the
-  [JSON Schema release checks](#json-schema-release-checks). The `db-release*` jobs wait for it, but
-  not for `lint`, which takes several minutes longer. If `lint` fails on a tag, the database tests
-  may already be running, but nothing is published.
+  [JSON Schema release checks](#json-schema-release-checks), and checks that
+  [`sqio`](./RELEASING.md#the-sqio-deb) is public in our apt repo. The `db-release*` jobs wait for
+  it, but not for `lint`, which takes several minutes longer. If `lint` fails on a tag, the database
+  tests may already be running, but nothing is published.
 - `db-release`, `db-release-databricks`, `db-release-bigquery`, `publish`, `release-provenance`, and
   the `docker-publish*` and `test-install*` jobs: see [Release](#release).
 
@@ -664,7 +665,7 @@ The certificate expires every year. See
 | GitHub release with archives, packages and checksums, signed and with SLSA provenance ([details](#signed-release-files))                    | `.goreleaser.yml` `release:` | `publish`         | `GH_PAT`                                                                    |
 | Scoop bucket (`neilotoole/sq`), deprecated ([#1446](https://github.com/neilotoole/sq/issues/1446))                                          | `.goreleaser.yml` `scoops:`  | `publish`         | `GH_PAT`                                                                    |
 | apk, deb, rpm, archlinux packages                                                                                                           | `.goreleaser.yml` `nfpms:`   | `publish`         |                                                                             |
-| Gemfury (deb and rpm)                                                                                                                       | `.goreleaser.yml` `gemfury:` | `publish`         | `FURY_TOKEN`                                                                |
+| Gemfury (deb, called [`sqio`](./RELEASING.md#the-sqio-deb), and rpm)                                                                        | `.goreleaser.yml` `gemfury:` | `publish`         | `FURY_TOKEN`                                                                |
 | AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`         | `AUR_PRIVATE_KEY`                                                           |
 | `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish*` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
 
@@ -848,12 +849,21 @@ package manager path except paru, an older or newer release already installed, a
 old `fury.io` [address](#package-repos), our repo or GitHub being unreachable, and a wrong signing
 key, and they check that `install.sh` never installs Sequoia, the distros' own `sq`, nor replaces
 it. With apt, yum, apk, pacman and xbps, if Sequoia is installed, `install.sh` must stop before it
-changes anything. A case where `install.sh` must fail also checks for the expected error, so it
-can't pass by failing for another reason. See the script for the cases.
+changes anything. With apt, it must also stop if our old package, `sq`, is installed. A case where
+`install.sh` must fail also checks for the expected error, so it can't pass by failing for another
+reason. See the script for the cases.
 
-The cases install from the real package repos, not this checkout's build, so they also catch
+Most cases install from the real package repos, not this checkout's build, so they also catch
 changes on the repos' side, which is what the weekly run is for. Right after a release, until the
 repos have it, the version checks fail.
+
+Most `apt-*` cases use a local copy of our apt repo instead, which
+[`scripts/test-apt-repo/repo.py`](../scripts/test-apt-repo/repo.py) serves as `pkg.sq.io`. They
+cover how an older install, whose package is called `sq`, moves to
+[`sqio`](./RELEASING.md#the-sqio-deb), with `apt upgrade` or with the steps that `install.sh`
+prints, on Debian 12 and 13, and Ubuntu 22.04, 24.04 and 26.04. They need the repo as it was before,
+during and after the rename. CI doesn't cover Debian 11 or testing. To run a case on another image,
+set `SQ_TEST_IMAGE`, for example to `debian:testing`.
 
 Run a case locally with `scripts/test-install-sh.sh CASE` (Docker required; the Arch images are
 amd64 only). `docker pull` the image first to test the current one.
@@ -875,20 +885,21 @@ haven't run `install.sh` since.
 
 [`pkg-repos.yml`](../.github/workflows/pkg-repos.yml) runs
 [`scripts/check-pkg-repos.sh`](../scripts/check-pkg-repos.sh) daily. It checks that the certificate
-isn't about to expire, that `pkg.sq.io` serves the same packages and keys as the `fury.io` addresses,
-that the metadata is signed with our key, and that the newest packages can be downloaded. If it fails:
+isn't about to expire, that `pkg.sq.io` serves the same packages and keys as the `fury.io`
+addresses, that the metadata is signed with our key, and that the newest packages can be downloaded.
+If it fails:
 
-1. Run the script locally, in case the failure was temporary. During a release, the two addresses can
-   differ for a moment.
+1. Run the script locally, in case the failure was temporary. During a release, the two addresses
+   can differ for a moment.
 2. Check the CNAME record with `dig pkg.sq.io CNAME`, and the domain's status on the Gemfury
    dashboard.
 3. If it can't be fixed soon, change `install.sh` back to the `fury.io` addresses, and
    [replace the released copy](./RELEASING.md#installsh).
 
-If the signing key changed, `apt update` fails for everyone who ran `install.sh` on Debian or Ubuntu,
-because they have a copy of the old key. Get Gemfury to sign with the old key again. If that's not
-possible, they have to rerun `install.sh`. Don't change `key_fingerprint` in the script just to make
-the check pass.
+If the signing key changed, `apt update` fails for everyone who ran `install.sh` on Debian or
+Ubuntu, because they have a copy of the old key. Get Gemfury to sign with the old key again. If
+that's not possible, they have to rerun `install.sh`. Don't change `key_fingerprint` in the script
+just to make the check pass.
 
 During an outage, `install.sh` fails without changing the repo config, because it tries the address
 with a temporary config first. Users who already moved to `pkg.sq.io` keep a working `sq`, and can

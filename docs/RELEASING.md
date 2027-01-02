@@ -375,6 +375,8 @@ Releases are cut by pushing a `v*` tag. A maintainer:
    make release-verify VERSION=vX.Y.Z
    ```
 
+   `make release-verify` also fails if [`sqio`](#the-sqio-deb) isn't public in our apt repo.
+
 6. **Tags the verified commit and pushes the tag.** Use the version as the tag message.
 
    ```shell
@@ -420,6 +422,45 @@ inside the zip, breaks Windows updates, and nothing on our side fails. If a chan
 `.goreleaser.yml` does any of these, open a PR against
 [ScoopInstaller/Main](https://github.com/ScoopInstaller/Main) to update the manifest's
 `autoupdate` block when the release ships.
+
+### The sqio .deb
+
+Debian and Ubuntu have an unrelated package called `sq`
+([Sequoia](https://sequoia-pgp.org/), an OpenPGP tool), so since v0.63.0 our `.deb` is called `sqio`
+([#2569](https://github.com/neilotoole/sq/issues/2569)). The command is still `sq`, and the packages
+for other systems keep that name.
+
+`install.sh` also tells apt to prefer our `sqio`, in case Debian or Ubuntu ever packages `sq` under
+that name. Debian policy wouldn't let their package have a command called `sq`, so if an upgrade
+switched someone to it, their `sq` command would disappear.
+
+If the name `sq` is taken on another platform, use `sqio` there too. Don't raise our version, for
+example with an epoch, to win over the other package.
+
+Our apt repo (Gemfury) also has an empty package called `sq`, version `0.63.0`, which depends on
+`sqio`. It moves people who installed an older release from our repo, when they next run
+`apt upgrade`. `install.sh` doesn't replace the old package. If any `sq` of ours is installed, even
+the empty one, it stops and explains how to switch. For the upgrade to keep working:
+
+- **Never publish another `.deb` called `sq`** with version `0.63.0` or higher. `sqio` conflicts
+  with every `sq` except the empty one, so apt would leave those people on their old version.
+- **Don't delete the empty package**, even if something is wrong with it or `sqio`. Publish a fixed
+  `sqio` instead. People who last ran `install.sh` before v0.58.0 have an apt pin that doesn't block
+  Sequoia, so without the empty package, a later `apt full-upgrade` could replace `sqio` with
+  Sequoia.
+- **Don't change `0.63.0`** in [`packages/apt/sq/control`](../packages/apt/sq/control) or in
+  `overrides.deb` in `.goreleaser.yml`. `TestDebPackage` checks that they match.
+
+We uploaded the empty package by hand on the day of v0.63.0. Releases don't publish it again, but
+the tests of `install.sh` still build it, with
+[`scripts/build-apt-sq.sh`](../scripts/build-apt-sq.sh).
+
+Gemfury makes a new package private until someone changes it. `make release-verify` and the release
+workflow run [`scripts/check-apt-repo.sh`](../scripts/check-apt-repo.sh), which fails if `sqio`
+isn't public, because `install.sh` would then have nothing to install.
+
+Before v0.63.0, we uploaded an empty `sqio` `0.0.1`, to make the name public. We deleted it once
+v0.63.0 was out.
 
 ### Renewing the Apple certificate
 

@@ -21,7 +21,7 @@ const (
 	ChannelScoopGlobal Channel = "scoop_global"
 	ChannelPacman      Channel = "pacman"
 	ChannelApt         Channel = "apt"         // The sq apt repo.
-	ChannelAptOldPin   Channel = "apt_old_pin" // Set up by install.sh before v0.58.0.
+	ChannelAptOldPin   Channel = "apt_old_pin" // The sq apt repo, with a setup that the user must fix.
 	ChannelDNF         Channel = "dnf"         // The sq yum repo.
 )
 
@@ -31,16 +31,27 @@ const (
 	// variant, slim or full. It's created in packages/docker/alpine.Dockerfile.
 	ImageMarker = "/etc/sq-image"
 
-	// aptPin is the apt pin that install.sh writes. It makes apt prefer the sq
-	// repo to the unrelated Sequoia package in Debian and Ubuntu, which is also
-	// named sq, and has a higher version.
+	// debPackage is the name of the sq .deb package. Debian and Ubuntu have an
+	// unrelated package named sq (Sequoia).
+	debPackage = "sqio"
+
+	// debOldPackage was the name of the .deb package before v0.63.0. The sq apt
+	// repo has an empty package with that name, which moves older installs to
+	// debPackage. It stays installed until the user removes it. install.sh
+	// explains how, and doesn't remove it.
+	debOldPackage = "sq"
+
+	// aptPin is the apt pin that install.sh writes. While debOldPackage is
+	// installed, the pin must stop apt from replacing it with Sequoia, because
+	// that also removes debPackage.
 	aptPin = "/etc/apt/preferences.d/sq"
 
-	// aptPinBlock is the line in aptPin that stops apt from installing any other
-	// sq. Before v0.58.0, install.sh didn't write it. Without it, apt can replace
-	// sq with Sequoia if it has no package index for the sq repo, for example
-	// because the repo is disabled or unreachable.
-	aptPinBlock = "Pin-Priority: -1"
+	// aptPinBlock is the line in aptPin that stops apt from installing anyone
+	// else's debOldPackage. Only install.sh v0.58.0 to v0.62.0 wrote it. The pin
+	// before that doesn't work if the sq repo is disabled or unreachable. The
+	// current one is for when debOldPackage isn't installed: it keeps apt from
+	// installing the sq repo's.
+	aptPinBlock = "Pin: version *"
 
 	// aptList is the apt repo config that install.sh writes, and aptSources is
 	// what "apt modernize-sources" converts it to.
@@ -140,7 +151,7 @@ func DetectChannel(p Probe) Channel {
 		return ChannelUnknown
 	case len(p.Glob("/var/lib/pacman/local/sq-bin-*")) > 0:
 		return ChannelPacman
-	case p.Exists("/var/lib/dpkg/info/sq.list"), len(p.Glob("/var/lib/dpkg/info/sq:*.list")) > 0:
+	case hasDeb(p, debPackage):
 		return detectApt(p)
 	case p.Exists(yumRepo) && p.Exists("/usr/bin/dnf"):
 		return ChannelDNF
@@ -149,13 +160,20 @@ func DetectChannel(p Probe) Channel {
 	}
 }
 
-// detectApt returns the channel for an sq that dpkg installed. A .deb that was
-// installed directly, without install.sh, has no pin.
+// hasDeb reports whether the .deb package with the given name is installed.
+// dpkg adds the architecture to the file name for some packages.
+func hasDeb(p Probe, name string) bool {
+	const dir = "/var/lib/dpkg/info/"
+	return p.Exists(dir+name+".list") || len(p.Glob(dir+name+":*.list")) > 0
+}
+
+// detectApt returns the channel for an sq that dpkg installed.
 func detectApt(p Probe) Channel {
 	switch {
-	case !p.Exists(aptPin):
-		return ChannelUnknown
-	case !strings.Contains(p.ReadFile(aptPin), aptPinBlock):
+	case hasDeb(p, debOldPackage) && !strings.Contains(p.ReadFile(aptPin), aptPinBlock):
+		// An apt upgrade can replace debOldPackage with Sequoia, and remove
+		// debPackage. If it's run again, install.sh explains how to remove
+		// debOldPackage.
 		return ChannelAptOldPin
 	case !aptRepoEnabled(p):
 		return ChannelUnknown
@@ -232,11 +250,11 @@ func UpgradeHint(ch Channel) string {
 	case ChannelScoopGlobal:
 		return "scoop update sq --global (as administrator)"
 	case ChannelApt:
-		return "sudo apt update && sudo apt install --only-upgrade sq"
+		return "sudo apt update && sudo apt install --only-upgrade " + debPackage
 	case ChannelDNF:
 		return "sudo dnf upgrade sq"
 	case ChannelPacman, ChannelAptOldPin:
-		// For apt, install.sh also replaces the pin.
+		// For apt, install.sh explains how to fix the setup.
 		return "run the install command again, see https://sq.io/docs/install"
 	case ChannelImage:
 		return "docker pull ghcr.io/neilotoole/sq"

@@ -2,21 +2,30 @@
 # scripts/test-install-sh.sh, before a change to it is released (#1625).
 # test-install.yml tests the released install.sh, after a release.
 #
-# The cases install from the real package repos, so the weekly run also
+# Most cases install from the real package repos, so the weekly run also
 # catches a change on their side, such as a distro update or a repo that
-# stops verifying.
+# stops verifying. Most apt cases use a local copy of our repo, with the .deb
+# fields from .goreleaser.yml and packages/apt.
 name: Test install.sh
 
 on:
   pull_request:
     paths:
       - install.sh
+      - .goreleaser.yml
+      - packages/apt/**
+      - scripts/build-apt-sq.sh
+      - scripts/test-apt-repo/**
       - scripts/test-install-sh.sh
       - .github/workflows/test-install-sh.yml
   push:
     branches: [master]
     paths:
       - install.sh
+      - .goreleaser.yml
+      - packages/apt/**
+      - scripts/build-apt-sq.sh
+      - scripts/test-apt-repo/**
       - scripts/test-install-sh.sh
       - .github/workflows/test-install-sh.yml
   schedule:

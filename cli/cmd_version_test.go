@@ -361,6 +361,10 @@ func TestCmdVersion_notify_channels(t *testing.T) {
 			channel:     versioncheck.ChannelImage,
 			wantUpgrade: "Upgrade:               docker pull ghcr.io/neilotoole/sq\n",
 		},
+		{
+			channel:     versioncheck.ChannelApt,
+			wantUpgrade: "Upgrade:               sudo apt update && sudo apt install --only-upgrade sqio\n",
+		},
 		{channel: versioncheck.ChannelNix}, // There's no upgrade hint for Nix.
 	}
 

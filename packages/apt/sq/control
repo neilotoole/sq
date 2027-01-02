@@ -1,0 +1,10 @@
+Package: sq
+Version: 0.63.0
+Architecture: all
+Maintainer: neilotoole <neilotoole@apache.org>
+Depends: sqio (>= 0.63.0)
+Priority: optional
+Homepage: https://sq.io
+Description: sq data wrangler (renamed to sqio)
+ This empty package moves an older install of the sq data wrangler to the sqio
+ package. The command is still sq.

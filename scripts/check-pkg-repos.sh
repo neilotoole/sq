@@ -2,7 +2,8 @@
 # Checks that pkg.sq.io, the address of our apt and yum repos, works: that its
 # certificate isn't about to expire, that it serves the same packages and
 # signing keys as Gemfury's own addresses, that the metadata is signed with that
-# key, and that the newest .deb and .rpm can be downloaded. See "Package repos" in docs/CI.md.
+# key, and that the newest .deb and .rpm can be downloaded. See "Package repos" in
+# docs/CI.md.
 #
 # Usage: scripts/check-pkg-repos.sh
 #
@@ -151,11 +152,14 @@ check_apt() { # ARCH
   local newest
   check_same "apt $1" "$(apt_sums < "$tmp/apt-$1")" "$(apt_sums < "$tmp/apt-$1-fury")"
 
-  # The newest version's path and checksum.
-  newest=$(awk '
+  # The path and checksum of the newest version with the program in it. The packages
+  # for all architectures are empty: see "The sqio .deb" in docs/RELEASING.md.
+  newest=$(awk -v arch="$1" '
+    function done() { if (pkg_arch == arch) print ver, file, sum; pkg_arch = "" }
     /^Version: / { ver = $2 } /^Filename: / { file = $2 } /^SHA256: / { sum = $2 }
-    /^$/ { if (ver) print ver, file, sum; ver = "" }
-    END { if (ver) print ver, file, sum }' "$tmp/apt-$1" | sort -V | tail -n 1)
+    /^Architecture: / { pkg_arch = $2 }
+    /^$/ { done() }
+    END { done() }' "$tmp/apt-$1" | sort -V | tail -n 1)
   check_download "apt $1" "$apt_url/$(cut -d' ' -f2 <<< "$newest")" "$(cut -d' ' -f3 <<< "$newest")"
 }
 

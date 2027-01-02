@@ -124,7 +124,7 @@ It supports these package managers:
 
 | Package Manager | OS / Distribution                    | Architecture    | Installs                                          |
 | --------------- | ------------------------------------ | --------------- | ------------------------------------------------- |
-| `apt`           | Debian-based (Ubuntu etc.)           | `arm64` `amd64` | `sq` from the project's apt repository            |
+| `apt`           | Debian-based (Ubuntu etc.)           | `arm64` `amd64` | `sqio` from the project's apt repository          |
 | `yum`           | RPM-based (Rocky Linux, Fedora etc.) | `arm64` `amd64` | `sq` from the project's yum repository            |
 | `apk`           | Alpine Linux                         | `arm64` `amd64` | the release `.apk` (rerun `install.sh` to update) |
 | `pacman`        | Arch Linux                           | `arm64` `amd64` | the AUR `sq-bin` package                          |
@@ -139,17 +139,42 @@ It supports these package managers:
 
 For `apt` and `yum`, `install.sh` uses the `sq` project's own repositories:
 
-| Package Manager | Repository               | Config files                                                      |
-| --------------- | ------------------------ | ----------------------------------------------------------------- |
-| `apt`           | `https://pkg.sq.io/apt/` | `/etc/apt/sources.list.d/sq.list` and `/etc/apt/preferences.d/sq` |
-| `yum`           | `https://pkg.sq.io/yum/` | `/etc/yum.repos.d/sq.repo`                                        |
+| Package Manager | Repository               | Config files                                                                                                                   |
+| --------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `apt`           | `https://pkg.sq.io/apt/` | `/etc/apt/sources.list.d/sq.list`, `/etc/apt/preferences.d/sq`, `/etc/apt/preferences.d/sqio` and `/usr/share/keyrings/sq.gpg` |
+| `yum`           | `https://pkg.sq.io/yum/` | `/etc/yum.repos.d/sq.repo`                                                                                                     |
 
-Before v0.62.0, `install.sh` used `apt.fury.io` and `yum.fury.io`. Those addresses still work, so you
-don't need to do anything. To switch to the new one, run the [install command](/docs/install) again.
+Before v0.62.0, `install.sh` used `apt.fury.io` and `yum.fury.io`. Those addresses still work, so
+you don't need to do anything. To switch to the new one, run the [install command](/docs/install)
+again.
 
 If your network only allows approved hosts, allow `pkg.sq.io`. For `apt`, also allow
-`gemfury.s3-accelerate.dualstack.amazonaws.com`, which the `.deb` files come from. Keep the `fury.io`
-address for machines that still use it.
+`gemfury.s3-accelerate.dualstack.amazonaws.com`, which the `.deb` files come from. Keep the
+`fury.io` address for machines that still use it.
+
+### Uninstall
+
+Removing the package leaves the repository's config files. On Ubuntu and Debian, this removes both:
+
+```shell
+$ sudo apt remove sqio
+$ sudo rm -f /etc/apt/sources.list.d/sq.list /etc/apt/preferences.d/sq /etc/apt/preferences.d/sqio
+$ sudo rm -f /etc/apt/sources.list.d/sq.sources /etc/apt/sources.list.d/sq.list.bak
+$ sudo rm -f /usr/share/keyrings/sq.gpg
+```
+
+You only have `sq.sources` and `sq.list.bak` if you ran `apt modernize-sources`. If you added other
+repositories to `sq.sources`, don't remove the file, only the entry for `pkg.sq.io` or
+`apt.fury.io`.
+
+If you last ran the install command before v0.63.0, the package may still be called `sq`.
+
+On Fedora, Rocky Linux and similar:
+
+```shell
+$ sudo dnf remove sq
+$ sudo rm -f /etc/yum.repos.d/sq.repo
+```
 
 ### Source
 
@@ -162,7 +187,8 @@ address for machines that still use it.
 Two other programs install a command called `sq`: [Sequoia](https://sequoia-pgp.org/), an OpenPGP
 tool, and [Squirrel](http://www.squirrel-lang.org/), a programming language. To check which one you
 have, run `sq version`. This project's `sq` prints its version, such as `sq v0.59.0`. Sequoia also
-mentions `sequoia-openpgp`, and Squirrel prints an error.
+mentions `sequoia-openpgp`, and Squirrel prints an error. So do older versions of Sequoia, but
+`sq --version` works there.
 
 If one of them is already installed, neither `install.sh` nor Homebrew replaces it. They stop with
 an error instead. To switch to this project's `sq`, remove the other program, then run the
@@ -176,6 +202,44 @@ an error instead. To switch to this project's `sq`, remove the other program, th
 | Alpine         | `apk del sequoia-sq`, or `apk del sq sequoia-sq` if that fails |
 
 To keep both, [download a binary](#binaries) of this project's `sq`, and give it a different name.
+
+## The `sqio` package on Debian and Ubuntu {#sqio}
+
+Since v0.63.0, our `.deb` package is called `sqio`, because Debian and Ubuntu have an unrelated
+package called `sq`: [Sequoia PGP](https://sequoia-pgp.org/), an encryption tool. The command is
+still `sq`.
+
+To switch, remove the old package, then run the install command again. Your config and data sources
+stay as they are:
+
+```shell
+$ sudo apt remove sq
+$ sudo /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+```
+
+If you downloaded the `.deb`, install the new one instead:
+
+```shell
+$ sudo apt install ./sqio_0.63.0_linux_amd64.deb
+```
+
+- `sudo apt upgrade` also installs `sqio`, but leaves an empty package called `sq`. To remove it, run
+  the two commands above.
+- Don't run `apt install sq` after you switch. It replaces `sqio` with the encryption tool.
+- If you last ran the install command before v0.58.0, switch before you upgrade Debian or Ubuntu to a
+  new release. Otherwise, their `sq` can replace ours.
+
+### Older versions
+
+Before v0.63.0, the package was called `sq`. If you install an older version, put it on hold, so that
+`apt upgrade` doesn't replace it:
+
+```shell
+$ sudo apt install ./sq_0.62.0_linux_amd64.deb
+$ sudo apt-mark hold sq
+```
+
+Before you switch to `sqio`, run `sudo apt-mark unhold sq`.
 
 ## Homebrew and Scoop notes
 

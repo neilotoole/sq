@@ -47,8 +47,9 @@ The script installs `sq` with your system's package manager. For details, see
 [install script](/docs/install/other#install-script).
 
 {{< alert icon="👉" >}}
-Use the script, not `apt install sq` or `dnf install sq` on its own. Ubuntu, Debian and Fedora have a
-different program with the same name.
+Use the script, not `apt install sq` or `dnf install sq` on its own. Ubuntu, Debian and Fedora have
+a [different program](/docs/install/other#sequoia) with the same name. On Ubuntu and Debian, our
+package is called `sqio`. The command is still `sq`.
 {{< /alert >}}
 
 ## Windows
@@ -108,7 +109,7 @@ for breaking changes, which are marked with ☢️. Then use the command for you
 | Platform            | Command                                                                          |
 | ------------------- | -------------------------------------------------------------------------------- |
 | macOS               | `brew upgrade sq`                                                                |
-| Ubuntu, Debian      | `sudo apt update && sudo apt install --only-upgrade sq`                          |
+| Ubuntu, Debian      | `sudo apt update && sudo apt install --only-upgrade sqio`                        |
 | Fedora, Rocky Linux | `sudo dnf upgrade sq`                                                            |
 | Alpine, Arch Linux  | Run the install command again                                                    |
 | Windows             | `scoop update sq`, or as administrator, `scoop update sq --global`               |
@@ -116,21 +117,18 @@ for breaking changes, which are marked with ☢️. Then use the command for you
 
 The Linux commands are for `sq` installed with the install command. Otherwise:
 
-- If you downloaded a binary, `.rpm` or `.apk` yourself, download the
+- If you downloaded a binary, `.deb`, `.rpm` or `.apk` yourself, download the
   [latest release](https://github.com/neilotoole/sq/releases/latest).
 - If you installed `sq` from [another package source](/docs/install/other#other-packages), such as
   Alpine's, Void's or MacPorts', upgrade it with that package manager. It can lag behind the latest
   release.
 
-On Ubuntu and Debian, run the install command again, instead of the `apt` command, in these cases:
+On Ubuntu and Debian, the `apt` command doesn't work in these cases:
 
-- You last ran the install command before `sq` v0.58.0. Its older `apt` setup can let `apt` replace
-  `sq` with [a different `sq`](/docs/install/other#sequoia).
-- You installed `sq` from a `.deb` that you downloaded. `apt upgrade` can replace it with the
-  different `sq`. To prevent that, the `.deb` package will be called `sqio` from v0.63.0. The command
-  will still be `sq`.
+- You last ran the install command before `sq` v0.63.0, when the package was called `sq` instead of
+  `sqio`. First, [switch to `sqio`](/docs/install/other#sqio).
 - The `apt` repository from the install command is missing or disabled, for example after you upgrade
-  Ubuntu to a new release.
+  Ubuntu to a new release. Run the install command again.
 
 <a id="binaries"></a>
 <a id="nix"></a>
