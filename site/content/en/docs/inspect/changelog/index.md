@@ -80,7 +80,8 @@ output haven't changed since [`rev5`](https://sq.io/jsonschema/rev5/schemacatalo
 ## v0.61.0 {#v0-61-0}
 
 On ClickHouse, `row_count` is now `-1`, not `0`, if the count is unknown. `table_count` now includes
-Postgres foreign tables and MariaDB system-versioned tables.
+Postgres foreign tables and MariaDB system-versioned tables. If a password is stored as a placeholder,
+such as `${env:PW}`, `location` now shows the placeholder, not `xxxxx`.
 
 </summary>
 
@@ -128,9 +129,10 @@ The [JSON Schemas](/docs/jsonschema) haven't changed. This release still uses
 
 ## v0.60.0 {#v0-60-0}
 
-`--dbprops` changed on ClickHouse, Oracle, rqlite, SQLite and DuckDB, and rqlite's version fields now
-describe the server. More of `location` is masked, and more CSV, TSV and Excel files have their header
-row detected.
+`--dbprops` lists different properties on ClickHouse, Oracle and rqlite, and some values have new types
+on SQLite and DuckDB. rqlite's `db_version` is now the server's version, not SQLite's. `location` now
+masks any parameter that could be a secret. Column names can change for CSV, TSV and Excel files where
+every column is text.
 
 </summary>
 
@@ -235,8 +237,9 @@ the changes since [`rev4`](https://sq.io/jsonschema/rev4/schemacatalog.json):
 
 ## v0.59.0 {#v0-59-0}
 
-Foreign keys are more accurate on Postgres, SQLite and rqlite. SQL Server, Oracle and ClickHouse now
-describe the schema you set.
+If you choose a schema with `--src.schema` on SQL Server, Oracle or ClickHouse, `sq inspect` now shows
+that schema. Before, it could show the default one. Some wrong or missing foreign keys are also fixed
+on Postgres, SQLite and rqlite.
 
 </summary>
 
@@ -299,8 +302,9 @@ output haven't changed since [`rev3`](https://sq.io/jsonschema/rev3/schemacatalo
 
 ## v0.58.1 {#v0-58-1}
 
-How `sq` describes column types and default values has changed, on every database. On MySQL and
-MariaDB, boolean columns also changed in query results.
+On every database, `base_type` is now just the type's name, such as `DECIMAL` for `DECIMAL(10,2)`, and
+`default_value` is now SQL text. On MySQL and MariaDB, query results now have `true` and `false` for
+boolean columns, not numbers.
 
 </summary>
 

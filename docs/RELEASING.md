@@ -202,8 +202,9 @@ background and changes that users won't notice.
   </details>
   ```
 
-- **Gist.** Say in one or two sentences what changed and on which databases. It's all that readers
-  see of a closed box. Leave out links and what to do.
+- **Gist.** Say in two to four short sentences what changed and on which databases. It's all that
+  readers see of a closed box, so name the fields and values: "`row_count` is now `-1`, not `0`", not
+  "row counts changed". Leave out links and what to do.
 - **Sections.** Group the changes by the part of the output they affect, in this order: "General",
   "Source", "Tables", "Database properties", "Catalogs", "Schemata", "Text output" and "Diagrams".
   "General" is for changes that affect several parts. Leave out empty sections. If there are many
