@@ -541,7 +541,7 @@ func addQueryCmdFlags(cmd *cobra.Command) {
 // the --format flag, because not every command treats that flag the same.
 func addResultFormatFlags(cmd *cobra.Command) {
 	addTextFormatFlags(cmd)
-	cmd.Flags().BoolP(flag.Vertical, flag.VerticalShort, false, flag.VerticalUsage)
+	cmd.Flags().Bool(flag.Vertical, false, flag.VerticalUsage)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	cmd.Flags().BoolP(flag.JSONA, flag.JSONAShort, false, flag.JSONAUsage)
 	cmd.Flags().BoolP(flag.JSONL, flag.JSONLShort, false, flag.JSONLUsage)

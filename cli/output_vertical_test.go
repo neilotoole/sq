@@ -28,10 +28,9 @@ first_name  NICK
 		want   string
 	}{
 		{name: "flag", args: []string{"--vertical"}, want: want},
-		{name: "short_flag", args: []string{"-G"}, want: want},
 		{name: "format", args: []string{"--format", "vertical"}, want: want},
 		{name: "config", config: true, want: want},
-		{name: "no_header", args: []string{"-GH"}, want: "1\nPENELOPE\n\n2\nNICK\n"},
+		{name: "no_header", args: []string{"--vertical", "-H"}, want: "1\nPENELOPE\n\n2\nNICK\n"},
 		{
 			name:   "flag_overrides_config",
 			config: true,

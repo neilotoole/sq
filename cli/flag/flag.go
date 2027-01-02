@@ -167,7 +167,6 @@ const (
 	VersionCheckUsage = "Look up the latest sq release now"
 
 	Vertical      = "vertical"
-	VerticalShort = "G"
 	VerticalUsage = "Output one column per line"
 
 	XLSX      = "xlsx"

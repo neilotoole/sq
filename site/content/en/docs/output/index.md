@@ -23,21 +23,21 @@ database.
 
 ## Formats
 
-| Format                  | Flag              | Use it for                                         |
-| ----------------------- | ----------------- | -------------------------------------------------- |
-| [`text`](#text)         | `--text` `-t`     | Reading in the terminal. This is the default.      |
-| [`vertical`](#vertical) | `--vertical` `-G` | Reading rows that are too wide for the terminal    |
-| [`json`](#json)         | `--json` `-j`     | Scripts, and tools such as jq                      |
-| [`jsonl`](#jsonl)       | `--jsonl` `-J`    | JSON with one object per line, such as for logs    |
-| [`jsona`](#jsona)       | `--jsona` `-A`    | JSON with one array per line, without column names |
-| [`csv`](#csv-tsv)       | `--csv` `-C`      | Spreadsheets and data tools                        |
-| [`tsv`](#csv-tsv)       | `--tsv`           | The same, but separated by tabs                    |
-| [`xlsx`](#xlsx)         | `--xlsx` `-x`     | Microsoft Excel                                    |
-| [`markdown`](#markdown) | `--markdown`      | A table in a document, or a GitHub comment         |
-| [`html`](#html)         | `--html`          | A table on a web page                              |
-| [`xml`](#xml)           | `--xml`           | Tools that need XML                                |
-| [`yaml`](#yaml)         | `--yaml` `-y`     | YAML files, or output that's easy to read          |
-| [`raw`](#raw)           | `--raw` `-r`      | Binary data, such as an image or a PDF             |
+| Format                  | Flag           | Use it for                                         |
+| ----------------------- | -------------- | -------------------------------------------------- |
+| [`text`](#text)         | `--text` `-t`  | Reading in the terminal. This is the default.      |
+| [`vertical`](#vertical) | `--vertical`   | Reading rows that are too wide for the terminal    |
+| [`json`](#json)         | `--json` `-j`  | Scripts, and tools such as jq                      |
+| [`jsonl`](#jsonl)       | `--jsonl` `-J` | JSON with one object per line, such as for logs    |
+| [`jsona`](#jsona)       | `--jsona` `-A` | JSON with one array per line, without column names |
+| [`csv`](#csv-tsv)       | `--csv` `-C`   | Spreadsheets and data tools                        |
+| [`tsv`](#csv-tsv)       | `--tsv`        | The same, but separated by tabs                    |
+| [`xlsx`](#xlsx)         | `--xlsx` `-x`  | Microsoft Excel                                    |
+| [`markdown`](#markdown) | `--markdown`   | A table in a document, or a GitHub comment         |
+| [`html`](#html)         | `--html`       | A table on a web page                              |
+| [`xml`](#xml)           | `--xml`        | Tools that need XML                                |
+| [`yaml`](#yaml)         | `--yaml` `-y`  | YAML files, or output that's easy to read          |
+| [`raw`](#raw)           | `--raw` `-r`   | Binary data, such as an image or a PDF             |
 
 Instead of a flag such as `--json`, you can use `--format json` (`-f json`). To change the default
 format, set the [`format`](/docs/config#format) option:
@@ -65,7 +65,7 @@ actor_id  first_name  last_name  last_update
 ### vertical
 
 If a table has many columns, each row wraps in the terminal, and it's hard to tell which value belongs
-to which column. `--vertical` (`-G`) prints one column per line instead, with a blank line between
+to which column. `--vertical` prints one column per line instead, with a blank line between
 rows:
 
 ```shell

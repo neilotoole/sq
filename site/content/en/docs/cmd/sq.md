@@ -49,7 +49,7 @@ The value is always a string. To pass a number, a boolean or null, use
 | Flag         | Shorthand | Format                                       |
 | ------------ | --------- | -------------------------------------------- |
 | `--text`     | `-t`      | Text table                                   |
-| `--vertical` | `-G`      | One column per line, for wide rows           |
+| `--vertical` |           | One column per line, for wide rows           |
 | `--json`     | `-j`      | JSON                                         |
 | `--jsona`    | `-A`      | LF-delimited JSON arrays                     |
 | `--jsonl`    | `-J`      | LF-delimited JSON objects                    |

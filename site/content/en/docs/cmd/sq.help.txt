@@ -108,7 +108,7 @@ Query flags:
 Output format flags:
   -f, --format NAME  Specify output format (default "text")
   -t, --text         Output text
-  -G, --vertical     Output one column per line
+      --vertical     Output one column per line
   -j, --json         Output JSON
   -A, --jsona        Output LF-delimited JSON arrays
   -J, --jsonl        Output LF-delimited JSON objects
