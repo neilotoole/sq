@@ -9,12 +9,12 @@ url: /docs/inspect/changelog
 ---
 
 {{< alert icon="👉" >}}
-We're improving `sq inspect` rapidly, so its output changes in most releases. Eventually we'll get to
-the end of [#1728](https://github.com/neilotoole/sq/issues/1728).
+We're improving `sq inspect` rapidly, so its output has changed in many recent releases. Eventually
+we'll get to the end of [#1728](https://github.com/neilotoole/sq/issues/1728).
 {{< /alert >}}
 
 If a script or tool of yours reads [`sq inspect`](/docs/cmd/inspect) output, check here before you
-upgrade `sq`. ☢️ marks a change that can break a script. For other changes, see the
+upgrade. ☢️ marks a change that can break a script. For general `sq` changes, see the
 [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md).
 
 <div class="inspect-changelog">
