@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
@@ -78,7 +79,7 @@ func (w *configWriter) Opt(cfg output.ConfigOptions, opt options.Opt) error {
 			return nil
 		}
 		if val := cfg.Value(opt); val == nil {
-			fmt.Fprintln(w.tbl.out, w.tbl.sprintNull())
+			fmt.Fprintln(w.tbl.out, w.tbl.renderResultCell(kind.Null, nil))
 		} else {
 			getOptColor(w.tbl.pr, opt).Fprintln(w.tbl.out, val)
 		}
