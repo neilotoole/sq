@@ -187,7 +187,7 @@ func TestVerticalRecordWriter_Flush(t *testing.T) {
 }
 
 // TestVerticalRecordWriter_NoColumns checks that rows with no columns print
-// nothing. Postgres has them for "SELECT FROM actor".
+// nothing.
 func TestVerticalRecordWriter_NoColumns(t *testing.T) {
 	got := renderVertical(t, output.NewPrinting(), record.Meta{}, []record.Record{{}, {}, {}})
 	require.Empty(t, got)

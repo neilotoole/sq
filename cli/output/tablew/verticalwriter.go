@@ -112,8 +112,7 @@ func (w *verticalWriter) WriteRecords(ctx context.Context, recs []record.Record)
 	defer w.mu.Unlock()
 
 	if len(w.names) == 0 {
-		// Postgres allows a query with no columns. Without this, each row would
-		// print a blank line.
+		// Without this, each row would print a blank line.
 		return nil
 	}
 
