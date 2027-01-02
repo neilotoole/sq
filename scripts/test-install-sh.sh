@@ -931,7 +931,7 @@ ok "a rerun always finished the job"
       yum-amazonlinux-2) image=amazonlinux:2 ;;
     esac
     sq_want=latest
-    # The packages aren't signed (gpgcheck=0), so yum imports our key only to
+    # yum doesn't check the packages (gpgcheck=0), so it imports our key only to
     # check the repo metadata's signature (repo_gpgcheck=1). The import shows
     # that check ran. Match the key's URL, not its ID, which can change.
     script='

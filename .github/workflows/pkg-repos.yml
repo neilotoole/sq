@@ -8,6 +8,8 @@ on:
     paths:
       - .github/workflows/pkg-repos.yml
       - scripts/check-pkg-repos.sh
+      - scripts/check-rpm-signature.sh
+      - site/static/package-signing-key.asc
   schedule:
     - cron: "29 8 * * *" # Daily 08:29 UTC
   workflow_dispatch:

@@ -160,7 +160,8 @@ flowchart LR
 ```
 
 - `publish` cuts the GitHub release with GoReleaser, its body generated from `CHANGELOG.md`, and
-  pushes to every package [channel](#channels). It signs `checksums.txt` with cosign first.
+  pushes to every package [channel](#channels). It signs `checksums.txt` and the `.rpm` packages
+  first.
 - `release-provenance` attests SLSA build provenance for every file in the release's
   `checksums.txt`. See [Signed release files](#signed-release-files).
 - Both Docker publishers run alongside `publish` and consume the Linux binaries.
@@ -664,7 +665,7 @@ The certificate expires every year. See
 | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ----------------- | --------------------------------------------------------------------------- |
 | GitHub release with archives, packages and checksums, signed and with SLSA provenance ([details](#signed-release-files))                    | `.goreleaser.yml` `release:` | `publish`         | `GH_PAT`                                                                    |
 | Scoop bucket (`neilotoole/sq`), deprecated ([#1446](https://github.com/neilotoole/sq/issues/1446))                                          | `.goreleaser.yml` `scoops:`  | `publish`         | `GH_PAT`                                                                    |
-| apk, deb, rpm, archlinux packages                                                                                                           | `.goreleaser.yml` `nfpms:`   | `publish`         |                                                                             |
+| apk, deb, rpm, archlinux packages                                                                                                           | `.goreleaser.yml` `nfpms:`   | `publish`         | `SQ_RPM_SIGNING_KEY`, `SQ_RPM_SIGNING_PASSPHRASE`                           |
 | Gemfury (deb, called [`sqio`](./RELEASING.md#the-sqio-deb), and rpm)                                                                        | `.goreleaser.yml` `gemfury:` | `publish`         | `FURY_TOKEN`                                                                |
 | AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`         | `AUR_PRIVATE_KEY`                                                           |
 | `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish*` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
@@ -692,6 +693,13 @@ so neither the signature nor the provenance covers those.
   holds the signature, a short-lived certificate naming `main.yml` at the release tag, and the
   transparency log entry. GoReleaser signs before it creates the release, so a Sigstore outage
   fails `publish` before anything is published; rerun it.
+- **The `.rpm` packages.** GoReleaser also signs these with our own GPG key (`nfpms:` in
+  `.goreleaser.yml`), because `rpm` and `dnf` check for that. Before it publishes anything, it runs
+  [`scripts/check-rpm-signature.sh`](../scripts/check-rpm-signature.sh) on each of them
+  (`before_publish:`), which fails if one isn't signed with
+  [the key that we publish](../site/static/package-signing-key.asc). The private key is in the
+  `release` environment, which only jobs running on a `v*` tag can use. See
+  [The .rpm signing key](./RELEASING.md#the-rpm-signing-key).
 - **Provenance.** `release-provenance` runs after `publish`. It checks the signature, then
   attests SLSA build provenance for each file in `checksums.txt` with
   `actions/attest-build-provenance`, and verifies one archive as a user would. A failure leaves
@@ -886,7 +894,8 @@ haven't run `install.sh` since.
 [`pkg-repos.yml`](../.github/workflows/pkg-repos.yml) runs
 [`scripts/check-pkg-repos.sh`](../scripts/check-pkg-repos.sh) daily. It checks that the certificate
 isn't about to expire, that `pkg.sq.io` serves the same packages and keys as the `fury.io`
-addresses, that the metadata is signed with our key, and that the newest packages can be downloaded.
+addresses, that the metadata is signed with our key, that the newest packages can be downloaded, and
+that the newest `.rpm` is signed.
 If it fails:
 
 1. Run the script locally, in case the failure was temporary. During a release, the two addresses
@@ -896,7 +905,12 @@ If it fails:
 3. If it can't be fixed soon, change `install.sh` back to the `fury.io` addresses, and
    [replace the released copy](./RELEASING.md#installsh).
 
-If the signing key changed, `apt update` fails for everyone who ran `install.sh` on Debian or
+Two keys are involved. Gemfury holds the one that signs the repo metadata. The `.rpm` packages are
+signed by the release job, with [a key of our own](./RELEASING.md#the-rpm-signing-key). `install.sh`
+doesn't tell `dnf` to check that one yet
+([#2630](https://github.com/neilotoole/sq/issues/2630)).
+
+If the key for the metadata changed, `apt update` fails for everyone who ran `install.sh` on Debian or
 Ubuntu, because they have a copy of the old key. Get Gemfury to sign with the old key again. If
 that's not possible, they have to rerun `install.sh`. Don't change `key_fingerprint` in the script
 just to make the check pass.
@@ -1154,21 +1168,22 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 
 ### Secrets inventory
 
-| Secret                                                              | Used by                                                                                                          | For                                                                                                                                        |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GH_PAT`                                                            | `binaries-*`, `publish`                                                                                          | GoReleaser: release and bucket pushes                                                                                                      |
-| `GORELEASER_KEY`                                                    | `binaries-*`, `publish`, `docker-publish`, `docker-publish-full`                                                 | GoReleaser Pro                                                                                                                             |
-| `MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`                             | `binaries-darwin`                                                                                                | Apple Developer ID certificate and private key, as a base64 `.p12`, and its password                                                       |
-| `MACOS_NOTARY_KEY`, `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER_ID` | `binaries-darwin`                                                                                                | App Store Connect team key for notarization, as a base64 `.p8`, and its IDs                                                                |
-| `FURY_TOKEN`                                                        | `publish`                                                                                                        | Gemfury upload                                                                                                                             |
-| `AUR_PRIVATE_KEY`                                                   | `publish`                                                                                                        | AUR package push                                                                                                                           |
-| `GITHUB_TOKEN` (built in)                                           | `docker-publish*`, `release-provenance`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; release download and attestation; PR file listing; site data fetch; site GitHub card data; Repology tracking issue |
-| `CODECOV_TOKEN`                                                     | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                                         | Codecov upload                                                                                                                             |
-| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID`                             | `site-publish-netlify.yml`                                                                                       | production deploy                                                                                                                          |
-| `SITE_DATA_PUSH_TOKEN`                                              | `site-data-nightly.yml`                                                                                          | push the data commit to master                                                                                                             |
-| `SLQ_CORPUS_PR_TOKEN`                                               | `slq-corpus.yml`                                                                                                 | open and update the [SLQ parse corpus refresh PR](#slq-parse-corpus)                                                                       |
-| `DOCKER_USERNAME`, `DOCKER_PASSWORD`                                | `docker-publish-hub`, `docker-publish-hub-full`                                                                  | Docker Hub login: image push and attestation referrers                                                                                     |
-| `SQ_TEST_SRC__SAKILA_DBX`                                           | `db-databricks.yml`                                                                                              | Databricks workspace location with a scoped access token (see [Databricks](#databricks))                                                   |
+| Secret                                                              | Used by                                                                                                          | For                                                                                                                                                           |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GH_PAT`                                                            | `binaries-*`, `publish`                                                                                          | GoReleaser: release and bucket pushes                                                                                                                         |
+| `GORELEASER_KEY`                                                    | `binaries-*`, `publish`, `docker-publish`, `docker-publish-full`                                                 | GoReleaser Pro                                                                                                                                                |
+| `MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`                             | `binaries-darwin`                                                                                                | Apple Developer ID certificate and private key, as a base64 `.p12`, and its password                                                                          |
+| `MACOS_NOTARY_KEY`, `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER_ID` | `binaries-darwin`                                                                                                | App Store Connect team key for notarization, as a base64 `.p8`, and its IDs                                                                                   |
+| `FURY_TOKEN`                                                        | `publish`                                                                                                        | Gemfury upload                                                                                                                                                |
+| `SQ_RPM_SIGNING_KEY`, `SQ_RPM_SIGNING_PASSPHRASE`                   | `publish`                                                                                                        | The GPG key that signs the `.rpm` packages, and its passphrase. In the `release` environment (see [The .rpm signing key](./RELEASING.md#the-rpm-signing-key)) |
+| `AUR_PRIVATE_KEY`                                                   | `publish`                                                                                                        | AUR package push                                                                                                                                              |
+| `GITHUB_TOKEN` (built in)                                           | `docker-publish*`, `release-provenance`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; release download and attestation; PR file listing; site data fetch; site GitHub card data; Repology tracking issue                    |
+| `CODECOV_TOKEN`                                                     | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                                         | Codecov upload                                                                                                                                                |
+| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID`                             | `site-publish-netlify.yml`                                                                                       | production deploy                                                                                                                                             |
+| `SITE_DATA_PUSH_TOKEN`                                              | `site-data-nightly.yml`                                                                                          | push the data commit to master                                                                                                                                |
+| `SLQ_CORPUS_PR_TOKEN`                                               | `slq-corpus.yml`                                                                                                 | open and update the [SLQ parse corpus refresh PR](#slq-parse-corpus)                                                                                          |
+| `DOCKER_USERNAME`, `DOCKER_PASSWORD`                                | `docker-publish-hub`, `docker-publish-hub-full`                                                                  | Docker Hub login: image push and attestation referrers                                                                                                        |
+| `SQ_TEST_SRC__SAKILA_DBX`                                           | `db-databricks.yml`                                                                                              | Databricks workspace location with a scoped access token (see [Databricks](#databricks))                                                                      |
 
 `db-bigquery.yml` has no secret: see [BigQuery](#bigquery).
 
@@ -1189,9 +1204,10 @@ Two [rulesets](https://github.com/neilotoole/sq/rules) protect `master`:
 - `master-history` blocks force pushes and deleting the branch. Nobody can bypass it.
 
 [`CODEOWNERS`](../.github/CODEOWNERS) names the code owners. The repo owner owns everything. The
-primary maintainer of sq.io is also a code owner of `site/`, so either of them can approve a PR that
-changes only `site/`. Any other PR needs the repo owner's approval. Authors can't approve their own
-PRs, so the repo owner has to bypass the ruleset to merge their own changes outside `site/`.
+primary maintainer of sq.io is also a code owner of `site/` (except the `.rpm` signing key), so
+either of them can approve a PR that changes only `site/`. Any other PR needs the repo owner's
+approval. Authors can't approve their own PRs, so the repo owner has to bypass the ruleset to merge
+their own changes outside `site/`.
 
 Both can bypass the `master` ruleset, for example to merge their own PR with
 `gh pr merge --squash --admin`. This also bypasses `ci-ok`, so check CI first.

@@ -2,12 +2,13 @@
 # Checks that pkg.sq.io, the address of our apt and yum repos, works: that its
 # certificate isn't about to expire, that it serves the same packages and
 # signing keys as Gemfury's own addresses, that the metadata is signed with that
-# key, and that the newest .deb and .rpm can be downloaded. See "Package repos" in
-# docs/CI.md.
+# key, that the newest .deb and .rpm can be downloaded, and that the .rpm is signed
+# with our own key. See "Package repos" in docs/CI.md.
 #
 # Usage: scripts/check-pkg-repos.sh
 #
-# Needs curl, gpg, gunzip, openssl and sha256sum or shasum. All requests are public.
+# Needs curl, gpg, gunzip, openssl and sha256sum or shasum. Outside CI, the check of
+# the .rpm signature is skipped if rpmkeys isn't installed. All requests are public.
 
 set -euo pipefail
 
@@ -22,6 +23,9 @@ readonly min_cert_days=14
 # The key that signs the metadata of both repos. Everyone who ran install.sh on
 # Debian or Ubuntu has a copy, so if it changes, their apt rejects our repo.
 readonly key_fingerprint=C5E6B966CB97AAE0E0E1B1D8A659E90F227C47D1
+
+# The newest .rpm that isn't signed. Releases after it are.
+readonly last_unsigned_rpm=0.63.0
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -125,6 +129,19 @@ check_download() { # NAME URL SHA256
   if [[ "$got" == "$3" ]]; then ok "$1: downloaded ${2##*/}"; else fail "$1: wrong checksum for $2"; fi
 }
 
+# Check the signature of the .rpm that check_download has just downloaded.
+check_rpm_signature() { # NAME VERSION
+  if [[ "$(printf '%s\n' "$2" "$last_unsigned_rpm" | sort -V | tail -n 1)" == "$last_unsigned_rpm" ]]; then
+    ok "$1: $2 is from before we signed packages"
+  elif ! command -v rpmkeys > /dev/null && [[ -z "${CI:-}" ]]; then
+    echo "SKIP: $1: package signature, because rpmkeys isn't installed"
+  elif bash "$(dirname "$0")/check-rpm-signature.sh" "$tmp/package" > "$tmp/rpm.log" 2>&1; then
+    ok "$1: package signature"
+  else
+    fail "$1: $2 isn't signed with our key: $(cat "$tmp/rpm.log")"
+  fi
+}
+
 # InRelease has the checksums of the package indexes, and is signed.
 check_apt_release() {
   if ! get "$apt_url/dists/*/InRelease" InRelease; then
@@ -185,6 +202,7 @@ check_yum() {
       /<checksum / { sum = $0; gsub(/.*<checksum[^>]*>|<.*/, "", sum) }
       /<\/package>/ { if (a == arch) print ver, file, sum }' "$tmp/yum-index" | sort -V | tail -n 1)
     check_download "yum $arch" "$yum_url/$(cut -d' ' -f2 <<< "$newest")" "$(cut -d' ' -f3 <<< "$newest")"
+    check_rpm_signature "yum $arch" "$(cut -d' ' -f1 <<< "$newest")"
   done
 }
 

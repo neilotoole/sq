@@ -152,6 +152,13 @@ nfpms:
         dst: /usr/share/doc/sq/skills/sq/references/
         file_info:
           mode: 0644
+    # The publish job sets this envar to the path of our package signing key, and
+    # NFPM_DEFAULT_RPM_PASSPHRASE to its passphrase. Without the key, GoReleaser
+    # builds unsigned packages and succeeds: see before_publish. See "The .rpm
+    # signing key" in docs/RELEASING.md.
+    rpm:
+      signature:
+        key_file: '{{ envOrDefault "SQ_RPM_SIGNING_KEY_FILE" "" }}'
     overrides:
       deb:
         # Debian and Ubuntu have an unrelated package called sq (Sequoia, an
@@ -169,6 +176,17 @@ nfpms:
           - "sq (>> 0.63.0)"
         replaces:
           - "sq (<< 0.63.0)"
+
+# Check that each .rpm is signed with our key. GoReleaser runs this before it
+# creates the release or uploads anything, so a failure publishes nothing. A
+# snapshot build without the key isn't checked.
+before_publish:
+  - artifacts: [package]
+    output: true
+    cmd: >-
+      {{ if ne .ArtifactExt ".rpm" }}true
+      {{- else if and .IsSnapshot (eq (envOrDefault "SQ_RPM_SIGNING_KEY_FILE" "") "") }}true
+      {{- else }}bash scripts/check-rpm-signature.sh "{{ .ArtifactPath }}"{{ end }}
 
 gemfury:
   # Upload deb and rpm to Gemfury (fury.io), which also serves them at pkg.sq.io.

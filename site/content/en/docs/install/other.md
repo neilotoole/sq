@@ -29,6 +29,28 @@ $ xattr -d com.apple.quarantine sq
 
 This doesn't affect `sq` installed with Homebrew.
 
+## Install a downloaded `.rpm` {#rpm}
+
+On Fedora, Rocky Linux and similar, the [install command](/docs/install) is the easiest way to install
+`sq` and keep it up to date. You can also download the `.rpm` from the
+[latest release](https://github.com/neilotoole/sq/releases/latest).
+
+The `.rpm` is signed since v0.64.0. Import our public key once, then install the package:
+
+```shell
+$ sudo rpm --import https://sq.io/package-signing-key.asc
+$ sudo rpm -U ./sq_0.64.0_linux_amd64.rpm
+```
+
+On Fedora 45 and later, the second command fails if you haven't imported the key. You can use
+`dnf install` with the file instead, but by default, it doesn't check the signature.
+
+The key's fingerprint is:
+
+```text
+0F49 8F79 EAE1 DCC0 8BAE  025F 2EED 1528 503D D05F
+```
+
 ## Nix
 
 `sq` is in [nixpkgs](https://search.nixos.org/packages?query=sq). Use whichever command you use for
