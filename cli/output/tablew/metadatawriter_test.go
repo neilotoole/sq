@@ -222,6 +222,54 @@ func TestIndexEntriesByColumn_TagMatrix(t *testing.T) {
 	}, got["nickname"], "plain non-unique secondary index always present and untagged")
 }
 
+// TestIndexEntriesByColumn_PrefersConstraintName verifies that a UC is
+// paired with an index whose name matches the constraint even when
+// another unique index over the same columns appears earlier.
+func TestIndexEntriesByColumn_PrefersConstraintName(t *testing.T) {
+	tbl := &metadata.Table{
+		Name:    "uc",
+		Columns: []*metadata.Column{{Name: "id"}, {Name: "email"}},
+		UniqueConstraints: []*metadata.UniqueConstraint{
+			{Name: "sqlite_autoindex_uc_1", Table: "uc", Columns: []string{"email"}},
+		},
+		Indexes: []*metadata.Index{
+			{Name: "sqlite_autoindex_uc_1", Columns: []string{"id"}, Unique: true, Primary: true},
+			{Name: "idx_solo_unique", Columns: []string{"email"}, Unique: true},
+			{Name: "sqlite_autoindex_uc_1", Columns: []string{"email"}, Unique: true},
+		},
+	}
+
+	got := indexEntriesByColumn(tbl)
+	require.Equal(t, []indexEntry{
+		{name: "idx_solo_unique", backing: false},
+		{name: "sqlite_autoindex_uc_1", backing: true},
+	}, got["email"], "index matching the constraint name must be the backing entry")
+}
+
+// TestIndexEntriesByColumn_FallsBackToColumnSet verifies that when no
+// index name matches the constraint (as with databases that auto-name
+// or omit the backing index), the first unbound unique index over the
+// same columns is still marked as backing.
+func TestIndexEntriesByColumn_FallsBackToColumnSet(t *testing.T) {
+	tbl := &metadata.Table{
+		Name:    "uc",
+		Columns: []*metadata.Column{{Name: "id"}, {Name: "email"}},
+		UniqueConstraints: []*metadata.UniqueConstraint{
+			{Name: "uc_email_key", Table: "uc", Columns: []string{"email"}},
+		},
+		Indexes: []*metadata.Index{
+			{Name: "idx_solo_unique", Columns: []string{"email"}, Unique: true},
+			{Name: "idx_other_unique", Columns: []string{"email"}, Unique: true},
+		},
+	}
+
+	got := indexEntriesByColumn(tbl)
+	require.Equal(t, []indexEntry{
+		{name: "idx_solo_unique", backing: true},
+		{name: "idx_other_unique", backing: false},
+	}, got["email"], "fallback must bind exactly one matching unique index")
+}
+
 // TestUniqueNamesByColumn pins the UNIQUE column's
 // per-column rendering: each composite UC's name shows under every
 // member column.
