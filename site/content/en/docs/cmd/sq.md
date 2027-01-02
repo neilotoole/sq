@@ -46,19 +46,21 @@ The value is always a string. To pass a number, a boolean or null, use
 
 `sq` can output results in many formats.
 
-| Flag      | Shorthand | Format                                       |
-| --------- | --------- | -------------------------------------------- |
-| `--table` | `-t`      | Text table                                   |
-| `--json`  | `-j`      | JSON                                         |
-| `--jsona` | `-A`      | LF-delimited JSON arrays                     |
-| `--jsonl` | `-J`      | LF-delimited JSON objects                    |
-| `--raw`   | `-r`      | Raw bytes, without any encoding or delimiter |
-| `--xlsx`  | `-x`      | Excel XLSX                                   |
-| `--csv`   | `-c`      | CSV                                          |
-| `--tsv`   | `-T`      | TSV                                          |
-| `--md`    |           | Markdown table                               |
-| `--html`  |           | HTML table                                   |
-| `--xml`   | `-X`      | XML                                          |
+| Flag         | Shorthand | Format                                       |
+| ------------ | --------- | -------------------------------------------- |
+| `--text`     | `-t`      | Text table                                   |
+| `--vertical` |           | One column per line, for wide rows           |
+| `--json`     | `-j`      | JSON                                         |
+| `--jsona`    | `-A`      | LF-delimited JSON arrays                     |
+| `--jsonl`    | `-J`      | LF-delimited JSON objects                    |
+| `--raw`      | `-r`      | Raw bytes, without any encoding or delimiter |
+| `--xlsx`     | `-x`      | Excel XLSX                                   |
+| `--csv`      | `-C`      | CSV                                          |
+| `--tsv`      |           | TSV                                          |
+| `--markdown` |           | Markdown table                               |
+| `--html`     |           | HTML table                                   |
+| `--xml`      |           | XML                                          |
+| `--yaml`     | `-y`      | YAML                                         |
 
 By default, `sq` outputs to `stdout`. You can use shell redirection to write
 `sq` output to a file:

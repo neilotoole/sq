@@ -44,18 +44,24 @@ func RenderCell(pr *output.Printing, knd kind.Kind, val any) string {
 	return (&table{pr: pr}).renderResultCell(knd, val)
 }
 
-// renderResultCell renders a record value to a string.
+// renderResultCell renders a record value to a styled string. See cellText.
+func (t *table) renderResultCell(knd kind.Kind, val any) string {
+	style, text := t.cellText(knd, val)
+	return style.Sprint(text)
+}
+
+// cellText returns the text of a record value, and the style to print it in.
 // Arg val is guaranteed to be one of the types
 // constrained by record.Valid.
 //
 // An actual null is always styled as null. Otherwise the column's kind picks
 // the style; for a column of unknown kind, the value's Go type does.
-func (t *table) renderResultCell(knd kind.Kind, val any) string {
+func (t *table) cellText(knd kind.Kind, val any) (style *colorz.Style, text string) {
 	if val == nil {
-		return t.sprintNull()
+		return t.pr.Null, "NULL"
 	}
 
-	style := t.pr.ForValue(val)
+	style = t.pr.ForValue(val)
 	if knd != kind.Unknown && knd != kind.Null {
 		style = t.pr.ForKind(knd)
 	}
@@ -68,50 +74,44 @@ func (t *table) renderResultCell(knd kind.Kind, val any) string {
 		switch knd { //nolint:exhaustive
 		case kind.Decimal:
 			if d, err := decimal.NewFromString(val); err == nil {
-				return style.Sprint(stringz.FormatDecimal(d))
+				return style, stringz.FormatDecimal(d)
 			}
-			return style.Sprint(val)
+			return style, val
 		case kind.Bytes:
-			return t.sprintBytes([]byte(val))
+			return t.pr.Bytes, bytesText(len(val))
 		default:
-			return style.Sprint(val)
+			return style, val
 		}
 	case float64:
-		return style.Sprint(stringz.FormatFloat(val))
+		return style, stringz.FormatFloat(val)
 	case int64:
-		return style.Sprint(strconv.FormatInt(val, 10))
+		return style, strconv.FormatInt(val, 10)
 	case uint64:
-		return style.Sprint(strconv.FormatUint(val, 10))
+		return style, strconv.FormatUint(val, 10)
 	case bool:
-		return style.Sprint(strconv.FormatBool(val))
+		return style, strconv.FormatBool(val)
 	case time.Time:
-		var s string
 		switch knd { //nolint:exhaustive
 		default:
-			s = t.pr.FormatDatetime(val)
+			return style, t.pr.FormatDatetime(val)
 		case kind.Time:
-			s = t.pr.FormatTime(val)
+			return style, t.pr.FormatTime(val)
 		case kind.Date:
-			s = t.pr.FormatDate(val)
+			return style, t.pr.FormatDate(val)
 		}
-		return style.Sprint(s)
 	case []byte:
-		return t.sprintBytes(val)
+		return t.pr.Bytes, bytesText(len(val))
 	case decimal.Decimal:
-		return style.Sprint(stringz.FormatDecimal(val))
+		return style, stringz.FormatDecimal(val)
 	}
 
 	// TODO: this should really return an error, or at least log it?
-	return t.pr.Error.Sprintf("%v", val)
+	return t.pr.Error, fmt.Sprintf("%v", val)
 }
 
-func (t *table) sprintBytes(b []byte) string {
-	s := fmt.Sprintf("[%d bytes]", len(b))
-	return t.pr.Bytes.Sprint(s)
-}
-
-func (t *table) sprintNull() string {
-	return t.pr.Null.Sprint("NULL")
+// bytesText returns the text shown for a binary value of n bytes.
+func bytesText(n int) string {
+	return fmt.Sprintf("[%d bytes]", n)
 }
 
 // reset resets the table internals.

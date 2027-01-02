@@ -26,6 +26,7 @@ database.
 | Format                  | Flag           | Use it for                                         |
 | ----------------------- | -------------- | -------------------------------------------------- |
 | [`text`](#text)         | `--text` `-t`  | Reading in the terminal. This is the default.      |
+| [`vertical`](#vertical) | `--vertical`   | Reading rows that are too wide for the terminal    |
 | [`json`](#json)         | `--json` `-j`  | Scripts, and tools such as jq                      |
 | [`jsonl`](#jsonl)       | `--jsonl` `-J` | JSON with one object per line, such as for logs    |
 | [`jsona`](#jsona)       | `--jsona` `-A` | JSON with one array per line, without column names |
@@ -60,6 +61,39 @@ actor_id  first_name  last_name  last_update
 1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
 2         NICK        WAHLBERG   2006-02-15T04:34:33Z
 ```
+
+### vertical
+
+If a table has many columns, each row wraps in the terminal, and it's hard to tell which value belongs
+to which column. `--vertical` prints one column per line instead, with a blank line between
+rows:
+
+```shell
+$ sq --vertical '.customer | .[0:2]'
+customer_id  1
+store_id     1
+first_name   MARY
+last_name    SMITH
+email        MARY.SMITH@sakilacustomer.org
+address_id   5
+active       1
+create_date  2006-02-14T22:04:36Z
+last_update  2006-02-15T04:57:20Z
+
+customer_id  2
+store_id     1
+first_name   PATRICIA
+last_name    JOHNSON
+email        PATRICIA.JOHNSON@sakilacustomer.org
+address_id   6
+active       1
+create_date  2006-02-14T22:04:36Z
+last_update  2006-02-15T04:57:20Z
+```
+
+It's like `\G` in MySQL, or `\x` in `psql`. `NULL`, numbers, dates and binary values look the
+same as in [`text`](#text). Spaces at the start of a value are kept. For a script, use a format such
+as [`json`](#json), which is easier to parse.
 
 ### json
 
@@ -230,7 +264,7 @@ Each format shows `NULL` in its own way:
 
 | Format                           | `NULL` value                               |
 | -------------------------------- | ------------------------------------------ |
-| `text`                           | `NULL`                                     |
+| `text`, `vertical`               | `NULL`                                     |
 | `json`, `jsonl`, `jsona`, `yaml` | `null`                                     |
 | `csv`, `tsv`                     | An empty field, the same as for empty text |
 | `xlsx`                           | An empty cell                              |
@@ -326,13 +360,16 @@ $ sq '.actor | .[0:2]' --no-header
 2  NICK      WAHLBERG  2006-02-15T04:34:33Z
 ```
 
+`vertical` always prints the column names, even with `--no-header`.
+
 If you've turned the header off in the [config](/docs/config#header), `--header` (`-h`) prints it.
 
 <span id="compact"></span>
 
 ### Compact output
 
-`--compact` (`-c`) removes line breaks and extra spaces. It's mostly used with JSON:
+`--compact` (`-c`) removes line breaks and extra spaces from JSON and XML. It doesn't change the other
+formats:
 
 ```shell {output=json}
 $ sq '.actor | .[0:2] | .actor_id, .first_name' --json --compact

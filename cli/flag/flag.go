@@ -166,6 +166,9 @@ const (
 	VersionCheck      = "check"
 	VersionCheckUsage = "Look up the latest sq release now"
 
+	Vertical      = "vertical"
+	VerticalUsage = "Output one column per line"
+
 	XLSX      = "xlsx"
 	XLSXShort = "x"
 	XLSXUsage = "Output Excel XLSX"
@@ -261,6 +264,7 @@ const (
 // OutputFormatFlags is the set of flags that control output format.
 var OutputFormatFlags = []string{
 	Text,
+	Vertical,
 	JSON,
 	JSONA,
 	JSONL,

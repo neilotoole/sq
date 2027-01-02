@@ -387,7 +387,7 @@ func execSLQPrint(ctx context.Context, ru *run.Run, mArgs map[string]any) error 
 //     is syntax-highlighted via chroma using sq's palette.
 //   - json, jsonl, yaml: structured payload (see [output.SQLPayload]).
 //
-// Any other format (csv, tsv, html, markdown, xml, xlsx, jsona) falls
+// Any other format (vertical, csv, tsv, html, markdown, xml, xlsx, jsona) falls
 // back to the text writer. The fallback is deliberate — those formats
 // don't have a natural representation for a single rendered statement —
 // but a log.Warn is emitted so the substitution is discoverable to
@@ -541,6 +541,7 @@ func addQueryCmdFlags(cmd *cobra.Command) {
 // the --format flag, because not every command treats that flag the same.
 func addResultFormatFlags(cmd *cobra.Command) {
 	addTextFormatFlags(cmd)
+	cmd.Flags().Bool(flag.Vertical, false, flag.VerticalUsage)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	cmd.Flags().BoolP(flag.JSONA, flag.JSONAShort, false, flag.JSONAUsage)
 	cmd.Flags().BoolP(flag.JSONL, flag.JSONLShort, false, flag.JSONLUsage)

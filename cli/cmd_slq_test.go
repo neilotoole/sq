@@ -1498,6 +1498,7 @@ func TestRenderSQLSupportsFormat(t *testing.T) {
 		{format.JSON, true},
 		{format.JSONL, true},
 		{format.YAML, true},
+		{format.Vertical, false},
 		{format.JSONA, false},
 		{format.CSV, false},
 		{format.TSV, false},

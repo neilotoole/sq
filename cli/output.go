@@ -66,7 +66,8 @@ such as "text" or "csv".`,
 sq's commands. If the specified format is not available for a particular
 command, sq falls back to "text". Available formats:
 
-  text, csv, tsv, xlsx,
+  text, vertical,
+  csv, tsv, xlsx,
   json, jsona, jsonl,
   markdown, html, xml, yaml, raw`,
 	)
@@ -488,9 +489,15 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	}
 	scriptRecwFn := func() output.RecordWriter { return recwFn(outCfg.out, outCfg.outPr) }
 	w.ScriptDone = func() error { return nil }
-	if fm == format.XLSX {
+	switch fm { //nolint:exhaustive
+	case format.XLSX:
 		book := xlsxw.NewWorkbook(outCfg.out, outCfg.outPr)
 		scriptRecwFn, w.ScriptDone = book.NewRecordWriter, book.Write
+	case format.Vertical:
+		// These separate the results themselves, because a result with no rows
+		// prints nothing, and doesn't need a separator.
+		scriptRecwFn = tablew.NewVerticalScriptWriters(outCfg.out, outCfg.outPr)
+	default:
 	}
 	w.ScriptRecord = func(n int) (output.RecordWriter, error) {
 		if n > 1 {
@@ -525,7 +532,8 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 
 // writeResultSeparator writes what goes between two results of a script in
 // format fm, if anything. In most formats, a reader can tell where the next
-// result starts, or there's no way to show it.
+// result starts, or there's no way to show it. For format.Vertical, see
+// tablew.NewVerticalScriptWriters.
 func writeResultSeparator(out io.Writer, fm format.Format) error {
 	var sep string
 	switch fm { //nolint:exhaustive
@@ -588,6 +596,8 @@ func getRecordWriterFunc(f format.Format, o options.Options) output.NewRecordWri
 	switch f {
 	case format.Text:
 		return tablew.NewRecordWriter
+	case format.Vertical:
+		return tablew.NewVerticalRecordWriter
 	case format.CSV:
 		return csvw.NewCommaRecordWriter
 	case format.TSV:
@@ -947,6 +957,8 @@ func getFormat(cmd *cobra.Command, o options.Options) format.Format {
 		fm = format.Markdown
 	case cmdFlagChanged(cmd, flag.Text):
 		fm = format.Text
+	case cmdFlagChanged(cmd, flag.Vertical):
+		fm = format.Vertical
 	case cmdFlagChanged(cmd, flag.JSONL):
 		fm = format.JSONL
 	case cmdFlagChanged(cmd, flag.JSONA):
