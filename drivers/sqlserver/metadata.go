@@ -509,43 +509,33 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog, //nolint:revi
 		return tblMeta, nil
 	}
 
-	// For views: fetch the definition and any INSTEAD OF triggers, then return.
-	// No FKs, UCs, indexes, or check constraints apply.
-	if tblMeta.TableType == sqlz.TableTypeView {
+	switch tblMeta.TableType {
+	case sqlz.TableTypeView:
 		defs, vErr := getMSSQLViewDefinitions(ctx, db, tblSchema, tblName)
 		if vErr != nil {
 			return nil, vErr
 		}
 		tblMeta.ViewDefinition = defs[tblName]
-		// INSTEAD OF triggers on views carry parent_class=1 (same as table
-		// DML triggers), so getMSSQLTriggers returns them when called for a view.
-		tblMeta.Triggers, vErr = getMSSQLTriggers(ctx, db, tblSchema, tblName)
-		if vErr != nil {
-			return nil, vErr
+	case sqlz.TableTypeTable:
+		outgoing, fkErr := getMSSQLForeignKeys(ctx, db, tblCatalog, tblSchema, tblName)
+		if fkErr != nil {
+			return nil, fkErr
 		}
+		incoming, fkErr := getMSSQLIncomingFKs(ctx, db, tblSchema, tblName)
+		if fkErr != nil {
+			return nil, fkErr
+		}
+		tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
+
+		tblMeta.CheckConstraints, err = getMSSQLCheckConstraints(ctx, db, tblSchema, tblName)
+		if err != nil {
+			return nil, err
+		}
+	default:
 		return tblMeta, nil
 	}
 
-	// Below: base tables only (loadConstraints=true, TableType=TABLE).
-	if tblMeta.TableType != sqlz.TableTypeTable {
-		return tblMeta, nil
-	}
-
-	outgoing, err := getMSSQLForeignKeys(ctx, db, tblCatalog, tblSchema, tblName)
-	if err != nil {
-		return nil, err
-	}
-	incoming, err := getMSSQLIncomingFKs(ctx, db, tblSchema, tblName)
-	if err != nil {
-		return nil, err
-	}
-	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
-
-	tblMeta.CheckConstraints, err = getMSSQLCheckConstraints(ctx, db, tblSchema, tblName)
-	if err != nil {
-		return nil, err
-	}
-
+	// Views can have INSTEAD OF triggers and indexes.
 	tblMeta.Triggers, err = getMSSQLTriggers(ctx, db, tblSchema, tblName)
 	if err != nil {
 		return nil, err
@@ -604,13 +594,15 @@ func getViewRowCount(ctx context.Context, db sqlz.DB, tblName, qualified string)
 	return -1, nil
 }
 
-// getMSSQLIndexes returns the physical indexes declared on tables in
-// the given schema, and the UNIQUE constraints. If tblName is empty, those
-// for every table in the schema are returned. Heap (type=0) entries and
-// INCLUDE columns are excluded. So is the partitioning column that SQL Server
-// adds to an index that is partitioned the same way as its table, if it isn't
-// in the index's key. A key ordinal of zero doesn't identify that column by
-// itself, because the columns of XML and spatial indexes also have it.
+// getMSSQLIndexes returns the physical indexes and UNIQUE constraints for
+// a table or view, or for the whole schema if tblName is empty. It excludes
+// heaps, INCLUDE columns and implicitly added partitioning columns. A zero
+// key ordinal alone doesn't identify a partitioning column: XML and spatial
+// indexes also have it.
+//
+// Columnstore indexes (types 5 and 6) have no key. SQL Server marks their
+// columns as included, but not an implicitly added partitioning column.
+// Their key ordinals are all zero, so index_column_id gives their order.
 //
 // SQL Server backs each UNIQUE constraint with an index of the same name,
 // which has the same key columns, so one query returns both. That avoids the
@@ -626,24 +618,27 @@ func getMSSQLIndexes(ctx context.Context, db sqlz.DB, tblSchema, tblName string,
   i.is_primary_key,
   i.is_unique_constraint,
   i.type_desc      AS index_type,
-  c.name           AS column_name,
-  ic.key_ordinal
+  c.name           AS column_name
 FROM sys.indexes        AS i
-JOIN sys.tables         AS t  ON t.object_id = i.object_id
+JOIN sys.objects        AS t  ON t.object_id = i.object_id
 JOIN sys.schemas        AS s  ON s.schema_id = t.schema_id
 JOIN sys.index_columns  AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
 JOIN sys.columns        AS c  ON c.object_id  = ic.object_id AND c.column_id = ic.column_id
 WHERE s.name = @p1
+  AND t.type IN ('U', 'V')
   AND i.type > 0
-  AND ic.is_included_column = 0
-  AND NOT (ic.key_ordinal = 0 AND ic.partition_ordinal > 0)
+  AND (
+    (i.type IN (5, 6) AND ic.is_included_column = 1)
+    OR (i.type NOT IN (5, 6) AND ic.is_included_column = 0
+        AND NOT (ic.key_ordinal = 0 AND ic.partition_ordinal > 0))
+  )
 `
 	args := []any{tblSchema}
 	if tblName != "" {
 		query += ` AND t.name = @p2`
 		args = append(args, tblName)
 	}
-	query += ` ORDER BY t.name, i.name, ic.key_ordinal`
+	query += ` ORDER BY t.name, i.name, ic.key_ordinal, ic.index_column_id`
 
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -665,10 +660,9 @@ WHERE s.name = @p1
 		var (
 			tableName, indexName, indexType, columnName string
 			isUnique, isPrimary, isUniqueConstraint     bool
-			keyOrdinal                                  int64
 		)
 		if err = rows.Scan(&tableName, &indexName, &isUnique, &isPrimary,
-			&isUniqueConstraint, &indexType, &columnName, &keyOrdinal); err != nil {
+			&isUniqueConstraint, &indexType, &columnName); err != nil {
 			return nil, nil, errw(err)
 		}
 		k := idxKey{table: tableName, name: indexName}

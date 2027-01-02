@@ -833,6 +833,8 @@ Each entry in [`indexes`](#table-indexes) is one index on the table.
 | `primary` | boolean          | `true` if the index backs the table's primary key.                                                                                |
 | `type`    | string           | The database's name for the index type, such as `BTREE`, `HASH`, `GIN` or `NONCLUSTERED`.                                         |
 
+SQL Server columnstore indexes have no key, so `columns` lists the columns by `index_column_id`.
+
 For example, the index that backs Postgres `film`'s primary key, and an index on `title`:
 
 ```shell {output=yaml}
