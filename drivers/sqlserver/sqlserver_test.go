@@ -168,15 +168,16 @@ func TestSourceMetadata_ScopedToCurrentSchema(t *testing.T) {
 		def, lookupErr := grip.TableMetadata(ctx, name, driver.WithRowCounts)
 		require.NoError(t, lookupErr)
 		require.Equal(t, md.Catalog+".dbo."+name, def.FQName)
-		require.Positive(t, def.RowCount)
+		require.NotNil(t, def.RowCount)
+		require.Positive(t, *def.RowCount)
 
 		got, lookupErr := otherGrip.TableMetadata(ctx, name, driver.WithRowCounts)
 		require.NoError(t, lookupErr)
 		require.Equal(t, md.Catalog+"."+otherSchema+"."+name, got.FQName)
 		if name == sakila.TblActor {
-			require.Zero(t, got.RowCount)
+			require.Equal(t, new(int64(0)), got.RowCount)
 		} else {
-			require.EqualValues(t, 1, got.RowCount)
+			require.Equal(t, new(int64(1)), got.RowCount)
 			require.NotNil(t, got.Column("id"))
 		}
 	}

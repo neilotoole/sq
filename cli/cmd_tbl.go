@@ -16,7 +16,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -275,8 +274,8 @@ func truncateTable(ctx context.Context, reg *secret.Registry, drvr driver.SQLDri
 // a row count.
 func newTblCopyResult(handle, fromTbl, toTbl string, copyData bool, copied int64) output.TblCopyResult {
 	result := output.TblCopyResult{Target: handle, FromTable: fromTbl, ToTable: toTbl, DataCopied: copyData}
-	if copyData && copied != dialect.RowsAffectedUnsupported {
-		result.RowsAffected = &copied
+	if copyData {
+		result.RowsAffected = output.RowsAffected(copied)
 	}
 	return result
 }
@@ -284,11 +283,7 @@ func newTblCopyResult(handle, fromTbl, toTbl string, copyData bool, copied int64
 // newTblTruncateResult builds the truncate result passed to the output
 // writer. RowsAffected is nil when the driver cannot report a row count.
 func newTblTruncateResult(handle, tbl string, affected int64) output.TblTruncateResult {
-	result := output.TblTruncateResult{Target: handle, Table: tbl}
-	if affected != dialect.RowsAffectedUnsupported {
-		result.RowsAffected = &affected
-	}
-	return result
+	return output.TblTruncateResult{Target: handle, Table: tbl, RowsAffected: output.RowsAffected(affected)}
 }
 
 func newTblDropCmd() *cobra.Command {

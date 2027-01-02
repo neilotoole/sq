@@ -544,7 +544,7 @@ func TestTableMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "sakila."+tbl, md.FQName)
 	require.Equal(t, "Chat messages", md.Comment)
-	require.Equal(t, int64(-1), md.RowCount)
+	require.Nil(t, md.RowCount)
 	require.Equal(t, &metadata.Layout{
 		SortOrder: []*metadata.SortKeyPart{
 			{KeyPart: metadata.KeyPart{Column: "ts"}, Direction: metadata.SortDesc},
@@ -830,7 +830,7 @@ func TestMaterializedView(t *testing.T) {
 	for _, md := range []*metadata.Table{tblMeta, srcMeta.Table("person_by_name")} {
 		require.Equal(t, sqlz.TableTypeMaterializedView, md.TableType)
 		require.Equal(t, "MATERIALIZED VIEW", md.DBTableType)
-		require.Equal(t, int64(-1), md.RowCount)
+		require.Nil(t, md.RowCount)
 		require.Contains(t, md.ViewDefinition, "CREATE MATERIALIZED VIEW "+keyspace+".person_by_name AS")
 		require.Contains(t, md.ViewDefinition, "PRIMARY KEY (name, id)")
 		require.Equal(t, []*metadata.KeyPart{{Column: "name"}}, md.Layout.Partitioning.Keys)

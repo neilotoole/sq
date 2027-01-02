@@ -363,7 +363,7 @@ WHERE t.owner = :1 AND t.table_name = :2`
 	// stale: gathering vs. recomputing is a DBA-controlled tradeoff and a
 	// full COUNT(*) on every metadata fetch would be unacceptably expensive
 	// on large tables.
-	rowCount := numRows.Int64
+	rowCount := &numRows.Int64
 	if !numRows.Valid || counts == driver.NoRowCounts {
 		if rowCount, err = liveRowCount(ctx, db, owner, tblName, counts); err != nil {
 			return nil, err
@@ -970,7 +970,7 @@ WHERE m.owner = :1 AND m.mview_name = :2`
 	}
 
 	// Use a live count until Oracle gathers statistics, as in getTableMetadata.
-	rowCount := numRows.Int64
+	rowCount := &numRows.Int64
 	if !numRows.Valid || counts == driver.NoRowCounts {
 		var err error
 		if rowCount, err = liveRowCount(ctx, db, owner, mvName, counts); err != nil {
@@ -1012,19 +1012,19 @@ WHERE m.owner = :1 AND m.mview_name = :2`
 
 // liveRowCount counts a view's rows or supplies a missing ALL_TABLES.NUM_ROWS.
 // Both names have the spelling stored in Oracle's dictionary. If counts is
-// driver.NoRowCounts, it returns -1 without a query.
+// driver.NoRowCounts, it returns nil, unknown, without a query.
 func liveRowCount(ctx context.Context, db *sql.DB, owner, tblName string, counts driver.RowCounts,
-) (int64, error) {
+) (*int64, error) {
 	if counts == driver.NoRowCounts {
-		return -1, nil
+		return nil, nil //nolint:nilnil
 	}
 
 	quoted := tablefq.T{Schema: owner, Table: tblName}.String()
 	var count int64
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quoted).Scan(&count); err != nil {
-		return 0, errw(err)
+		return nil, errw(err)
 	}
-	return count, nil
+	return &count, nil
 }
 
 // getColumnsMetadata returns metadata for all columns in a table.

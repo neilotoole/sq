@@ -188,7 +188,7 @@ func TestDriver_MariaDB_SystemVersioned(t *testing.T) {
 		require.NotNil(t, got)
 		require.Equal(t, sqlz.TableTypeTable, got.TableType)
 		require.Equal(t, "SYSTEM VERSIONED", got.DBTableType)
-		require.Equal(t, int64(2), got.RowCount)
+		require.Equal(t, new(int64(2)), got.RowCount)
 		require.Len(t, got.Columns, 3)
 		require.Len(t, got.UniqueConstraints, 1)
 		require.Equal(t, []string{"code"}, got.UniqueConstraints[0].Columns)

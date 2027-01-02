@@ -303,7 +303,7 @@ func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
 	require.Equal(t, tblName, md.Name)
 	require.True(t, strings.HasSuffix(md.FQName, "."+tblName), md.FQName)
 	require.Equal(t, sqlz.TableTypeTable, md.TableType)
-	require.Equal(t, int64(1), md.RowCount)
+	require.Equal(t, new(int64(1)), md.RowCount)
 	require.Len(t, md.Columns, 1)
 	require.Equal(t, "id", md.Columns[0].Name)
 
@@ -321,7 +321,7 @@ func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
 	md, err = grip.TableMetadata(ctx, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, tblName, md.Name)
-	require.Equal(t, int64(1), md.RowCount)
+	require.Equal(t, new(int64(1)), md.RowCount)
 
 	_, err = grip.TableMetadata(ctx, "missing_"+suffix, driver.WithRowCounts)
 	require.Error(t, err)
@@ -525,7 +525,7 @@ func TestTableMetadata_Actor(t *testing.T) {
 	tbl, err := grip.TableMetadata(th.Context, sakila.TblActor, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, sakila.TblActor, tbl.Name)
-	require.Equal(t, int64(sakila.TblActorCount), tbl.RowCount)
+	require.Equal(t, new(int64(sakila.TblActorCount)), tbl.RowCount)
 
 	gotKinds := make([]kind.Kind, len(tbl.Columns))
 	for i, col := range tbl.Columns {
@@ -825,7 +825,7 @@ func TestCopyTable_StructureOnly(t *testing.T) {
 	md, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, dstName, md.Name)
-	require.Equal(t, int64(0), md.RowCount)
+	require.Equal(t, new(int64(0)), md.RowCount)
 
 	src2 := th.Source(sakila.RQ)
 	srcMd, err := th.Open(src2).TableMetadata(th.Context, sakila.TblActor, driver.WithRowCounts)
@@ -856,7 +856,7 @@ func TestCopyTable_WithData(t *testing.T) {
 
 	md, err := grip.TableMetadata(th.Context, dstName, driver.WithRowCounts)
 	require.NoError(t, err)
-	require.Equal(t, int64(sakila.TblActorCount), md.RowCount)
+	require.Equal(t, new(int64(sakila.TblActorCount)), md.RowCount)
 }
 
 // TestCopyTable_CaseInsensitiveName verifies that CopyTable resolves the
@@ -2818,7 +2818,7 @@ func TestTableMetadata_ProblematicTableNames(t *testing.T) {
 			md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, tblName, md.Name)
-			require.Equal(t, int64(2), md.RowCount)
+			require.Equal(t, new(int64(2)), md.RowCount)
 			require.Equal(t, sqlz.TableTypeTable, md.TableType)
 			require.Len(t, md.Columns, 2)
 			require.Equal(t, "id", md.Columns[0].Name)

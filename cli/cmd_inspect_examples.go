@@ -17,7 +17,7 @@ func sakilaActor() *metadata.Table {
 		FQName:      "sakila.public.actor",
 		TableType:   sqlz.TableTypeTable,
 		DBTableType: "BASE TABLE",
-		RowCount:    200,
+		RowCount:    new(int64(200)),
 		Columns: []*metadata.Column{
 			{
 				Name: "actor_id", Position: 1, PrimaryKey: true, Kind: kind.Int,

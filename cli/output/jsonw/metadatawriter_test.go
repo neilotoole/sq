@@ -31,11 +31,11 @@ func TestMetadataListings(t *testing.T) {
 		`{"schema":"public","catalog":"db","owner":"admin","active":true}]`+"\n", buf.String())
 }
 
-// TestJSON_UnknownRowCount checks that a row count of -1, which means
-// unknown, is output as is.
+// TestJSON_UnknownRowCount checks that a row count of nil, which means
+// unknown, is output as null, rather than left out.
 func TestJSON_UnknownRowCount(t *testing.T) {
 	tbl := &metadata.Table{
-		Name: "t", TableType: "table", RowCount: -1,
+		Name: "t", TableType: "table", RowCount: nil,
 		Columns: []*metadata.Column{{Name: "a", ColumnType: "int"}},
 	}
 
@@ -43,7 +43,7 @@ func TestJSON_UnknownRowCount(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 	require.NoError(t, jsonw.NewMetadataWriter(buf, pr).TableMetadata(tbl))
-	require.Contains(t, buf.String(), `"row_count": -1`)
+	require.Contains(t, buf.String(), `"row_count": null`)
 }
 
 // TestMetadataWriter_ResolvedLocation checks that text shaped like a placeholder

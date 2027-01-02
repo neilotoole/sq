@@ -375,7 +375,7 @@ func TestDriver_SourceMetadata_MaterializedView(t *testing.T) {
 	mvMeta, err := th.Open(s.src).TableMetadata(th.Context, mvName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "MATERIALIZED VIEW", mvMeta.DBTableType)
-	require.Equal(t, int64(2), mvMeta.RowCount)
+	require.Equal(t, new(int64(2)), mvMeta.RowCount)
 }
 
 // TestDriver_ListTableNames_Variants covers the views-only and tables+views

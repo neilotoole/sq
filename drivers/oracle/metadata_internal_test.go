@@ -70,7 +70,7 @@ INSERT INTO all_triggers SELECT owner, view_name, text, 'INSTEAD OF', 'INSERT', 
 			g := &grip{db: db, src: src, drvr: &driveri{}}
 			md, err := g.TableMetadata(t.Context(), "actor", driver.WithRowCounts)
 			require.NoError(t, err)
-			require.Equal(t, tc.rows, md.RowCount)
+			require.Equal(t, new(tc.rows), md.RowCount)
 			require.Equal(t, tc.want, md.ViewDefinition)
 			require.Equal(t, tc.want, md.Comment)
 			require.Len(t, md.Columns, 1)

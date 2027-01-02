@@ -121,7 +121,7 @@ func diffTableMeta(ctx context.Context, cfg *Config,
 	_, err = io.Copy(doc, diffdoc.NewColorizer(ctx, cfg.Colors, strings.NewReader(unified)))
 }
 
-// unknownCounts collects the tables whose row counts are unknown (-1, see
+// unknownCounts collects the tables whose row counts are unknown (nil, see
 // [metadata.Table.RowCount]) in a diff of row counts without the schema. Such a
 // table can't be compared, and the diff mustn't pass as finding no differences.
 // But if its differ failed, that would cancel the other differs, and could hide
@@ -138,7 +138,7 @@ type unknownCounts struct {
 // its count isn't unknown. The table is added by its name in md, because td's
 // name can differ in case, and the two sides of the diff can be the same table.
 func (u *unknownCounts) check(td source.Table, md *metadata.Table) bool {
-	if md == nil || md.RowCount >= 0 {
+	if md == nil || md.RowCount != nil {
 		return false
 	}
 

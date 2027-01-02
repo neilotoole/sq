@@ -90,10 +90,10 @@ type RowCounts bool
 const (
 	// WithRowCounts gets the row count of each table. Many databases have to
 	// read the whole table, or run the query of a view, to count its rows. A
-	// count that isn't known is -1: see [metadata.Table.RowCount].
+	// count that isn't known is nil: see [metadata.Table.RowCount].
 	WithRowCounts RowCounts = true
 
-	// NoRowCounts doesn't count any rows. Each table's RowCount is -1, unknown,
+	// NoRowCounts doesn't count any rows. Each table's RowCount is nil, unknown,
 	// even if the database has the count at hand. All other metadata is the same
 	// as with WithRowCounts, with one exception: if a table or view can't be
 	// counted, WithRowCounts can return an error, or set [metadata.Table.Error] and
