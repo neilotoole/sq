@@ -17,7 +17,7 @@ func newConfigKeyringCmd() *cobra.Command {
 reference via ${keyring:<id>} placeholders.
 
 Source location fields may contain ${scheme:path} placeholders that are
-resolved at connect time. sq ships with four resolver schemes:
+resolved at connect time. sq ships with five resolver schemes:
 
   keyring   OS keyring (macOS Keychain, Windows Credential Manager,
             Secret Service on Linux). Read and write.
@@ -28,6 +28,7 @@ resolved at connect time. sq ships with four resolver schemes:
             "sq add" makes a relative path absolute. Remote forms
             (file://host/path) are rejected.
   op        1Password secret reference, read with the "op" CLI. Read-only.
+  pass      First line of a password store entry. Read-only.
 
 This command group manages the keyring scheme only. For the other
 schemes, sq reads the value at connect time, but doesn't write to it.
@@ -40,7 +41,8 @@ Examples of placeholder forms in a source's Location:
   location: postgres://alice:${file:/run/secrets/db_prod_pw}@db/sakila
   location: postgres://alice:${file:~/.sq/db_prod_pw}@db/sakila
   location: postgres://alice:${file:///run/secrets/db_prod_pw}@db/sakila
-  location: postgres://alice:${op://Private/sakila/password}@db/sakila`,
+  location: postgres://alice:${op://Private/sakila/password}@db/sakila
+  location: postgres://alice:${pass://sakila/password}@db/sakila`,
 		Example: `  # List keyring paths referenced by sources
   $ sq config keyring ls
 

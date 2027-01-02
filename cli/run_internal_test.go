@@ -29,7 +29,7 @@ func TestInitRun_LogScrubbed(t *testing.T) {
 	testCases := []struct {
 		args, wantSchemes []string
 	}{
-		{[]string{"version"}, []string{"env", "file", "keyring", "op"}},
+		{[]string{"version"}, []string{"env", "file", "keyring", "op", "pass"}},
 		// These commands don't resolve secrets.
 		{[]string{"help"}, []string{}},
 		{[]string{"skill"}, []string{}},

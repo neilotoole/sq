@@ -28,8 +28,8 @@ macOS and Linux, `sq` creates that file so that only your user can read it. But 
 still easy to leak: for example, if you commit the file to git, or copy it to another computer.
 
 Instead, you can keep the password in your operating system's keyring, an environment variable
-(_envar_), a separate file, or 1Password. `sq.yml` then contains only a placeholder, and `sq` gets
-the password when it connects.
+(_envar_), a separate file, 1Password, or a password store such as `pass`. `sq.yml` then contains
+only a placeholder, and `sq` gets the password when it connects.
 
 Wherever you keep your secrets, `sq` [hides](#redaction) the ones that it recognizes when it shows
 a location.
@@ -48,6 +48,7 @@ a location.
 | [Envar](#env)          | `${env:SALES_PW}`                | CI, which can usually set envars for you                          |
 | [Separate file](#file) | `${file:/run/secrets/sales_pw}`  | Docker and Kubernetes, which mount secrets                        |
 | [1Password](#op)       | `${op://Private/sales/password}` | Passwords that you already keep in 1Password                      |
+| [`pass`](#pass)        | `${pass://sales/password}`       | Passwords that you keep in pass, gopass or passage                |
 
 </div>
 
@@ -330,6 +331,37 @@ it's for. Put the placeholder in a location instead, as in the first example.
 
 `sq` only reads from 1Password. To save a password there, use 1Password or `op`.
 
+## pass
+
+If you use [pass](https://www.passwordstore.org/), put the entry's path after `pass://`.
+For example, if you use `pass show sales/password` to look up the password, write:
+
+```yaml
+location: postgres://alice:${pass://sales/password}@db.acme.com/sales
+```
+
+You can also keep the whole location in an entry:
+
+```yaml
+location: ${pass://sales/dsn}
+```
+
+Install `pass` and check that you can decrypt the entry. Give the path to an entry, not a folder.
+`sq` runs `pass show -- sales/password` for the first example and reads only the first line.
+It reads each entry at most once per invocation. To change a password, use `pass insert`.
+
+To use [gopass](https://www.gopass.pw) or [passage](https://github.com/FiloSottile/passage),
+set `SQ_SECRET_PASS_BINARY` to the command name or its full path. Keep `pass://` in the
+placeholder. For example:
+
+```shell
+export SQ_SECRET_PASS_BINARY=gopass
+```
+
+With `gopass`, `sq` runs `gopass show -o -- sales/password`. With `passage`, it runs
+`passage show -- sales/password`. If the entry is missing, `sq` reports `secret not found`.
+For other errors, such as a locked key, it shows the command's error message.
+
 ## Placeholders
 
 A placeholder can be any part of a location, or all of it. A location can have several
@@ -563,4 +595,5 @@ It doesn't protect them from:
 - **A program that can read `sq`'s memory.** `sq` has the password in memory while it's connected.
 
 If you need more than that, such as passwords that expire, use a secret manager. `sq` can read its
-secrets through an [envar](#env) or a [file](#file), or directly from [1Password](#op).
+secrets through an [envar](#env) or a [file](#file), or directly from [1Password](#op) or
+[`pass`](#pass).
