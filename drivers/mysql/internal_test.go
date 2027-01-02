@@ -3,12 +3,15 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -55,6 +58,40 @@ func TestHasErrCode(t *testing.T) {
 	// Test that a wrapped error works
 	err = errw(err)
 	require.True(t, hasErrCode(err, errNumTableNotExist))
+}
+
+// errQueryDB is a sqlz.DB whose queries fail with err.
+type errQueryDB struct {
+	sqlz.DB
+	err     error
+	queries int
+}
+
+func (db *errQueryDB) QueryContext(ctx context.Context, _ string, _ ...any) (*sql.Rows, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	db.queries++
+	return nil, db.err
+}
+
+// TestGetTableRowCounts_WrongName verifies that the query isn't sent again if the
+// name in the error for a dropped table isn't one of the query's tables.
+func TestGetTableRowCounts_WrongName(t *testing.T) {
+	for _, msg := range []string{
+		"Table 'my.db.actor' doesn't exist",
+		"La table 'sakila.actor' n'existe pas",
+	} {
+		t.Run(msg, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second*10)
+			defer cancel()
+
+			db := &errQueryDB{err: &mysql.MySQLError{Number: errNumTableNotExist, Message: msg}}
+			_, err := getTableRowCounts(ctx, db, []string{"actor", "film"})
+			require.True(t, hasErrCode(err, errNumTableNotExist))
+			require.Equal(t, 1, db.queries)
+		})
+	}
 }
 
 func TestDSNFromLocation(t *testing.T) {

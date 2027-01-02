@@ -613,7 +613,7 @@ seconds in all. The BigQuery, Postgres, MySQL and rqlite drivers are examples.
   `Truncate`, `CopyTable` and the `PrepareUpdateStmt` execer may return it. It's only for Go code: the
   CLI prints no count for it in text, and `null` in JSON.
 - **`IsRowsAffectedUnsupported`**: set when the client's `RowsAffected` is unreliable, so that
-  `sq sql` reports a 0 as unknown. Only ClickHouse sets it.
+  `sq sql` reports a 0 as unknown. ClickHouse and Cassandra set it.
 - **`CountSubmittedRows`**: set when the client reports a missing count as 0, so that
   `DefaultNewBatchInsert` counts the rows of each successful batch instead of trusting the count.
   Only Databricks sets it.

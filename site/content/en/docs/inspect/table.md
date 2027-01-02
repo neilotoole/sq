@@ -250,8 +250,8 @@ views and some tables on [ClickHouse](/docs/drivers/clickhouse#row-counts), a Po
 view that [isn't filled](/docs/drivers/postgres#materialized-views) or a Postgres view or table that
 [can't be counted](/docs/drivers/postgres#unknown-row-counts), any
 [Cassandra](/docs/drivers/cassandra#inspect) table, a SQL Server view that can't be counted, such
-as most views that the login can't read, a DuckDB view that reads a table that was dropped, or a table
-with an [`error`](#table-error). To list the tables whose count is unknown:
+as most views that the login can't read, a DuckDB view that reads a table that was dropped, if you
+inspect the whole source, or a table with an [`error`](#table-error). To list the tables whose count is unknown:
 
 ```shell
 $ sq inspect @sakila/ch --json | jq -r '.tables[] | select(.row_count == null) | .name'

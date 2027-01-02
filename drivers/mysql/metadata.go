@@ -334,6 +334,7 @@ JOIN information_schema.KEY_COLUMN_USAGE  AS kcu
   ON  kcu.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
   AND kcu.CONSTRAINT_NAME   = tc.CONSTRAINT_NAME
   AND kcu.TABLE_NAME        = tc.TABLE_NAME
+  AND CAST(kcu.TABLE_NAME AS BINARY) = CAST(tc.TABLE_NAME AS BINARY)
   AND kcu.REFERENCED_TABLE_NAME IS NULL
 WHERE tc.CONSTRAINT_TYPE = 'UNIQUE'
   AND tc.CONSTRAINT_SCHEMA = DATABASE()
@@ -503,6 +504,7 @@ JOIN information_schema.KEY_COLUMN_USAGE         AS kcu
   ON  kcu.CONSTRAINT_SCHEMA = rc.CONSTRAINT_SCHEMA
   AND kcu.CONSTRAINT_NAME   = rc.CONSTRAINT_NAME
   AND kcu.TABLE_NAME        = rc.TABLE_NAME
+  AND CAST(kcu.TABLE_NAME AS BINARY) = CAST(rc.TABLE_NAME AS BINARY)
   AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
 WHERE rc.CONSTRAINT_SCHEMA = DATABASE()
 `
@@ -585,6 +587,7 @@ JOIN information_schema.KEY_COLUMN_USAGE         AS kcu
   ON  kcu.CONSTRAINT_SCHEMA = rc.CONSTRAINT_SCHEMA
   AND kcu.CONSTRAINT_NAME   = rc.CONSTRAINT_NAME
   AND kcu.TABLE_NAME        = rc.TABLE_NAME
+  AND CAST(kcu.TABLE_NAME AS BINARY) = CAST(rc.TABLE_NAME AS BINARY)
 WHERE rc.CONSTRAINT_SCHEMA           = DATABASE()
   AND kcu.REFERENCED_TABLE_SCHEMA    = DATABASE()
   AND kcu.REFERENCED_TABLE_NAME      = ?
@@ -737,24 +740,9 @@ ORDER BY cols.ordinal_position ASC`
 // getSourceMetadata is the implementation of driver.Grip.SourceMetadata.
 //
 // Multiple queries are required to build the SourceMetadata, and this
-// impl makes use of errgroup to make concurrent queries. In the initial
-// relatively sequential implementation of this function, the main perf
-// roadblock was getting the row count for each table/view. For accuracy,
-// it is necessary to perform "SELECT COUNT(*) FROM tbl" for each table/view.
-// For other databases (such as sqlite) it was performant to UNION ALL
-// these SELECTs into one (or a few) queries, e.g.:
-//
-//	SELECT COUNT(*) FROM actor
-//	UNION ALL
-//	SELECT COUNT(*) FROM address
-//	UNION ALL
-//	[...]
-//
-// However, this seemed to perform poorly (at least for MySQL 5.6 which
-// was the main focus of testing). We do seem to be getting fairly
-// reasonable results by spinning off a goroutine (via errgroup) for
-// each SELECT COUNT(*) query. That said, the testing/benchmarking was
-// far from exhaustive, and this entire thing has a bit of a code smell.
+// impl makes use of errgroup to make concurrent queries. For accuracy, each
+// table or view is counted with "SELECT COUNT(*) FROM tbl". Those SELECTs are
+// joined with UNION ALL into batches (see getTableRowCountsBatch).
 //
 // srv is the server's version, or the zero value if unknown. If tinyInt1Bool
 // is true, a signed TINYINT(1) column is kind bool (see OptTinyint1As).
@@ -968,6 +956,12 @@ func getAllTblMetas(ctx context.Context, db sqlz.DB, srv serverVersion, tinyInt1
 	// case we fall back to queryLegacy which omits the column; generated columns
 	// did not exist before 5.7.6, so leaving Column.Generated/GeneratedExpr empty
 	// is correct. COLLATION_NAME has been present since MySQL 4.x; no guard needed.
+	//
+	// The names are also compared, and sorted, as binary, because MariaDB and old
+	// versions of MySQL ignore case when they compare names in information_schema,
+	// although tables named Sales and sales can both exist. Without that, each table
+	// gets the columns of both. The joins in getMySQLUniqueConstraints,
+	// getMySQLForeignKeys and getMySQLIncomingFKs do the same.
 	const query = `SELECT t.TABLE_SCHEMA, t.TABLE_NAME, t.TABLE_TYPE, t.TABLE_COMMENT,
        (DATA_LENGTH + INDEX_LENGTH) AS table_size,
        c.COLUMN_NAME, c.ORDINAL_POSITION, c.COLUMN_KEY, c.DATA_TYPE, c.COLUMN_TYPE,
@@ -981,8 +975,9 @@ FROM information_schema.TABLES t
                    ON c.TABLE_CATALOG = t.TABLE_CATALOG
                        AND c.TABLE_SCHEMA = t.TABLE_SCHEMA
                        AND c.TABLE_NAME = t.TABLE_NAME
+                       AND CAST(c.TABLE_NAME AS BINARY) = CAST(t.TABLE_NAME AS BINARY)
 WHERE t.TABLE_SCHEMA = DATABASE()
-ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
+ORDER BY c.TABLE_NAME ASC, CAST(c.TABLE_NAME AS BINARY) ASC, c.ORDINAL_POSITION ASC`
 
 	const queryLegacy = `SELECT t.TABLE_SCHEMA, t.TABLE_NAME, t.TABLE_TYPE, t.TABLE_COMMENT,
        (DATA_LENGTH + INDEX_LENGTH) AS table_size,
@@ -996,8 +991,9 @@ FROM information_schema.TABLES t
                    ON c.TABLE_CATALOG = t.TABLE_CATALOG
                        AND c.TABLE_SCHEMA = t.TABLE_SCHEMA
                        AND c.TABLE_NAME = t.TABLE_NAME
+                       AND CAST(c.TABLE_NAME AS BINARY) = CAST(t.TABLE_NAME AS BINARY)
 WHERE t.TABLE_SCHEMA = DATABASE()
-ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
+ORDER BY c.TABLE_NAME ASC, CAST(c.TABLE_NAME AS BINARY) ASC, c.ORDINAL_POSITION ASC`
 
 	//nolint:lll
 	// Query results look like:
@@ -1231,10 +1227,16 @@ func getTableRowCounts(ctx context.Context, db sqlz.DB, tblNames []string) (map[
 			// the fun in that...
 			schema, tblName, ok := extractTblNameFromNotExistErr(err)
 			if ok && tblName != "" {
-				log.Warn("Table doesn't exist, will try again without that table",
-					lga.Schema, schema, lga.Table, tblName)
-				tblNames = lo.Without(tblNames, tblName)
-				continue
+				remaining := lo.Without(tblNames, tblName)
+				if len(remaining) < len(tblNames) {
+					log.Warn("Table doesn't exist, will try again without that table",
+						lga.Schema, schema, lga.Table, tblName)
+					tblNames = remaining
+					continue
+				}
+				// The name isn't in the list. It's wrong if the message isn't in
+				// English, or if the schema's name has a dot. The same query would
+				// only fail again.
 			}
 		}
 		return nil, err
