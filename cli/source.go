@@ -606,6 +606,10 @@ func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified b
 
 	if schema != "" {
 		src.Schema = schema
+	} else if catalog != "" {
+		// CATALOG. selects the default schema of that catalog, not the
+		// schema saved with the source.
+		src.Schema = ""
 	}
 
 	return modified, nil
