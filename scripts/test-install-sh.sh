@@ -41,6 +41,7 @@ cases=(
   apt-repo-down
   apt-wrong-key
   apt-unusual-config
+  apt-old-list
   apt-from-fury
   apt-from-fury-modernized
   apt-from-fury-disk-full
@@ -324,6 +325,39 @@ for f in /etc/apt/sources.list.d/sq.list /etc/apt/preferences.d/sq /usr/share/ke
   [ "$(stat -c %a "$f")" = 644 ] || fail "$f is not readable by everyone"
 done
 ok "installed in spite of it"
+'
+    ;;
+  apt-old-list)
+    # A new release is out, but apt update fails, as it does while another program
+    # has the lock, and apt's package list is from before the release. install.sh
+    # must not succeed with the old version.
+    image=debian:stable
+    sq_want=latest
+    script='
+export DEBIAN_FRONTEND=noninteractive
+install_twice
+apt-get install -y -qq --allow-downgrades sq=0.60.1 > /dev/null
+echo "Acquire::GzipIndexes \"false\";" > /etc/apt/apt.conf.d/zz-no-gzip
+rm -rf /var/lib/apt/lists/*
+apt-get update -qq
+for f in /var/lib/apt/lists/pkg.sq.io_*_Packages; do
+  awk -v RS= -v ORS="\n\n" -v new="\nVersion: ${SQ_WANT#v}\n" "!index(\$0, new)" "$f" > /tmp/packages
+  cp /tmp/packages "$f"
+done
+rm -f /var/cache/apt/*.bin
+if apt-cache madison sq | grep -q " ${SQ_WANT#v} "; then fail "the list has $SQ_WANT, so the case tests nothing"; fi
+cat > /usr/local/bin/apt <<"EOF"
+#!/bin/sh
+[ "$1" != update ] || exit 100
+exec /usr/bin/apt "$@"
+EOF
+chmod +x /usr/local/bin/apt
+install_must_fail "Version .${SQ_WANT#v}. for .sq. was not found"
+[ "$(dpkg-query -W -f="\${Version}" sq)" = 0.60.1 ] || fail "sq changed"
+# apt does not download the edited list again, because the repo has not changed.
+rm -rf /usr/local/bin/apt /var/lib/apt/lists/*
+run_install || fail "install.sh: exit $?"
+check_sq
 '
     ;;
   apt-from-fury | apt-from-fury-modernized)

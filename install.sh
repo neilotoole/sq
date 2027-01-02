@@ -169,7 +169,9 @@ EOF
     fi
   fi
 
-  # Our repo works, so go on if only another one is broken, as above.
+  # Go on if this fails, as above. Our repo works, so another one can be broken, or
+  # another program can have the lock. apt install then uses apt's old package
+  # list, so name the version below: it fails if the list doesn't have that.
   apt update -y || true
 
   fail_if_other_sq
@@ -184,7 +186,7 @@ EOF
   if [ -n "$installed_version" ] && dpkg --compare-versions "$installed_version" ge "$sq_version"; then
     printf "sq %s is already installed\n" "$installed_version"
   else
-    apt install -y sq
+    apt install -y "sq=$sq_version"
   fi
 
   printf "\n"
