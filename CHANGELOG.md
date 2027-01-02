@@ -6,6 +6,17 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
+## [v0.63.1] - 2027-01-02
+
+This release signs the `.rpm` packages. `sq` itself hasn't changed since `v0.63.0`.
+
+### Added
+
+- [#2630], [#2651]: The `.rpm` packages are now signed with our own key. If you download the `.rpm` and
+  install it with `rpm`, first [import the key](https://sq.io/docs/install/other#rpm). On Fedora 45
+  and later, `rpm` refuses a package without a signature that it can check. If you use the
+  [install command](https://sq.io/docs/install) or upgrade with `dnf`, you don't need to do anything.
+
 ## [v0.63.0] - 2027-01-02
 
 On Debian and Ubuntu, the `sq` package is now called `sqio`. Nothing else has changed since
@@ -2801,7 +2812,9 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2622]: https://github.com/neilotoole/sq/pull/2622
 [#2623]: https://github.com/neilotoole/sq/pull/2623
 [#2629]: https://github.com/neilotoole/sq/pull/2629
+[#2630]: https://github.com/neilotoole/sq/issues/2630
 [#2634]: https://github.com/neilotoole/sq/pull/2634
+[#2651]: https://github.com/neilotoole/sq/pull/2651
 [#2515]: https://github.com/neilotoole/sq/pull/2515
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
@@ -2882,6 +2895,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
 [v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
 [v0.63.0]: https://github.com/neilotoole/sq/compare/v0.62.0...v0.63.0
+[v0.63.1]: https://github.com/neilotoole/sq/compare/v0.63.0...v0.63.1
 [v0.62.0]: https://github.com/neilotoole/sq/compare/v0.61.0...v0.62.0
 [v0.61.0]: https://github.com/neilotoole/sq/compare/v0.60.1...v0.61.0
 [v0.60.1]: https://github.com/neilotoole/sq/compare/v0.60.0...v0.60.1

@@ -283,7 +283,7 @@ if command_exists yum; then
 
   # Gemfury signs the repo metadata, which repo_gpgcheck verifies. gpgcheck, which
   # verifies the packages themselves, stays off for now: they're signed with
-  # another key, and only since v0.64.0 (#2630).
+  # another key, and only since v0.63.1 (#2630).
   # skip_if_unavailable stops an outage of our repo from breaking every other dnf
   # command, which is the default on some distros.
   make_tmp

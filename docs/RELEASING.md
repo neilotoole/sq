@@ -524,7 +524,7 @@ lost, create a new team key with the **Developer** role on the App Store Connect
 
 ### The .rpm signing key
 
-Since v0.64.0, the release job signs the `.rpm` packages with a GPG key of our own
+Since v0.63.1, the release job signs the `.rpm` packages with a GPG key of our own
 ([#2630](https://github.com/neilotoole/sq/issues/2630)). Without a signature, `rpm -i` refuses the
 package on Fedora 45 and later. The `.deb` packages aren't signed, because `apt` only checks the
 signature of the repo.

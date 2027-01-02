@@ -35,11 +35,11 @@ On Fedora, Rocky Linux and similar, the [install command](/docs/install) is the 
 `sq` and keep it up to date. You can also download the `.rpm` from the
 [latest release](https://github.com/neilotoole/sq/releases/latest).
 
-The `.rpm` is signed since v0.64.0. Import our public key once, then install the package:
+The `.rpm` is signed since v0.63.1. Import our public key once, then install the package:
 
 ```shell
 $ sudo rpm --import https://sq.io/package-signing-key.asc
-$ sudo rpm -U ./sq_0.64.0_linux_amd64.rpm
+$ sudo rpm -U ./sq_0.63.1_linux_amd64.rpm
 ```
 
 On Fedora 45 and later, the second command fails if you haven't imported the key. You can use
