@@ -34,6 +34,9 @@ var verticalNameReplacer = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " "
 //	actor_id    2
 //	first_name  NICK
 //
+// It always prints the names, whatever Printing.ShowHeader says, because they're
+// what the format is for.
+//
 // Unlike the text table, it needs only the column names to lay out the output,
 // so it doesn't hold all the records in memory.
 type verticalWriter struct {
@@ -43,7 +46,7 @@ type verticalWriter struct {
 	// indent is what goes before the second and later lines of a value.
 	indent string
 
-	// names has each column's styled name. It's empty if names aren't printed.
+	// names has each column's styled name.
 	names []string
 
 	// pads has the spaces between each name and its value.
@@ -67,10 +70,6 @@ func (w *verticalWriter) Open(_ context.Context, recMeta record.Meta) error {
 	defer w.mu.Unlock()
 
 	w.kinds = recMeta.Kinds()
-	if !w.tbl.pr.ShowHeader {
-		return nil
-	}
-
 	names := recMeta.MungedNames()
 	widths := make([]int, len(names))
 	var maxWidth int
@@ -125,18 +124,14 @@ func (w *verticalWriter) writeField(i int, val any) {
 	style, text := w.tbl.cellText(w.kinds[i], val)
 	text = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 
-	if len(w.names) > 0 {
-		w.buf.WriteString(w.names[i])
-	}
-
+	w.buf.WriteString(w.names[i])
 	first := true
 	for line := range strings.SplitSeq(text, "\n") {
 		if line != "" {
-			switch {
-			case !first:
-				w.buf.WriteString(w.indent)
-			case len(w.pads) > 0:
+			if first {
 				w.buf.WriteString(w.pads[i])
+			} else {
+				w.buf.WriteString(w.indent)
 			}
 			w.buf.WriteString(style.Sprint(line))
 		}

@@ -32,12 +32,11 @@ func TestVerticalRecordWriter(t *testing.T) {
 	text2 := []kind.Kind{kind.Text, kind.Text}
 
 	testCases := []struct {
-		name     string
-		cols     []string
-		kinds    []kind.Kind
-		recs     []record.Record
-		noHeader bool
-		want     string
+		name  string
+		cols  []string
+		kinds []kind.Kind
+		recs  []record.Record
+		want  string
 	}{
 		{
 			name:  "records",
@@ -126,14 +125,6 @@ func TestVerticalRecordWriter(t *testing.T) {
 			recs:  []record.Record{{"3", "x"}},
 			want:  "1 +  2  3\nb       x\n",
 		},
-		{
-			name:     "no_header",
-			cols:     []string{"a", "b", "c"},
-			kinds:    []kind.Kind{kind.Text, kind.Text, kind.Text},
-			recs:     []record.Record{{"x", "one\ntwo", nil}, {"y", "", "z"}},
-			noHeader: true,
-			want:     "x\none\ntwo\nNULL\n\ny\n\nz\n",
-		},
 	}
 
 	for _, tc := range testCases {
@@ -142,7 +133,6 @@ func TestVerticalRecordWriter(t *testing.T) {
 			for _, colorOn := range []bool{false, true} {
 				pr := output.NewPrinting()
 				pr.EnableColor(colorOn)
-				pr.ShowHeader = !tc.noHeader
 
 				got := renderVertical(t, pr, meta, tc.recs)
 				if colorOn {

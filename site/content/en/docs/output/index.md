@@ -359,7 +359,7 @@ $ sq '.actor | .[0:2]' --no-header
 2  NICK      WAHLBERG  2006-02-15T04:34:33Z
 ```
 
-`--no-header` also leaves out the column names in `vertical`, and prints only the values.
+`vertical` always prints the column names, even with `--no-header`.
 
 If you've turned the header off in the [config](/docs/config#header), `--header` (`-h`) prints it.
 
