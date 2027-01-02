@@ -158,12 +158,16 @@ Removing the package leaves the repository's config files. On Ubuntu and Debian,
 
 ```shell
 $ sudo apt remove sqio
-$ sudo rm -f /etc/apt/sources.list.d/sq.list /etc/apt/preferences.d/sq /etc/apt/preferences.d/sqio /usr/share/keyrings/sq.gpg
+$ sudo rm -f /etc/apt/sources.list.d/sq.list /etc/apt/preferences.d/sq /etc/apt/preferences.d/sqio
+$ sudo rm -f /etc/apt/sources.list.d/sq.sources /etc/apt/sources.list.d/sq.list.bak
+$ sudo rm -f /usr/share/keyrings/sq.gpg
 ```
 
-If you ran `apt modernize-sources`, the repository is in `/etc/apt/sources.list.d/sq.sources`
-instead of `sq.list`. If you last ran the install command before v0.63.0, the package may still be
-called `sq`.
+You only have `sq.sources` and `sq.list.bak` if you ran `apt modernize-sources`. If you added other
+repositories to `sq.sources`, don't remove the file, only the entry for `pkg.sq.io` or
+`apt.fury.io`.
+
+If you last ran the install command before v0.63.0, the package may still be called `sq`.
 
 On Fedora, Rocky Linux and similar:
 
@@ -183,7 +187,8 @@ $ sudo rm -f /etc/yum.repos.d/sq.repo
 Two other programs install a command called `sq`: [Sequoia](https://sequoia-pgp.org/), an OpenPGP
 tool, and [Squirrel](http://www.squirrel-lang.org/), a programming language. To check which one you
 have, run `sq version`. This project's `sq` prints its version, such as `sq v0.59.0`. Sequoia also
-mentions `sequoia-openpgp`, and Squirrel prints an error.
+mentions `sequoia-openpgp`, and Squirrel prints an error. So do older versions of Sequoia, but
+`sq --version` works there.
 
 If one of them is already installed, neither `install.sh` nor Homebrew replaces it. They stop with
 an error instead. To switch to this project's `sq`, remove the other program, then run the
@@ -228,18 +233,27 @@ If you skip the first step, the install script leaves your `sq` as it is, prints
 exits with an error.
 
 After you switch, use the name `sqio` with `apt`. Because both packages have a command called `sq`,
-you can't have both: `apt install sq` removes `sqio`, and installs the encryption tool. To use both
-programs, see [other programs named `sq`](#sequoia).
+you can't have both: `apt install sq` removes `sqio`, and installs the encryption tool, if your
+system's repositories have it. To use both programs, see [other programs named `sq`](#sequoia).
+
+Switch before you upgrade Debian or Ubuntu to a new release. That usually turns off other
+repositories, including ours. If you last ran the install command before v0.58.0, the upgrade can
+then replace our package with the encryption tool, even if `apt upgrade` already installed `sqio`.
 
 `sudo apt update && sudo apt upgrade` also installs `sqio`, but `apt-get upgrade` doesn't. You then
 have an empty package called `sq` as well, so upgrading `sq` no longer updates the command. Upgrade
 `sqio` instead. To get rid of the empty package, follow both steps above. After only the first, `sq`
-still works, but `apt autoremove` would remove it.
+still works, but `apt autoremove` would remove it. If `apt upgrade` was interrupted and `sq` is
+gone, run `sudo apt --fix-broken install`.
 
-If you downloaded the `.deb`, install the new one with `sudo dpkg -i`. It replaces the old one. The
-file is now called `sqio_<version>_linux_<arch>.deb`. Before you do that, check with `sq version`
-that you don't have the encryption tool: on Debian 12, Ubuntu 24.04 and older, `dpkg -i` replaces
-that too.
+If you downloaded the `.deb`, install the new one, which replaces the old one:
+
+```shell
+$ sudo apt install ./sqio_0.63.0_linux_amd64.deb
+```
+
+If you have the encryption tool, `apt` asks before it removes it. Don't use `dpkg -i`, which can
+replace that tool without asking, or refuse to replace the old `sq`.
 
 ### Older versions
 

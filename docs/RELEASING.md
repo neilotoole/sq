@@ -426,8 +426,9 @@ The next section is for the first release with this name, and can be removed aft
 Until this is done, people with an older install stay on it, unless they rerun `install.sh` and
 follow the steps that it prints.
 
-1. Check that `sqio` `0.63.0` is in our apt repo for both architectures. Otherwise, apt can't
-   install the empty `sq`, so nobody moves.
+1. Check that `sqio` `0.63.0` or later is in our apt repo for both architectures. Otherwise, apt
+   can't install the empty `sq`. Nobody then moves, and new installs with v0.62.0's `install.sh`
+   fail.
 
    ```shell
    for arch in amd64 arm64; do
@@ -451,14 +452,17 @@ follow the steps that it prints.
    ```
 
    It should be public straight away, because `sq` already is.
-5. Check that the index for each architecture lists `sq` `0.63.0`, with `Depends: sqio (>= 0.63.0)`
-   and `Homepage: https://sq.io`. Then test the move in containers, on `amd64` and `arm64`. Start
-   from v0.61.0, the last release to use `apt.fury.io`, and from v0.62.0, which uses `pkg.sq.io`.
-   Their `install.sh` now installs `sqio` straight away, so go back to the old package first:
+5. Check that the index for each architecture, or the one in `binary-all`, lists `sq` `0.63.0`, with
+   `Depends: sqio (>= 0.63.0)` and `Homepage: https://sq.io`. Then test the move in containers.
+   Start from v0.61.0, the last release to use `apt.fury.io`, and from v0.62.0, which uses
+   `pkg.sq.io`. Their `install.sh` now installs `sqio` straight away, so go back to the old package
+   first. Docker uses the architecture of your machine, so run this on both an `amd64` and an
+   `arm64` one:
 
    ```shell
+   new=0.63.0 # The latest release.
    for v in 0.61.0 0.62.0; do
-     docker run --rm -e V=$v debian:stable sh -ec '
+     docker run --rm -e V=$v -e NEW=$new debian:stable sh -ec '
        apt-get update -qq && apt-get install -y -qq curl
        curl -fsSL -o /tmp/install.sh "https://github.com/neilotoole/sq/releases/download/v$V/install.sh"
        sh /tmp/install.sh
@@ -466,8 +470,8 @@ follow the steps that it prints.
        sq version | grep -F "v$V"
        apt upgrade -y
        debs=$(dpkg-query -W -f="\${db:Status-Status} \${Package} \${Version}, " sq sqio)
-       [ "$debs" = "installed sq 0.63.0, installed sqio 0.63.0, " ] || { echo "FAIL: $debs"; exit 1; }
-       sq version | grep -F v0.63.0' && echo "v$v: PASS" || echo "v$v: FAIL"
+       [ "$debs" = "installed sq 0.63.0, installed sqio $NEW, " ] || { echo "FAIL: $debs"; exit 1; }
+       sq version | grep -F "v$NEW"' && echo "v$v: PASS" || echo "v$v: FAIL"
    done
    ```
 

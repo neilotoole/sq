@@ -223,9 +223,9 @@ Pin: origin apt.fury.io
 Pin-Priority: -2
 EOF
 
-  # The pins name both addresses, and come first, so an installed sqio keeps
-  # getting updates if the script stops between any of these steps. A rerun then
-  # finishes the job.
+  # The pins name both addresses, because the old one can still be in use, and come
+  # first, so that apt never uses the new one without them. If the script stops
+  # between any of these steps, apt still works, and a rerun finishes the job.
   replace_file "$tmp/sqio-pin" /etc/apt/preferences.d/sqio
   replace_file "$tmp/sq-pin" /etc/apt/preferences.d/sq
   replace_file "$tmp/sq.gpg" /usr/share/keyrings/sq.gpg
@@ -249,8 +249,17 @@ EOF
   # Our repo works, so go on if only another one is broken, as above.
   apt update -y || true
 
-  # If sqio is already installed, and is newer than our repo's, such as a release
-  # .deb, apt keeps it. Check for Sequoia again, because apt would remove it.
+  # If that failed, apt's package list can be from before v0.63.0, with only the
+  # empty package. Check the version that apt would install, or keep: if sqio is
+  # already installed, and is newer than our repo's, such as a release .deb, apt
+  # keeps it. Without LC_ALL, apt translates "Candidate".
+  candidate=$(LC_ALL=C apt-cache policy sqio | awk '$1 == "Candidate:" && $2 != "(none)" { print $2 }')
+  if [ -z "$candidate" ] || dpkg --compare-versions "$candidate" lt 0.63.0; then
+    printf "apt has no release of sqio to install from https://pkg.sq.io/apt\n" >&2
+    exit 1
+  fi
+
+  # Check for Sequoia again, because apt would remove it.
   fail_if_other_sq
   apt install -y sqio
 

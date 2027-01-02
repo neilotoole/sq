@@ -6,14 +6,22 @@
 
 set -euo pipefail
 
-for arch in amd64 arm64; do
-  index="https://pkg.sq.io/apt/dists/*/*/binary-$arch/Packages"
-  packages=$(curl -fsSL -g --retry 3 "$index") || {
+# Print the list of packages for an architecture.
+packages() {
+  local index="https://pkg.sq.io/apt/dists/*/*/binary-$1/Packages"
+  curl -fsSL -g --retry 3 "$index" || {
     echo "can't read our apt repo: $index" >&2
-    exit 1
+    return 1
   }
-  grep -qx 'Package: sqio' <<< "$packages" || {
-    echo "our apt repo has no public sqio package for $arch: $index" >&2
+}
+
+# apt also reads the list for "all", where a repo can put the packages that suit
+# every architecture. The empty sqio 0.0.1 is one of those.
+all=$(packages all)
+for arch in amd64 arm64; do
+  list=$(packages "$arch")
+  grep -qx 'Package: sqio' <<< "$list"$'\n'"$all" || {
+    echo "our apt repo has no public sqio package for $arch" >&2
     exit 1
   }
 done

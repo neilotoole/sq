@@ -134,7 +134,13 @@ arch=${5#'https://pkg.sq.io/apt/dists/*/*/binary-'}
 cat "$FIXTURES/packages-${arch%/Packages}"
 STUB
 chmod +x "$fixtures/curl"
-expect_failure "can't read our apt repo" bash check-apt-repo.sh
+expect_failure "can't read our apt repo: https://pkg.sq.io/apt/dists/*/*/binary-all/Packages" bash check-apt-repo.sh
+printf 'Package: sqio\nVersion: 0.0.1\n' > "$fixtures/packages-all"
+expect_failure "can't read our apt repo: https://pkg.sq.io/apt/dists/*/*/binary-amd64/Packages" bash check-apt-repo.sh
+touch "$fixtures/packages-amd64" "$fixtures/packages-arm64"
+bash check-apt-repo.sh
+: > "$fixtures/packages-all"
+expect_failure 'no public sqio package for amd64' bash check-apt-repo.sh
 printf 'Package: sqio\nVersion: 0.63.0\n' | tee "$fixtures/packages-amd64" > "$fixtures/packages-arm64"
 bash check-apt-repo.sh
 printf 'Package: sq\nVersion: 0.63.0\nDepends: sqio (>= 0.63.0)\n' > "$fixtures/packages-arm64"

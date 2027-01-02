@@ -21,7 +21,7 @@ const (
 )
 
 // The content of the apt pin as install.sh writes it (aptPin), as it wrote it in
-// v0.62.0 (aptBlockPin), from v0.58.1 to v0.61.0 (aptFuryBlockPin), and before
+// v0.62.0 (aptBlockPin), from v0.58.0 to v0.61.0 (aptFuryBlockPin), and before
 // that (aptOldPin).
 const (
 	aptPin = "Package: sq\nPin: origin pkg.sq.io\nPin-Priority: -2\n" +

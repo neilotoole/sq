@@ -861,8 +861,9 @@ Most `apt-*` cases use a local copy of our apt repo instead, which
 [`scripts/test-apt-repo/repo.py`](../scripts/test-apt-repo/repo.py) serves as `pkg.sq.io`. They
 cover how an older install, whose package is called `sq`, moves to
 [`sqio`](./RELEASING.md#the-sqio-deb), with `apt upgrade` or with the steps that `install.sh`
-prints, on each supported Debian and Ubuntu release. They need the repo as it was before, during and
-after the rename. Set `SQ_TEST_IMAGE` to run one on another image, such as `debian:testing`.
+prints, on Debian 12 and 13, and Ubuntu 22.04, 24.04 and 26.04. They need the repo as it was before,
+during and after the rename. CI doesn't cover Debian 11 or testing. To run a case on another image,
+set `SQ_TEST_IMAGE`, for example to `debian:testing`.
 
 Run a case locally with `scripts/test-install-sh.sh CASE` (Docker required; the Arch images are
 amd64 only). `docker pull` the image first to test the current one.

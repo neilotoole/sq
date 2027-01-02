@@ -63,6 +63,7 @@ cases=(
   apt-wrong-key
   apt-unusual-config
   apt-no-sqio
+  apt-old-list
   apt-modernized
   apt-disk-full
   apt-interrupted
@@ -297,7 +298,7 @@ More: https://sq.io/docs/install/other#sqio
 EOF
   if grep -q "$(printf "\033")" /tmp/install.log; then fail "color codes in output that isn'"'"'t a terminal"; fi
   [ "$(repo_config; debs)" = "$before" ] || fail "the config or the packages changed: $(repo_config; debs)"
-  ok "stopped, and changed nothing"
+  ok "stopped, and left sq and the config alone"
 }
 
 # switch_to_sqio VERSION: follow the steps in the message.
@@ -366,8 +367,6 @@ want_moved "${SQ_WANT#v}"
     # An install from our repo, from before the .deb was renamed, through every
     # state of the repo. First apt moves it to sqio, and then the user switches.
     # On Debian 13 and Ubuntu 26.04, Sequoia has a higher version than ours.
-    # software-properties-common depends on "gpg | sq" there, so it mustn't be
-    # removed along with sq.
     # Most people have an install from fury_tag or before, so most cases do too.
     case "$test_case" in
       apt-move-debian-13 | apt-move-ubuntu-24.04) from_tag=$old_tag ;;
@@ -378,8 +377,6 @@ want_moved "${SQ_WANT#v}"
     apt_repo=local
     script="$apt_helpers"'
 need_curl
-apt-get install -y -qq --no-install-recommends software-properties-common > /dev/null 2>&1 || echo "no software-properties-common"
-spc=$(dpkg-query -W -f="\${db:Status-Status}" software-properties-common 2> /dev/null || true)
 state old
 old_install '"$from_tag"'
 state gap
@@ -400,8 +397,6 @@ want_sq 0.64.0
 switch_to_sqio 0.64.0
 want_sq 0.64.0
 apt_install
-[ "$(dpkg-query -W -f="\${db:Status-Status}" software-properties-common 2> /dev/null || true)" = "$spc" ] ||
-  fail "software-properties-common was removed"
 '
     ;;
   apt-move-old-pin)
@@ -464,8 +459,9 @@ want_sq 0.63.0
 '
     ;;
   apt-deb-by-hand)
-    # The .deb without our repo: it replaces our old .deb, an upgrade then keeps
-    # it, and dpkg refuses to install it over a newer Sequoia.
+    # The .deb without our repo: it replaces our old .deb, with apt or dpkg. An
+    # upgrade then keeps it. apt asks before it replaces Sequoia, and dpkg refuses
+    # to replace a newer one.
     image=debian:stable
     apt_repo=local
     script="$apt_helpers"'
@@ -476,6 +472,10 @@ curl -fsS -o /tmp/old.deb "$files/old.deb"
 curl -fsS -o /tmp/sqio.deb "$files/sqio_0.63.0.deb"
 dpkg -i /tmp/old.deb
 want_debs "sq=$old_version"
+apt install -y /tmp/sqio.deb
+want_debs "sqio=0.63.0"
+apt-get purge -y -qq sqio > /dev/null
+dpkg -i /tmp/old.deb
 dpkg -i /tmp/sqio.deb
 want_debs "sqio=0.63.0"
 upgrade_all
@@ -488,20 +488,28 @@ apt-get install -y -qq sq > /dev/null
 want_sequoia
 if dpkg -i /tmp/sqio.deb; then fail "installed sqio over Sequoia"; fi
 want_sequoia
+if apt install /tmp/sqio.deb < /dev/null > /tmp/apt.log 2>&1; then fail "apt replaced Sequoia without asking"; fi
+grep -q "Continue?" /tmp/apt.log || { cat /tmp/apt.log; fail "apt did not ask"; }
+want_sequoia
 '
     ;;
   apt-older-sq)
-    # An older release's .deb, installed by hand.
-    image=debian:stable
+    # An older release's .deb, installed by hand. On Ubuntu 26.04,
+    # software-properties-common needs "gpg | sq". Without gpg, our old sq is what
+    # it uses, so neither must go when sq is removed.
+    image=ubuntu:26.04
     apt_repo=local
     script="$apt_helpers"'
 need_curl
 curl -fsSL -o /tmp/sq.deb "https://github.com/neilotoole/sq/releases/download/v0.55.0/sq_0.55.0_linux_$(dpkg --print-architecture).deb"
 dpkg -i /tmp/sq.deb
 want_debs "sq=0.55.0"
+apt-get install -y -qq --no-install-recommends software-properties-common > /dev/null
+if command -v gpg; then fail "gpg is installed, so the case does not test that"; fi
 state later
 switch_to_sqio 0.64.0
 want_sq 0.64.0
+dpkg-query -W -f="\${db:Status-Status}" software-properties-common | grep -qx installed || fail "software-properties-common was removed"
 '
     ;;
   apt-back-to-old)
@@ -735,6 +743,34 @@ no_message
 upgrade_all
 want_debs "sq=$old_version"
 want_sq "$old_version"
+'
+    ;;
+  apt-old-list)
+    # Our repo has sqio, but apt's own package list is from when it only had the
+    # empty one, and apt update fails, as it does while another program has the lock.
+    # install.sh must not install the empty package.
+    image=debian:stable
+    apt_repo=local
+    script="$apt_helpers"'
+need_curl
+state new
+apt_install
+apt-get purge -y -qq sqio > /dev/null
+rm -rf /var/lib/apt/lists/*
+state old
+apt-cache madison sqio | grep -q " 0\.0\.1 " || fail "no placeholder, so the case tests nothing"
+curl -fsS https://pkg.sq.io/state/new
+cat > /usr/local/bin/apt <<"EOF"
+#!/bin/sh
+[ "$1" != update ] || exit 100
+exec /usr/bin/apt "$@"
+EOF
+chmod +x /usr/local/bin/apt
+install_must_fail "apt has no release of sqio to install"
+want_debs ""
+rm /usr/local/bin/apt
+apt_install
+want_moved 0.63.0
 '
     ;;
   apt-modernized)
