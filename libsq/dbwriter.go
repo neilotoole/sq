@@ -1212,7 +1212,8 @@ func (w *DBWriter) doInsert(ctx context.Context, conn *sql.Conn, db sqlz.DB, rec
 // See dialect.Dialect.StoresUTC.
 //
 // A value that isn't at midnight is left as is. SQLite can hold one in a DATE
-// column.
+// column. Midnight here is what time.Date returns for it, which isn't always
+// 00:00:00: in Asia/Beirut, 2010-03-28 starts at 01:00, because the clocks change.
 func mungeDates(rec record.Record, cols []int) {
 	for _, i := range cols {
 		t, ok := rec[i].(time.Time)

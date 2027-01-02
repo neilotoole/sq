@@ -57,16 +57,19 @@ func TestDBWriter_Dates(t *testing.T) {
 			))
 			require.NoError(t, err)
 
+			beirut, err := time.LoadLocation("Asia/Beirut")
+			require.NoError(t, err)
 			tokyo, newYork := time.FixedZone("", 9*60*60), time.FixedZone("", -4*60*60)
 			for i, tm := range []time.Time{
 				time.Date(2024, 7, 15, 0, 0, 0, 0, tokyo),
 				time.Date(2024, 7, 15, 0, 0, 0, 0, newYork),
 				time.Date(2024, 7, 15, 0, 0, 0, 0, time.UTC),
 				time.Date(2024, 7, 15, 22, 34, 56, 0, newYork), // SQLite can return this for a DATE.
+				time.Date(2010, 3, 28, 0, 0, 0, 0, beirut),     // This day starts at 01:00.
 			} {
 				recCh <- record.Record{int64(i), tm, tm, tm}
 			}
-			recCh <- record.Record{int64(4), nil, nil, nil}
+			recCh <- record.Record{int64(5), nil, nil, nil}
 			close(recCh)
 			_, err = w.Wait()
 			require.NoError(t, err)
@@ -93,6 +96,7 @@ func TestDBWriter_Dates(t *testing.T) {
 				{"2024-07-15 00:00:00", "2024-07-15 00:00:00", "2024-07-15 04:00:00"},
 				{"2024-07-15 00:00:00", "2024-07-15 00:00:00", "2024-07-15 00:00:00"},
 				{"2024-07-16 02:34:56", "2024-07-15 00:00:00", "2024-07-16 02:34:56"},
+				{"2010-03-28 00:00:00", "2010-03-28 00:00:00", "2010-03-27 22:00:00"},
 				{},
 			}, got)
 		})
