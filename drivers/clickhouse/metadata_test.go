@@ -689,7 +689,7 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 	require.NotNil(t, found2, "chk_price_pos should appear in source-wide metadata")
 }
 
-// TestClickHouse_RowCount verifies that a table's row count is -1, unknown, if
+// TestClickHouse_RowCount verifies that a table's row count is nil, unknown, if
 // system.tables has no count for it, and that a table that's really empty has a
 // count of zero. Both the per-table and source-wide metadata paths are checked.
 func TestClickHouse_RowCount(t *testing.T) {
@@ -714,23 +714,23 @@ func TestClickHouse_RowCount(t *testing.T) {
 		tbl  string
 		kind string // TABLE or VIEW, for DROP
 		ddl  string
-		want int64
+		want *int64 // Nil if unknown.
 	}{
-		{name: "base", tbl: base, kind: "TABLE", ddl: "CREATE TABLE " + base + mergeTree, want: 2},
-		{name: "target", tbl: target, kind: "TABLE", ddl: "CREATE TABLE " + target + mergeTree, want: 2},
-		{name: "empty", tbl: empty, kind: "TABLE", ddl: "CREATE TABLE " + empty + mergeTree, want: 0},
+		{name: "base", tbl: base, kind: "TABLE", ddl: "CREATE TABLE " + base + mergeTree, want: new(int64(2))},
+		{name: "target", tbl: target, kind: "TABLE", ddl: "CREATE TABLE " + target + mergeTree, want: new(int64(2))},
+		{name: "empty", tbl: empty, kind: "TABLE", ddl: "CREATE TABLE " + empty + mergeTree, want: new(int64(0))},
 		{
 			// ClickHouse doesn't track the row count of a TinyLog table.
-			name: "tinylog", tbl: tinyLog, kind: "TABLE", want: -1,
+			name: "tinylog", tbl: tinyLog, kind: "TABLE", want: nil,
 			ddl: "CREATE TABLE " + tinyLog + " (v Int32) ENGINE = TinyLog",
 		},
-		{name: "view", tbl: view, kind: "VIEW", ddl: "CREATE VIEW " + view + " AS SELECT v FROM " + base, want: -1},
+		{name: "view", tbl: view, kind: "VIEW", ddl: "CREATE VIEW " + view + " AS SELECT v FROM " + base, want: nil},
 		{
 			// This view's rows are in the target table. A materialized view that
 			// stores its own rows isn't tested here. It makes ClickHouse create a
 			// table named ".inner_id.<uuid>", which sorts before the Sakila tables,
 			// and could fail tests that run at the same time in other packages.
-			name: "mv_to", tbl: mvTo, kind: "VIEW", want: -1,
+			name: "mv_to", tbl: mvTo, kind: "VIEW", want: nil,
 			ddl: "CREATE MATERIALIZED VIEW " + mvTo + " TO " + target + " AS SELECT v FROM " + base,
 		},
 	}

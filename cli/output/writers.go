@@ -76,12 +76,13 @@ type RecordInsertWriter interface {
 // RecordInsertWriter outputs the results of the "sq --insert" mechanism, which
 // pipes the results (records) of a query to a destination source/table.
 type StmtExecWriter interface {
-	// StmtExecuted writes SQL statement execution details.
+	// StmtExecuted writes SQL statement execution details. Arg affected is the
+	// number of rows affected, or dialect.RowsAffectedUnsupported if it's unknown.
 	StmtExecuted(ctx context.Context, target *source.Source, affected int64, elapsed time.Duration) error
 
 	// ScriptExecuted writes the execution details of a script of stmts
-	// statements. Arg affected is the total number of rows affected. If it's
-	// dialect.RowsAffectedUnsupported, it's left out.
+	// statements. Arg affected is the total number of rows affected, or
+	// dialect.RowsAffectedUnsupported if it's unknown.
 	ScriptExecuted(ctx context.Context, target *source.Source, stmts int, affected int64,
 		elapsed time.Duration) error
 }

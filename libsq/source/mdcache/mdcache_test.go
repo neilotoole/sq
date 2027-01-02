@@ -198,11 +198,11 @@ func TestCache_RowCounts(t *testing.T) {
 
 	for _, tc := range []struct {
 		counts driver.RowCounts
-		want   int64
+		want   *int64 // Nil if unknown.
 	}{
-		{counts: driver.NoRowCounts, want: -1},
-		{counts: driver.WithRowCounts, want: sakila.TblActorCount},
-		{counts: driver.NoRowCounts, want: -1},
+		{counts: driver.NoRowCounts, want: nil},
+		{counts: driver.WithRowCounts, want: new(int64(sakila.TblActorCount))},
+		{counts: driver.NoRowCounts, want: nil},
 	} {
 		r, err := c.TableMeta(ctx, tbl, tc.counts)
 		require.NoError(t, err)
@@ -520,7 +520,7 @@ func TestCache_SourceMeta_brokenView(t *testing.T) {
 	require.NotNil(t, md)
 	view := md.Table("broken")
 	require.NotNil(t, view)
-	require.Equal(t, int64(-1), view.RowCount)
+	require.Nil(t, view.RowCount)
 	require.Contains(t, view.Error, "no such table: main.gone")
 	require.NotEmpty(t, view.ViewDefinition)
 }

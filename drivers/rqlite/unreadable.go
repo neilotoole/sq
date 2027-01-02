@@ -104,13 +104,12 @@ func getUnopenableTables(ctx context.Context, db sqlz.DB, schemaName string) ([]
 }
 
 // openTables tests whether each of the named virtual tables and views can be
-// opened. The result for one that can has the value -1, for its row count, which
-// isn't known.
+// opened. The value of a result has no meaning, because no rows are counted.
 //
 // It doesn't read any rows, because that can be slow. SQLite opens each table
 // when it prepares the query, but never runs the subquery.
 func openTables(ctx context.Context, db sqlz.DB, names []string) ([]tblResult, error) {
-	return selectPerTable(ctx, db, names, "CASE WHEN 0 THEN (SELECT 1 FROM %s) ELSE -1 END")
+	return selectPerTable(ctx, db, names, "CASE WHEN 0 THEN (SELECT 1 FROM %s) ELSE 0 END")
 }
 
 // tblResult is the result for one table of a query of several.

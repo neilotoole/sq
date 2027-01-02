@@ -270,7 +270,7 @@ func TestSource_Decode(t *testing.T) {
 		Size:         &size,
 		TableCount:   1,
 		ViewCount:    2,
-		Tables:       []*metadata.Table{{Name: "t", RowCount: 3, Columns: []*metadata.Column{{Name: "c"}}}},
+		Tables:       []*metadata.Table{{Name: "t", RowCount: new(int64(3)), Columns: []*metadata.Column{{Name: "c"}}}},
 		DBProperties: map[string]any{"a": "b"},
 	}
 
@@ -522,7 +522,7 @@ func TestTable_Clone(t *testing.T) {
 			FQName:      "sakila.public.actor",
 			TableType:   "table",
 			DBTableType: "BASE TABLE",
-			RowCount:    200,
+			RowCount:    new(int64(200)),
 			Size:        &size,
 			Comment:     "Actor table",
 			Columns: []*metadata.Column{
@@ -539,6 +539,7 @@ func TestTable_Clone(t *testing.T) {
 		require.Equal(t, tbl.TableType, got.TableType)
 		require.Equal(t, tbl.DBTableType, got.DBTableType)
 		require.Equal(t, tbl.RowCount, got.RowCount)
+		require.NotSame(t, tbl.RowCount, got.RowCount, "RowCount must be a deep copy, not a shared pointer")
 		require.Equal(t, tbl.Size, got.Size)
 		require.NotSame(t, tbl.Size, got.Size, "Size must be a deep copy, not a shared pointer")
 		require.Equal(t, tbl.Comment, got.Comment)
@@ -605,7 +606,7 @@ func TestTable_Clone(t *testing.T) {
 func TestTable_String(t *testing.T) {
 	tbl := &metadata.Table{
 		Name:     "actor",
-		RowCount: 200,
+		RowCount: new(int64(200)),
 	}
 
 	got := tbl.String()
@@ -1934,7 +1935,7 @@ func TestTable_Clone_AllFieldsCovered(t *testing.T) {
 		ViewDefinition: "SELECT 1",
 		Error:          "no such module: x",
 		Definition:     "CREATE VIRTUAL TABLE film USING x(a)",
-		RowCount:       200,
+		RowCount:       new(int64(200)),
 		Size:           &sz,
 		Comment:        "Film table",
 		Columns: []*metadata.Column{

@@ -222,7 +222,7 @@ func TestLive_InspectCheckConstraint(t *testing.T) {
 }
 
 // TestLive_RowCountUnknown checks that a view, here one over a dropped
-// table, gets a row count of -1, that source inspect still succeeds, and
+// table, gets a nil row count, that source inspect still succeeds, and
 // that a Delta table is counted.
 func TestLive_RowCountUnknown(t *testing.T) {
 	th, grip, db := scratchGrip(t)
@@ -244,21 +244,21 @@ func TestLive_RowCountUnknown(t *testing.T) {
 
 	kept := md.Table("kept")
 	require.NotNil(t, kept)
-	require.Equal(t, int64(2), kept.RowCount)
+	require.Equal(t, new(int64(2)), kept.RowCount)
 
 	broken := md.Table("broken")
 	require.NotNil(t, broken)
 	require.Equal(t, sqlz.TableTypeView, broken.TableType)
-	require.Equal(t, int64(-1), broken.RowCount)
+	require.Nil(t, broken.RowCount)
 
 	tbl, err := grip.TableMetadata(th.Context, "broken", driver.WithRowCounts)
 	require.NoError(t, dbxfixture.Redact(err))
-	require.Equal(t, int64(-1), tbl.RowCount)
+	require.Nil(t, tbl.RowCount)
 
 	tbl, err = grip.TableMetadata(th.Context, "KEPT", driver.WithRowCounts)
 	require.NoError(t, dbxfixture.Redact(err))
 	require.Equal(t, "kept", tbl.Name)
-	require.Equal(t, int64(2), tbl.RowCount)
+	require.Equal(t, new(int64(2)), tbl.RowCount)
 }
 
 // TestLive_ViewDefinition checks that a view's metadata carries its

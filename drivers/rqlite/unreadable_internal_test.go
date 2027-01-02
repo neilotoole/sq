@@ -224,7 +224,7 @@ func requireUnreadable(t *testing.T, tblMeta *metadata.Table, wantErr string) {
 	t.Helper()
 	require.Equal(t, wantErr, tblMeta.Error)
 	require.Empty(t, tblMeta.Columns)
-	require.Equal(t, int64(-1), tblMeta.RowCount)
+	require.Nil(t, tblMeta.RowCount)
 	require.Equal(t, "main."+tblMeta.Name, tblMeta.FQName)
 	if tblMeta.Name == "g_vtab" {
 		require.Equal(t, sqlz.TableTypeVirtual, tblMeta.TableType)
@@ -289,7 +289,7 @@ func TestMetadata_Unreadable(t *testing.T) {
 				case tblMeta.Name == "i_child":
 					require.Len(t, tblMeta.FK.Outgoing, 2)
 				case tblMeta.Name == "z_ok" && counts == driver.WithRowCounts:
-					require.Equal(t, int64(3), tblMeta.RowCount)
+					require.Equal(t, new(int64(3)), tblMeta.RowCount)
 					require.Len(t, tblMeta.Columns, 2)
 				}
 			}
@@ -321,7 +321,7 @@ func TestMetadata_Unreadable_Damaged(t *testing.T) {
 			if tblMeta.Name == "bad" || tblMeta.Name == "bad_vw" {
 				require.NotEmpty(t, tblMeta.Error, tblMeta.Name)
 				require.NotEmpty(t, single.Error, tblMeta.Name)
-				require.Equal(t, int64(-1), tblMeta.RowCount)
+				require.Nil(t, tblMeta.RowCount)
 			} else {
 				require.Empty(t, tblMeta.Error, tblMeta.Name)
 				require.Empty(t, single.Error, tblMeta.Name)

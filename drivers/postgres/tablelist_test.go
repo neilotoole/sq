@@ -146,12 +146,12 @@ func TestPostgres_SourceMetadata_Kinds(t *testing.T) {
 	require.Contains(t, []string{"FOREIGN", "FOREIGN TABLE"}, foreignType)
 
 	want := []*metadata.Table{
-		{Name: "foreign_tbl", TableType: sqlz.TableTypeTable, DBTableType: foreignType, RowCount: 1},
-		{Name: "matvw", TableType: sqlz.TableTypeMaterializedView, DBTableType: "MATERIALIZED VIEW", RowCount: 3},
-		{Name: "matvw_unfilled", TableType: sqlz.TableTypeMaterializedView, DBTableType: "MATERIALIZED VIEW", RowCount: -1},
-		{Name: "tbl", TableType: sqlz.TableTypeTable, DBTableType: "BASE TABLE", RowCount: 3},
-		{Name: "vw", TableType: sqlz.TableTypeView, DBTableType: "VIEW", RowCount: 3},
-		{Name: "vw_unfilled", TableType: sqlz.TableTypeView, DBTableType: "VIEW", RowCount: -1},
+		{Name: "foreign_tbl", TableType: sqlz.TableTypeTable, DBTableType: foreignType, RowCount: new(int64(1))},
+		{Name: "matvw", TableType: sqlz.TableTypeMaterializedView, DBTableType: "MATERIALIZED VIEW", RowCount: new(int64(3))},
+		{Name: "matvw_unfilled", TableType: sqlz.TableTypeMaterializedView, DBTableType: "MATERIALIZED VIEW", RowCount: nil},
+		{Name: "tbl", TableType: sqlz.TableTypeTable, DBTableType: "BASE TABLE", RowCount: new(int64(3))},
+		{Name: "vw", TableType: sqlz.TableTypeView, DBTableType: "VIEW", RowCount: new(int64(3))},
+		{Name: "vw_unfilled", TableType: sqlz.TableTypeView, DBTableType: "VIEW", RowCount: nil},
 	}
 	requireTable := func(want, got *metadata.Table) {
 		t.Helper()
@@ -182,10 +182,10 @@ func TestPostgres_SourceMetadata_Kinds(t *testing.T) {
 	// emptied again.
 	for _, tc := range []struct {
 		stmt string
-		want int64
+		want *int64 // Nil if unknown.
 	}{
-		{stmt: "REFRESH MATERIALIZED VIEW matvw_unfilled", want: 3},
-		{stmt: "REFRESH MATERIALIZED VIEW matvw_unfilled WITH NO DATA", want: -1},
+		{stmt: "REFRESH MATERIALIZED VIEW matvw_unfilled", want: new(int64(3))},
+		{stmt: "REFRESH MATERIALIZED VIEW matvw_unfilled WITH NO DATA", want: nil},
 	} {
 		exec(tc.stmt)
 		for _, name := range []string{"matvw_unfilled", "vw_unfilled"} {

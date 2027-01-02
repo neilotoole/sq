@@ -140,7 +140,7 @@ as a view, and lists it only if you have permission to read it.
 
 If a materialized view was created or refreshed `WITH NO DATA`, it isn't filled, and Postgres can't
 read it until you run `REFRESH MATERIALIZED VIEW`. Until then, `sq inspect` shows its columns, but its
-[`row_count`](/docs/inspect/table#table-row_count) is `-1`, which means unknown. The same goes for a
+[`row_count`](/docs/inspect/table#table-row_count) is `null`, which means unknown. The same goes for a
 view that reads it.
 
 [`sq diff --data`](/docs/diff#--data) can't compare a source that has one: it stops with an error.
@@ -162,7 +162,7 @@ available.
 ## Unknown row counts
 
 To count the rows of a view, `sq inspect` has to run its query. The
-[`row_count`](/docs/inspect/table#table-row_count) of a table or view is `-1`, which means unknown, if:
+[`row_count`](/docs/inspect/table#table-row_count) of a table or view is `null`, which means unknown, if:
 
 - Postgres isn't ready to read it. Examples are a [materialized view](#materialized-views) that isn't
   filled, and a view that calls `currval()` for a sequence that the session hasn't used.
@@ -191,5 +191,5 @@ make `sq inspect` fail.
 
 | Field       | Source                                                                           |
 | ----------- | -------------------------------------------------------------------------------- |
-| `row_count` | live `SELECT COUNT(*)`, or `-1` if it's [unknown](#unknown-row-counts)           |
+| `row_count` | live `SELECT COUNT(*)`, or `null` if it's [unknown](#unknown-row-counts)         |
 | `size`      | `pg_total_relation_size('tbl')` — table data plus its indexes and TOAST segments |

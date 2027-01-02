@@ -133,7 +133,7 @@ func TestTableMetadata(t *testing.T) {
 	n := func(i int64) *int64 { return &i }
 	require.Equal(t, &metadata.Table{
 		Name: "film", FQName: "proj.ds.film", TableType: sqlz.TableTypeTable, DBTableType: "TABLE",
-		RowCount: 1000, Size: &size, Comment: "Films",
+		RowCount: new(int64(1000)), Size: &size, Comment: "Films",
 		Columns: []*metadata.Column{
 			{
 				Name: "id", Position: 1, PrimaryKey: true, BaseType: "INT64", ColumnType: "INT64", Kind: kind.Int,
@@ -179,16 +179,16 @@ func TestTableMetadata_Types(t *testing.T) {
 		name     string
 		typ      string
 		wantType string
-		wantRows int64
+		wantRows *int64 // Nil if unknown.
 		wantSize *int64
 		wantView string
 	}{
-		{name: "table", typ: "TABLE", wantType: sqlz.TableTypeTable, wantRows: 10, wantSize: &size},
-		{name: "snapshot", typ: "SNAPSHOT", wantType: sqlz.TableTypeTable, wantRows: 10, wantSize: &size},
+		{name: "table", typ: "TABLE", wantType: sqlz.TableTypeTable, wantRows: new(int64(10)), wantSize: &size},
+		{name: "snapshot", typ: "SNAPSHOT", wantType: sqlz.TableTypeTable, wantRows: new(int64(10)), wantSize: &size},
 		// BigQuery reports 0 rows and bytes for these, which would be wrong.
-		{name: "external", typ: "EXTERNAL", wantType: sqlz.TableTypeTable, wantRows: -1},
-		{name: "view", typ: "VIEW", wantType: sqlz.TableTypeView, wantRows: -1, wantView: query},
-		{name: "mat_view", typ: "MATERIALIZED_VIEW", wantType: sqlz.TableTypeMaterializedView, wantRows: -1, wantView: query},
+		{name: "external", typ: "EXTERNAL", wantType: sqlz.TableTypeTable},
+		{name: "view", typ: "VIEW", wantType: sqlz.TableTypeView, wantView: query},
+		{name: "mat_view", typ: "MATERIALIZED_VIEW", wantType: sqlz.TableTypeMaterializedView, wantView: query},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -215,7 +215,7 @@ func TestTableMetadata_Types(t *testing.T) {
 
 			noCounts, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), tc.name, driver.NoRowCounts)
 			require.NoError(t, err)
-			got.RowCount = -1
+			got.RowCount = nil
 			require.Equal(t, got, noCounts)
 		})
 	}
@@ -225,7 +225,7 @@ func TestTableMetadata_Types(t *testing.T) {
 	f.handleTables(fakeTable("empty", "TABLE"))
 	got, err := openGrip(t, f, testSource()).TableMetadata(t.Context(), "empty", driver.WithRowCounts)
 	require.NoError(t, err)
-	require.Zero(t, got.RowCount)
+	require.Equal(t, new(int64(0)), got.RowCount)
 	require.NotNil(t, got.Size)
 	require.Zero(t, *got.Size)
 }
@@ -257,7 +257,7 @@ func TestSourceMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, got.TableNames(), noCounts.TableNames())
 	for _, tbl := range noCounts.Tables {
-		require.EqualValues(t, -1, tbl.RowCount, tbl.Name)
+		require.Nil(t, tbl.RowCount, tbl.Name)
 	}
 
 	overview, err := openGrip(t, f, src).SourceMetadata(t.Context(), true, driver.WithRowCounts)

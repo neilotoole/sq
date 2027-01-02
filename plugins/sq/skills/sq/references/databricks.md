@@ -109,7 +109,7 @@ connects to verify the source (starting a stopped warehouse); `--skip-verify` sk
   `time`; `TIMESTAMP` and `TIMESTAMP_NTZ` as `datetime`.
 - **`timezone`** (default UTC) sets how `TIMESTAMP` values are returned. `DATE` and
   `TIMESTAMP_NTZ` read back as stored.
-- **Row counts:** Delta tables only. Views and other tables show an empty `ROWS` cell (`-1` in JSON
+- **Row counts:** Delta tables only. Views and other tables show an empty `ROWS` cell (`null` in JSON
   and YAML). No source size and no column defaults. `CHECK` constraints only in single-table
   inspect (`sq inspect @dbx.tbl`). PK/FK constraints are informational in Databricks.
 - **`sq diff`** loads each table's metadata separately: a few statements per table, including a

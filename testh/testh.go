@@ -1463,7 +1463,7 @@ func (h *Helper) diffDBSnapshot(ctx context.Context, src *source.Source) ([]diff
 
 	tbls := make([]diffdb.Table, 0, len(md.Tables))
 	for _, tbl := range md.Tables {
-		tbls = append(tbls, diffdb.Table{Name: tbl.Name, RowCount: tbl.RowCount})
+		tbls = append(tbls, diffdb.Table{Name: tbl.Name, RowCount: lo.FromPtrOr(tbl.RowCount, -1)})
 	}
 	return tbls, nil
 }

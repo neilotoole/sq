@@ -326,12 +326,12 @@ type Table struct { //nolint:govet // field alignment
 	// description available. Omitted otherwise.
 	Definition string `json:"definition,omitempty" yaml:"definition,omitempty"`
 
-	// RowCount is the number of rows in the table. A value of -1 means
-	// the count is unknown: the driver didn't count the rows, for example
-	// because counting them would be too costly, or the count failed. The
-	// text table output shows an unknown count as an empty cell, the
-	// Markdown and HTML summaries omit it, and JSON and YAML output -1.
-	RowCount int64 `json:"row_count" yaml:"row_count"`
+	// RowCount is the number of rows in the table. It is null if the count is
+	// unknown: the driver didn't count the rows, for example because counting
+	// them would be too costly, or the count failed. The text table output
+	// shows an unknown count as an empty cell, and the Markdown and HTML
+	// summaries omit it.
+	RowCount *int64 `json:"row_count" yaml:"row_count"`
 
 	// Size is the physical size of the table in bytes. Omitted if unavailable.
 	Size *int64 `json:"size,omitempty" yaml:"size,omitempty"`
@@ -404,7 +404,7 @@ func (t *Table) Clone() *Table {
 		ViewDefinition: t.ViewDefinition,
 		Error:          t.Error,
 		Definition:     t.Definition,
-		RowCount:       t.RowCount,
+		RowCount:       clonePtr(t.RowCount),
 		Size:           clonePtr(t.Size),
 		Comment:        t.Comment,
 		Columns:        nil,

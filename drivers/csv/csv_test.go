@@ -335,7 +335,7 @@ func TestIngest_HeaderOnly(t *testing.T) {
 			require.NoError(t, tr.Exec("inspect", "--json", "@hdr.data"))
 			tblMeta := &metadata.Table{}
 			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
-			require.Equal(t, int64(0), tblMeta.RowCount)
+			require.Equal(t, new(int64(0)), tblMeta.RowCount)
 			require.Len(t, tblMeta.Columns, 2)
 			for i, wantName := range []string{"a", "b"} {
 				require.Equal(t, wantName, tblMeta.Columns[i].Name)
@@ -382,7 +382,7 @@ func TestIngest_SampleSizeOne(t *testing.T) {
 			require.NoError(t, tr.Exec("inspect", "--json", "@s1.data"))
 			tblMeta := &metadata.Table{}
 			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
-			require.Equal(t, tc.wantRows, tblMeta.RowCount)
+			require.Equal(t, new(tc.wantRows), tblMeta.RowCount)
 			require.Len(t, tblMeta.Columns, len(tc.wantKinds))
 			for i, wantKind := range tc.wantKinds {
 				require.Equal(t, wantKind, tblMeta.Columns[i].Kind, "column %s", tblMeta.Columns[i].Name)
@@ -1154,7 +1154,7 @@ func TestIngest_SampleSizeMax(t *testing.T) {
 			require.NoError(t, tr.Exec("inspect", "--json", "@max.data"))
 			tblMeta := &metadata.Table{}
 			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
-			require.Equal(t, tc.wantRows, tblMeta.RowCount)
+			require.Equal(t, new(tc.wantRows), tblMeta.RowCount)
 			require.Len(t, tblMeta.Columns, 2)
 			require.Equal(t, kind.Int, tblMeta.Columns[0].Kind)
 			require.Equal(t, kind.Text, tblMeta.Columns[1].Kind)

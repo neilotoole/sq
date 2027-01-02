@@ -75,10 +75,10 @@ func TestRenderSourceMeta2YAML_LocationRedaction(t *testing.T) {
 }
 
 // TestDiff_UnknownRowCount checks that when either table of a pair has a row
-// count of -1, which means unknown, row_count is omitted from both sides'
+// count of nil, which means unknown, row_count is omitted from both sides'
 // renders, and that a known zero is kept.
 func TestDiff_UnknownRowCount(t *testing.T) {
-	newTbl := func(rowCount int64) *metadata.Table {
+	newTbl := func(rowCount *int64) *metadata.Table {
 		return &metadata.Table{
 			Name: "actor", TableType: "table", RowCount: rowCount,
 			Columns: []*metadata.Column{{Name: "a", ColumnType: "int"}},
@@ -91,13 +91,13 @@ func TestDiff_UnknownRowCount(t *testing.T) {
 		show       bool
 		wantCounts bool
 	}{
-		{name: "left_unknown", md1: newTbl(-1), md2: newTbl(200), show: true, wantCounts: false},
-		{name: "right_unknown", md1: newTbl(200), md2: newTbl(-1), show: true, wantCounts: false},
-		{name: "both_unknown", md1: newTbl(-1), md2: newTbl(-1), show: true, wantCounts: false},
-		{name: "known_zero", md1: newTbl(0), md2: newTbl(200), show: true, wantCounts: true},
-		{name: "right_absent", md1: newTbl(0), md2: nil, show: true, wantCounts: true},
-		{name: "left_absent_right_unknown", md1: nil, md2: newTbl(-1), show: true, wantCounts: false},
-		{name: "counts_off", md1: newTbl(0), md2: newTbl(200), show: false, wantCounts: false},
+		{name: "left_unknown", md1: newTbl(nil), md2: newTbl(new(int64(200))), show: true, wantCounts: false},
+		{name: "right_unknown", md1: newTbl(new(int64(200))), md2: newTbl(nil), show: true, wantCounts: false},
+		{name: "both_unknown", md1: newTbl(nil), md2: newTbl(nil), show: true, wantCounts: false},
+		{name: "known_zero", md1: newTbl(new(int64(0))), md2: newTbl(new(int64(200))), show: true, wantCounts: true},
+		{name: "right_absent", md1: newTbl(new(int64(0))), md2: nil, show: true, wantCounts: true},
+		{name: "left_absent_right_unknown", md1: nil, md2: newTbl(nil), show: true, wantCounts: false},
+		{name: "counts_off", md1: newTbl(new(int64(0))), md2: newTbl(new(int64(200))), show: false, wantCounts: false},
 	}
 
 	for _, tc := range testCases {
@@ -108,14 +108,14 @@ func TestDiff_UnknownRowCount(t *testing.T) {
 				if body == "" {
 					continue // An absent table renders as empty.
 				}
-				require.NotContains(t, body, "row_count: -1", "side %d", i+1)
+				require.NotContains(t, body, "row_count: null", "side %d", i+1)
 				if tc.wantCounts {
 					require.Contains(t, body, "row_count:", "side %d", i+1)
 				} else {
 					require.NotContains(t, body, "row_count", "side %d", i+1)
 				}
 			}
-			if tc.wantCounts && tc.md1 != nil && tc.md1.RowCount == 0 {
+			if tc.wantCounts && tc.md1 != nil && *tc.md1.RowCount == 0 {
 				require.Contains(t, body1, "row_count: 0")
 			}
 		})
