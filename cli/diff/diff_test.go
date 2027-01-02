@@ -2470,6 +2470,143 @@ func TestDiff_Data_StableRead_Postgres_LockingView(t *testing.T) {
 	require.NoError(t, err, "got:\n%s", tr.Out.String())
 }
 
+// pgLockingDiffTimeout is the deadline for a same-source keyless Postgres diff
+// of views that lock rows. Concurrent FOR UPDATE reads of the same rows wait
+// on each other until the transaction ends, so a hang fails the test instead
+// of blocking the suite (sq#1772).
+const pgLockingDiffTimeout = 20 * time.Second
+
+// execDiffDataTimeout runs sq diff --data with a deadline, and fails the test
+// if the command does not return before it.
+func execDiffDataTimeout(t *testing.T, ctx context.Context, srcs []*source.Source, args ...string,
+) (out string, err error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, pgLockingDiffTimeout)
+	t.Cleanup(cancel)
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	for _, src := range srcs {
+		tr.Add(*src)
+	}
+	err = tr.Exec(append([]string{"diff", "--data"}, args...)...)
+	require.NoError(t, ctx.Err(), "diff --data did not finish before the deadline")
+	return tr.Out.String(), err
+}
+
+// TestDiff_Data_StableRead_Postgres_LockingView_ForUpdate verifies that a
+// self-diff of a keyless Postgres view that locks rows FOR UPDATE finishes.
+// Each keyless read holds its transaction until the query ends, so two
+// concurrent FOR UPDATE reads of the same rows wait on each other (sq#1772).
+func TestDiff_Data_StableRead_Postgres_LockingView_ForUpdate(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	tbl := stringz.UniqTableName("sq1772_tbl")
+	view := stringz.UniqTableName("sq1772_view")
+
+	th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
+	th.ExecSQL(src, `INSERT INTO "`+tbl+`" VALUES (1,'a'),(2,'b')`)
+	th.ExecSQL(src, `CREATE VIEW "`+view+`" AS SELECT * FROM "`+tbl+`" FOR UPDATE`)
+	t.Cleanup(func() { th.ExecSQL(src, `DROP VIEW IF EXISTS "`+view+`"`) })
+
+	_, err := execDiffDataTimeout(t, th.Context, []*source.Source{src},
+		src.Handle+"."+view, src.Handle+"."+view)
+	require.NoError(t, err)
+}
+
+// TestDiff_Data_StableRead_Postgres_LockingView_ForUpdate_ManyRows is
+// ForUpdate with more rows than the default record buffer, so a concurrent
+// read that filled the buffer would stop sending and keep its locks.
+func TestDiff_Data_StableRead_Postgres_LockingView_ForUpdate_ManyRows(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	tbl := stringz.UniqTableName("sq1772_many")
+	view := stringz.UniqTableName("sq1772_many_view")
+
+	th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
+	th.ExecSQL(src, `INSERT INTO "`+tbl+`" SELECT g, 'v' FROM generate_series(1, 1500) g`)
+	th.ExecSQL(src, `CREATE VIEW "`+view+`" AS SELECT * FROM "`+tbl+`" FOR UPDATE`)
+	t.Cleanup(func() { th.ExecSQL(src, `DROP VIEW IF EXISTS "`+view+`"`) })
+
+	_, err := execDiffDataTimeout(t, th.Context, []*source.Source{src},
+		src.Handle+"."+view, src.Handle+"."+view)
+	require.NoError(t, err)
+}
+
+// TestDiff_Data_StableRead_Postgres_LockingView_ForUpdate_TwoViews verifies
+// that two FOR UPDATE views over the same table finish a data diff.
+func TestDiff_Data_StableRead_Postgres_LockingView_ForUpdate_TwoViews(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	tbl := stringz.UniqTableName("sq1772_two")
+	left := stringz.UniqTableName("sq1772_left")
+	right := stringz.UniqTableName("sq1772_right")
+
+	th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
+	th.ExecSQL(src, `INSERT INTO "`+tbl+`" SELECT g, 'v' FROM generate_series(1, 1500) g`)
+	th.ExecSQL(src, `CREATE VIEW "`+left+`" AS SELECT * FROM "`+tbl+`" FOR UPDATE`)
+	t.Cleanup(func() { th.ExecSQL(src, `DROP VIEW IF EXISTS "`+left+`"`) })
+	th.ExecSQL(src, `CREATE VIEW "`+right+`" AS SELECT * FROM "`+tbl+`" FOR UPDATE`)
+	t.Cleanup(func() { th.ExecSQL(src, `DROP VIEW IF EXISTS "`+right+`"`) })
+
+	_, err := execDiffDataTimeout(t, th.Context, []*source.Source{src},
+		src.Handle+"."+left, src.Handle+"."+right)
+	require.NoError(t, err)
+}
+
+// TestDiff_Data_StableRead_Postgres_LockingView_ForUpdate_Stop verifies that
+// --stop 1 still finishes when more than the record buffer of rows remains:
+// the first side is read to the end so its locks are released, and the replay
+// of that buffer must observe the stop.
+func TestDiff_Data_StableRead_Postgres_LockingView_ForUpdate_Stop(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	tbl := stringz.UniqTableName("sq1772_stop")
+	left := stringz.UniqTableName("sq1772_stop_left")
+	right := stringz.UniqTableName("sq1772_stop_right")
+
+	th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
+	th.ExecSQL(src, `INSERT INTO "`+tbl+`" SELECT g, 'v' FROM generate_series(1, 1500) g`)
+	th.ExecSQL(src, `CREATE VIEW "`+left+`" AS SELECT id, v FROM "`+tbl+`" FOR UPDATE`)
+	t.Cleanup(func() { th.ExecSQL(src, `DROP VIEW IF EXISTS "`+left+`"`) })
+	th.ExecSQL(src, `CREATE VIEW "`+right+`" AS SELECT id, v || 'x' FROM "`+tbl+`" FOR UPDATE`)
+	t.Cleanup(func() { th.ExecSQL(src, `DROP VIEW IF EXISTS "`+right+`"`) })
+
+	out, err := execDiffDataTimeout(t, th.Context, []*source.Source{src},
+		"--stop", "1", "--unified", "0", src.Handle+"."+left, src.Handle+"."+right)
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err))
+	require.Contains(t, out, "stopped after 1")
+}
+
+// TestDiff_Data_StableRead_Postgres_KeylessAndHandles verifies that a keyless
+// Postgres data diff of two tables, and a keyless diff of the same tables on
+// two handles of that database, still succeed. Those reads stay concurrent.
+func TestDiff_Data_StableRead_Postgres_KeylessAndHandles(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	left := stringz.UniqTableName("sq1772_keyless_left")
+	right := stringz.UniqTableName("sq1772_keyless_right")
+	for _, tbl := range []string{left, right} {
+		th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
+		t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
+		th.ExecSQL(src, `INSERT INTO "`+tbl+`" VALUES (1,'a'),(2,'b')`)
+	}
+
+	_, err := execDiffDataTimeout(t, th.Context, []*source.Source{src},
+		src.Handle+"."+left, src.Handle+"."+right)
+	require.NoError(t, err)
+
+	src2 := *src
+	src2.Handle = "@sakila_pg2"
+	_, err = execDiffDataTimeout(t, th.Context, []*source.Source{src, &src2},
+		src.Handle+"."+left, src2.Handle+"."+right)
+	require.NoError(t, err)
+}
+
 // TestDiff_Data_StableRead_Postgres_Note verifies that a diff of two keyless
 // Postgres tables that differ ends with the positional note that includes the
 // same rows in a different order: a Postgres read is stable, but not sorted,

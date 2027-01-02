@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"slices"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
@@ -474,49 +476,38 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 		}
 
 		err := cfg.execDataQuery(dbCtx, q, sorted, td, txStmts, unsortedErr, rs)
-		switch {
-		case err == nil:
-		case notFoundAbsent(ctx, err, td, side):
+		notExist, err := cfg.classifyDataQueryErr(ctx, dbCtx, cancelFn, td, side, err)
+		if notExist {
 			// For diffing, it's ok if an absent table is not found: it's treated
 			// as empty. The query engine never invoked rs.Open, so signal
 			// end-of-data here, or the collation reports that the query
 			// returned no results.
 			log.Debug("Diff: table not found", lga.Table, td.String())
 			rs.signalNotExist()
-			err = nil
-		case errors.Is(err, errz.ErrStop) || errz.IsContextStop(dbCtx):
-			// We explicitly stopped the query, probably due to reaching the diff
-			// stop-after limit. The collation doesn't read rs after a stop, so
-			// the error couldn't be reported anyway: this case only keeps it
-			// out of the logs.
-			err = nil
-		default:
-			// The query failed, possibly before it executed.
-			err = wrapNotExist(ctx, err, td, side)
 		}
-
-		// Cancel the diff, and hand the error to rs, before logging, so that
-		// a slow log write doesn't hold them up.
-		cancelNow := err != nil && cfg.StopAfter <= 0
-		if cancelNow {
-			cancelFn(err)
-		}
+		// Hand the error to rs before logging, so that a slow log write
+		// doesn't hold it up.
 		rs.finish(err)
-		switch {
-		case err == nil || errz.IsErrContext(err):
-			// No need to generate logs for context errors; the cause will be
-			// logged elsewhere.
-		case cancelNow:
-			log.Error("Error executing query", lga.Table, td.String(), lga.Err, err)
-		default:
-			// The collation logs the error if it reports it.
-			log.Debug("Diff: query failed", lga.Table, td.String(), lga.Err, err)
-		}
+		cfg.logDataQueryErr(log, td, err)
 	}
 
-	startTableReads(&wg, streamLimit,
-		func() { query(td1, query1, sorted1, txStmts1, unsortedErr1, rs1, listed.left) },
-		func() { query(td2, query2, sorted2, txStmts2, unsortedErr2, rs2, listed.right) })
+	left := func() { query(td1, query1, sorted1, txStmts1, unsortedErr1, rs1, listed.left) }
+	right := func() { query(td2, query2, sorted2, txStmts2, unsortedErr2, rs2, listed.right) }
+	if cfg.serializeSameSourceKeylessPostgres(td1, td2, txStmts1, txStmts2) {
+		// A keyless Postgres read holds its transaction until rollback. Two
+		// concurrent FOR UPDATE reads of the same rows then wait on each
+		// other (sq#1772). Read the left side to the end first, so its locks
+		// are released, then stream the right side and replay the buffer.
+		startSequentialTableReads(&wg, streamLimit, func() {
+			cfg.readKeylessPostgresThenReplay(ctx, dbCtx, cancelFn, log, seqKeylessRead{
+				td: td1, query: query1, sorted: sorted1, txStmts: txStmts1,
+				unsortedErr: unsortedErr1, rs: rs1, side: listed.left,
+				errCh: errCh, recBufSize: recBufSize, right: right,
+			})
+		})
+	} else {
+		startTableReads(&wg, streamLimit, left, right)
+	}
 
 	// At this point, both of our DB query goroutines have kicked off. This next
 	// goroutine collates the records from rs1 and rs2 into record.Pair instances,
@@ -597,6 +588,220 @@ func startTableReads(wg *sync.WaitGroup, streamLimit *semaphore.Weighted, left, 
 		readers.Wait()
 		streamLimit.Release(1)
 	})
+}
+
+// startSequentialTableReads runs run, which reads the two sides one after the
+// other, and releases a reserved streaming slot when it returns.
+func startSequentialTableReads(wg *sync.WaitGroup, streamLimit *semaphore.Weighted, fn func()) {
+	if streamLimit == nil {
+		wg.Go(fn)
+		return
+	}
+	wg.Go(func() {
+		fn()
+		streamLimit.Release(1)
+	})
+}
+
+// serializeSameSourceKeylessPostgres reports whether the two table reads must
+// run one after the other: both tables are on the same Postgres source, and
+// each keyless read holds a transaction until rollback (non-empty TxStmts).
+// Diffs with a usable primary key, and diffs of two handles, stay concurrent.
+func (cfg *Config) serializeSameSourceKeylessPostgres(td1, td2 source.Table, txStmts1, txStmts2 []string) bool {
+	if td1.Handle != td2.Handle || len(txStmts1) == 0 || len(txStmts2) == 0 {
+		return false
+	}
+	return cfg.sourceDriverType(td1.Handle) == drivertype.Pg &&
+		cfg.sourceDriverType(td2.Handle) == drivertype.Pg
+}
+
+// sourceDriverType returns the driver type of handle, or drivertype.None if
+// the source can't be looked up.
+func (cfg *Config) sourceDriverType(handle string) drivertype.Type {
+	if cfg == nil || cfg.Run == nil || cfg.Run.Config == nil || cfg.Run.Config.Collection == nil {
+		return drivertype.None
+	}
+	src, err := cfg.Run.Config.Collection.Get(handle)
+	if err != nil || src == nil {
+		return drivertype.None
+	}
+	return src.Type()
+}
+
+// classifyDataQueryErr maps err, the error of a table-data query for td, the
+// way the concurrent query path does. A missing absent table is treated as
+// empty (notExist). A stop is not reported as a query error. If the error
+// must cancel the diff at once, classifyDataQueryErr does so via cancelFn.
+func (cfg *Config) classifyDataQueryErr(ctx, dbCtx context.Context, cancelFn context.CancelCauseFunc,
+	td source.Table, side *sideListing, err error,
+) (notExist bool, classified error) {
+	switch {
+	case err == nil:
+	case notFoundAbsent(ctx, err, td, side):
+		// For diffing, it's ok if an absent table is not found: it's treated
+		// as empty.
+		return true, nil
+	case errors.Is(err, errz.ErrStop) || errz.IsContextStop(dbCtx):
+		// We explicitly stopped the query, probably due to reaching the diff
+		// stop-after limit. The collation doesn't read rs after a stop, so
+		// the error couldn't be reported anyway: this case only keeps it
+		// out of the logs.
+		err = nil
+	default:
+		// The query failed, possibly before it executed.
+		err = wrapNotExist(ctx, err, td, side)
+	}
+
+	if err != nil && cfg.StopAfter <= 0 {
+		cancelFn(err)
+	}
+	return false, err
+}
+
+// logDataQueryErr logs err, a classified data-query error, as the concurrent
+// query path does.
+func (cfg *Config) logDataQueryErr(log *slog.Logger, td source.Table, err error) {
+	cancelNow := err != nil && cfg.StopAfter <= 0
+	switch {
+	case err == nil || errz.IsErrContext(err):
+		// No need to generate logs for context errors; the cause will be
+		// logged elsewhere.
+	case cancelNow:
+		log.Error("Error executing query", lga.Table, td.String(), lga.Err, err)
+	default:
+		// The collation logs the error if it reports it.
+		log.Debug("Diff: query failed", lga.Table, td.String(), lga.Err, err)
+	}
+}
+
+// seqKeylessRead is the left-side read of a same-source keyless Postgres
+// diff, plus the right-side query to start after that read ends.
+type seqKeylessRead struct {
+	unsortedErr error
+	side        *sideListing
+	rs          *dbResults
+	right       func()
+	errCh       chan error
+	td          source.Table
+	query       string
+	txStmts     []string
+	recBufSize  int
+	sorted      bool
+}
+
+// readKeylessPostgresThenReplay reads the left side into memory until its
+// query and transaction end, then starts the right side and replays the left
+// records into the left dbResults. finish of the left side happens only after
+// the replay, so peerErr still counts unread records with len(recCh).
+func (cfg *Config) readKeylessPostgresThenReplay(ctx, dbCtx context.Context,
+	cancelFn context.CancelCauseFunc, log *slog.Logger, rd seqKeylessRead,
+) {
+	buf := newRecBuffer(rd.errCh, rd.recBufSize)
+	var err1 error
+	var notExist1 bool
+	switch {
+	case rd.side.confirmedMissing || rd.side.probeErr != nil:
+		notExist1 = true
+	default:
+		err1 = cfg.execDataQuery(dbCtx, rd.query, rd.sorted, rd.td, rd.txStmts, rd.unsortedErr, buf)
+		buf.wait()
+		notExist1, err1 = cfg.classifyDataQueryErr(ctx, dbCtx, cancelFn, rd.td, rd.side, err1)
+		if notExist1 {
+			log.Debug("Diff: table not found", lga.Table, rd.td.String())
+		} else {
+			cfg.logDataQueryErr(log, rd.td, err1)
+		}
+	}
+
+	var readers sync.WaitGroup
+	readers.Go(rd.right)
+	readers.Go(func() {
+		replayBufferedResults(ctx, dbCtx, rd.rs, buf, err1, notExist1)
+	})
+	readers.Wait()
+}
+
+// recBuffer is a libsq.RecordWriter that keeps every record in memory. A
+// same-source keyless Postgres diff uses it for the first side, so that
+// query can finish, and release its row locks, before the second side starts.
+type recBuffer struct {
+	errCh   chan error
+	recCh   chan record.Record
+	done    chan struct{}
+	recMeta record.Meta
+	recs    []record.Record
+	opened  bool
+}
+
+var _ libsq.RecordWriter = (*recBuffer)(nil)
+
+func newRecBuffer(errCh chan error, bufSize int) *recBuffer {
+	if bufSize < 1 {
+		bufSize = 1
+	}
+	return &recBuffer{
+		errCh: errCh,
+		recCh: make(chan record.Record, bufSize),
+		done:  make(chan struct{}),
+	}
+}
+
+// Open implements libsq.RecordWriter.
+func (b *recBuffer) Open(_ context.Context, _ context.CancelFunc, recMeta record.Meta,
+) (recCh chan<- record.Record, errCh <-chan error, err error) {
+	b.recMeta = recMeta
+	b.opened = true
+	go func() {
+		defer close(b.done)
+		for rec := range b.recCh {
+			b.recs = append(b.recs, rec)
+		}
+	}()
+	return b.recCh, b.errCh, nil
+}
+
+// Wait implements libsq.RecordWriter. It isn't invoked.
+func (b *recBuffer) Wait() (written int64, err error) {
+	return 0, nil
+}
+
+// wait blocks until the drain of Open has received every record. The query
+// engine closes the record channel before ExecSLQ returns.
+func (b *recBuffer) wait() {
+	if !b.opened {
+		return
+	}
+	<-b.done
+}
+
+// replayBufferedResults sends buf's records to rs, then finishes rs. Each
+// send observes ctx and dbCtx, so a --stop that fills rs.recCh cannot leave
+// the replay blocked. finish runs only after the replay ends or is canceled.
+func replayBufferedResults(ctx, dbCtx context.Context, rs *dbResults, buf *recBuffer, err error, notExist bool) {
+	defer rs.finish(err)
+	if notExist {
+		rs.signalNotExist()
+		return
+	}
+	if !buf.opened {
+		return
+	}
+
+	recCh, _, openErr := rs.Open(ctx, nil, buf.recMeta)
+	if openErr != nil {
+		return
+	}
+	defer close(recCh)
+
+	for _, rec := range buf.recs {
+		select {
+		case <-ctx.Done():
+			return
+		case <-dbCtx.Done():
+			return
+		case recCh <- rec:
+		}
+	}
 }
 
 // newDataQueryContext creates a read-only context for one query. The pipeline
@@ -1403,7 +1608,7 @@ func writeNote(doc *diffdoc.HunkDoc, note string) error {
 // that exceeds a server limit, may not name the table.
 // If unsortedErr is set, the read fails with that error if td has any rows.
 func (cfg *Config) execDataQuery(ctx context.Context, query string, sorted bool,
-	td source.Table, txStmts []string, unsortedErr error, rs *dbResults,
+	td source.Table, txStmts []string, unsortedErr error, rs libsq.RecordWriter,
 ) error {
 	qc := cfg.newDataQueryContext(txStmts)
 	if unsortedErr != nil {
@@ -1514,7 +1719,7 @@ func probeQuery(ctx context.Context, qc *libsq.QueryContext, query string) (reco
 // and its own error may not name td. A table that doesn't exist needs no
 // order either, so its error is returned as is, as from any read.
 func readUnsorted(ctx context.Context, qc *libsq.QueryContext, query string, td source.Table,
-	unsortedErr error, rs *dbResults,
+	unsortedErr error, rs libsq.RecordWriter,
 ) error {
 	readCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
