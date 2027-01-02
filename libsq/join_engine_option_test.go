@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -148,8 +149,13 @@ func TestJoin_duckDBInexact(t *testing.T) {
 		{name: "date_text", tbl: "v DATETIME(6)", vals: "('2024-1-2')", wantErr: "can't hold 2024-1-2 exactly"},
 		{name: "date_empty", tbl: "v DATETIME(6)", vals: "('')", wantErr: "@l: column {v}: the scratch database"},
 		{
-			name: "date_text_offset", tbl: "v DATETIME(6)", vals: "('2024-01-02 03:04:05+05')",
-			wantErr: "can't hold 2024-01-02 03:04:05+05 exactly",
+			name: "date_offset", tbl: "v DATETIME(6)", vals: "('2024-01-02 03:04:05+05')",
+			want: []any{time.Date(2024, 1, 1, 22, 4, 5, 0, time.UTC)},
+		},
+		{
+			// DuckDB would ignore the time zone's name.
+			name: "date_text_zone", tbl: "v DATETIME(6)", vals: "('2024-01-02 03:04:05 EST')",
+			wantErr: "can't hold 2024-01-02 03:04:05 EST exactly",
 		},
 		{
 			name: "invalid_utf8", tbl: "v TEXT", vals: "(cast(x'ff61' AS TEXT))",
