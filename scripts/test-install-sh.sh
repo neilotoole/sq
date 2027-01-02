@@ -746,9 +746,10 @@ want_sq "$old_version"
 '
     ;;
   apt-old-list)
-    # Our repo has sqio, but apt's own package list is from when it only had the
-    # empty one, and apt update fails, as it does while another program has the lock.
-    # install.sh must not install the empty package.
+    # apt update fails, as it does while another program has the lock, and apt's
+    # package list is old. First, it's from when our repo only had the empty sqio,
+    # which install.sh must not install. Then it's from before a new release, and
+    # install.sh must not succeed with the old version.
     image=debian:stable
     apt_repo=local
     script="$apt_helpers"'
@@ -760,17 +761,25 @@ rm -rf /var/lib/apt/lists/*
 state old
 apt-cache madison sqio | grep -q " 0\.0\.1 " || fail "no placeholder, so the case tests nothing"
 curl -fsS https://pkg.sq.io/state/new
-cat > /usr/local/bin/apt <<"EOF"
+cat > /tmp/apt <<"EOF"
 #!/bin/sh
 [ "$1" != update ] || exit 100
 exec /usr/bin/apt "$@"
 EOF
-chmod +x /usr/local/bin/apt
-install_must_fail "apt has no release of sqio to install"
+chmod +x /tmp/apt
+cp /tmp/apt /usr/local/bin/apt
+install_must_fail "apt can.t install sqio 0\.63\.0 from"
 want_debs ""
 rm /usr/local/bin/apt
 apt_install
 want_moved 0.63.0
+curl -fsS https://pkg.sq.io/state/later
+cp /tmp/apt /usr/local/bin/apt
+install_must_fail "apt can.t install sqio 0\.64\.0 from"
+want_debs "sqio=0.63.0"
+rm /usr/local/bin/apt
+apt_install
+want_moved 0.64.0
 '
     ;;
   apt-modernized)

@@ -246,16 +246,17 @@ EOF
     fi
   fi
 
-  # Our repo works, so go on if only another one is broken, as above.
+  # Go on if this fails, as above. Our repo works, so another one can be broken, or
+  # another program can have the lock.
   apt update -y || true
 
-  # If that failed, apt's package list can be from before v0.63.0, with only the
-  # empty package. Check the version that apt would install, or keep: if sqio is
-  # already installed, and is newer than our repo's, such as a release .deb, apt
-  # keeps it. Without LC_ALL, apt translates "Candidate".
+  # If that failed, apt uses its old package list, which can lack the version that we
+  # found, or only have the empty package. Check the version that apt would install,
+  # or keep: if sqio is already installed, and is newer than our repo's, such as a
+  # release .deb, apt keeps it. Without LC_ALL, apt translates "Candidate".
   candidate=$(LC_ALL=C apt-cache policy sqio | awk '$1 == "Candidate:" && $2 != "(none)" { print $2 }')
-  if [ -z "$candidate" ] || dpkg --compare-versions "$candidate" lt 0.63.0; then
-    printf "apt has no release of sqio to install from https://pkg.sq.io/apt\n" >&2
+  if [ -z "$candidate" ] || dpkg --compare-versions "$candidate" lt "$sqio_version"; then
+    printf "apt can't install sqio %s from https://pkg.sq.io/apt\n" "$sqio_version" >&2
     exit 1
   fi
 
