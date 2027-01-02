@@ -398,7 +398,7 @@ In the formats that end in `MST` above, or have it before the year, `sq` knows t
 If a column has any other abbreviation, such as `IST` or `CET`, its kind is `text`. Many
 abbreviations are used for more than one zone: `IST` can be the time in India, Ireland or Israel.
 `CST` is always US Central Time, not China Standard Time. To avoid any doubt, write the offset in
-the data, such as `+0530`.
+the data, such as `Mon, 02 Jan 2006 15:04:05 +0530`.
 
 {{< alert icon="👉" >}}
 If a `datetime` format does not specify a timezone/offset, the value is
