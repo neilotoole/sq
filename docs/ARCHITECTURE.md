@@ -248,7 +248,7 @@ classDiagram
      Document drivers (csv, json, xlsx)
      implement Driver only"
     note for `tablew.recordWriter` "One of the output formats:
-     text, json, jsona, jsonl, csv, tsv,
+     text, vertical, json, jsona, jsonl, csv, tsv,
      yaml, html, xml, xlsx, markdown, raw"
     note for `libsq.RecordWriter` "Async record output via channels;
      output.RecordWriterAdapter wraps an

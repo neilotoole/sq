@@ -47,6 +47,7 @@ Output flags:
   -t, --text         Output text
   -h, --header       Print header row (default true)
   -H, --no-header    Don't print header row
+  -G, --vertical     Output one column per line
   -j, --json         Output JSON
   -A, --jsona        Output LF-delimited JSON arrays
   -J, --jsonl        Output LF-delimited JSON objects

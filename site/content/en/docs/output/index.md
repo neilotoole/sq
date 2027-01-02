@@ -23,20 +23,21 @@ database.
 
 ## Formats
 
-| Format                  | Flag           | Use it for                                         |
-| ----------------------- | -------------- | -------------------------------------------------- |
-| [`text`](#text)         | `--text` `-t`  | Reading in the terminal. This is the default.      |
-| [`json`](#json)         | `--json` `-j`  | Scripts, and tools such as jq                      |
-| [`jsonl`](#jsonl)       | `--jsonl` `-J` | JSON with one object per line, such as for logs    |
-| [`jsona`](#jsona)       | `--jsona` `-A` | JSON with one array per line, without column names |
-| [`csv`](#csv-tsv)       | `--csv` `-C`   | Spreadsheets and data tools                        |
-| [`tsv`](#csv-tsv)       | `--tsv`        | The same, but separated by tabs                    |
-| [`xlsx`](#xlsx)         | `--xlsx` `-x`  | Microsoft Excel                                    |
-| [`markdown`](#markdown) | `--markdown`   | A table in a document, or a GitHub comment         |
-| [`html`](#html)         | `--html`       | A table on a web page                              |
-| [`xml`](#xml)           | `--xml`        | Tools that need XML                                |
-| [`yaml`](#yaml)         | `--yaml` `-y`  | YAML files, or output that's easy to read          |
-| [`raw`](#raw)           | `--raw` `-r`   | Binary data, such as an image or a PDF             |
+| Format                  | Flag              | Use it for                                         |
+| ----------------------- | ----------------- | -------------------------------------------------- |
+| [`text`](#text)         | `--text` `-t`     | Reading in the terminal. This is the default.      |
+| [`vertical`](#vertical) | `--vertical` `-G` | Reading rows that are too wide for the terminal    |
+| [`json`](#json)         | `--json` `-j`     | Scripts, and tools such as jq                      |
+| [`jsonl`](#jsonl)       | `--jsonl` `-J`    | JSON with one object per line, such as for logs    |
+| [`jsona`](#jsona)       | `--jsona` `-A`    | JSON with one array per line, without column names |
+| [`csv`](#csv-tsv)       | `--csv` `-C`      | Spreadsheets and data tools                        |
+| [`tsv`](#csv-tsv)       | `--tsv`           | The same, but separated by tabs                    |
+| [`xlsx`](#xlsx)         | `--xlsx` `-x`     | Microsoft Excel                                    |
+| [`markdown`](#markdown) | `--markdown`      | A table in a document, or a GitHub comment         |
+| [`html`](#html)         | `--html`          | A table on a web page                              |
+| [`xml`](#xml)           | `--xml`           | Tools that need XML                                |
+| [`yaml`](#yaml)         | `--yaml` `-y`     | YAML files, or output that's easy to read          |
+| [`raw`](#raw)           | `--raw` `-r`      | Binary data, such as an image or a PDF             |
 
 Instead of a flag such as `--json`, you can use `--format json` (`-f json`). To change the default
 format, set the [`format`](/docs/config#format) option:
@@ -60,6 +61,40 @@ actor_id  first_name  last_name  last_update
 1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
 2         NICK        WAHLBERG   2006-02-15T04:34:33Z
 ```
+
+### vertical
+
+If a table has many columns, each row wraps in the terminal, and it's hard to tell which value belongs
+to which column. `--vertical` (`-G`) prints one column per line instead, with a blank line between
+rows:
+
+```shell
+$ sq --vertical '.customer | .[0:2]'
+customer_id  1
+store_id     1
+first_name   MARY
+last_name    SMITH
+email        MARY.SMITH@sakilacustomer.org
+address_id   5
+active       1
+create_date  2006-02-14T22:04:36Z
+last_update  2006-02-15T04:57:20Z
+
+customer_id  2
+store_id     1
+first_name   PATRICIA
+last_name    JOHNSON
+email        PATRICIA.JOHNSON@sakilacustomer.org
+address_id   6
+active       1
+create_date  2006-02-14T22:04:36Z
+last_update  2006-02-15T04:57:20Z
+```
+
+It's like `\G` in MySQL, or `\x` in `psql`. Values look the same as in [`text`](#text). To use it in a
+script, choose a format such as [`json`](#json), which is easier to parse.
+
+With [`sq diff --data`](/docs/diff#--format), it shows only the columns that changed.
 
 ### json
 
@@ -230,7 +265,7 @@ Each format shows `NULL` in its own way:
 
 | Format                           | `NULL` value                               |
 | -------------------------------- | ------------------------------------------ |
-| `text`                           | `NULL`                                     |
+| `text`, `vertical`               | `NULL`                                     |
 | `json`, `jsonl`, `jsona`, `yaml` | `null`                                     |
 | `csv`, `tsv`                     | An empty field, the same as for empty text |
 | `xlsx`                           | An empty cell                              |
@@ -325,6 +360,8 @@ $ sq '.actor | .[0:2]' --no-header
 1  PENELOPE  GUINESS   2006-02-15T04:34:33Z
 2  NICK      WAHLBERG  2006-02-15T04:34:33Z
 ```
+
+`--no-header` also leaves out the column names in `vertical`, and prints only the values.
 
 If you've turned the header off in the [config](/docs/config#header), `--header` (`-h`) prints it.
 
