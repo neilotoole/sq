@@ -264,11 +264,11 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   run a newer push cancelled isn't left with a failed `ci-ok`.
 - `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
   over the workflows with the same pinned ShellCheck binary for inline scripts. The job also runs
-  the hermetic shell script tests, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
-  changed files only on a PR), and golangci-lint on the main module, `tools/jsonschemer` and `tools/ml`. All
-  three use the prebuilt binary that `golangci-lint-action` installs, and the action
-  caches their results between runs. Vacuum is a prebuilt binary too. Compiling either tool from
-  source adds minutes to the job.
+  the hermetic shell script tests (`make lint-script-tests`), the Go import-grouping check
+  (`scripts/fmt-go-imports.sh`, changed files only on a PR), and golangci-lint on the main module,
+  `tools/jsonschemer` and `tools/ml`. All three use the prebuilt binary that `golangci-lint-action`
+  installs, and the action caches their results between runs. Vacuum is a prebuilt binary too.
+  Compiling either tool from source adds minutes to the job.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags (see
   [Why six GoReleaser configs](#why-six-goreleaser-configs)). `binaries-darwin` also
   [signs and notarizes](#macos-signing-and-notarization) its binaries.
@@ -760,7 +760,7 @@ The inputs are:
 
 If you make something else affect the archive, add it to `pack_inputs` in the script.
 `scripts/publish-clickhouse-source_test.sh` covers these cases with a stubbed `regctl`, and runs in
-`make lint` and the `lint` job.
+`make lint-script-tests` and the `lint` job.
 
 The [Docker CLI installer](../packages/docker/alpine-cli-tools-install.sh) downloads
 full-image archives using the versions and checksums in
@@ -877,7 +877,7 @@ from another branch writes only the summary. Packages being behind doesn't fail 
 the check itself breaking does.
 
 Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). The hermetic
-`scripts/repology-check_test.sh` runs in `make lint` and the `lint` job.
+`scripts/repology-check_test.sh` runs in `make lint-script-tests` and the `lint` job.
 
 ## Quality, security, supply chain
 

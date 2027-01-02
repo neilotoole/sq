@@ -353,7 +353,7 @@ func TestScript_ChildrenUnknown(t *testing.T) {
 	rows, err := conn.QueryContext(t.Context(), "BEGIN END")
 	require.NoError(t, err)
 	require.Len(t, scanAll(t, rows), 1)
-	require.Zero(t, s.affected())
+	require.Equal(t, dialect.RowsAffectedUnsupported, s.affected())
 	end(t.Context())
 }
 

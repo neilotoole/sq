@@ -147,7 +147,7 @@ func TestCmdSQL_Arg_Block(t *testing.T) {
 		{"set", "SET @a = ';'", "0 rows affected\n"},
 		{
 			"set_statement_into", "SET STATEMENT max_statement_time=60 FOR SELECT 1 INTO @a",
-			"rows affected: unsupported\n",
+			"0 rows affected\n",
 		},
 		{
 			"set_statement_parens", "SET STATEMENT max_statement_time=60 FOR (SELECT 1) INTO @a",
