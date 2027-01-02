@@ -9,8 +9,8 @@ upgrade.
 ## Unreleased
 
 Every command now starts faster, and [diagrams](https://sq.io/docs/inspect/diagrams) have a new
-look. In JSON output, a count that `sq` doesn't know is now `null`, not `-1`. The
-[JSON Schemas](https://sq.io/docs/jsonschema) have a new revision (`rev6`), which also adds
+look. In JSON output, a count that `sq` doesn't know is now `null`, not a `-1` sentinel as before.
+The [JSON Schemas](https://sq.io/docs/jsonschema) have a new revision (`rev6`), which also adds
 [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
 [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate).
 
