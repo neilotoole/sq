@@ -2232,11 +2232,27 @@
     "result": "ok"
   },
   {
+    "query": ".nan | .x",
+    "result": "ok"
+  },
+  {
+    "query": ".nan | sum(.x)",
+    "result": "ok"
+  },
+  {
     "query": ".orders | count",
     "result": "ok"
   },
   {
     "query": ".out | count",
+    "result": "ok"
+  },
+  {
+    "query": ".overflow | sum(.x)",
+    "result": "ok"
+  },
+  {
+    "query": ".overflow | sum(.x):total",
     "result": "ok"
   },
   {
@@ -3056,7 +3072,35 @@
     "result": "line 1, col 1: unexpected '@'"
   },
   {
+    "query": "@@ -1 +1 @@\n-a\n+b\n",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
     "query": "@@ -1,2 +1 @@",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -2 +2 @@",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -2 +2 @@\n-@@ -1 +1 @@\n+@@ -2 +2 @@\n",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -2 +2 @@\n-a\n\\ No newline at end of file\n+b\n\\ No newline at end of file\n",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -2 +2,3 @@\n-a\n+b\n+c\n+d\n@@ -8,2 +99,2 @@\n e\n-f\n+g\n",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -4 +4 @@\n+a\n",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -4 +4,2 @@\n+a\n+b\n",
     "result": "line 1, col 1: unexpected '@'"
   },
   {
@@ -3065,6 +3109,18 @@
   },
   {
     "query": "@@ -44,7 +44,7 @@",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -5 +5 @@\n+a\n",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -5 +5 @@\n-a\n",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -5 +5,2 @@\n+b\n+a\n",
     "result": "line 1, col 1: unexpected '@'"
   },
   {
@@ -6796,11 +6852,11 @@
     "result": "ok"
   },
   {
-    "query": "@sakila | .customer | join(.address, .address_id) | .customer.customer_id, .address.address_id | .[0:5] | join(.address, .address.address_id) | .address.address",
+    "query": "@sakila | .customer | join(.address, .address_id) | order_by(.customer.customer_id) | .customer.customer_id, .address.address_id | .[0:5] | join(.address, .address.address_id) | .address.address",
     "result": "ok"
   },
   {
-    "query": "@sakila | .customer | join(.address, .address_id) | .customer.customer_id, .customer.address_id | .[0:5] | join(.address, .customer.address_id) | .address.address",
+    "query": "@sakila | .customer | join(.address, .address_id) | order_by(.customer.customer_id) | .customer.customer_id, .customer.address_id | .[0:5] | join(.address, .customer.address_id) | .address.address",
     "result": "ok"
   },
   {
@@ -8637,6 +8693,10 @@
   },
   {
     "query": "@stdin.data | .first_name, .last_name | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": "@times.t | .t | .[0:1]",
     "result": "ok"
   },
   {
