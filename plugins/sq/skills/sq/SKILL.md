@@ -116,8 +116,8 @@ It stops at the first error, whose message has the line number, and adds no tran
 Default output is a text table. Format flags: `-j` JSON, `-J` JSON Lines, `-A`
 JSON arrays, `-C` CSV, `--tsv`, `-y` YAML, `--xml`, `--markdown`, `--html`,
 `-x` XLSX, `-r` raw, `--vertical` one column per line, so that a person can read
-wide rows; `-H` drops the header row, `-c` compacts, `-o FILE` writes to a file. See
-[Output](https://sq.io/docs/output/).
+wide rows; `-H` drops the header row (but not the names in `--vertical`), `-c` compacts,
+`-o FILE` writes to a file. See [Output](https://sq.io/docs/output/).
 
 ```shell
 sq -j '@sakila.actor | .[0:5]'                              # JSON for parsing

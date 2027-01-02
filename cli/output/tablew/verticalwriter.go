@@ -20,8 +20,9 @@ var _ output.NewRecordWriterFunc = NewVerticalRecordWriter
 // verticalGap is the space between a column name and its value.
 const verticalGap = "  "
 
-// verticalNameReplacer keeps a column name on one line. A name can have a line
-// break if it's the text of an expression, as in SQLite.
+// verticalNameReplacer keeps a column name on one line, and its width known, by
+// replacing line breaks and tabs. A name can have them if it's the text of an
+// expression, as in SQLite.
 var verticalNameReplacer = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 
 // verticalWriter implements output.RecordWriter for the "vertical" format. It
@@ -43,7 +44,8 @@ type verticalWriter struct {
 	out io.Writer
 	tbl *table
 
-	// indent is what goes before the second and later lines of a value.
+	// indent is what goes before the second and later lines of a value. Each of
+	// pads is the end of it.
 	indent string
 
 	// names has each column's styled name.
@@ -81,11 +83,11 @@ func (w *verticalWriter) Open(_ context.Context, recMeta record.Meta) error {
 
 	w.names = make([]string, len(names))
 	w.pads = make([]string, len(names))
+	w.indent = strings.Repeat(" ", maxWidth) + verticalGap
 	for i := range names {
 		w.names[i] = w.tbl.pr.Header.Sprint(names[i])
-		w.pads[i] = strings.Repeat(" ", maxWidth-widths[i]) + verticalGap
+		w.pads[i] = w.indent[widths[i]:]
 	}
-	w.indent = strings.Repeat(" ", maxWidth) + verticalGap
 	return nil
 }
 
@@ -96,7 +98,7 @@ func (w *verticalWriter) WriteRecords(ctx context.Context, recs []record.Record)
 
 	for _, rec := range recs {
 		if ctx.Err() != nil {
-			return errz.Err(context.Cause(ctx))
+			return ctx.Err()
 		}
 
 		if w.hasRecords {

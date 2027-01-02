@@ -91,8 +91,9 @@ create_date  2006-02-14T22:04:36Z
 last_update  2006-02-15T04:57:20Z
 ```
 
-It's like `\G` in MySQL, or `\x` in `psql`. Values look the same as in [`text`](#text). To use it in a
-script, choose a format such as [`json`](#json), which is easier to parse.
+It's like `\G` in MySQL, or `\x` in `psql`. `NULL`, numbers, dates and binary values look the
+same as in [`text`](#text). Spaces at the start of a value are kept. For a script, use a format such
+as [`json`](#json), which is easier to parse.
 
 ### json
 

@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,18 +24,23 @@ first_name  NICK
 
 	testCases := []struct {
 		name   string
-		config bool
+		config []string // config has the key and value of each option to set.
 		args   []string
 		want   string
 	}{
 		{name: "flag", args: []string{"--vertical"}, want: want},
 		{name: "format", args: []string{"--format", "vertical"}, want: want},
-		{name: "config", config: true, want: want},
+		{name: "config", config: []string{"format", "vertical"}, want: want},
 		// The names are always printed.
 		{name: "no_header", args: []string{"--vertical", "--no-header"}, want: want},
 		{
+			name:   "no_header_config",
+			config: []string{"format", "vertical", "header", "false"},
+			want:   want,
+		},
+		{
 			name:   "flag_overrides_config",
-			config: true,
+			config: []string{"format", "vertical"},
 			args:   []string{"--csv"},
 			want:   "actor_id,first_name\n1,PENELOPE\n2,NICK\n",
 		},
@@ -45,8 +51,8 @@ first_name  NICK
 			t.Parallel()
 			th := testh.New(t)
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*th.Source(sakila.SL3))
-			if tc.config {
-				require.NoError(t, tr.Exec("config", "set", "format", "vertical"))
+			for kv := range slices.Chunk(tc.config, 2) {
+				require.NoError(t, tr.Exec("config", "set", kv[0], kv[1]))
 				tr.Reset()
 			}
 

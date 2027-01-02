@@ -160,6 +160,8 @@ What separates the results depends on the [format](/docs/output):
 | `--json`            | Each is an array of its own. The summary is JSON too    |
 | `--yaml`            | Separated by `---`                                      |
 | `--html` or `--xml` | Each is a document of its own                           |
+| `--markdown`        | Separated by a blank line                               |
+| `--vertical`        | Separated by a blank line, as the rows are              |
 | `--xlsx`            | Each is a worksheet: `data`, `data2`, `data3` and so on |
 
 The number of affected rows is the sum of what the database reports for each statement. It includes

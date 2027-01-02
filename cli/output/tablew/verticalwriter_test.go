@@ -2,6 +2,7 @@ package tablew_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -183,6 +184,40 @@ func TestVerticalRecordWriter_Flush(t *testing.T) {
 	require.Equal(t, "a  x\n\na  y\n", buf.String())
 	require.NoError(t, w.Close(ctx))
 	require.Equal(t, "a  x\n\na  y\n", buf.String())
+}
+
+// TestVerticalRecordWriter_FlushThreshold checks that a large batch is written
+// in parts, and not held until the end.
+func TestVerticalRecordWriter_FlushThreshold(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	pr.FlushThreshold = 10 // The second record goes past it.
+	ctx := t.Context()
+	var buf bytes.Buffer
+
+	w := tablew.NewVerticalRecordWriter(&buf, pr)
+	require.NoError(t, w.Open(ctx, testh.NewRecordMeta([]string{"a"}, []kind.Kind{kind.Text})))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{"1"}, {"2"}, {"3"}}))
+	require.Equal(t, "a  1\n\na  2\n", buf.String())
+	require.NoError(t, w.Close(ctx))
+	require.Equal(t, "a  1\n\na  2\n\na  3\n", buf.String())
+}
+
+// TestVerticalRecordWriter_Canceled checks that no more records are written
+// after the context is canceled.
+func TestVerticalRecordWriter_Canceled(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	ctx, cancel := context.WithCancel(t.Context())
+	var buf bytes.Buffer
+
+	w := tablew.NewVerticalRecordWriter(&buf, pr)
+	require.NoError(t, w.Open(ctx, testh.NewRecordMeta([]string{"a"}, []kind.Kind{kind.Text})))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{"1"}}))
+	cancel()
+	require.ErrorIs(t, w.WriteRecords(ctx, []record.Record{{"2"}}), context.Canceled)
+	require.NoError(t, w.Close(ctx))
+	require.Equal(t, "a  1\n", buf.String())
 }
 
 type failWriter struct{ err error }
