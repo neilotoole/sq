@@ -305,15 +305,19 @@ func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 		// the message for stack output, leaving context errors untouched.
 		return nil, errz.Err(scrubQueryError(c.dsn, err))
 	}
-	if !c.queryOnly {
-		return conn, nil
+	if c.queryOnly {
+		if err = setQueryOnly(ctx, conn); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
 	}
 
-	if err = setQueryOnly(ctx, conn); err != nil {
+	wrapped, err := wrapConn(conn, c.dsn)
+	if err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
-	return conn, nil
+	return wrapped, nil
 }
 
 // setQueryOnly sets query_only on conn, and then refuses SQL that would turn it

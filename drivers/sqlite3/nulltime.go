@@ -18,9 +18,10 @@ var rtypeNullTime = reflect.TypeFor[nullTime]()
 // nullTime is the scan destination for SQLite columns mapped to a time kind
 // (kind.Datetime, kind.Date). It exists because mattn/go-sqlite3 only converts
 // a cell to time.Time when the column's declared type is exactly "date",
-// "datetime", or "timestamp" — it does not strip a parameterized suffix such
+// "datetime", or "timestamp": it does not strip a parameterized suffix such
 // as "datetime(6)" (as written by Rails). For such columns mattn returns the
-// raw string or int instead, which cannot scan into *sql.NullTime, producing:
+// raw string or int instead. For the exact types, wrappedRows returns the raw
+// string if it isn't a date. Neither can scan into *sql.NullTime, producing:
 //
 //	unsupported Scan, storing driver.Value type string into type *time.Time
 //
@@ -69,18 +70,27 @@ func (n *nullTime) Scan(src any) error {
 	}
 }
 
-// scanText parses s using mattn's SQLiteTimestampFormats, the same set mattn
-// applies to exact-match date/datetime/timestamp columns. On success the value
-// resolves to a time.Time; otherwise the raw text is preserved in String.
+// scanText parses s using parseTimeText. On success the value resolves to a
+// time.Time; otherwise the raw text is preserved in String.
 func (n *nullTime) scanText(s string) {
-	trimmed := strings.TrimSuffix(s, "Z")
-	for _, format := range mattn.SQLiteTimestampFormats {
-		if t, err := time.ParseInLocation(format, trimmed, time.UTC); err == nil {
-			*n = nullTime{Time: t, Valid: true, IsTime: true}
-			return
-		}
+	if t, ok := parseTimeText(s); ok {
+		*n = nullTime{Time: t, Valid: true, IsTime: true}
+		return
 	}
 	*n = nullTime{String: s, Valid: true}
+}
+
+// parseTimeText parses s using mattn's SQLiteTimestampFormats, the same set
+// mattn applies to date/datetime/timestamp columns. It returns false if none of
+// them matches.
+func parseTimeText(s string) (t time.Time, ok bool) {
+	s = strings.TrimSuffix(s, "Z")
+	for _, format := range mattn.SQLiteTimestampFormats {
+		if t, err := time.ParseInLocation(format, s, time.UTC); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // epochToTime converts an integer epoch to a time.Time, mirroring

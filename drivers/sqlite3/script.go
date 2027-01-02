@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 
-	sqlite3 "github.com/mattn/go-sqlite3"
-
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -29,7 +27,7 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 // transaction also begins one.
 func txOpen(_ context.Context, conn *sql.Conn) (open bool, err error) {
 	err = conn.Raw(func(driverConn any) error {
-		sqliteConn, ok := driverConn.(*sqlite3.SQLiteConn)
+		sqliteConn, ok := driverConn.(*wrappedConn)
 		if !ok {
 			return errz.Errorf("unexpected SQLite connection type %T", driverConn)
 		}

@@ -239,6 +239,27 @@ stays `007`. In a column declared plain `UUID`, SQLite converts text that looks 
   is `COLLATE NOCASE`. So a column that you declared `UUID COLLATE BINARY` can match values in a
   join across sources that it doesn't match in a join within its own database.
 
+## Dates
+
+SQLite doesn't enforce the declared type, so a `DATE`, `DATETIME` or `TIMESTAMP` column can hold any
+text. `sq` returns text that it can't read as a date as it's stored:
+
+```shell
+$ sq @legacy.visits --jsonl
+{"id": 1, "seen": "2024-01-15T12:34:56Z"}
+{"id": 2, "seen": "last Tuesday"}
+{"id": 3, "seen": ""}
+```
+
+If you copy the column to a new table in a database that checks dates, such as Postgres or DuckDB,
+empty text becomes `NULL`, and the copy fails on any other text that isn't a date. To copy the column
+as text, cast it in a SQL query:
+
+```shell
+$ sq sql --src @legacy 'SELECT id, CAST(seen AS TEXT) AS seen FROM visits' --insert @dk.visits
+3 rows inserted into @dk.visits
+```
+
 ## Inspect field provenance
 
 `sq inspect` populates the fields below from SQLite pragmas, built-in
