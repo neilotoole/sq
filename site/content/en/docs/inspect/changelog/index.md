@@ -84,9 +84,10 @@ affect [document sources](/docs/concepts#document-source), such as CSV.
 
 The [JSON Schemas](/docs/jsonschema) have a new revision,
 [`rev6`](https://sq.io/jsonschema/rev6/schemacatalog.json). If you use the schemas to check `sq inspect`
-output, or to generate code, update them: `row_count` can now be `null`, and its minimum is `0`, not
-`-1`. Nothing else has changed since [`rev5`](https://sq.io/jsonschema/rev5/schemacatalog.json) for
-`sq inspect`.
+output, or to generate code, update them. These are the changes since
+[`rev5`](https://sq.io/jsonschema/rev5/schemacatalog.json):
+
+{{< readfile file="v0.62.0.diff.md" required="true" >}}
 
 </details>
 
