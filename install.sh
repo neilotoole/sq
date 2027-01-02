@@ -80,20 +80,68 @@ if [ -r /etc/debian_version ] && command_exists apt; then
   set -e
   printf "Using apt to install sq...\n\n"
 
-  # Debian and Ubuntu have their own "sq" (Sequoia, an OpenPGP tool). If it's
-  # installed, even partly (e.g. an interrupted install), stop before changing
-  # anything: the pin below would otherwise freeze it, blocking its updates.
+  # Our package is called sqio, because Debian and Ubuntu have their own "sq"
+  # (Sequoia, an OpenPGP tool). Before v0.63.0, ours was called sq too.
+
+  # Whether a package is installed, even partly (e.g. an interrupted install).
+  has_deb() {
+    # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
+    case "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null || true)" in
+      "" | not-installed | config-files) return 1 ;;
+    esac
+  }
+
+  # Stop if Sequoia is installed, because installing sqio would remove it.
   # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
   fail_if_other_sq() {
-    case "$(dpkg-query -W -f='${db:Status-Status}' sq 2>/dev/null || true)" in
-      "" | not-installed | config-files) return 0 ;;
-    esac
+    has_deb sq || return 0
     if [ "$(dpkg-query -W -f='${Homepage}' sq)" != "https://sq.io" ]; then
       printf "A different sq package is installed: %s\n" "$(dpkg-query -W -f='${Package} ${Version} (${Homepage})' sq)" >&2
       exit 1
     fi
   }
   fail_if_other_sq
+
+  # Explain the new name of our package to people who have the old one.
+  print_rename_message() {
+    bold="" reset=""
+    if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then
+      bold=$(printf '\033[1;31m') reset=$(printf '\033[0m')
+    fi
+    cat <<EOF
+
+${bold}The apt package for sq, the data wrangler from https://sq.io, is now
+called "sqio". The command is still "sq".${reset}
+
+Why? Debian and Ubuntu have an unrelated package called "sq" (Sequoia
+PGP, an encryption tool), and "apt upgrade" could replace ours with it.
+
+${bold}This installer has stopped.${reset} Your current sq hasn't been changed, and
+still works.
+
+To switch to the new package:
+
+1. Remove the old package. Your sq config and data sources won't be
+   touched.
+
+     sudo apt remove sq
+
+2. Run the install command again:
+
+     sudo /bin/sh -c "\$(curl -fsSL https://sq.io/install.sh)"
+
+After you switch:
+
+  Package name, for apt:  sqio
+  Command you run:        sq, as before
+
+Sequoia PGP's command is also called "sq", so you can't have both
+packages. "apt install sq" would remove sqio, and install Sequoia PGP.
+
+More: https://sq.io/docs/install/other#sqio
+
+EOF
+  }
 
   # apt update also fails if another repo on this system is broken. Go on, because
   # apt can still install from the others.
@@ -122,35 +170,64 @@ if [ -r /etc/debian_version ] && command_exists apt; then
   }
 
   # This fails if the signature is wrong, but only warns if the repo can't be
-  # reached, so check that it has our package. sq_version is the newest version.
+  # reached, so check that it has a release of sqio. sqio_version is the newest
+  # one. Version 0.0.1 is an empty package, without an sq command, that reserved the
+  # name before the first release, v0.63.0.
   try_apt apt-get update
-  sq_version=$(try_apt apt-cache madison sq | awk -F'|' 'NR == 1 { gsub(/ /, "", $2); print $2 }')
-  if [ -z "$sq_version" ]; then
-    printf "The sq package isn't available from https://pkg.sq.io/apt\n" >&2
+  sqio_version=$(try_apt apt-cache madison sqio | awk -F'|' 'NR == 1 { gsub(/ /, "", $2); print $2 }')
+  if [ -z "$sqio_version" ] || dpkg --compare-versions "$sqio_version" lt 0.63.0; then
+    printf "The sqio package isn't available from https://pkg.sq.io/apt\n" >&2
+    exit 1
+  fi
+
+  # Don't replace our old package. That would take more steps, each of which could
+  # go wrong, so leave it to the user. Only say so once we know that sqio is
+  # available, so that they can't end up without either. This includes the empty sq
+  # package, from "apt upgrade", which moved older installs to sqio.
+  fail_if_other_sq
+  if has_deb sq; then
+    print_rename_message >&2
     exit 1
   fi
 
   echo "deb [signed-by=/usr/share/keyrings/sq.gpg] https://pkg.sq.io/apt/ * *" > "$tmp/sq.list"
-  cat <<EOF > "$tmp/pin"
-Package: sq
+
+  # If Debian or Ubuntu ever has its own sqio, the higher version would win, so an
+  # upgrade could replace ours. The default priority is 500.
+  cat <<EOF > "$tmp/sqio-pin"
+Explanation: Prefer the sqio package from https://sq.io to any other.
+Package: sqio
 Pin: origin pkg.sq.io
 Pin-Priority: 501
 
-Explanation: The address that install.sh used before sq v0.62.0.
-Package: sq
+Package: sqio
 Pin: origin apt.fury.io
 Pin-Priority: 501
-
-Explanation: Never install another "sq", such as Debian's and Ubuntu's
-Explanation: Sequoia (an OpenPGP tool), including on a later apt upgrade.
-Package: sq
-Pin: version *
-Pin-Priority: -1
 EOF
 
-  # The pin names both addresses, and comes first, so sq keeps getting updates if
-  # the script stops between any of these steps. A rerun then finishes the job.
-  replace_file "$tmp/pin" /etc/apt/preferences.d/sq
+  # Our repo also has packages called sq: the older releases, and an empty one
+  # that moves older installs to sqio. On older Debian and Ubuntu releases, their
+  # versions are higher than Sequoia's, so without this pin, apt could replace
+  # Sequoia with ours. The priority is -2 because sq v0.59.0 to v0.62.0 looks for
+  # "Pin-Priority: -1" in this file, which meant that Sequoia was blocked. If
+  # someone goes back to one of those, its upgrade advice must not suggest apt.
+  cat <<EOF > "$tmp/sq-pin"
+Explanation: The package for https://sq.io is called sqio. The sq package is
+Explanation: Sequoia (an OpenPGP tool), so never install it from our repo.
+Package: sq
+Pin: origin pkg.sq.io
+Pin-Priority: -2
+
+Package: sq
+Pin: origin apt.fury.io
+Pin-Priority: -2
+EOF
+
+  # The pins name both addresses, because the old one can still be in use, and come
+  # first, so that apt never uses the new one without them. If the script stops
+  # between any of these steps, apt still works, and a rerun finishes the job.
+  replace_file "$tmp/sqio-pin" /etc/apt/preferences.d/sqio
+  replace_file "$tmp/sq-pin" /etc/apt/preferences.d/sq
   replace_file "$tmp/sq.gpg" /usr/share/keyrings/sq.gpg
   replace_file "$tmp/sq.list" /etc/apt/sources.list.d/sq.list
 
@@ -170,24 +247,22 @@ EOF
   fi
 
   # Go on if this fails, as above. Our repo works, so another one can be broken, or
-  # another program can have the lock. apt install then uses apt's old package
-  # list, so name the version below: it fails if the list doesn't have that.
+  # another program can have the lock.
   apt update -y || true
 
-  fail_if_other_sq
-  installed_version=""
-  # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
-  if [ "$(dpkg-query -W -f='${db:Status-Status}' sq 2>/dev/null)" = "installed" ]; then
-    installed_version=$(dpkg-query -W -f='${Version}' sq)
+  # If that failed, apt uses its old package list, which can lack the version that we
+  # found, or only have the empty package. Check the version that apt would install,
+  # or keep: if sqio is already installed, and is newer than our repo's, such as a
+  # release .deb, apt keeps it. Without LC_ALL, apt translates "Candidate".
+  candidate=$(LC_ALL=C apt-cache policy sqio | awk '$1 == "Candidate:" && $2 != "(none)" { print $2 }')
+  if [ -z "$candidate" ] || dpkg --compare-versions "$candidate" lt "$sqio_version"; then
+    printf "apt can't install sqio %s from https://pkg.sq.io/apt\n" "$sqio_version" >&2
+    exit 1
   fi
 
-  # Keep an installed sq that's newer than our repo's, such as a release
-  # .deb: apt would refuse to downgrade it.
-  if [ -n "$installed_version" ] && dpkg --compare-versions "$installed_version" ge "$sq_version"; then
-    printf "sq %s is already installed\n" "$installed_version"
-  else
-    apt install -y "sq=$sq_version"
-  fi
+  # Check for Sequoia again, because apt would remove it.
+  fail_if_other_sq
+  apt install -y sqio
 
   printf "\n"
   sq version

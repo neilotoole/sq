@@ -375,6 +375,8 @@ Releases are cut by pushing a `v*` tag. A maintainer:
    make release-verify VERSION=vX.Y.Z
    ```
 
+   `make release-verify` also fails if [`sqio`](#the-sqio-deb) isn't public in our apt repo.
+
 6. **Tags the verified commit and pushes the tag.** Use the version as the tag message.
 
    ```shell
@@ -397,6 +399,9 @@ Releases are cut by pushing a `v*` tag. A maintainer:
      git merge-base --is-ancestor "$sha" vX.Y.Z && echo "#$n"
    done
    ```
+8. **Publishes the empty `sq` package, after the first release with `sqio` only.** Do it the same
+   day: until then, people with an older install from our apt repo can't upgrade with `apt`. See
+   [the steps](#after-the-first-release-publish-the-empty-sq).
 
 The GitHub release body is generated from the version's CHANGELOG section by
 [`scripts/release-notes.sh`](../scripts/release-notes.sh).
@@ -420,6 +425,101 @@ inside the zip, breaks Windows updates, and nothing on our side fails. If a chan
 `.goreleaser.yml` does any of these, open a PR against
 [ScoopInstaller/Main](https://github.com/ScoopInstaller/Main) to update the manifest's
 `autoupdate` block when the release ships.
+
+### The sqio .deb
+
+Debian and Ubuntu have an unrelated package called `sq`
+([Sequoia](https://sequoia-pgp.org/), an OpenPGP tool), so since v0.63.0 our `.deb` is called `sqio`
+([#2569](https://github.com/neilotoole/sq/issues/2569)). The command is still `sq`, and the packages
+for other systems keep that name.
+
+`install.sh` also tells apt to prefer our `sqio`, in case Debian or Ubuntu ever packages `sq` under
+that name. Debian policy wouldn't let their package have a command called `sq`, so if an upgrade
+switched someone to it, their `sq` command would disappear.
+
+If the name `sq` is taken on another platform, use `sqio` there too. Don't raise our version, for
+example with an epoch, to win over the other package.
+
+Our apt repo (Gemfury) also has an empty package called `sq`, version `0.63.0`, which depends on
+`sqio`. It moves people who installed an older release from our repo, when they next run
+`apt upgrade`. `install.sh` doesn't replace the old package. If any `sq` of ours is installed, even
+the empty one, it stops and explains how to switch. For the upgrade to keep working:
+
+- **Never publish another `.deb` called `sq`** with version `0.63.0` or higher. `sqio` conflicts
+  with every `sq` except the empty one, so apt would leave those people on their old version.
+- **Don't delete the empty package**, and don't change `0.63.0` in
+  [`packages/apt/sq/control`](../packages/apt/sq/control) or in `overrides.deb` in
+  `.goreleaser.yml`. `TestDebPackage` checks that they match.
+
+Gemfury makes a new package private until someone changes it. `make release-verify` and the release
+workflow run [`scripts/check-apt-repo.sh`](../scripts/check-apt-repo.sh), which fails if `sqio`
+isn't public, because `install.sh` would then have nothing to install.
+
+Before v0.63.0, we uploaded an empty `sqio` `0.0.1`, to make the name public. `install.sh` ignores
+that version, and the empty `sq` needs `sqio` `0.63.0` or later, so neither can install it by
+mistake.
+
+The next section is for the first release with this name, and can be removed after that.
+
+#### After the first release: publish the empty `sq`
+
+Until this is done, people with an older install stay on it, unless they rerun `install.sh` and
+follow the steps that it prints.
+
+1. Check that `sqio` `0.63.0` or later is in our apt repo for both architectures. Otherwise, apt
+   can't install the empty `sq`. Nobody then moves, and new installs with v0.62.0's `install.sh`
+   fail.
+
+   ```shell
+   for arch in amd64 arm64; do
+     curl -fsSL -g "https://pkg.sq.io/apt/dists/*/*/binary-$arch/Packages" |
+       awk -v RS= '/(^|\n)Package: sqio\n/'
+   done
+   ```
+
+2. On the Gemfury dashboard, delete version `0.0.1` of `sqio`. Check that `sqio` is still public,
+   with `scripts/check-apt-repo.sh`.
+3. Build the package. This writes `dist-apt/sq_0.63.0_all.deb`:
+
+   ```shell
+   scripts/build-apt-sq.sh
+   ```
+
+4. Upload it to Gemfury, and not to the GitHub release:
+
+   ```shell
+   curl -f -F package=@dist-apt/sq_0.63.0_all.deb "https://$FURY_TOKEN@push.fury.io/neilotoole/"
+   ```
+
+   It should be public straight away, because `sq` already is.
+5. Check that the index for each architecture, or the one in `binary-all`, lists `sq` `0.63.0`, with
+   `Depends: sqio (>= 0.63.0)` and `Homepage: https://sq.io`. Then test the move in containers.
+   Start from v0.61.0, the last release to use `apt.fury.io`, and from v0.62.0, which uses
+   `pkg.sq.io`. Their `install.sh` now installs `sqio` straight away, so go back to the old package
+   first. Docker uses the architecture of your machine, so run this on both an `amd64` and an
+   `arm64` one:
+
+   ```shell
+   new=0.63.0 # The latest release.
+   for v in 0.61.0 0.62.0; do
+     docker run --rm -e V=$v -e NEW=$new debian:stable sh -ec '
+       apt-get update -qq && apt-get install -y -qq curl
+       curl -fsSL -o /tmp/install.sh "https://github.com/neilotoole/sq/releases/download/v$V/install.sh"
+       sh /tmp/install.sh
+       apt-get install -y --allow-downgrades "sq=$V" sqio-
+       sq version | grep -F "v$V"
+       apt upgrade -y
+       debs=$(dpkg-query -W -f="\${db:Status-Status} \${Package} \${Version}, " sq sqio)
+       [ "$debs" = "installed sq 0.63.0, installed sqio $NEW, " ] || { echo "FAIL: $debs"; exit 1; }
+       sq version | grep -F "v$NEW"' && echo "v$v: PASS" || echo "v$v: FAIL"
+   done
+   ```
+
+If something is wrong, publish a fixed `sqio`, rather than delete the empty `sq`. Once people have
+the empty `sq`, deleting it is risky: those who last ran `install.sh` before v0.58.0 have a pin that
+doesn't block Sequoia, so a later `apt full-upgrade` could then replace `sqio` with Sequoia. Delete
+it only if you find the problem right away, before people upgrade. Those who haven't upgraded then
+stay on their old version.
 
 ### Renewing the Apple certificate
 
