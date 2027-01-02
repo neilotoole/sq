@@ -161,10 +161,11 @@ that object goes to stderr.
 
 From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,
 `ls`, `src`, `add`, `mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`,
-`config location` and `help`. Queries and `sq sql` have none. Put `--jsonschema` after the full
-command, in place of `-j`, to print the schema without running the command. It reads no config and
-makes no connection, and the source doesn't have to exist, so you can learn the shape of the output
-before you write a `jq` filter:
+`config location` and `help`. So does that of `tbl copy` and `tbl truncate`, in versions after
+v0.61.0. Queries and `sq sql` have none. Put `--jsonschema` after the full command, in place of
+`-j`, to print the schema without running the command. It reads no config and makes no connection,
+and the source doesn't have to exist, so you can learn the shape of the output before you write a
+`jq` filter:
 
 ```shell
 sq inspect @sakila.actor --jsonschema | jq '.examples[0]'  # sample output

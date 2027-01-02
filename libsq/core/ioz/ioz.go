@@ -15,6 +15,8 @@ import (
 	"time"
 
 	yaml "github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/ast"
+	"github.com/goccy/go-yaml/printer"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -52,35 +54,42 @@ func CopyAsync(w io.Writer, r io.Reader, callback func(written int64, err error)
 	}()
 }
 
-// marshalYAMLTo is our standard mechanism for encoding YAML.
-func marshalYAMLTo(w io.Writer, v any) (err error) {
+// MarshalYAML is our standard mechanism for encoding YAML. A string in v is
+// the same when the YAML is read back with [UnmarshallYAML], unless it has
+// malformed UTF-8.
+func MarshalYAML(v any) ([]byte, error) {
+	return marshalYAML(v, true)
+}
+
+// MarshalYAMLForDisplay is like [MarshalYAML], but it writes multiline text,
+// such as the SQL of a view, across several lines even if the text has
+// characters that YAML requires to be escaped, such as CR. Use it for text that
+// people read, or that is compared line by line. Don't use it for YAML that is
+// read back: it may be invalid, or have a different value.
+func MarshalYAMLForDisplay(v any) ([]byte, error) {
+	return marshalYAML(v, false)
+}
+
+func marshalYAML(v any, quote bool) ([]byte, error) {
 	// We copy our indent style from kubectl.
 	// - 2 spaces
 	// - Don't indent sequences.
 	const yamlIndent = 2
 
-	enc := yaml.NewEncoder(w,
+	node, err := yaml.ValueToNode(v,
 		yaml.Indent(yamlIndent),
 		yaml.IndentSequence(false),
 		yaml.UseSingleQuote(false))
-	if err = enc.Encode(v); err != nil {
-		return errz.Wrap(err, "failed to encode YAML")
+	if err != nil {
+		return nil, errz.Wrap(err, "failed to encode YAML")
 	}
 
-	if err = enc.Close(); err != nil {
-		return errz.Wrap(err, "close YAML encoder")
+	if quote {
+		ast.Walk(yamlQuoter{}, node)
 	}
 
-	return nil
-}
-
-// MarshalYAML is our standard mechanism for encoding YAML.
-func MarshalYAML(v any) ([]byte, error) {
-	buf := &bytes.Buffer{}
-	if err := marshalYAMLTo(buf, v); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	var p printer.Printer
+	return p.PrintNode(node), nil
 }
 
 // UnmarshallYAML is our standard mechanism for decoding YAML.

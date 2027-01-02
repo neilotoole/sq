@@ -784,6 +784,24 @@ func TestCmdTbl_ActiveHandle(t *testing.T) {
 		src.Handle, tbl2, sakila.TblActorCount), got)
 }
 
+// TestCmdTbl_NoActiveSource tests that a table without a handle is an error if
+// there's no active source.
+func TestCmdTbl_NoActiveSource(t *testing.T) {
+	for _, args := range [][]string{
+		{"copy", ".actor"},
+		{"copy", ".actor", ".actor2"},
+		{"truncate", ".actor"},
+		{"drop", ".actor"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			err := tr.Exec(append([]string{"tbl"}, args...)...)
+			require.EqualError(t, err, "arg[0] {.actor} doesn't specify a handle and there's no active source")
+			require.Empty(t, tr.Out.String())
+		})
+	}
+}
+
 // TestCmdTblTruncate_JSONMultipleSources tests that truncating tables in
 // different sources outputs one array, with each table's own source handle. The
 // sources are separate databases that have a table of the same name, but with

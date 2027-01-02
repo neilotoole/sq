@@ -2,6 +2,8 @@ package diff
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,6 +35,23 @@ func Test_renderTableMeta2YAML(t *testing.T) {
 		require.Contains(t, got, "trg_after_insert", "trigger name must appear")
 		require.Contains(t, got, "AFTER", "trigger timing must appear")
 		require.Contains(t, got, "SELECT id, name FROM actor", "view definition must appear")
+	})
+
+	// A diff compares the YAML line by line, so the SQL of a view must not be
+	// written as one long quoted string.
+	t.Run("multiline_viewdef", func(t *testing.T) {
+		got, err := renderTableMeta2YAML(false, &metadata.Table{
+			Name:           "my_view",
+			ViewDefinition: "SELECT\n\tid,\n\tname\nFROM actor",
+			Triggers:       []*metadata.Trigger{{Name: "trg", Definition: "CREATE TRIGGER trg\r\nAS SELECT 1"}},
+		})
+		require.NoError(t, err)
+		lines := strings.Split(strings.ReplaceAll(got, "\r", ""), "\n")
+		for _, want := range []string{"  \tid,", "  FROM actor", "AS SELECT 1"} {
+			require.True(t, slices.ContainsFunc(lines, func(line string) bool {
+				return strings.HasSuffix(line, want)
+			}), "want a line that ends with %q in:\n%s", want, got)
+		}
 	})
 
 	t.Run("without_check_trigger_viewdef", func(t *testing.T) {
