@@ -171,8 +171,8 @@ EOF
 
   # This fails if the signature is wrong, but only warns if the repo can't be
   # reached, so check that it has a release of sqio. sqio_version is the newest
-  # one. Version 0.0.1 is an empty package that reserved the name before the first
-  # release, v0.63.0: installing that would remove sq.
+  # one. Version 0.0.1 is an empty package, without an sq command, that reserved the
+  # name before the first release, v0.63.0.
   try_apt apt-get update
   sqio_version=$(try_apt apt-cache madison sqio | awk -F'|' 'NR == 1 { gsub(/ /, "", $2); print $2 }')
   if [ -z "$sqio_version" ] || dpkg --compare-versions "$sqio_version" lt 0.63.0; then
