@@ -6,6 +6,32 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
+## [v0.63.0] - 2027-01-02
+
+On Debian and Ubuntu, the `sq` package is now called `sqio`. Nothing else has changed since
+`v0.62.0`.
+
+> [!IMPORTANT]
+> **Before upgrading**, review the breaking change (☢️) below if you use Debian or Ubuntu. If you're
+> on `v0.61.0` or earlier, also review those in
+> [`v0.62.0`](https://github.com/neilotoole/sq/releases/tag/v0.62.0).
+
+### Changed
+
+- ☢️ [#2569], [#2589]: **The [`sqio` package](https://sq.io/docs/install/other#sqio)**. Debian and
+  Ubuntu have a different package called `sq`, an encryption tool, and `apt upgrade` could replace
+  ours with it. So our `.deb` is now called `sqio`. The command is still `sq`, and the packages for
+  other systems keep their name. (🫡: [@c-nv-s](https://github.com/c-nv-s))
+  - To switch, run `sudo apt remove sq`, then the [install command](https://sq.io/docs/install)
+    again. Your config and data sources won't be touched.
+  - If you only run the install command, it explains these steps, leaves your `sq` as it is, and
+    exits with an error. This could affect a script that runs it again on the same machine.
+  - If you download the `.deb`, install the new one with
+    `sudo apt install ./sqio_0.63.0_linux_amd64.deb`, or `arm64`.
+  - 👉 If you last ran the install command before `v0.58.0`, switch before you upgrade Debian or
+    Ubuntu to a new release. Otherwise, their `sq` can still replace ours.
+  - After you switch, don't run `apt install sq`. It replaces `sqio` with the other `sq`.
+
 ## [v0.62.0] - 2027-01-02
 
 Every command now starts faster, and [diagrams](https://sq.io/docs/inspect/diagrams) have a new
@@ -2753,6 +2779,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2585]: https://github.com/neilotoole/sq/pull/2585
 [#2586]: https://github.com/neilotoole/sq/pull/2586
 [#2588]: https://github.com/neilotoole/sq/pull/2588
+[#2589]: https://github.com/neilotoole/sq/pull/2589
 [#2590]: https://github.com/neilotoole/sq/pull/2590
 [#2592]: https://github.com/neilotoole/sq/pull/2592
 [#2594]: https://github.com/neilotoole/sq/pull/2594
@@ -2854,6 +2881,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
 [v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
+[v0.63.0]: https://github.com/neilotoole/sq/compare/v0.62.0...v0.63.0
 [v0.62.0]: https://github.com/neilotoole/sq/compare/v0.61.0...v0.62.0
 [v0.61.0]: https://github.com/neilotoole/sq/compare/v0.60.1...v0.61.0
 [v0.60.1]: https://github.com/neilotoole/sq/compare/v0.60.0...v0.60.1

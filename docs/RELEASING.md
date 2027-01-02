@@ -497,10 +497,10 @@ follow the steps that it prints.
    Start from v0.61.0, the last release to use `apt.fury.io`, and from v0.62.0, which uses
    `pkg.sq.io`. Their `install.sh` now installs `sqio` straight away, so go back to the old package
    first. Docker uses the architecture of your machine, so run this on both an `amd64` and an
-   `arm64` one:
+   `arm64` one. Set `new` to the latest release:
 
    ```shell
-   new=0.63.0 # The latest release.
+   new=0.63.0
    for v in 0.61.0 0.62.0; do
      docker run --rm -e V=$v -e NEW=$new debian:stable sh -ec '
        apt-get update -qq && apt-get install -y -qq curl

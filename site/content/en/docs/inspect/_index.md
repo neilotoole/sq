@@ -129,7 +129,7 @@ db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpi
 db_version: "18.7"
 db_semver: v18.7.0
 user: sakila
-size: 16758463
+size: 16578239
 ```
 
 To see the database version and settings together, use **`--overview -v`** with YAML or JSON.
