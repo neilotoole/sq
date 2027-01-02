@@ -6,6 +6,8 @@ const JOIN_HOLD = 3200;
 // A join has more to read when it first appears.
 const FIRST_JOIN_HOLD = 4600;
 const ROLL = 650;
+// How much of the query has to be in view for it to roll.
+const IN_VIEW = 0.6;
 const EASE = "cubic-bezier(0.45, 0, 0.15, 1)";
 
 const query = document.querySelector(".sq-query");
@@ -63,11 +65,11 @@ if (query && logos) {
 
   // Show a logo's query, or its join if it has one and withJoin is true.
   const show = (tab, withJoin) => {
-    const { handle, table, option = "", join, joinTable } = tab.dataset;
+    const { handle, table, option = "", join, joinHandle, joinTable } = tab.dataset;
     const isJoin = withJoin && join !== undefined;
     const next = isJoin ? joinLine : readLine;
     const texts = isJoin
-      ? { left: handle, right: join, rightTable: joinTable }
+      ? { left: handle, right: joinHandle, rightTable: joinTable }
       : { handle, table, option, format: option && `As ${tab.textContent.trim()}` };
     for (const [name, text] of Object.entries(texts)) {
       // If the whole query is about to roll in, it already has its text.
@@ -105,9 +107,11 @@ if (query && logos) {
     }
   };
 
-  new IntersectionObserver(([entry]) => pause("hidden", !entry.isIntersecting), {
-    threshold: 0.6,
-  }).observe(query);
+  // In some browsers, isIntersecting is true as soon as any of the query is in view, whatever the threshold.
+  new IntersectionObserver(
+    (entries) => pause("hidden", entries.at(-1).intersectionRatio < IN_VIEW),
+    { threshold: IN_VIEW },
+  ).observe(query);
   // One thing moves at a time: wait while a recording that plays by itself does so (casts.js).
   document.addEventListener("sq:cast", ({ target }) =>
     pause("recording", target.hasAttribute("data-playing")),

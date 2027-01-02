@@ -2,6 +2,10 @@
 // about to come into view.
 const casts = document.querySelectorAll(".sq-cast");
 
+// How much of a recording that plays by itself has to be in view. Compare it with intersectionRatio: in some
+// browsers, isIntersecting is true as soon as any of the recording is in view, whatever the threshold.
+const IN_VIEW = 0.5;
+
 if (casts.length) {
   const loadFile = (tag, attributes) =>
     new Promise((resolve, reject) => {
@@ -59,23 +63,24 @@ if (casts.length) {
     player.addEventListener("pause", () => report(false));
     player.addEventListener("ended", () => report(false));
     new IntersectionObserver(
-      ([{ isIntersecting }]) => {
-        if (isIntersecting && isWaiting) {
+      (entries) => {
+        const isInView = entries.at(-1).intersectionRatio >= IN_VIEW;
+        if (isInView && isWaiting) {
           isWaiting = false;
           player.play();
-        } else if (!isIntersecting && cast.hasAttribute("data-playing")) {
+        } else if (!isInView && cast.hasAttribute("data-playing")) {
           isWaiting = true;
           player.pause();
         }
       },
-      { threshold: 0.5 },
+      { threshold: IN_VIEW },
     ).observe(cast);
   };
 
   const whenInView = (list, options) => {
     const observer = new IntersectionObserver((entries) => {
-      for (const { target, isIntersecting } of entries) {
-        if (isIntersecting) {
+      for (const { target, isIntersecting, intersectionRatio } of entries) {
+        if (isIntersecting && intersectionRatio >= (options.threshold ?? 0)) {
           observer.unobserve(target);
           start(target).catch((err) => console.error("Can't show the recording:", err));
         }
@@ -85,7 +90,7 @@ if (casts.length) {
       observer.observe(cast);
     }
   };
-  whenInView([...casts].filter(playsItself), { threshold: 0.5 });
+  whenInView([...casts].filter(playsItself), { threshold: IN_VIEW });
   whenInView(
     [...casts].filter((cast) => !playsItself(cast)),
     { rootMargin: "400px" },

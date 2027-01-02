@@ -23,7 +23,7 @@
     {{ $pair := index $join.pairs 0 -}}
     <ol class="sq-query-join" aria-label="A join across two sources, step by step" hidden>
       <li><code>{{ $mark }} '<b>@<span data-roll="left">{{ $pair.left }}</span></b>.customer</code><span>{{ $join.source }}</span></li>
-      <li><code><b>|</b> <strong>join(<b>@<span data-roll="right">{{ $pair.right }}</span></b>.<span data-roll="rightTable">{{ $pair.table }}</span>, .customer_id)</strong></code><span>{{ $join.text }}</span></li>
+      <li><code><b>|</b> <strong>join(<b>@<span data-roll="right">{{ $pair.handle | default $pair.right }}</span></b>.<span data-roll="rightTable">{{ $pair.table }}</span>, .customer_id)</strong></code><span>{{ $join.text }}</span></li>
       {{ range $i, $step := $join.steps -}}
       <li><code><b>|</b> {{ .code }}{{ if eq (add $i 1) (len $join.steps) }}'{{ end }}</code><span>{{ .text }}</span></li>
       {{ end -}}
@@ -44,7 +44,7 @@
     {{ if not (and (in .code $source) (in .code $end)) -}}
       {{ errorf "data/formats.toml: the %s example doesn't run the query that its handle, table and option say" .name -}}
     {{ end -}}
-    <button id="sq-example-{{ $i }}-tab" type="button" role="tab" aria-controls="sq-example-{{ $i }}" aria-selected="{{ eq $i 0 }}"{{ if $i }} tabindex="-1"{{ else }} data-live{{ end }} data-handle="{{ .handle }}" data-table="{{ $table }}"{{ with .option }} data-option="{{ . }}"{{ end }}{{ with index $pairs .handle }} data-join="{{ .right }}" data-join-table="{{ .table }}"{{ end }}>{{ (resources.Get (printf "images/logos/%s.svg" .logo)).Content | safeHTML }}{{ .name }}</button>
+    <button id="sq-example-{{ $i }}-tab" type="button" role="tab" aria-controls="sq-example-{{ $i }}" aria-selected="{{ eq $i 0 }}"{{ if $i }} tabindex="-1"{{ else }} data-live{{ end }} data-handle="{{ .handle }}" data-table="{{ $table }}"{{ with .option }} data-option="{{ . }}"{{ end }}{{ with index $pairs .handle }} data-join="{{ .right }}" data-join-handle="{{ .handle | default .right }}" data-join-table="{{ .table }}"{{ end }}>{{ (resources.Get (printf "images/logos/%s.svg" .logo)).Content | safeHTML }}{{ .name }}</button>
     {{ end -}}
   </div>
   {{ range $i, $item := $items -}}

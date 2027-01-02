@@ -14,8 +14,10 @@ steps = [
 
 # A join across two sources. When the page reaches a logo that's on the left of a pair, it shows the join and
 # not the query above. Keep these logos next to each other, so that the joins come one after another and only
-# their sources change. left and right are handles of items below, and table is the right one's table. The steps
-# are the ones after the join. These ran too, on Sakila, except for the BigQuery and Databricks ones.
+# their sources change. left and right are handles of items below, and table is the right one's table. A file
+# has only one table, and the examples below add the films, so the payments are a source of their own: handle is
+# its name. The steps are the ones after the join. These ran too, on Sakila, except for the BigQuery and
+# Databricks ones.
 [join]
 source = "Customers"
 text = "Their payments"
@@ -27,9 +29,9 @@ steps = [
 pairs = [
   { left = "duckdb", right = "postgres", table = "payment" },
   { left = "databricks", right = "excel", table = "payment" },
-  { left = "bigquery", right = "csv", table = "data" },
+  { left = "bigquery", right = "csv", handle = "payment_csv", table = "data" },
   { left = "cassandra", right = "mysql", table = "payment" },
-  { left = "rqlite", right = "json", table = "data" },
+  { left = "rqlite", right = "json", handle = "payment_json", table = "data" },
 ]
 
 # logo is a file in assets/images/logos/. It has one color, currentColor.

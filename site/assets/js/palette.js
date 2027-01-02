@@ -314,10 +314,11 @@ if (dialog !== null) {
       group = (group + (event.key === "ArrowRight" ? 1 : length - 1)) % length;
       show();
     } else if (event.key === "Enter" && !event.isComposing) {
-      if (event.metaKey || event.ctrlKey) {
-        window.open(items[selected]?.href);
+      const item = items[selected];
+      if (item && (event.metaKey || event.ctrlKey)) {
+        window.open(item.href);
       } else {
-        items[selected]?.click();
+        item?.click();
       }
     } else {
       return;
