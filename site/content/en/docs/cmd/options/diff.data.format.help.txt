@@ -5,7 +5,6 @@ Specify the output format to use when comparing table data.
 
 Available formats:
 
-  text, vertical,
-  csv, tsv,
+  text, csv, tsv,
   json, jsona, jsonl,
   markdown, html, xml, yaml

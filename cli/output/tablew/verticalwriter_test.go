@@ -176,7 +176,7 @@ func TestVerticalRecordWriter_Color(t *testing.T) {
 }
 
 // TestVerticalRecordWriter_Flush checks that records are written by each
-// flush, as "sq diff" needs, and that batches are separated.
+// flush, and that batches are separated.
 func TestVerticalRecordWriter_Flush(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)

@@ -766,21 +766,6 @@ func runSQLiteDiffOpts(t *testing.T, opts map[string]any,
 	return got, err
 }
 
-// TestDiff_Data_Vertical verifies that the vertical format shows only the
-// columns that changed, and always shows their names.
-func TestDiff_Data_Vertical(t *testing.T) {
-	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, city TEXT, phone TEXT, zip TEXT)`
-	got, err := runSQLiteDiffOpts(t, map[string]any{"header": false}, ddl, ddl,
-		`INSERT INTO t VALUES (1, 'Ann', 'Nagasaki', '123', '9'), (2, 'Bob', 'Kyoto', '456', '8')`,
-		`INSERT INTO t VALUES (1, 'Ann', 'Osaka', '123', '9'), (2, 'Bob', 'Kyoto', '456', '8')`,
-		"--unified", "1", "--format", "vertical",
-	)
-	require.Error(t, err)
-	require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
-	require.Contains(t, got, "@@ -2,3 +2,3 @@ row 1\n name   Ann\n-city   Nagasaki\n+city   Osaka\n phone  123\n")
-	require.Equal(t, []string{"-city   Nagasaki", "+city   Osaka"}, diffDataLines(got))
-}
-
 // TestDiff_Data_TextMultilineValue verifies that the text format prints every
 // line of a row that has a value with newlines, each with the row's prefix, and
 // that the rows after it are still the right ones.
@@ -1137,7 +1122,7 @@ func TestDiff_Data_TimeOffsetChange(t *testing.T) {
 // the diff in. Text, CSV and TSV have their own diff writers, and the rest
 // go through the diff.RecordHunkWriter adapter.
 var diffDataFormats = []string{
-	"text", "vertical", "csv", "tsv", "json", "jsona", "jsonl", "yaml", "markdown", "html", "xml",
+	"text", "csv", "tsv", "json", "jsona", "jsonl", "yaml", "markdown", "html", "xml",
 }
 
 // TestDiff_Data_SubsecondChange verifies that a change of less than a second
@@ -2897,13 +2882,6 @@ func TestDiff_Data_HunkHeaderRows(t *testing.T) {
 		},
 		{
 			name:        "separate_changes",
-			format:      "vertical",
-			leftInsert:  sevenRows,
-			rightInsert: `INSERT INTO "items" VALUES (1,'A'),(2,'b'),(3,'C'),(4,'d'),(5,'E'),(6,'f'),(7,'g')`,
-			want:        []string{"@@ -2 +2 @@ row 1", "@@ -4 +4 @@ row 3", "@@ -6 +6 @@ row 5"},
-		},
-		{
-			name:        "separate_changes",
 			format:      "markdown",
 			leftInsert:  sevenRows,
 			rightInsert: `INSERT INTO "items" VALUES (1,'A'),(2,'b'),(3,'C'),(4,'d'),(5,'E'),(6,'f'),(7,'g')`,
@@ -3034,7 +3012,7 @@ func TestDiff_Data_ApplyPatch(t *testing.T) {
 		ddl    = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, city TEXT, note TEXT)`
 		numRow = 20
 	)
-	formats := []string{"vertical", "json", "yaml", "markdown", "html", "xml", "jsonl", "jsona"}
+	formats := []string{"json", "yaml", "markdown", "html", "xml", "jsonl", "jsona"}
 
 	// insert returns the statement that inserts rows 1 to last, except those
 	// in omit, with a different name for those in change.

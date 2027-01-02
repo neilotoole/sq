@@ -109,9 +109,7 @@ func TestFormatTime_Text_Diff(t *testing.T) {
 		source.Source{Handle: "@c2", Location: location.Parse(drivertype.CSV, c2)},
 	)
 
-	for _, format := range []string{
-		"text", "vertical", "csv", "tsv", "jsonl", "json", "yaml", "xml", "html", "markdown",
-	} {
+	for _, format := range []string{"text", "csv", "tsv", "jsonl", "json", "yaml", "xml", "html", "markdown"} {
 		t.Run(format, func(t *testing.T) {
 			tr := testrun.New(t.Context(), t, tr).Hush()
 			err := tr.Exec("diff", "--data", "@c1.data", "@c2.data", "--format", format)

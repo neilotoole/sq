@@ -283,31 +283,13 @@ $ sq diff @sakila/prod.actor @sakila/staging.actor --data --format jsonl -U1
 +{"actor_id": 201, "first_name": "LIAM", "last_name": "FARRELL", "last_update": "2006-02-15T04:34:33Z"}
 ```
 
-If a table has many columns, use `vertical`. It marks the values that changed, instead of the whole
-row:
+The formats are `text` (the default), `csv`, `tsv`, `json`, `jsona`, `jsonl`, `markdown`, `html`,
+`xml` and `yaml`. To change the default, set the [`diff.data.format`](/docs/config/#diffdataformat)
+config option.
 
-```shell {output=diff}
-$ sq diff @sakila/prod.customer @sakila/staging.customer --data --format vertical -U1
---- @sakila/prod.customer
-+++ @sakila/staging.customer
-@@ -4,3 +4,3 @@ row 1
- last_name    SMITH
--email        MARY.SMITH@sakilacustomer.org
-+email        mary@example.com
- address_id   5
-```
-
-Some different values look the same in `vertical`, as they do in `text`: binary values of the same
-size, for example, both print as `[5 bytes]`. If another value in the row also changed, only that one
-is marked. To see every change, use `yaml`.
-
-The formats are `text` (the default), `vertical`, `csv`, `tsv`, `json`, `jsona`, `jsonl`,
-`markdown`, `html`, `xml` and `yaml`. To change the default, set the
-[`diff.data.format`](/docs/config/#diffdataformat) config option.
-
-In the `vertical`, `json`, `yaml`, `markdown`, `html` and `xml` formats, a row usually takes several
-lines, or there are other lines around the rows. So after the line numbers, each `@@` line also gives
-the numbers of the rows shown below it. If they're different in the two tables, `left` is the first
+In the `json`, `yaml`, `markdown`, `html` and `xml` formats, a row usually takes several lines, or
+there are other lines around the rows. So after the line numbers, each `@@` line also gives the
+numbers of the rows shown below it. If they're different in the two tables, `left` is the first
 table, and `right` is the second. If only one of them is given, such as `row 31 right`, the lines
 below show only that table's rows, for example because the row was added. With `-U0`, that can
 include part of a changed row that's in both tables:

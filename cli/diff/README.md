@@ -57,16 +57,16 @@ query td2 ──> rs2.recCh ─┘     (pairs)                      (hunks)     
    a small trailing buffer of pairs for the context lines before a difference.
 4. **Rendering.** A `RecordHunkWriter` renders each hunk in the output format. The text and csv
    formats have native writers (`cli/output/tablew/tablewdiff.go`, `cli/output/csvw/csvdiff.go`)
-   that walk the pairs directly. Other formats (vertical, json, yaml, markdown, ...) go through
+   that walk the pairs directly. Other formats (json, yaml, markdown, ...) go through
    `recordHunkWriterAdapter`, which renders each side with the format's ordinary record writer and
    diffs the resulting text.
 
 ### Rows in hunk headers
 
-In the text, csv, tsv, jsonl and jsona formats, the numbers in a hunk header count rows. In jsonl
-and jsona, each row is one line. In text, csv and tsv, a value with a newline takes several lines,
-but the diff writers still count it as one row. In the others (vertical, json, yaml, markdown, html
-and xml), the numbers aren't row numbers, so the header also gives the table rows
+In the text, csv, tsv, jsonl and jsona formats, the numbers in a hunk header count rows. In jsonl and
+jsona, each row is one line. In text, csv and tsv, a value with a newline takes several lines, but
+the diff writers still count it as one row. In the others (json, yaml, markdown, html and xml), the
+numbers aren't row numbers, so the header also gives the table rows
 ([#1855](https://github.com/neilotoole/sq/issues/1855)):
 
 | Header                                            | Meaning                                                |
@@ -574,7 +574,7 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
     Markdown header, in the middle of the table.
   - A changed row that renders the same in both tables is printed as a whole document per side.
   - `sq diff` shows fractions of a second, but `sq` leaves them out of a table's output by default.
-- Formats that go through the adapter (vertical, json, yaml, markdown) re-diff rendered text, so
+- Formats that go through the adapter (json, yaml, markdown) re-diff rendered text, so
   pretty-printed multi-line rows can still cascade.
 - MySQL `BIGINT UNSIGNED` values of 2⁶³ or more are compared incorrectly.
 
