@@ -13,7 +13,11 @@ changed in each release, and what to do about it. If you only read the output yo
 it. For other changes to `sq`, see the
 [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md).
 
-☢️ marks a change that can break a script. We expect fewer of these as the output settles.
+We're improving `sq inspect` rapidly at the moment, so its output changes in most releases, and some
+changes can break a script. The plan is for the output to settle down, and for this page to become
+unnecessary. Famous last words, we know. Until then, check here before you upgrade.
+
+☢️ marks a change that can break a script.
 
 <div class="inspect-changelog">
 
