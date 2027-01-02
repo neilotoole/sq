@@ -207,7 +207,7 @@ install_from_fury() {
 # is the last one whose install.sh uses apt.fury.io. Before v0.58.0, install.sh
 # wrote a different pin. The local repo has the .deb from old_tag, whichever
 # install.sh installs it.
-old_tag=v0.61.0
+old_tag=v0.62.0
 fury_tag=v0.61.0
 install_sh_tags="v0.57.0 $fury_tag"
 [ "$old_tag" = "$fury_tag" ] || install_sh_tags="$install_sh_tags $old_tag"

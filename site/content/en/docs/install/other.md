@@ -262,7 +262,7 @@ can replace it with Sequoia. If you need an older version, put the package on ho
 it:
 
 ```shell
-$ sudo apt install ./sq_0.61.0_linux_amd64.deb
+$ sudo apt install ./sq_0.62.0_linux_amd64.deb
 $ sudo apt-mark hold sq
 ```
 
@@ -271,7 +271,7 @@ If you install another version with `dpkg -i`, put it on hold again, because tha
 The same goes for an older version from our `apt` repository, where it still has the old name:
 
 ```shell
-$ sudo apt install sq=0.61.0
+$ sudo apt install sq=0.62.0
 $ sudo apt-mark hold sq
 ```
 
