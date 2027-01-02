@@ -114,6 +114,12 @@ type Dialect struct {
 	// locked" (gh975).
 	SingleWriter bool
 
+	// StoresUTC indicates that the driver converts a time to UTC to store it in a
+	// datetime column that has no time zone, and reads it back as UTC. A date that
+	// a source returns as midnight in another time zone must then be written as
+	// midnight UTC, or else the column would get another time, or the day before.
+	StoresUTC bool `json:"-"`
+
 	// IntBool is true if BOOLEAN is handled as an INT by the DB driver.
 	IntBool bool `json:"int_bool"`
 

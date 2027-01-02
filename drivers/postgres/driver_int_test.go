@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -336,6 +337,59 @@ func TestDriver_PrepareUpdateStmt(t *testing.T) {
 	var got string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT name FROM "`+tblName+`" WHERE val = 1`).Scan(&got))
 	require.Equal(t, "new", got)
+}
+
+// TestDriver_PrepareStmt_TimeOffset verifies that an insert or update converts a
+// time that has an offset to UTC for a TIMESTAMP column, which has no time zone.
+// The pgx library would drop the offset, and so store a different time. A DATE
+// column gets the value's own date, not the date in UTC.
+func TestDriver_PrepareStmt_TimeOffset(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.Pg)
+	ctx := th.Context
+
+	tblName := stringz.UniqTableName("time_offset_test")
+	_, err := db.ExecContext(ctx, `CREATE TABLE "`+tblName+`" (id INT, ts TIMESTAMP, tstz TIMESTAMPTZ, d DATE)`)
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
+
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close()) }()
+
+	// Compare in SQL, so that the server's DateStyle setting doesn't matter.
+	requireStored := func(wantUTC, wantDate string) {
+		t.Helper()
+		var gotTS, gotTSTZ, gotDate bool
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT ts = '`+wantUTC+`'::timestamp,
+tstz = '`+wantUTC+`+00'::timestamptz, d = '`+wantDate+`'::date FROM "`+tblName+`" WHERE id = 1`).
+			Scan(&gotTS, &gotTSTZ, &gotDate))
+		require.True(t, gotTS, "TIMESTAMP")
+		require.True(t, gotTSTZ, "TIMESTAMPTZ")
+		require.True(t, gotDate, "DATE")
+	}
+
+	tm := time.Date(2024, 7, 15, 22, 34, 56, 123456000, time.FixedZone("", -4*60*60))
+	ins, err := drvr.PrepareInsertStmt(ctx, conn, tblName, []string{"id", "ts", "tstz", "d"}, 1)
+	require.NoError(t, err)
+	rec := []any{int64(1), tm, tm, tm}
+	require.NoError(t, ins.Munge(rec))
+	_, err = ins.Exec(ctx, rec...)
+	require.NoError(t, err)
+	require.NoError(t, ins.Close())
+	requireStored("2024-07-16 02:34:56.123456", "2024-07-15")
+
+	tm = time.Date(2024, 7, 17, 0, 34, 56, 123456000, time.FixedZone("", 5*60*60+30*60))
+	upd, err := drvr.PrepareUpdateStmt(ctx, conn, tblName, []string{"ts", "tstz", "d"}, "id = 1")
+	require.NoError(t, err)
+	rec = []any{tm, tm, tm}
+	require.NoError(t, upd.Munge(rec))
+	_, err = upd.Exec(ctx, rec...)
+	require.NoError(t, err)
+	require.NoError(t, upd.Close())
+	requireStored("2024-07-16 19:04:56.123456", "2024-07-17")
 }
 
 // TestDriver_Open_WithSchema exercises doOpen's search_path branch, which

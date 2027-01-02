@@ -503,6 +503,11 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   populating a cross-source join DB) contend on the file lock and fail with "database is
   locked" ([#975](https://github.com/neilotoole/sq/issues/975)).
 - **IsRowsAffectedUnsupported** and **CountSubmittedRows**: see [Rows affected](#rows-affected).
+- **StoresUTC**: Set when the driver converts a time to UTC for a datetime column that has no time
+  zone, and reads it back as UTC. Postgres and DuckDB set it. `DBWriter` then writes each date as
+  midnight UTC, because some sources return a date as midnight in another time zone, and converting
+  that to UTC could change the day. Don't set it if the driver can convert times to another zone, as
+  MySQL does with the `loc` param.
 - **TxSupport**: see [Transactions and writes](#transactions-and-writes).
 - **StableRead**: Set when a plain read of a table can return its rows in a
   different order each time, as with parallel or shared scans. `sq diff --data`

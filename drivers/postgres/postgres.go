@@ -180,6 +180,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
+		StoresUTC:      true,
 		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
 	}
 }
@@ -669,7 +670,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, nil), newStmtExecFunc(stmt),
+	execer := driver.NewStmtExecer(stmt, newInsertMungeFunc(destTbl, destColsMeta), newStmtExecFunc(stmt),
 		destColsMeta)
 	return execer, nil
 }
@@ -700,9 +701,32 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, nil), newStmtExecFunc(stmt),
+	execer := driver.NewStmtExecer(stmt, newInsertMungeFunc(destTbl, destColsMeta), newStmtExecFunc(stmt),
 		destColsMeta)
 	return execer, nil
+}
+
+// newInsertMungeFunc returns a driver.InsertMungeFunc that applies
+// driver.DefaultInsertMungeFunc, and then converts each time.Time for a datetime
+// column to UTC.
+//
+// Otherwise pgx drops the time's offset for a TIMESTAMP column, and stores its
+// clock time. When sq reads that back as UTC, it's a different time.
+func newInsertMungeFunc(destTbl string, destMeta record.Meta) driver.InsertMungeFunc {
+	defaultMunge := driver.DefaultInsertMungeFunc(destTbl, destMeta, nil)
+
+	return func(rec record.Record) error {
+		if err := defaultMunge(rec); err != nil {
+			return err
+		}
+
+		for i := range rec {
+			if t, ok := rec[i].(time.Time); ok && destMeta[i].Kind() == kind.Datetime {
+				rec[i] = t.UTC()
+			}
+		}
+		return nil
+	}
 }
 
 func newStmtExecFunc(stmt *sql.Stmt) driver.StmtExecFunc {

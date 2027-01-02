@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -46,8 +47,12 @@ type DBWriter struct {
 	destTbl  string
 	recordCh chan record.Record
 	bi       *driver.BatchInsert
-	ingest   *ingestState
-	errCh    chan error
+
+	// dateCols are the indexes of the columns to apply mungeDates to.
+	dateCols []int
+
+	ingest *ingestState
+	errCh  chan error
 
 	// querySrc is the source of the database that the query whose records are
 	// written runs against, or nil if not known. QuerySQL sets it, via
@@ -469,6 +474,15 @@ func (w *DBWriter) beginTx(ctx context.Context, conn *sql.Conn) ([]DBWriterPreWr
 func (w *DBWriter) newBatchInsert(biCtx context.Context, conn *sql.Conn, db sqlz.DB, recMeta record.Meta) (
 	*driver.BatchInsert, error,
 ) {
+	w.dateCols = nil
+	if w.destGrip.SQLDriver().Dialect().StoresUTC {
+		for i := range recMeta {
+			if recMeta[i].Kind() == kind.Date {
+				w.dateCols = append(w.dateCols, i)
+			}
+		}
+	}
+
 	return w.destGrip.SQLDriver().NewBatchInsert(
 		biCtx,
 		w.msg,
@@ -1171,6 +1185,7 @@ func (w *DBWriter) doInsert(ctx context.Context, conn *sql.Conn, db sqlz.DB, rec
 		}
 	}
 
+	mungeDates(rec, w.dateCols)
 	err := w.bi.Munge(rec)
 	if err != nil {
 		return err
@@ -1188,6 +1203,27 @@ func (w *DBWriter) doInsert(ctx context.Context, conn *sql.Conn, db sqlz.DB, rec
 	case w.bi.RecordCh <- rec:
 		w.sent++
 		return nil
+	}
+}
+
+// mungeDates changes each date in cols of rec to midnight UTC of the same day. Some
+// drivers return a date as midnight in another time zone: for example, ClickHouse
+// uses the server's. It isn't a moment in time, so it mustn't be converted to UTC.
+// See dialect.Dialect.StoresUTC.
+//
+// A value that isn't at midnight is left as is. SQLite can hold one in a DATE
+// column. Midnight here is what time.Date returns for it, which isn't always
+// 00:00:00: in Asia/Beirut, 2010-03-28 starts at 01:00, because the clocks change.
+func mungeDates(rec record.Record, cols []int) {
+	for _, i := range cols {
+		t, ok := rec[i].(time.Time)
+		if !ok {
+			continue
+		}
+		midnight := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+		if t.Equal(midnight) {
+			rec[i] = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+		}
 	}
 }
 

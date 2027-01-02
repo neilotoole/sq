@@ -45,6 +45,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    execModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
+		StoresUTC:      true,
 	}
 }
 
