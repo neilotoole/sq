@@ -71,6 +71,7 @@ func (b *Workbook) Write() error {
 	xfile := b.xfile
 	b.xfile = nil
 	defer func() { _ = xfile.Close() }()
+	escapeSharedStrings(xfile)
 	if err := xfile.Write(b.out); err != nil {
 		return errz.Wrap(err, "excel: unable to write XLSX")
 	}
@@ -246,14 +247,16 @@ func (w *recordWriter) initSheet() error {
 		w.nextRow++
 		for i, colName := range w.recMeta.MungedNames() {
 			cell := cellName(i, 0)
-			if err := checkTextLen(colName); err != nil {
+			// If sq ingests the file, SQLite can't have a column with a NUL in its name.
+			text, err := cellText(strings.ReplaceAll(colName, "\x00", "\ufffd"))
+			if err != nil {
 				return errz.Wrapf(err, "excel: cell %s: column name", cell)
 			}
-			if err := w.book.xfile.SetCellStr(w.sheet, cell, colName); err != nil {
+			if err = w.book.xfile.SetCellStr(w.sheet, cell, text); err != nil {
 				return errw(err)
 			}
 
-			if err := w.book.xfile.SetCellStyle(w.sheet, cell, cell, w.book.headerStyle); err != nil {
+			if err = w.book.xfile.SetCellStyle(w.sheet, cell, cell, w.book.headerStyle); err != nil {
 				return errw(err)
 			}
 		}
@@ -473,7 +476,8 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 // setText sets the text of cell, which is in the zero-indexed col. It returns an
 // error if the text is too long.
 func (w *recordWriter) setText(col int, cell, text string) error {
-	if err := checkTextLen(text); err != nil {
+	text, err := cellText(text)
+	if err != nil {
 		// The name can be as long as the text: for example, SQLite names an
 		// unaliased column after its expression.
 		const maxNameWidth = 64
@@ -483,23 +487,30 @@ func (w *recordWriter) setText(col int, cell, text string) error {
 	return errw(w.book.xfile.SetCellStr(w.sheet, cell, text))
 }
 
-// checkTextLen returns an error if text is too long for a cell. Without this check,
-// excelize would cut the text, and not return an error.
-func checkTextLen(text string) error {
-	if len(text) <= excelize.TotalCellChars {
-		// Text never has more UTF-16 code units than UTF-8 bytes.
-		return nil
+// cellText returns text as it must be passed to excelize: see hideEscapes. It returns
+// an error if the text is too long for a cell. Without that check, excelize would cut
+// the text, and not return an error. The escapes that the text will have in the file
+// don't count. Excel's own files have them too, so its limit should be for the text
+// itself, but that's not tested in Excel.
+func cellText(text string) (string, error) {
+	const maxLen = excelize.TotalCellChars
+	// Text never has more characters than bytes, so most text needn't be counted.
+	if len(text) > maxLen {
+		if n := utf16Len(text); n > maxLen {
+			return "", errz.Errorf("text has %d characters, but Excel allows %d", n, maxLen)
+		}
 	}
+	return hideEscapes(text), nil
+}
 
-	// Excel counts UTF-16 code units: for example, two for an emoji.
+// utf16Len returns the number of UTF-16 code units in s, which is how Excel counts
+// characters. For example, an emoji is two.
+func utf16Len(s string) int {
 	var n int
-	for _, r := range text {
+	for _, r := range s {
 		n += utf16.RuneLen(r)
 	}
-	if n > excelize.TotalCellChars {
-		return errz.Errorf("text has %d characters, but Excel allows %d", n, excelize.TotalCellChars)
-	}
-	return nil
+	return n
 }
 
 // SheetName is the name of the first worksheet.
