@@ -55,7 +55,7 @@ func renderSourceMeta2YAML(sm *metadata.Source) (string, error) {
 		ViewCount:  sm.ViewCount,
 	}
 
-	b, err := ioz.MarshalYAML(smr)
+	b, err := ioz.MarshalYAMLForDisplay(smr)
 	if err != nil {
 		return "", err
 	}
@@ -148,7 +148,7 @@ func renderTableMeta2YAML(showRowCounts bool, tm *metadata.Table) (string, error
 		tmr.RowCount = &tm.RowCount
 	}
 
-	b, err := ioz.MarshalYAML(tmr)
+	b, err := ioz.MarshalYAMLForDisplay(tmr)
 	if err != nil {
 		return "", err
 	}
@@ -162,7 +162,7 @@ func renderDBProperties2YAML(props map[string]any) (string, error) {
 		return "", nil
 	}
 
-	b, err := ioz.MarshalYAML(props)
+	b, err := ioz.MarshalYAMLForDisplay(props)
 	if err != nil {
 		return "", err
 	}

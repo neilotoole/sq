@@ -38,11 +38,12 @@ func newTblCmd() *cobra.Command {
 	return cmd
 }
 
-func newTblCopyCmd() *cobra.Command {
+func newTblCopyCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "copy @HANDLE.TABLE NEWTABLE",
 		Short:             "Make a copy of a table",
 		Long:              `Make a copy of a table in the same database. The table data is also copied by default.`,
+		Args:              validateTblCopyArgs,
 		ValidArgsFunction: completeTblCopy,
 		RunE:              execTblCopy,
 		Example: `  # Copy table "actor" in @sakila_sl3 to new table "actor2"
@@ -61,18 +62,24 @@ func newTblCopyCmd() *cobra.Command {
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
+	schemas.add(cmd, tblCopyContracts, nil)
 	cmd.Flags().Bool(flag.TblData, true, flag.TblDataUsage)
 
 	return cmd
 }
 
-func execTblCopy(cmd *cobra.Command, args []string) error {
-	ctx := cmd.Context()
-	ru := run.FromContext(ctx)
+// validateTblCopyArgs checks the number and syntax of the args for
+// "sq tbl copy".
+func validateTblCopyArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 || len(args) > 2 {
 		return errz.New("one or two table args required")
 	}
+	return validateTblArgs(cmd, args)
+}
 
+func execTblCopy(cmd *cobra.Command, args []string) error {
+	ctx := cmd.Context()
+	ru := run.FromContext(ctx)
 	tblHandles, err := parseTableHandleArgs(ru.DriverRegistry, ru.Config.Collection, args)
 	if err != nil {
 		return err
@@ -162,12 +169,13 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 	))
 }
 
-func newTblTruncateCmd() *cobra.Command {
+func newTblTruncateCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "truncate @HANDLE.TABLE|.TABLE",
 		Short: "Truncate one or more tables",
 		Long: `Truncate one or more tables. Note that this command
 only applies to SQL sources.`,
+		Args: validateTblArgs,
 		RunE: execTblTruncate,
 		ValidArgsFunction: (&handleTableCompleter{
 			onlySQL: true,
@@ -185,6 +193,7 @@ only applies to SQL sources.`,
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
+	schemas.add(cmd, tblTruncateContracts, nil)
 
 	return cmd
 }
@@ -352,6 +361,41 @@ func execTblDrop(cmd *cobra.Command, args []string) (err error) {
 	return nil
 }
 
+// validateTblArgs checks that there's at least one arg, and that each names a
+// table. It's a cobra.PositionalArgs, so that --jsonschema can check the args
+// without loading the config.
+func validateTblArgs(_ *cobra.Command, args []string) error {
+	_, err := splitTableHandleArgs(args)
+	return err
+}
+
+// splitTableHandleArgs splits each arg into its handle, which is empty for an
+// arg such as ".TABLE", and its table. The src and drvr fields of the returned
+// elements aren't set: see parseTableHandleArgs.
+func splitTableHandleArgs(args []string) ([]tblHandle, error) {
+	if len(args) == 0 {
+		return nil, errz.New(msgInvalidArgs)
+	}
+
+	// We iterate over the args several times, because we want
+	// to present error checks consistently.
+	tblHandles := make([]tblHandle, len(args))
+	for i, arg := range args {
+		handle, tbl, err := source.ParseTableHandle(arg)
+		if err != nil {
+			return nil, err
+		}
+		tblHandles[i] = tblHandle{handle: handle, tbl: tbl}
+	}
+
+	for i := range tblHandles {
+		if tblHandles[i].tbl == "" {
+			return nil, errz.Errorf("arg[%d] {%s} doesn't specify a table", i, args[i])
+		}
+	}
+	return tblHandles, nil
+}
+
 // parseTableHandleArgs parses args of the form:
 //
 //	@HANDLE1.TABLE1 .TABLE2 .TABLE3 @HANDLE2.TABLE4 .TABLEN
@@ -360,32 +404,13 @@ func execTblDrop(cmd *cobra.Command, args []string) (err error) {
 // does not have a HANDLE, the active src is assumed: it's an error
 // if no active src. It is also an error if len(args) is zero.
 func parseTableHandleArgs(dp driver.Provider, coll *source.Collection, args []string) ([]tblHandle, error) {
-	if len(args) == 0 {
-		return nil, errz.New(msgInvalidArgs)
+	tblHandles, err := splitTableHandleArgs(args)
+	if err != nil {
+		return nil, err
 	}
 
-	var tblHandles []tblHandle
 	activeSrc := coll.Active()
-
-	// We iterate over the args several times, because we want
-	// to present error checks consistently.
-	for _, arg := range args {
-		handle, tbl, err := source.ParseTableHandle(arg)
-		if err != nil {
-			return nil, err
-		}
-
-		tblHandles = append(tblHandles, tblHandle{
-			handle: handle,
-			tbl:    tbl,
-		})
-	}
-
 	for i := range tblHandles {
-		if tblHandles[i].tbl == "" {
-			return nil, errz.Errorf("arg[%d] {%s} doesn't specify a table", i, args[i])
-		}
-
 		if tblHandles[i].handle == "" {
 			// It's a table name without a handle, so we use the active src
 			if activeSrc == nil {

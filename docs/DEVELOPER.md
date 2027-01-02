@@ -103,6 +103,12 @@ make install     # build + install sq into the Go bin dir
 Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay out of the dev loop
 (`-short`) but still run in the nightly and release suites (see [`CI.md`](./CI.md)).
 
+### Debugging
+
+`make build` leaves out DWARF debug info, so that `dist/sq` links faster. Stack traces still work,
+but a debugger can't set breakpoints in that binary. Run `dlv debug`, use your IDE's debug
+configuration, or build with plain `go build`, all of which include it.
+
 ### Working in many worktrees
 
 Unless a build uses `-trimpath`, Go's build cache key includes each package's directory. So each
