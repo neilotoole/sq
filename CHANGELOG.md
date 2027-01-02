@@ -6,11 +6,12 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
-## Unreleased
+## [v0.62.0] - 2027-01-02
 
 Every command now starts faster, and [diagrams](https://sq.io/docs/inspect/diagrams) have a new
-look. There's also a new revision (`rev6`) of the [JSON Schemas](https://sq.io/docs/jsonschema),
-which adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
+look. In JSON output, a count that `sq` doesn't know is now `null`. The
+[JSON Schemas](https://sq.io/docs/jsonschema) have a new revision (`rev6`), which also adds
+[`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
 [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate).
 
 > [!IMPORTANT]
@@ -26,10 +27,15 @@ which adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
 
 ### Changed
 
+- ☢️ [#2629], [#2634]: **Unknown counts are now `null`** in JSON and YAML output, not a `-1`
+  sentinel as before (or, in some cases, `0`). This could affect `row_count` in
+  [`sq inspect`](https://sq.io/docs/inspect) and `rows_affected` in
+  [`sq sql`](https://sq.io/docs/cmd/sql#results). If your script looks for `-1`, look for `null`
+  instead.
 - **[`sq inspect`](https://sq.io/docs/inspect)**. If you have a script that reads `sq inspect`
   output, see the [inspect changelog](https://sq.io/docs/inspect/changelog/#v0-62-0).
   - ☢️ [#2490], [#2583], [#2604]: On Postgres, SQLite and rqlite, some views and tables that `sq`
-    can't read or count are now listed, with a row count of `-1`.
+    can't read or count are now listed, with a row count of `null`.
     (🫡: [@ump45nose](https://github.com/ump45nose))
   - ☢️ [#1194], [#2582]:
     [SVG and PNG diagrams](https://sq.io/docs/inspect/diagrams#svg-and-png) have a new look, in
@@ -41,6 +47,15 @@ which adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
   which rows differ in formats such as `json` and `yaml`, where a row takes up several lines: each
   `@@` line also gives the row numbers, as in `rows 12-14`.
   (🫡: [@khoipn21](https://github.com/khoipn21))
+- [#2623]: **[Linux package repositories](https://sq.io/docs/install/other#repos)**.
+  [`install.sh`](https://sq.io/docs/install) now sets up `apt` and `yum` to get `sq` from
+  `pkg.sq.io` instead of `fury.io`. Existing installs keep working. To switch, run the install
+  command again. If your network only allows approved hosts, allow `pkg.sq.io` first.
+- 👉 [#2569]: **Debian and Ubuntu**. In `v0.63.0`, the `.deb` package will be renamed from `sq` to
+  `sqio`, because Debian and Ubuntu have
+  [a different package called `sq`](https://sq.io/docs/install/other#sequoia), which can replace
+  ours. The command will still be `sq`. If you download the `.deb` yourself, use the
+  [install command](https://sq.io/docs/install) to avoid this now.
 
 ### Fixed
 
@@ -91,6 +106,8 @@ which adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
     didn't answer.
   - [#2588]: [MySQL](https://sq.io/docs/drivers/mysql): `sq` crashed if the location had the
     parameter `strict`.
+  - [#2629]: MySQL and [MariaDB](https://sq.io/docs/drivers/mysql#mariadb): `sq inspect` mixed up
+    tables whose names differ only in case, such as `Sales` and `sales`.
   - [#2558], [#2572]: [DuckDB](https://sq.io/docs/drivers/duckdb): clearer errors for a `sum()`
     that's infinite or `NaN`. (🫡: [@1akashkalita](https://github.com/1akashkalita))
 - [#2613]: You can now opt in to **[release notices](https://sq.io/docs/cmd/version#notices)**,
@@ -2725,6 +2742,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2558]: https://github.com/neilotoole/sq/pull/2558
 [#2561]: https://github.com/neilotoole/sq/pull/2561
 [#2568]: https://github.com/neilotoole/sq/pull/2568
+[#2569]: https://github.com/neilotoole/sq/issues/2569
 [#2571]: https://github.com/neilotoole/sq/pull/2571
 [#2572]: https://github.com/neilotoole/sq/pull/2572
 [#2574]: https://github.com/neilotoole/sq/issues/2574
@@ -2754,6 +2772,9 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2619]: https://github.com/neilotoole/sq/pull/2619
 [#2621]: https://github.com/neilotoole/sq/pull/2621
 [#2622]: https://github.com/neilotoole/sq/pull/2622
+[#2623]: https://github.com/neilotoole/sq/pull/2623
+[#2629]: https://github.com/neilotoole/sq/pull/2629
+[#2634]: https://github.com/neilotoole/sq/pull/2634
 [#2515]: https://github.com/neilotoole/sq/pull/2515
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
@@ -2833,6 +2854,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
 [v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
+[v0.62.0]: https://github.com/neilotoole/sq/compare/v0.61.0...v0.62.0
 [v0.61.0]: https://github.com/neilotoole/sq/compare/v0.60.1...v0.61.0
 [v0.60.1]: https://github.com/neilotoole/sq/compare/v0.60.0...v0.60.1
 [v0.60.0]: https://github.com/neilotoole/sq/compare/v0.59.0...v0.60.0

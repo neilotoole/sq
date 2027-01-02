@@ -19,25 +19,39 @@ upgrade. ☢️ marks a change that can break a script. For general `sq` changes
 
 <div class="inspect-changelog">
 
+<details>
+<summary>
+
+## Unreleased {#unreleased}
+
+Column names and `row_count` can change for CSV, TSV and Excel files, because their header row is now
+detected in another way.
+
+</summary>
+
+### [Tables](/docs/inspect/table) {#unreleased-tables}
+
+- ☢️ **CSV, TSV and Excel: `sq` now [detects the header row](/docs/source/detect#header-row) in another
+  way, which is right more often.** For some files, the column names change between those in the file
+  and `A`, `B`, and the row count changes by one. To choose yourself, set `--ingest.header` or
+  `--ingest.header=false`. ([#2566])
+
+</details>
+
 <details open>
 <summary>
 
 ## v0.62.0 {#v0-62-0}
 
 If a `row_count` is unknown, it's now `null`, not `-1`, on every database. On Postgres, SQLite and
-rqlite, broken views and tables, such as a view that depends on a dropped table, are now listed.
-Column names and `row_count` can change for CSV, TSV and Excel files, because their header row is now
-detected in another way. Some `--dbprops` values changed for SQLite, rqlite and files such as CSV, and
-SVG diagrams have a new structure.
+rqlite, broken views and tables, such as a view that depends on a dropped table, are now listed. Some
+`--dbprops` values changed for SQLite, rqlite and files such as CSV, and SVG diagrams have a new
+structure.
 
 </summary>
 
 ### [Tables](/docs/inspect/table) {#v0-62-0-tables}
 
-- ☢️ **CSV, TSV and Excel: `sq` now [detects the header row](/docs/source/detect#header-row) in another
-  way, which is right more often.** For some files, the column names change between those in the file
-  and `A`, `B`, and the row count changes by one. To choose yourself, set `--ingest.header` or
-  `--ingest.header=false`. ([#2566])
 - ☢️ **An unknown [`row_count`](/docs/inspect/table#table-row_count) is now `null`, not `-1`**, on
   every database. If your script looks for `-1`, look for `null` instead. If it leaves out negative
   counts with `select(. >= 0)` in `jq`, it still works. ([#2629])
@@ -89,9 +103,10 @@ affect [document sources](/docs/concepts#document-source), such as CSV.
 
 The [JSON Schemas](/docs/jsonschema) have a new revision,
 [`rev6`](https://sq.io/jsonschema/rev6/schemacatalog.json). If you use the schemas to check `sq inspect`
-output, or to generate code, update them: `row_count` can now be `null`, and its minimum is `0`, not
-`-1`. Nothing else has changed since [`rev5`](https://sq.io/jsonschema/rev5/schemacatalog.json) for
-`sq inspect`.
+output, or to generate code, update them. These are the changes since
+[`rev5`](https://sq.io/jsonschema/rev5/schemacatalog.json):
+
+{{< readfile file="v0.62.0.diff.md" required="true" >}}
 
 </details>
 

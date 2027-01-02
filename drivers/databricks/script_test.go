@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -82,7 +83,7 @@ func TestLive_ExecScript(t *testing.T) {
 				"  IF n > 0 THEN INSERT INTO T VALUES (n); ELSE SELECT CASE WHEN true THEN 'none;' END AS end; END IF;\nEND;\n" +
 				"CALL p(1); CALL p(0);\n" +
 				"BEGIN INSERT INTO T VALUES (2); INSERT INTO T VALUES (3); END;",
-			wantStmts: 5, wantResults: []string{"none;"}, wantRows: 3,
+			wantStmts: 5, wantAffected: dialect.RowsAffectedUnsupported, wantResults: []string{"none;"}, wantRows: 3,
 		},
 		{
 			name: "commit", script: "CREATE TABLE T (a INT)" + managed + ";\n" +
@@ -183,11 +184,12 @@ func TestLive_ExecScript_Session(t *testing.T) {
 	th, grip := openSakila(t)
 
 	testCases := []struct {
-		name        string
-		script      string
-		wantStmts   int
-		wantResults []string
-		wantErr     string // The start of the error.
+		name         string
+		script       string
+		wantStmts    int
+		wantAffected int64
+		wantResults  []string
+		wantErr      string // The start of the error.
 	}{
 		{
 			name: "session", script: "USE SCHEMA information_schema; SET TIME ZONE 'Asia/Tokyo'; DECLARE a INT DEFAULT 5;\n" +
@@ -205,7 +207,11 @@ func TestLive_ExecScript_Session(t *testing.T) {
 				"BEGIN SELECT 1; SELECT 'x' AS Result; END; EXECUTE IMMEDIATE 'SELECT \\'y;\\''; SELECT 1 AS a WHERE false;",
 			wantStmts: 6, wantResults: []string{"a", "2", "x", "x", "y;", ""},
 		},
-		{name: "no_result", script: "BEGIN END; BEGIN DECLARE a INT; SET a = 1; END;", wantStmts: 2},
+		{
+			// A block can change rows, and Databricks doesn't say how many.
+			name: "no_result", script: "BEGIN END; BEGIN DECLARE a INT; SET a = 1; END;", wantStmts: 2,
+			wantAffected: dialect.RowsAffectedUnsupported,
+		},
 		{
 			name: "error", script: "SELECT 1;\n\nSELECT\n  nope;", wantStmts: 1, wantResults: []string{"1"},
 			wantErr: "s.sql:4: statement 2 failed (1 completed): databricks: ",
@@ -240,7 +246,7 @@ func TestLive_ExecScript_Session(t *testing.T) {
 				}
 				require.Equal(t, tc.wantStmts, res.Stmts)
 				require.Equal(t, tc.wantResults, results)
-				require.Zero(t, res.Affected)
+				require.Equal(t, tc.wantAffected, res.Affected)
 			})
 		}
 	})

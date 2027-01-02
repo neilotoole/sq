@@ -154,7 +154,8 @@ nfpms:
           mode: 0644
 
 gemfury:
-  # Upload deb and rpm to fury.io. Requires that envar $FURY_TOKEN be set.
+  # Upload deb and rpm to Gemfury (fury.io), which also serves them at pkg.sq.io.
+  # Requires that envar $FURY_TOKEN be set.
   - account: neilotoole
 
 aurs:

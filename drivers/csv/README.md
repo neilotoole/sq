@@ -48,10 +48,10 @@ The hard case is a file where every column is text, as then every value fits its
 ### How well it works
 
 These are errors on 2,500 CSV files from GitHub ([GitTables][gittables]) that the model wasn't
-trained on, against the rule that `sq` used up to v0.61.0. Each file was tested as it is and without
+trained on, against the rule that `sq` used up to v0.62.0. Each file was tested as it is and without
 its first three rows, where it has enough rows.
 
-| Files cut to | Errors, v0.61.0 | Errors, model |
+| Files cut to | Errors, v0.62.0 | Errors, model |
 | ------------ | --------------- | ------------- |
 | 2 rows       | 418             | 104           |
 | 3 rows       | 377             | 104           |
@@ -71,7 +71,7 @@ its first three rows, where it has enough rows.
 These are the hard case. Keeping only the text columns of the same GitTables files, on up to 256
 rows:
 
-| Errors, by rows of data | Headers missed: v0.61.0, model | Data read as a header: v0.61.0, model |
+| Errors, by rows of data | Headers missed: v0.62.0, model | Data read as a header: v0.62.0, model |
 | ----------------------- | ------------------------------ | ------------------------------------- |
 | 1                       | 167, 126 of 1,945              | 838, 208 of 2,859                     |
 | 10                      | 163, 111 of 1,595              | 647, 136 of 2,467                     |
@@ -80,7 +80,7 @@ rows:
 The model knows English words, so the mix changes for other words. With every word replaced by a
 made-up one, on only the text columns of the Wiki files:
 
-| Errors, by rows of data | Headers missed: v0.61.0, model | Data read as a header: v0.61.0, model |
+| Errors, by rows of data | Headers missed: v0.62.0, model | Data read as a header: v0.62.0, model |
 | ----------------------- | ------------------------------ | ------------------------------------- |
 | 1                       | 33, 408 of 42,472              | 2,925, 278 of 42,472                  |
 | 10                      | 169, 26 of 34,690              | 776, 61 of 34,690                     |

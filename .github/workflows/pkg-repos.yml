@@ -1,0 +1,29 @@
+# Checks that pkg.sq.io, the address of our apt and yum repos, works, with
+# scripts/check-pkg-repos.sh. A failure means that users may be unable to install
+# or upgrade sq: see "Package repos" in docs/CI.md.
+name: Package repos
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/pkg-repos.yml
+      - scripts/check-pkg-repos.sh
+  schedule:
+    - cron: "29 8 * * *" # Daily 08:29 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: pkg-repos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check pkg.sq.io
+        run: scripts/check-pkg-repos.sh
