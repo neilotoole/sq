@@ -180,6 +180,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
+		StoresUTC:      true,
 		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
 	}
 }

@@ -144,6 +144,9 @@ $ cat visits.csv
 id,seen
 1,2024-07-15T22:34:56-04:00
 
+$ sq add visits.csv --handle @visits_csv
+@visits_csv  csv  visits.csv
+
 $ sq @visits_csv.data --insert @sakila/pg.visits
 1 row inserted into @sakila/pg.visits
 
@@ -151,7 +154,8 @@ $ sq @sakila/pg.visits --jsonl
 {"id": 1, "seen": "2024-07-16T02:34:56Z"}
 ```
 
-A `DATE` column gets the date as written, here `2024-07-15`.
+A `DATE` column isn't converted: it would get `2024-07-15` here. From a `TIMESTAMPTZ` column in
+Postgres, it gets the date in your computer's time zone, which is how `sq` shows the time.
 
 ## Materialized views
 

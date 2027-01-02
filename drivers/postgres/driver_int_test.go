@@ -359,14 +359,16 @@ func TestDriver_PrepareStmt_TimeOffset(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, conn.Close()) }()
 
-	requireStored := func(wantTS, wantTSTZ, wantDate string) {
+	// Compare in SQL, so that the server's DateStyle setting doesn't matter.
+	requireStored := func(wantUTC, wantDate string) {
 		t.Helper()
-		var ts, tstz, d string
-		require.NoError(t, db.QueryRowContext(ctx, `SELECT ts::text, (tstz AT TIME ZONE 'UTC')::text, d::text FROM "`+
-			tblName+`" WHERE id = 1`).Scan(&ts, &tstz, &d))
-		require.Equal(t, wantTS, ts)
-		require.Equal(t, wantTSTZ, tstz)
-		require.Equal(t, wantDate, d)
+		var gotTS, gotTSTZ, gotDate bool
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT ts = '`+wantUTC+`'::timestamp,
+tstz = '`+wantUTC+`+00'::timestamptz, d = '`+wantDate+`'::date FROM "`+tblName+`" WHERE id = 1`).
+			Scan(&gotTS, &gotTSTZ, &gotDate))
+		require.True(t, gotTS, "TIMESTAMP")
+		require.True(t, gotTSTZ, "TIMESTAMPTZ")
+		require.True(t, gotDate, "DATE")
 	}
 
 	tm := time.Date(2024, 7, 15, 22, 34, 56, 123456000, time.FixedZone("", -4*60*60))
@@ -377,9 +379,9 @@ func TestDriver_PrepareStmt_TimeOffset(t *testing.T) {
 	_, err = ins.Exec(ctx, rec...)
 	require.NoError(t, err)
 	require.NoError(t, ins.Close())
-	requireStored("2024-07-16 02:34:56.123456", "2024-07-16 02:34:56.123456", "2024-07-15")
+	requireStored("2024-07-16 02:34:56.123456", "2024-07-15")
 
-	tm = tm.In(time.FixedZone("", 5*60*60+30*60)).Add(time.Hour) // 2024-07-16 09:04:56+05:30
+	tm = time.Date(2024, 7, 17, 0, 34, 56, 123456000, time.FixedZone("", 5*60*60+30*60))
 	upd, err := drvr.PrepareUpdateStmt(ctx, conn, tblName, []string{"ts", "tstz", "d"}, "id = 1")
 	require.NoError(t, err)
 	rec = []any{tm, tm, tm}
@@ -387,7 +389,7 @@ func TestDriver_PrepareStmt_TimeOffset(t *testing.T) {
 	_, err = upd.Exec(ctx, rec...)
 	require.NoError(t, err)
 	require.NoError(t, upd.Close())
-	requireStored("2024-07-16 03:34:56.123456", "2024-07-16 03:34:56.123456", "2024-07-16")
+	requireStored("2024-07-16 19:04:56.123456", "2024-07-17")
 }
 
 // TestDriver_Open_WithSchema exercises doOpen's search_path branch, which
