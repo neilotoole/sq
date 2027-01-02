@@ -605,3 +605,17 @@ func TestCmdLs_SignedHTTPQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestLs_ExpandHTTPPathPlaceholderMasked(t *testing.T) {
+	const secret = "s3cr3t-path-token"
+	t.Setenv("SQ_TEST_HTTP_PATH_TOKEN", secret)
+	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
+		Handle:   "@http_path",
+		Location: location.Parse(drivertype.CSV, "https://h/${env:SQ_TEST_HTTP_PATH_TOKEN}/x.csv"),
+	}))
+	require.NoError(t, tr.Exec("ls", "-v", "--expand"))
+	got := tr.OutString()
+	require.Contains(t, got, "https://h/xxxxx/x.csv")
+	require.NotContains(t, got, secret)
+}

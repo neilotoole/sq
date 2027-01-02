@@ -102,3 +102,53 @@ func TestLocationArg_SchemaFlag(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 	require.ErrorContains(t, tr.Exec("sql", "--src.schema", "sales;", "SELECT 1"), `invalid catalog.schema "sales;"`)
 }
+
+func TestLocationArg_AsQuery_OmitsPassword(t *testing.T) {
+	for _, loc := range []string{
+		"postgres://alice:hunter2@host/db",
+		"https://h/hooks/hunter2",
+		"alice:hunter2@tcp(h:3306)/sakila",
+		"server=h;user id=alice;password=hunter2",
+		"/data/x.duckdb?s3_secret_access_key=hunter2",
+	} {
+		for _, args := range [][]string{
+			{loc},
+			{"slq", loc},
+			{"slq", "--error.format=json", loc},
+		} {
+			name := "implicit"
+			switch {
+			case args[0] == "slq" && len(args) > 1:
+				name = "slq-json"
+			case args[0] == "slq":
+				name = "slq"
+			}
+			t.Run(name, func(t *testing.T) {
+				var log bytes.Buffer
+				ctx := lg.NewContext(t.Context(),
+					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				tr := testrun.New(ctx, t, nil).Hush()
+				err := tr.Exec(args...)
+				require.Error(t, err, args)
+				for _, got := range []string{tr.Out.String(), tr.ErrOut.String(), log.String(), err.Error()} {
+					require.NotContains(t, got, "hunter2", args)
+				}
+			})
+		}
+	}
+}
+
+func TestAdd_AttachedPasswordDoesNotLeak(t *testing.T) {
+	for _, args := range [][]string{
+		{"add", "./x.csv", "-phunter2"},
+		{"add", "-phunter2", "./x.csv"},
+		{"add", "./x.csv", "-p=hunter2"},
+		{"add", "./x.csv", "--password=hunter2"},
+	} {
+		tr := testrun.New(t.Context(), t, nil).Hush()
+		err := tr.Exec(args...)
+		require.Error(t, err, args)
+		require.NotContains(t, err.Error(), "unter2", args)
+		require.Contains(t, err.Error(), "--password", args)
+	}
+}

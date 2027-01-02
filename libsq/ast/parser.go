@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // parseMu serializes SLQ parsing. The ANTLR Go runtime shares the generated
@@ -65,7 +66,7 @@ func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryCon
 	issues = append(issues, checkStatement(stmt, input)...)
 	issues = append(issues, checkComments(tokens.GetAllTokens(), input, catalogSchema)...)
 	if len(issues) > 0 {
-		return nil, errz.Err(&ParseError{Input: input, Issues: orderIssues(issues)})
+		return nil, errz.Err(&ParseError{Input: location.RedactQuery(input), Issues: orderIssues(issues)})
 	}
 
 	qCtx, ok := stmt.Query(0).(*slq.QueryContext)
