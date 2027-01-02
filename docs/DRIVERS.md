@@ -797,9 +797,11 @@ These are optional, and only some drivers need them:
     nil otherwise. For a single statement, `sq` calls `QueryArgs` only if `Classify` sets
     `StmtClass.QueryArgs`, for a query that doesn't work without the options.
     `StmtClass.QueryAlone` is for a statement whose rows aren't printed in a script, but are for a
-    single statement, such as Databricks's `SET`. `StmtClass.Uncounted` is for a query that can
-    change rows without a count of them, such as a block in MariaDB. If it has no results, `sq` then
-    prints `rows affected: unsupported`, and not a false `0`.
+    single statement, such as Databricks's `SET`. `StmtClass.Uncounted` is for a statement
+    that can change rows without a count of them, such as a block in MariaDB. If it has no results, `sq`
+    then doesn't give a false `0`. For a single statement, it prints `rows affected: unsupported`. A
+    script's count is the sum of those that the database reports. It's unknown only if the sum is zero
+    and there's such a statement, and the text summary then leaves it out.
   - `IsPartial` is for a dialect where a statement can have semicolons in its body that the rules
     split at, unless the script says otherwise. MySQL's returns true for the start of a
     `CREATE PROCEDURE` with a `BEGIN ... END` body, which needs `DELIMITER` in a script. `sq` then

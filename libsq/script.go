@@ -50,10 +50,12 @@ type ScriptResult struct {
 	// statement that returns no columns has no result.
 	Results int
 
-	// Affected is the total number of rows inserted, updated and deleted, as
-	// reported for each statement. That includes any that the script then rolled
-	// back. It's dialect.RowsAffectedUnsupported if the database doesn't report
-	// that.
+	// Affected is the sum of the numbers of rows inserted, updated and deleted that
+	// the database reported for the statements. That includes any rows that the script
+	// then rolled back, but not those of a statement without a count, such as a CALL on
+	// most databases. If there's such a statement, and the sum is zero, Affected is
+	// dialect.RowsAffectedUnsupported. It's also that if the database doesn't report any
+	// counts.
 	Affected int64
 }
 
@@ -315,7 +317,7 @@ func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
 	}
 	res.Results = scriptRes.Results
 	if err == nil && res.Affected == 0 && (dlct.IsRowsAffectedUnsupported ||
-		(res.Results == 0 && support.Affected == nil && mayChangeUncounted(stmt, class))) {
+		(res.Results == 0 && support.Affected == nil && mayChangeUncounted(stmt, class, support.Rules))) {
 		res.Affected = dialect.RowsAffectedUnsupported
 	}
 	return res, err
@@ -323,7 +325,7 @@ func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
 
 // mayChangeUncounted returns true if stmt can change rows without a count of them. It
 // can do that by running other code, for example.
-func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
+func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass, rules *sqlsplit.Rules) bool {
 	if class.ChangesRows {
 		return false
 	}
@@ -331,13 +333,15 @@ func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
 		return true
 	}
 	switch stmt.Verb {
-	case "", "SELECT", "WITH", "CALL", "EXECUTE", "DECLARE":
+	case "", "WITH", "CALL", "EXECUTE":
 		return true
 	case "ALTER":
 		return class.Query // For example, it's about a partition in MySQL.
-	case "BEGIN":
-		// Without a semicolon in it, it begins a transaction.
-		return strings.Contains(strings.TrimSuffix(stmt.Text, ";"), ";")
+	case "BEGIN", "DECLARE":
+		// Without a semicolon in it, it begins a transaction or declares a cursor.
+		toks, _ := sqlsplit.Tokens(stmt.Text, rules) // The splitter has already read it.
+		i := slices.Index(toks, ";")
+		return i >= 0 && i < len(toks)-1
 	default:
 		return false
 	}
@@ -412,11 +416,17 @@ type scriptExec struct {
 	// queryArgs is from driver.ScriptSupport.QueryArgs.
 	queryArgs []any
 
+	// affected is the sum of the numbers of changed rows that the database reported.
+	affected int64
+
 	// noScript is true if there's one statement, which isn't in a script.
 	noScript bool
 
 	// isStmt is that of sqlQuery.
 	isStmt bool
+
+	// uncounted is true if a statement may have changed rows without a count of them.
+	uncounted bool
 }
 
 func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
@@ -434,6 +444,7 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 		return err
 	}
 	var affected int64
+	results := x.res.Results
 	switch {
 	case stmt.CopyData != nil:
 		affected, err = x.copyIn(ctx, stmt)
@@ -445,10 +456,31 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 	if err != nil {
 		return err
 	}
-	if class.ChangesRows && x.res.Affected != dialect.RowsAffectedUnsupported {
-		x.res.Affected += max(affected, 0)
-	}
+	x.addAffected(stmt, class, affected, x.res.Results > results)
 	return nil
+}
+
+// addAffected adds affected, the number of rows that the database reported for stmt, to
+// that of the script. Arg hasResult is true if stmt returned a result. See
+// ScriptResult.Affected.
+func (x *scriptExec) addAffected(stmt sqlsplit.Stmt, class driver.StmtClass, affected int64, hasResult bool) {
+	if x.grip.SQLDriver().Dialect().IsRowsAffectedUnsupported {
+		return
+	}
+	switch {
+	case class.ChangesRows && affected == dialect.RowsAffectedUnsupported:
+		x.uncounted = true
+	case class.ChangesRows:
+		x.affected += affected
+	case x.support.Affected == nil && mayChangeUncounted(stmt, class, x.support.Rules) &&
+		(!hasResult || stmt.Verb == "CALL"):
+		// Other statements with a result are almost always only queries.
+		x.uncounted = true
+	}
+	x.res.Affected = x.affected
+	if x.affected == 0 && x.uncounted {
+		x.res.Affected = dialect.RowsAffectedUnsupported
+	}
 }
 
 func (x *scriptExec) execStmt(ctx context.Context, stmt string) (affected int64, err error) {
