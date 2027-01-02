@@ -2,6 +2,7 @@ package kind_test
 
 import (
 	stdj "encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -449,4 +450,118 @@ func TestDetector_UUIDNoOtherKind(t *testing.T) {
 			require.NotNil(t, gotMungeFn)
 		})
 	}
+}
+
+// TestDetector_TimeZoneAbbreviation checks that a datetime with a time zone
+// abbreviation is read with that zone's offset, whatever the time zone of the
+// machine, and that one with an unknown abbreviation is text.
+func TestDetector_TimeZoneAbbreviation(t *testing.T) {
+	testCases := []struct {
+		zone string
+		want string // Empty if the value is text.
+	}{
+		{zone: "EST", want: "2020-01-02T13:14:15-05:00"},
+		{zone: "EDT", want: "2020-01-02T13:14:15-04:00"},
+		{zone: "CST", want: "2020-01-02T13:14:15-06:00"},
+		{zone: "CDT", want: "2020-01-02T13:14:15-05:00"},
+		{zone: "MST", want: "2020-01-02T13:14:15-07:00"},
+		{zone: "MDT", want: "2020-01-02T13:14:15-06:00"},
+		{zone: "PST", want: "2020-01-02T13:14:15-08:00"},
+		{zone: "PDT", want: "2020-01-02T13:14:15-07:00"},
+		{zone: "GMT", want: "2020-01-02T13:14:15Z"},
+		{zone: "UTC", want: "2020-01-02T13:14:15Z"},
+		// These state the offset.
+		{zone: "GMT+3", want: "2020-01-02T13:14:15+03:00"},
+		{zone: "GMT-8", want: "2020-01-02T13:14:15-08:00"},
+		{zone: "GMT+0", want: "2020-01-02T13:14:15Z"},
+		{zone: "+03", want: "2020-01-02T13:14:15+03:00"},
+		{zone: "-03", want: "2020-01-02T13:14:15-03:00"},
+		{zone: "IST"},
+		{zone: "BST"},
+		{zone: "CET"},
+		{zone: "CEST"},
+		{zone: "AEDT"},
+		{zone: "JST"},
+		{zone: "WITA"},
+		{zone: "ChST"},
+		{zone: "XYZ"},
+	}
+
+	// The layouts that have an abbreviation.
+	layouts := []struct {
+		name   string
+		format string
+		minute bool // The layout has no seconds.
+	}{
+		{name: "RFC1123", format: "Thu, 02 Jan 2020 13:14:15 %s"},
+		{name: "RFC850", format: "Thursday, 02-Jan-20 13:14:15 %s"},
+		{name: "RFC822", format: "02 Jan 20 13:14 %s", minute: true},
+		{name: "UnixDate", format: "Thu Jan  2 13:14:15 %s 2020"},
+	}
+
+	for _, layout := range layouts {
+		for _, tc := range testCases {
+			t.Run(tu.Name(layout.name, tc.zone), func(t *testing.T) {
+				s := fmt.Sprintf(layout.format, tc.zone)
+				d := kind.NewDetector()
+				d.Sample(s)
+				k, mungeFn, err := d.Detect()
+				require.NoError(t, err)
+
+				if tc.want == "" {
+					require.Equal(t, kind.Text.String(), k.String())
+					require.Nil(t, mungeFn)
+					return
+				}
+
+				require.Equal(t, kind.Datetime.String(), k.String())
+				require.NotNil(t, mungeFn)
+				got, err := mungeFn(s)
+				require.NoError(t, err)
+				require.IsType(t, time.Time{}, got)
+
+				want := tc.want
+				if layout.minute {
+					want = strings.Replace(want, "13:14:15", "13:14:00", 1)
+				}
+				require.Equal(t, want, got.(time.Time).Format(time.RFC3339))
+			})
+		}
+	}
+}
+
+// TestDetector_TimeZoneAbbreviation_Mixed checks columns that have more than
+// one abbreviation.
+func TestDetector_TimeZoneAbbreviation_Mixed(t *testing.T) {
+	const (
+		est = "Thu, 02 Jan 2020 13:14:15 EST"
+		pdt = "Thu, 02 Jul 2020 13:14:15 PDT"
+		ist = "Thu, 02 Jan 2020 13:14:15 IST"
+	)
+
+	detect := func(d *kind.Detector, vals ...any) (kind.Kind, kind.MungeFunc) {
+		for _, v := range vals {
+			d.Sample(v)
+		}
+		k, mungeFn, err := d.Detect()
+		require.NoError(t, err)
+		return k, mungeFn
+	}
+
+	k, mungeFn := detect(kind.NewDetector(), est, pdt)
+	require.Equal(t, kind.Datetime.String(), k.String())
+	got, err := mungeFn(pdt)
+	require.NoError(t, err)
+	require.Equal(t, "2020-07-02T13:14:15-07:00", got.(time.Time).Format(time.RFC3339))
+
+	// A value after the sample can have an unknown abbreviation.
+	_, err = mungeFn(ist)
+	require.Error(t, err)
+
+	k, _ = detect(kind.NewDetector(), est, ist)
+	require.Equal(t, kind.Text.String(), k.String())
+
+	// A header detector only needs to know that the value is a date.
+	k, _ = detect(kind.NewHeaderDetector(), ist, est)
+	require.Equal(t, kind.Datetime.String(), k.String())
 }

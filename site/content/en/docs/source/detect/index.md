@@ -382,6 +382,24 @@ all the way down to nanosecond precision (`2006-01-02T15:04:05.999999999Z`).
 | `time`     | <code>3:04pm</code>                                                     |                                                                                                   |
 | `time`     | <code>3:04&nbsp;pm</code>                                               |                                                                                                   |
 
+#### Time zone abbreviations
+
+In the formats that end in `MST` above, or have it before the year, `sq` knows these abbreviations:
+
+| Abbreviation   | Offset from UTC |
+| -------------- | --------------- |
+| `UTC`, `GMT`   | 0               |
+| `EST`, `EDT`   | -5, -4 hours    |
+| `CST`, `CDT`   | -6, -5 hours    |
+| `MST`, `MDT`   | -7, -6 hours    |
+| `PST`, `PDT`   | -8, -7 hours    |
+| `GMT+3`, `+03` | As written      |
+
+If a column has any other abbreviation, such as `IST` or `CET`, its kind is `text`. Many
+abbreviations are used for more than one zone: `IST` can be the time in India, Ireland or Israel.
+`CST` is always US Central Time, not China Standard Time. To avoid any doubt, write the offset in
+the data, such as `+0530`.
+
 {{< alert icon="👉" >}}
 If a `datetime` format does not specify a timezone/offset, the value is
 ingested as [UTC](https://en.wikipedia.org/wiki/Coordinated_Universal_Time).

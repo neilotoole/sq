@@ -2,6 +2,7 @@ package kind
 
 import (
 	stdj "encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -94,7 +95,8 @@ type Detector struct {
 	foundString bool
 
 	// forHeader lets numbers that would lose precision as floats
-	// count as numbers when comparing columns for a header.
+	// count as numbers when comparing columns for a header. Likewise, a
+	// datetime with an unknown time zone abbreviation counts as a datetime.
 	forHeader bool
 }
 
@@ -134,7 +136,8 @@ func NewDetectorWithDecimal(r DecimalRange) *Detector {
 }
 
 // NewHeaderDetector returns a detector for header comparisons. Numbers
-// count as numbers even when storing them as floats would lose precision.
+// count as numbers even when storing them as floats would lose precision, and
+// datetimes as datetimes even when their time zone abbreviation is unknown.
 func NewHeaderDetector() *Detector {
 	d := NewDetector()
 	d.forHeader = true
@@ -361,9 +364,14 @@ func (d *Detector) sampleTimeString(k Kind, s string) bool {
 		layouts = timeLayouts[k]
 	}
 
+	parse := parseTime
+	if d.forHeader {
+		parse = time.Parse
+	}
+
 	var keep []string
 	for _, layout := range layouts {
-		if _, err := time.Parse(layout, s); err == nil {
+		if _, err := parse(layout, s); err == nil {
 			keep = append(keep, layout)
 		}
 	}
@@ -397,7 +405,7 @@ func newTimeMungeFunc(k Kind, layout string) MungeFunc {
 			return nil, nil
 		}
 
-		t, err := time.Parse(layout, s)
+		t, err := parseTime(layout, s)
 		if err != nil {
 			return nil, errz.Err(err)
 		}
@@ -413,6 +421,60 @@ func newTimeMungeFunc(k Kind, layout string) MungeFunc {
 			return t, nil
 		}
 	}
+}
+
+// zoneOffsets holds the offsets, in hours, of the time zone abbreviations that
+// parseTime knows: those of RFC 822, and UTC. Others are left out because many
+// of them are used for more than one zone. For example, IST can be the time in
+// India, Ireland or Israel.
+var zoneOffsets = map[string]int{
+	"UTC": 0,
+	"GMT": 0,
+	"EST": -5,
+	"EDT": -4,
+	"CST": -6,
+	"CDT": -5,
+	"MST": -7,
+	"MDT": -6,
+	"PST": -8,
+	"PDT": -7,
+}
+
+// errUnknownZone is returned by parseTime. It has no stack trace, as the
+// detector tries many layouts for each value and discards the errors.
+var errUnknownZone = errors.New("unknown time zone abbreviation")
+
+// parseTime is like [time.Parse], but doesn't depend on the local time zone,
+// and returns an error if s has a time zone abbreviation whose offset isn't
+// known. [time.Parse] only knows the abbreviations of the local time zone, and
+// gives any other an offset of zero, so "13:14:15 EST" could be read as
+// 13:14:15 UTC.
+//
+// The abbreviation can also be an offset in hours, such as "+03" or "GMT+3".
+// [time.Parse] accepts those too, but gets the wrong time from them.
+//
+// The caller must wrap the error.
+func parseTime(layout, s string) (time.Time, error) {
+	t, err := time.ParseInLocation(layout, s, time.UTC)
+	if err != nil || !strings.Contains(layout, "MST") {
+		return t, err
+	}
+
+	zone, _ := t.Zone()
+	hours, ok := zoneOffsets[zone]
+	if !ok {
+		if hours, err = strconv.Atoi(strings.TrimPrefix(zone, "GMT")); err != nil {
+			return time.Time{}, errUnknownZone
+		}
+	}
+
+	// In UTC, t has the date and time as written in s.
+	t = t.UTC()
+	if hours == 0 {
+		return t, nil
+	}
+	offset := time.Duration(hours) * time.Hour
+	return t.Add(-offset).In(time.FixedZone(zone, int(offset.Seconds()))), nil
 }
 
 // mungeBool is the MungeFunc for a Bool column detected from strings. A string

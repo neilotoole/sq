@@ -626,6 +626,18 @@ func TestIngest_LateValue(t *testing.T) {
 			[]kind.Kind{kind.Datetime},
 			nil,
 		},
+		{
+			"datetime_zones", "a\n02 Jan 20 13:14 EST\n02 Jan 20 13:14 PST\n",
+			[]kind.Kind{kind.Datetime},
+			nil,
+		},
+		// The first value, inserted while the column was datetime, keeps its
+		// offset. IST isn't a known abbreviation.
+		{
+			"datetime_zone_then_unknown", "a\n02 Jan 20 13:14 EST\n02 Jan 20 13:14 IST\n",
+			[]kind.Kind{kind.Text},
+			[][]string{{"2020-01-02 13:14:00-05:00"}, {"02 Jan 20 13:14 IST"}},
+		},
 		{"blank_then_int", "a,b\n,1\n42,2\n", []kind.Kind{kind.Int, kind.Int}, nil},
 		{"blank_then_bool", "a,b\n,1\nyes,2\nno,3\n", []kind.Kind{kind.Bool, kind.Int}, nil},
 		{"blank_then_date", "a,b\n,1\n02 Jan 2025,2\n03 Jan 2025,3\n", []kind.Kind{kind.Date, kind.Int}, nil},
