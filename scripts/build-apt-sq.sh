@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the empty sq .deb that moves older installs to sqio, from
-# packages/apt/sq/control. It only builds the file. It's published once, by hand:
-# see "The sqio .deb" in docs/RELEASING.md.
+# packages/apt/sq/control. It only builds the file, for the tests. We published it
+# once, by hand, for v0.63.0: see "The sqio .deb" in docs/RELEASING.md.
 #
 # Usage: scripts/build-apt-sq.sh [OUT_DIR]   (default: dist-apt)
 #
