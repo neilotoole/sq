@@ -85,7 +85,7 @@ gets noticed. Names are compared without regard to case. The check fails, rather
 tags as missing, if the NVD response is empty, partial, for another product, or holds a name that
 isn't a full CPE 2.3 name. It also fails if no tag looks like `vX.Y.Z` or `vX.Y.Z-SUFFIX`. The
 script needs `git`, `curl` and `jq`, and makes one request to the NVD API. The hermetic
-`scripts/cpe-check_test.sh` runs in `make lint` and the `lint` job.
+`scripts/cpe-check_test.sh` runs in `make lint-script-tests` and the `lint` job.
 
 ### Deprecated entries
 
