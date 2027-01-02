@@ -45,6 +45,28 @@ func TestRecordWriter_ZeroTime(t *testing.T) {
 	require.Equal(t, want, buf.String())
 }
 
+// TestRecordWriter_TimeInTextColumn verifies that a time renders as a datetime in
+// a column of a kind that isn't a date or time. A SQLite column can have both text
+// and times, and its kind can come from its first value.
+func TestRecordWriter_TimeInTextColumn(t *testing.T) {
+	ctx := context.Background()
+	tm := time.Date(2020, time.November, 9, 13, 14, 15, 0, time.UTC)
+	recMeta := testh.NewRecordMeta([]string{"a", "b"}, []kind.Kind{kind.Text, kind.Unknown})
+
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	buf := &bytes.Buffer{}
+	w := yamlw.NewRecordWriter(buf, pr)
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{"", ""}, {tm, tm}}))
+	require.NoError(t, w.Close(ctx))
+	require.Equal(t, `- a: ""
+  b: ""
+- a: 2020-11-09T13:14:15Z
+  b: 2020-11-09T13:14:15Z
+`, buf.String())
+}
+
 // TestRecordWriter_TimeFormat verifies that a formatted date or time is quoted
 // if YAML would otherwise read it as something else. A number is quoted only if
 // the option to print it as a number is off.

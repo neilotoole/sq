@@ -239,6 +239,34 @@ stays `007`. In a column declared plain `UUID`, SQLite converts text that looks 
   is `COLLATE NOCASE`. So a column that you declared `UUID COLLATE BINARY` can match values in a
   join across sources that it doesn't match in a join within its own database.
 
+## Dates
+
+SQLite doesn't enforce the declared type, so a `DATE`, `DATETIME` or `TIMESTAMP` column can hold any
+text. `sq` returns text that it can't read as a date as it's stored:
+
+```shell
+$ sq @legacy.visits --jsonl
+{"id": 1, "seen": "2024-01-15T12:34:56Z"}
+{"id": 2, "seen": "last Tuesday"}
+{"id": 3, "seen": ""}
+```
+
+If you [`--insert`](/docs/output#insert) the column into another table:
+
+- Empty text becomes `NULL` in a date column, so the insert fails if that column is `NOT NULL`.
+- SQLite saves other text as it is. Databases that check dates, such as Postgres and DuckDB, reject
+  text that they can't read as a date.
+- Postgres and DuckDB read some dates that `sq` doesn't, but ignore a time zone name unless the column
+  has a time zone. For example, they save `2024-07-15 12:34:56 EST` as `2024-07-15 12:34:56` in a
+  `TIMESTAMP` column.
+
+To insert the column as text, cast it in a SQL query:
+
+```shell
+$ sq sql --src @legacy 'SELECT id, CAST(seen AS TEXT) AS seen FROM visits' --insert @dk.visits
+3 rows inserted into @dk.visits
+```
+
 ## Inspect field provenance
 
 `sq inspect` populates the fields below from SQLite pragmas, built-in
