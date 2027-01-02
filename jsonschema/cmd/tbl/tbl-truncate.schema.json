@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/tbl/tbl-truncate.schema.json",
+  "$id": "https://sq.io/jsonschema/rev6/cmd/tbl/tbl-truncate.schema.json",
   "title": "sq tbl truncate @sakila/pg.actor_copy --json",
   "description": "The truncated tables, in the order that they were given. If the command fails partway, these are the tables truncated before that.",
   "examples": [

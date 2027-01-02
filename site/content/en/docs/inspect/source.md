@@ -57,7 +57,7 @@ db_semver: v18.7.0
 # The database user sq connects as.
 user: sakila
 # Size on disk, in bytes.
-size: 16996031
+size: 16758463
 # Number of tables, not counting views.
 table_count: 16
 # Number of views.
@@ -344,7 +344,7 @@ db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpi
 db_version: "18.7"
 db_semver: v18.7.0
 user: sakila
-size: 16996031
+size: 16758463
 ```
 
 Full output: [`source-sakila_pg-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview.yaml)

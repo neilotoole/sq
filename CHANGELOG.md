@@ -6,7 +6,7 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
-## Unreleased
+## [v0.62.0] - 2027-01-02
 
 Every command now starts faster, and [diagrams](https://sq.io/docs/inspect/diagrams) have a new
 look. In JSON output, a count that `sq` doesn't know is now `null`. The
@@ -47,6 +47,15 @@ look. In JSON output, a count that `sq` doesn't know is now `null`. The
   which rows differ in formats such as `json` and `yaml`, where a row takes up several lines: each
   `@@` line also gives the row numbers, as in `rows 12-14`.
   (🫡: [@khoipn21](https://github.com/khoipn21))
+- [#2623]: **[Linux package repositories](https://sq.io/docs/install/other#repos)**.
+  [`install.sh`](https://sq.io/docs/install) now sets up `apt` and `yum` to get `sq` from
+  `pkg.sq.io` instead of `fury.io`. Existing installs keep working. To switch, run the install
+  command again. If your network only allows approved hosts, allow `pkg.sq.io` first.
+- 👉 [#2569]: **Debian and Ubuntu**. In `v0.63.0`, the `.deb` package will be renamed from `sq` to
+  `sqio`, because Debian and Ubuntu have
+  [a different package called `sq`](https://sq.io/docs/install/other#sequoia), which can replace
+  ours. The command will still be `sq`. If you download the `.deb` yourself, use the
+  [install command](https://sq.io/docs/install) to avoid this now.
 
 ### Fixed
 
@@ -2733,6 +2742,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2558]: https://github.com/neilotoole/sq/pull/2558
 [#2561]: https://github.com/neilotoole/sq/pull/2561
 [#2568]: https://github.com/neilotoole/sq/pull/2568
+[#2569]: https://github.com/neilotoole/sq/issues/2569
 [#2571]: https://github.com/neilotoole/sq/pull/2571
 [#2572]: https://github.com/neilotoole/sq/pull/2572
 [#2574]: https://github.com/neilotoole/sq/issues/2574
@@ -2762,6 +2772,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2619]: https://github.com/neilotoole/sq/pull/2619
 [#2621]: https://github.com/neilotoole/sq/pull/2621
 [#2622]: https://github.com/neilotoole/sq/pull/2622
+[#2623]: https://github.com/neilotoole/sq/pull/2623
 [#2629]: https://github.com/neilotoole/sq/pull/2629
 [#2634]: https://github.com/neilotoole/sq/pull/2634
 [#2515]: https://github.com/neilotoole/sq/pull/2515
@@ -2843,6 +2854,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
 [v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
+[v0.62.0]: https://github.com/neilotoole/sq/compare/v0.61.0...v0.62.0
 [v0.61.0]: https://github.com/neilotoole/sq/compare/v0.60.1...v0.61.0
 [v0.60.1]: https://github.com/neilotoole/sq/compare/v0.60.0...v0.60.1
 [v0.60.0]: https://github.com/neilotoole/sq/compare/v0.59.0...v0.60.0
