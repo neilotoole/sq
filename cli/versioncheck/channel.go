@@ -47,8 +47,10 @@ const (
 	aptList    = "/etc/apt/sources.list.d/sq.list"
 	aptSources = "/etc/apt/sources.list.d/sq.sources"
 
-	// aptRepo is part of the URL of the sq apt repo.
-	aptRepo = "//apt.fury.io/neilotoole"
+	// aptRepo is part of the URL of the sq apt repo, and aptOldRepo is part of
+	// the URL that install.sh used before v0.62.0. Both serve the same packages.
+	aptRepo    = "//pkg.sq.io/apt"
+	aptOldRepo = "//apt.fury.io/neilotoole"
 
 	// yumRepo is the yum repo config that install.sh writes.
 	yumRepo = "/etc/yum.repos.d/sq.repo"
@@ -166,7 +168,7 @@ func detectApt(p Probe) Channel {
 // disables other repos when it upgrades to a new release.
 func aptRepoEnabled(p Probe) bool {
 	for line := range strings.Lines(p.ReadFile(aptList)) {
-		if strings.HasPrefix(strings.TrimSpace(line), "deb ") && strings.Contains(line, aptRepo) {
+		if strings.HasPrefix(strings.TrimSpace(line), "deb ") && hasAptRepo(line) {
 			return true
 		}
 	}
@@ -179,7 +181,7 @@ func aptRepoEnabled(p Probe) bool {
 			case "enabled":
 				enabled = strings.EqualFold(strings.TrimSpace(value), "yes")
 			case "uris":
-				isSQ = strings.Contains(value, aptRepo)
+				isSQ = hasAptRepo(value)
 			}
 		}
 		if enabled && isSQ {
@@ -187,6 +189,11 @@ func aptRepoEnabled(p Probe) bool {
 		}
 	}
 	return false
+}
+
+// hasAptRepo reports whether s has the URL of the sq apt repo, old or new.
+func hasAptRepo(s string) bool {
+	return strings.Contains(s, aptRepo) || strings.Contains(s, aptOldRepo)
 }
 
 // detectScoop returns the Scoop channel for the executable at path, with

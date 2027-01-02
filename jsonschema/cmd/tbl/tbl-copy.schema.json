@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/tbl/tbl-copy.schema.json",
+  "$id": "https://sq.io/jsonschema/rev6/cmd/tbl/tbl-copy.schema.json",
   "title": "sq tbl copy @sakila/pg.actor --json",
   "description": "The source table, the new table, and the number of rows copied.",
   "examples": [
