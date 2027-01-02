@@ -391,30 +391,29 @@ func TestInstallScript(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "install.sh"))
 	require.NoError(t, err)
 	require.Contains(t, string(data), "  echo \""+strings.TrimSpace(aptList)+"\" > \"$tmp/sq.list\"\n")
-	require.Contains(t, string(data), "  stage_file \"$tmp/sq.list\" /etc/apt/sources.list.d/sq.list\n")
-	require.Contains(t, string(data), "  stage_file \"$tmp/sq-pin\" /etc/apt/preferences.d/sq\n")
-	require.Contains(t, string(data), "  stage_file \"$tmp/repos/sq.repo\" /etc/yum.repos.d/sq.repo\n")
+	require.Contains(t, string(data), "  replace_file \"$tmp/sq.list\" /etc/apt/sources.list.d/sq.list\n")
+	require.Contains(t, string(data), "  replace_file \"$tmp/sq-pin\" /etc/apt/preferences.d/sq\n")
+	require.Contains(t, string(data), "  replace_file \"$tmp/repos/sq.repo\" /etc/yum.repos.d/sq.repo\n")
 
 	_, pin, ok := strings.Cut(string(data), " > \"$tmp/sq-pin\"\n")
 	require.True(t, ok)
 	pin, _, ok = strings.Cut(pin, "\nEOF\n")
 	require.True(t, ok)
 	require.Contains(t, pin+"\n", "\n"+aptPin)
-	// sq v0.58.1 to v0.62.0 takes this text to mean that apt can't replace it with
+	// sq v0.59.0 to v0.62.0 takes this text to mean that apt can't replace it with
 	// Sequoia, and then its update notice suggests an apt command, which would.
 	require.NotContains(t, pin, "Pin-Priority: -1")
 
 	// The rule that prefers our sqio must be in place before sqio is installed.
-	before, _, ok := strings.Cut(string(data), "\n  apt install -y sqio sq-\n")
+	before, _, ok := strings.Cut(string(data), "\n  apt install -y sqio\n")
 	require.True(t, ok)
-	require.Contains(t, before, "  stage_file \"$tmp/sqio-pin\" /etc/apt/preferences.d/sqio\n")
+	require.Contains(t, before, "  replace_file \"$tmp/sqio-pin\" /etc/apt/preferences.d/sqio\n")
 	_, rule, ok := strings.Cut(before, " > \"$tmp/sqio-pin\"\n")
 	require.True(t, ok)
 	require.Contains(t, rule, "\nPackage: sqio\nPin: origin pkg.sq.io\nPin-Priority: 501\n")
 	require.Contains(t, rule, "\nPackage: sqio\nPin: origin apt.fury.io\nPin-Priority: 501\nEOF\n")
-	require.Contains(t, string(data), "\n  apt install -y sqio sq-\n")
 
-	// The notice about the new package name links to a section of the docs.
+	// The message about the new package name links to a section of the docs.
 	require.Contains(t, string(data), " https://sq.io/docs/install/other#sqio\n")
 	docs, err := os.ReadFile(filepath.Join("..", "..", "site", "content", "en", "docs", "install", "other.md"))
 	require.NoError(t, err)

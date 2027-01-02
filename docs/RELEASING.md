@@ -402,29 +402,32 @@ example with an epoch, to win over the other package.
 
 Our apt repo (Gemfury) also has an empty package called `sq`, version `0.63.0`, which depends on
 `sqio`. It moves people who installed an older release from our repo, when they next run
-`apt upgrade`. For that to keep working:
+`apt upgrade`. `install.sh` doesn't replace the old package. If any `sq` of ours is installed, even
+the empty one, it stops and explains how to switch. For the upgrade to keep working:
 
-- **Never publish another `.deb` called `sq`** with version `0.63.0` or higher. `sqio` conflicts with
-  every `sq` except the empty one, so apt would leave those people on their old version.
+- **Never publish another `.deb` called `sq`** with version `0.63.0` or higher. `sqio` conflicts
+  with every `sq` except the empty one, so apt would leave those people on their old version.
 - **Don't delete the empty package**, and don't change `0.63.0` in
-  [`packages/apt/sq/control`](../packages/apt/sq/control) or in `overrides.deb` in `.goreleaser.yml`.
-  `TestDebPackage` checks that they match.
+  [`packages/apt/sq/control`](../packages/apt/sq/control) or in `overrides.deb` in
+  `.goreleaser.yml`. `TestDebPackage` checks that they match.
 
 Gemfury makes a new package private until someone changes it. `make release-verify` and the release
-workflow run [`scripts/check-apt-repo.sh`](../scripts/check-apt-repo.sh), which fails if `sqio` isn't
-public, because `install.sh` would then have nothing to install.
+workflow run [`scripts/check-apt-repo.sh`](../scripts/check-apt-repo.sh), which fails if `sqio`
+isn't public, because `install.sh` would then have nothing to install.
 
-Before v0.63.0, we uploaded an empty `sqio` `0.0.1`, to make the name public. `install.sh` ignores that
-version, and the empty `sq` needs `sqio` `0.63.0` or later, so neither can install it by mistake.
+Before v0.63.0, we uploaded an empty `sqio` `0.0.1`, to make the name public. `install.sh` ignores
+that version, and the empty `sq` needs `sqio` `0.63.0` or later, so neither can install it by
+mistake.
 
 The next section is for the first release with this name, and can be removed after that.
 
 #### After the first release: publish the empty `sq`
 
-Until this is done, people with an older install stay on it, unless they rerun `install.sh`.
+Until this is done, people with an older install stay on it, unless they rerun `install.sh` and
+follow the steps that it prints.
 
-1. Check that `sqio` `0.63.0` is in our apt repo for both architectures. Otherwise, apt can't install
-   the empty `sq`, so nobody moves.
+1. Check that `sqio` `0.63.0` is in our apt repo for both architectures. Otherwise, apt can't
+   install the empty `sq`, so nobody moves.
 
    ```shell
    for arch in amd64 arm64; do
@@ -433,8 +436,8 @@ Until this is done, people with an older install stay on it, unless they rerun `
    done
    ```
 
-2. On the Gemfury dashboard, delete version `0.0.1` of `sqio`. Check that `sqio` is still public, with
-   `scripts/check-apt-repo.sh`.
+2. On the Gemfury dashboard, delete version `0.0.1` of `sqio`. Check that `sqio` is still public,
+   with `scripts/check-apt-repo.sh`.
 3. Build the package. This writes `dist-apt/sq_0.63.0_all.deb`:
 
    ```shell
@@ -448,10 +451,10 @@ Until this is done, people with an older install stay on it, unless they rerun `
    ```
 
    It should be public straight away, because `sq` already is.
-5. Check that the index for each architecture lists `sq` `0.63.0`, with `Depends: sqio (>= 0.63.0)` and
-   `Homepage: https://sq.io`. Then test the move in containers, on `amd64` and `arm64`. Start from
-   v0.61.0, the last release to use `apt.fury.io`, and from v0.62.0, which uses `pkg.sq.io`. Their
-   `install.sh` now installs `sqio` straight away, so go back to the old package first:
+5. Check that the index for each architecture lists `sq` `0.63.0`, with `Depends: sqio (>= 0.63.0)`
+   and `Homepage: https://sq.io`. Then test the move in containers, on `amd64` and `arm64`. Start
+   from v0.61.0, the last release to use `apt.fury.io`, and from v0.62.0, which uses `pkg.sq.io`.
+   Their `install.sh` now installs `sqio` straight away, so go back to the old package first:
 
    ```shell
    for v in 0.61.0 0.62.0; do
@@ -468,11 +471,11 @@ Until this is done, people with an older install stay on it, unless they rerun `
    done
    ```
 
-If something is wrong, publish a fixed `sqio`, rather than delete the empty `sq`. Once people have the
-empty `sq`, deleting it is risky: those who last ran `install.sh` before v0.58.0 have a pin that
-doesn't block Sequoia, so a later `apt full-upgrade` could then replace `sqio` with Sequoia. Delete it
-only if you find the problem right away, before people upgrade. Those who haven't upgraded then stay
-on their old version.
+If something is wrong, publish a fixed `sqio`, rather than delete the empty `sq`. Once people have
+the empty `sq`, deleting it is risky: those who last ran `install.sh` before v0.58.0 have a pin that
+doesn't block Sequoia, so a later `apt full-upgrade` could then replace `sqio` with Sequoia. Delete
+it only if you find the problem right away, before people upgrade. Those who haven't upgraded then
+stay on their old version.
 
 ### Renewing the Apple certificate
 

@@ -139,18 +139,38 @@ It supports these package managers:
 
 For `apt` and `yum`, `install.sh` uses the `sq` project's own repositories:
 
-| Package Manager | Repository               | Config files                                                      |
-| --------------- | ------------------------ | ----------------------------------------------------------------- |
-| `apt`           | `https://pkg.sq.io/apt/` | `/etc/apt/sources.list.d/sq.list` and `/etc/apt/preferences.d/sq` |
-| `yum`           | `https://pkg.sq.io/yum/` | `/etc/yum.repos.d/sq.repo`                                        |
+| Package Manager | Repository               | Config files                                                                                                                   |
+| --------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `apt`           | `https://pkg.sq.io/apt/` | `/etc/apt/sources.list.d/sq.list`, `/etc/apt/preferences.d/sq`, `/etc/apt/preferences.d/sqio` and `/usr/share/keyrings/sq.gpg` |
+| `yum`           | `https://pkg.sq.io/yum/` | `/etc/yum.repos.d/sq.repo`                                                                                                     |
 
-Before v0.62.0, `install.sh` used `apt.fury.io` and `yum.fury.io`. Those addresses still work, so you
-don't need to do anything. To switch to the new one, run the [install command](/docs/install) again.
-Don't edit the files instead: for `apt`, both name the host, and `sq` gets no updates if they differ.
+Before v0.62.0, `install.sh` used `apt.fury.io` and `yum.fury.io`. Those addresses still work, so
+you don't need to do anything. To switch to the new one, run the [install command](/docs/install)
+again.
 
 If your network only allows approved hosts, allow `pkg.sq.io`. For `apt`, also allow
-`gemfury.s3-accelerate.dualstack.amazonaws.com`, which the `.deb` files come from. Keep the `fury.io`
-address for machines that still use it.
+`gemfury.s3-accelerate.dualstack.amazonaws.com`, which the `.deb` files come from. Keep the
+`fury.io` address for machines that still use it.
+
+### Uninstall
+
+Removing the package leaves the repository's config files. On Ubuntu and Debian, this removes both:
+
+```shell
+$ sudo apt remove sqio
+$ sudo rm -f /etc/apt/sources.list.d/sq.list /etc/apt/preferences.d/sq /etc/apt/preferences.d/sqio /usr/share/keyrings/sq.gpg
+```
+
+If you ran `apt modernize-sources`, the repository is in `/etc/apt/sources.list.d/sq.sources`
+instead of `sq.list`. If you last ran the install command before v0.63.0, the package may still be
+called `sq`.
+
+On Fedora, Rocky Linux and similar:
+
+```shell
+$ sudo dnf remove sq
+$ sudo rm -f /etc/yum.repos.d/sq.repo
+```
 
 ### Source
 
@@ -181,35 +201,45 @@ To keep both, [download a binary](#binaries) of this project's `sq`, and give it
 ## The `sqio` package on Debian and Ubuntu {#sqio}
 
 Starting with v0.63.0, this project's `.deb` package is called `sqio` instead of `sq`. Only the name
-of the package is different. The command is still `sq`, your config and data sources don't change, and
-the packages for other systems are still called `sq`.
+of the package is different. The command is still `sq`, your config and data sources don't change,
+and the packages for other systems are still called `sq`.
 
 We renamed it because Debian and Ubuntu have their own package called `sq`: an encryption tool that
 has nothing to do with this project. It's part of [Sequoia PGP](https://sequoia-pgp.org/), which is
 also unrelated to the macOS version called Sequoia. `apt` couldn't tell the two `sq` packages apart,
 and an upgrade could replace ours with theirs.
 
-If you installed `sq` with the [install script](#install-script), run the
-[install command](/docs/install#linux) again to switch to `sqio`. `sudo apt update && sudo apt upgrade`
-also switches you, but `apt-get upgrade` doesn't.
+If you installed `sq` with the [install script](#install-script), switch to `sqio` in two steps.
+Your config and data sources stay as they are:
 
-After you run the install command, use the name `sqio` with `apt`. Don't run `apt install sq`: it
-installs the encryption tool, and removes `sqio`.
+1. Remove the old package:
+
+   ```shell
+   $ sudo apt remove sq
+   ```
+
+2. Run the install command again:
+
+   ```shell
+   $ sudo /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+   ```
+
+If you skip the first step, the install script leaves your `sq` as it is, prints these steps, and
+exits with an error.
+
+After you switch, use the name `sqio` with `apt`. Because both packages have a command called `sq`,
+you can't have both: `apt install sq` removes `sqio`, and installs the encryption tool. To use both
+programs, see [other programs named `sq`](#sequoia).
+
+`sudo apt update && sudo apt upgrade` also installs `sqio`, but `apt-get upgrade` doesn't. You then
+have an empty package called `sq` as well, so upgrading `sq` no longer updates the command. Upgrade
+`sqio` instead. To get rid of the empty package, follow both steps above. After only the first, `sq`
+still works, but `apt autoremove` would remove it.
 
 If you downloaded the `.deb`, install the new one with `sudo dpkg -i`. It replaces the old one. The
-file is now called `sqio_<version>_linux_<arch>.deb`. Before you do that, check with `sq version` that
-you don't have the encryption tool: on Debian 12, Ubuntu 24.04 and older, `dpkg -i` replaces that too.
-
-To uninstall, remove `sqio`. If `apt upgrade` switched you, you also have an empty package called
-`sq`, and this removes both:
-
-```shell
-$ sudo apt remove sqio
-```
-
-Don't remove only the empty package. The `sq` command stays at first, but `apt autoremove` then
-removes it. To get rid of just the empty package, run the [install command](/docs/install#linux)
-again.
+file is now called `sqio_<version>_linux_<arch>.deb`. Before you do that, check with `sq version`
+that you don't have the encryption tool: on Debian 12, Ubuntu 24.04 and older, `dpkg -i` replaces
+that too.
 
 ### Older versions
 
@@ -231,8 +261,7 @@ $ sudo apt install sq=0.61.0
 $ sudo apt-mark hold sq
 ```
 
-Before you switch to `sqio`, remove the hold yourself. Otherwise, neither the `.deb` nor the install
-script can replace the old package:
+To switch to `sqio` later, remove the hold first:
 
 ```shell
 $ sudo apt-mark unhold sq

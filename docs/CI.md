@@ -849,8 +849,9 @@ package manager path except paru, an older or newer release already installed, a
 old `fury.io` [address](#package-repos), our repo or GitHub being unreachable, and a wrong signing
 key, and they check that `install.sh` never installs Sequoia, the distros' own `sq`, nor replaces
 it. With apt, yum, apk, pacman and xbps, if Sequoia is installed, `install.sh` must stop before it
-changes anything. A case where `install.sh` must fail also checks for the expected error, so it
-can't pass by failing for another reason. See the script for the cases.
+changes anything. With apt, it must also stop if our old package, `sq`, is installed. A case where
+`install.sh` must fail also checks for the expected error, so it can't pass by failing for another
+reason. See the script for the cases.
 
 Most cases install from the real package repos, not this checkout's build, so they also catch
 changes on the repos' side, which is what the weekly run is for. Right after a release, until the
@@ -859,9 +860,9 @@ repos have it, the version checks fail.
 Most `apt-*` cases use a local copy of our apt repo instead, which
 [`scripts/test-apt-repo/repo.py`](../scripts/test-apt-repo/repo.py) serves as `pkg.sq.io`. They
 cover how an older install, whose package is called `sq`, moves to
-[`sqio`](./RELEASING.md#the-sqio-deb), on each supported Debian and Ubuntu release. They need the repo
-as it was before, during and after the rename. Set `SQ_TEST_IMAGE` to run one on another image, such
-as `debian:testing`.
+[`sqio`](./RELEASING.md#the-sqio-deb), with `apt upgrade` or with the steps that `install.sh`
+prints, on each supported Debian and Ubuntu release. They need the repo as it was before, during and
+after the rename. Set `SQ_TEST_IMAGE` to run one on another image, such as `debian:testing`.
 
 Run a case locally with `scripts/test-install-sh.sh CASE` (Docker required; the Arch images are
 amd64 only). `docker pull` the image first to test the current one.
@@ -883,21 +884,26 @@ haven't run `install.sh` since.
 
 [`pkg-repos.yml`](../.github/workflows/pkg-repos.yml) runs
 [`scripts/check-pkg-repos.sh`](../scripts/check-pkg-repos.sh) daily. It checks that the certificate
-isn't about to expire, that `pkg.sq.io` serves the same packages and keys as the `fury.io` addresses,
-that the metadata is signed with that key, and that the newest packages can be downloaded. If it
-fails:
+isn't about to expire, that `pkg.sq.io` serves the same packages and keys as the `fury.io`
+addresses, that the metadata is signed with our key, and that the newest packages can be downloaded.
+If it fails:
 
-1. Run the script locally, in case the failure was temporary. During a release, the two addresses can
-   differ for a moment.
+1. Run the script locally, in case the failure was temporary. During a release, the two addresses
+   can differ for a moment.
 2. Check the CNAME record with `dig pkg.sq.io CNAME`, and the domain's status on the Gemfury
    dashboard.
 3. If it can't be fixed soon, change `install.sh` back to the `fury.io` addresses, and
    [replace the released copy](./RELEASING.md#installsh).
 
-During an outage, `install.sh` fails without changing anything, because it tries the address with a
-temporary config first. Users who already moved to `pkg.sq.io` keep a working `sq`, and can use `apt`
-and `dnf` for other packages. They get no updates of `sq` until `pkg.sq.io` is back, or until they
-run an `install.sh` that uses another address.
+If the signing key changed, `apt update` fails for everyone who ran `install.sh` on Debian or
+Ubuntu, because they have a copy of the old key. Get Gemfury to sign with the old key again. If
+that's not possible, they have to rerun `install.sh`. Don't change `key_fingerprint` in the script
+just to make the check pass.
+
+During an outage, `install.sh` fails without changing the repo config, because it tries the address
+with a temporary config first. Users who already moved to `pkg.sq.io` keep a working `sq`, and can
+use `apt` and `dnf` for other packages. They get no updates of `sq` until `pkg.sq.io` is back, or
+until they run an `install.sh` that uses another address.
 
 ### `repology`, downstream package versions
 

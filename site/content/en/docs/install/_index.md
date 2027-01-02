@@ -47,9 +47,9 @@ The script installs `sq` with your system's package manager. For details, see
 [install script](/docs/install/other#install-script).
 
 {{< alert icon="👉" >}}
-Use the script, not `apt install sq` or `dnf install sq` on its own. Ubuntu, Debian and Fedora have a
-[different program](/docs/install/other#sequoia) with the same name. On Ubuntu and Debian, our package
-is called `sqio`. The command is still `sq`.
+Use the script, not `apt install sq` or `dnf install sq` on its own. Ubuntu, Debian and Fedora have
+a [different program](/docs/install/other#sequoia) with the same name. On Ubuntu and Debian, our
+package is called `sqio`. The command is still `sq`.
 {{< /alert >}}
 
 ## Windows
@@ -123,12 +123,12 @@ The Linux commands are for `sq` installed with the install command. Otherwise:
   Alpine's, Void's or MacPorts', upgrade it with that package manager. It can lag behind the latest
   release.
 
-On Ubuntu and Debian, run the install command again, instead of the `apt` command, in these cases:
+On Ubuntu and Debian, the `apt` command doesn't work in these cases:
 
-- You last ran the install command before `sq` v0.63.0, when the package
-  [was renamed](/docs/install/other#sqio) from `sq` to `sqio`.
+- You last ran the install command before `sq` v0.63.0, when the package was called `sq` instead of
+  `sqio`. First, [switch to `sqio`](/docs/install/other#sqio).
 - The `apt` repository from the install command is missing or disabled, for example after you upgrade
-  Ubuntu to a new release.
+  Ubuntu to a new release. Run the install command again.
 
 <a id="binaries"></a>
 <a id="nix"></a>

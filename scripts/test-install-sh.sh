@@ -61,6 +61,7 @@ cases=(
   apt-other-sq-unpacked
   apt-repo-down
   apt-wrong-key
+  apt-unusual-config
   apt-no-sqio
   apt-modernized
   apt-disk-full
@@ -69,6 +70,7 @@ cases=(
   yum-rocky-9
   yum-rocky-8
   yum-amazonlinux
+  yum-amazonlinux-2
   yum-other-sq
   yum-repo-down
   yum-wrong-key
@@ -265,21 +267,45 @@ upgrade_all() {
   apt-get dist-upgrade -y > /tmp/upgrade.log 2>&1 || { cat /tmp/upgrade.log; fail "apt-get dist-upgrade"; }
 }
 
-# apt_install notice|quiet: run install.sh, and check that it ends with the notice
-# about the new package name, or doesn'"'"'t print it.
+# install.sh must succeed, without the message about the new package name.
 apt_install() {
   run_install > /tmp/install.log 2>&1 && st=0 || st=$?
   cat /tmp/install.log
   [ "$st" -eq 0 ] || fail "install.sh: exit $st"
-  if [ "$1" = quiet ]; then no_notice; return 0; fi
-  [ "$(grep -c "NOTICE: The apt package for sq is now called" /tmp/install.log)" = 1 ] || fail "no notice of the new name"
-  tail -n 4 /tmp/install.log | grep -q "https://sq.io/docs/install/other#sqio" || fail "the notice isn'"'"'t the last output"
-  if grep -q "$(printf "\\033")" /tmp/install.log; then fail "color codes in output that isn'"'"'t a terminal"; fi
-  ok "printed the notice"
+  no_message
 }
-no_notice() {
-  if grep -q "NOTICE: The apt package" /tmp/install.log; then fail "unexpected notice of the new name"; fi
-  ok "no notice"
+no_message() {
+  if grep -q "The apt package for sq" /tmp/install.log; then fail "unexpected message about the new name"; fi
+  ok "no message about the new name"
+}
+
+# Our old package is installed: install.sh must only say how to switch to sqio. The
+# message goes to stderr, so that it shows when stdout is sent elsewhere.
+must_stop() {
+  before=$(repo_config; debs)
+  echo "--- install (must stop)"
+  run_install > /tmp/install.out 2> /tmp/install.log && st=0 || st=$?
+  cat /tmp/install.out /tmp/install.log
+  [ "$st" -eq 1 ] || fail "install.sh: exit $st, want 1"
+  while read -r line; do
+    grep -qxF "$line" /tmp/install.log || grep -qxF "     $line" /tmp/install.log || fail "not in the message: $line"
+  done <<"EOF"
+The apt package for sq, the data wrangler from https://sq.io, is now
+sudo apt remove sq
+sudo /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+More: https://sq.io/docs/install/other#sqio
+EOF
+  if grep -q "$(printf "\033")" /tmp/install.log; then fail "color codes in output that isn'"'"'t a terminal"; fi
+  [ "$(repo_config; debs)" = "$before" ] || fail "the config or the packages changed: $(repo_config; debs)"
+  ok "stopped, and changed nothing"
+}
+
+# switch_to_sqio VERSION: follow the steps in the message.
+switch_to_sqio() {
+  must_stop
+  apt remove -y sq
+  apt_install
+  want_moved "$1"
 }
 
 # old_install TAG: install sq with that release'"'"'s own install.sh.
@@ -332,13 +358,13 @@ case "$test_case" in
     fi
     script="$apt_helpers"'
 install_twice
-no_notice
+no_message
 want_moved "${SQ_WANT#v}"
 '
     ;;
   apt-move-debian-12 | apt-move-debian-13 | apt-move-ubuntu-22.04 | apt-move-ubuntu-24.04 | apt-move-ubuntu-26.04)
     # An install from our repo, from before the .deb was renamed, through every
-    # state of the repo. First apt moves it to sqio, and then install.sh cleans up.
+    # state of the repo. First apt moves it to sqio, and then the user switches.
     # On Debian 13 and Ubuntu 26.04, Sequoia has a higher version than ours.
     # software-properties-common depends on "gpg | sq" there, so it mustn't be
     # removed along with sq.
@@ -371,10 +397,9 @@ state later
 upgrade_all
 want_debs "sq=0.63.0 sqio=0.64.0"
 want_sq 0.64.0
-apt_install notice
-want_moved 0.64.0
+switch_to_sqio 0.64.0
 want_sq 0.64.0
-apt_install quiet
+apt_install
 [ "$(dpkg-query -W -f="\${db:Status-Status}" software-properties-common 2> /dev/null || true)" = "$spc" ] ||
   fail "software-properties-common was removed"
 '
@@ -391,27 +416,22 @@ state new
 upgrade_all
 want_debs "sq=0.63.0 sqio=0.63.0"
 want_sq 0.63.0
-# In a terminal, the notice has a colored heading. NO_COLOR turns that off.
-esc=$(printf "\033")
-cp -a "$pin" /tmp/old_pin
-cp -a /etc/apt/sources.list.d/sq.list /tmp/old_list
-script -qec "/bin/sh /install.sh" /dev/null < /dev/null > /tmp/tty.log
-grep -q "^$esc\[1;33m=====" /tmp/tty.log || { cat /tmp/tty.log; fail "no color in a terminal"; }
-want_moved 0.63.0
-cp -a /tmp/old_pin "$pin"
-cp -a /tmp/old_list /etc/apt/sources.list.d/sq.list
-apt-get update -qq
-apt-get install -y -qq sq > /dev/null
-NO_COLOR=1 script -qec "/bin/sh /install.sh" /dev/null < /dev/null > /tmp/tty.log
-grep -q "NOTICE: The apt package" /tmp/tty.log || fail "no notice"
-if grep -q "$esc\[1;33m" /tmp/tty.log; then fail "color in spite of NO_COLOR"; fi
-ok "the heading is colored only in a terminal, and not with NO_COLOR"
-want_moved 0.63.0
+# In a terminal, the message has red text. NO_COLOR turns that off.
+red=$(printf "\033\[1;31m")
+if script -qec "/bin/sh /install.sh" /dev/null < /dev/null > /tmp/tty.log; then fail "install.sh succeeded"; fi
+for text in "The apt package for sq" "This installer has stopped"; do
+  grep -q "^$red$text" /tmp/tty.log || { cat /tmp/tty.log; fail "not red in a terminal: $text"; }
+done
+if NO_COLOR=1 script -qec "/bin/sh /install.sh" /dev/null < /dev/null > /tmp/tty.log; then fail "install.sh succeeded"; fi
+grep -q "^The apt package for sq" /tmp/tty.log || fail "no message"
+if grep -q "$red" /tmp/tty.log; then fail "red in spite of NO_COLOR"; fi
+ok "the message is red only in a terminal, and not with NO_COLOR"
+switch_to_sqio 0.63.0
 '
     ;;
   apt-move-install-sh)
-    # Rerunning install.sh moves an older install by itself, both before the
-    # empty sq is published and after.
+    # An older install, from each install.sh whose config differs, can switch both
+    # before the empty sq is published and after.
     image=debian:stable
     apt_repo=local
     script="$apt_helpers"'
@@ -421,9 +441,8 @@ for s in gap new; do
     state old
     old_install "$tag"
     state "$s"
-    apt_install notice
+    switch_to_sqio 0.63.0
     want_sq 0.63.0
-    want_moved 0.63.0
     apt-get purge -y -qq sqio > /dev/null
     rm -f "$pin" /etc/apt/sources.list.d/sq.list /usr/share/keyrings/sq.gpg "$sqio_pin" /var/lib/apt/lists/pkg.sq.io* /var/lib/apt/lists/apt.fury.io*
   done
@@ -472,7 +491,7 @@ want_sequoia
 '
     ;;
   apt-older-sq)
-    # An older release's .deb, installed by hand: install.sh must replace it.
+    # An older release's .deb, installed by hand.
     image=debian:stable
     apt_repo=local
     script="$apt_helpers"'
@@ -481,22 +500,21 @@ curl -fsSL -o /tmp/sq.deb "https://github.com/neilotoole/sq/releases/download/v0
 dpkg -i /tmp/sq.deb
 want_debs "sq=0.55.0"
 state later
-apt_install notice
+switch_to_sqio 0.64.0
 want_sq 0.64.0
-want_moved 0.64.0
 '
     ;;
   apt-back-to-old)
     # Going back from sqio to an older version, in both ways that the install docs
-    # give. A hold must keep it through upgrades, and install.sh must then move it
-    # to sqio again.
+    # give. A hold must keep it through upgrades, and the user can then switch to
+    # sqio again.
     image=debian:stable
     apt_repo=local
     script="$apt_helpers"'
 need_curl
 state new
 curl -fsS -o /tmp/old.deb https://pkg.sq.io/apt/files/old.deb
-apt_install quiet
+apt_install
 want_debs "sqio=0.63.0"
 for pkg in /tmp/old.deb "sq=$old_version"; do
   apt install -y "$pkg"
@@ -505,8 +523,7 @@ for pkg in /tmp/old.deb "sq=$old_version"; do
   want_debs "sq=$old_version"
   want_sq "$old_version"
   apt-mark unhold sq
-  apt_install notice
-  want_moved 0.63.0
+  switch_to_sqio 0.63.0
 done
 '
     ;;
@@ -522,7 +539,7 @@ state later
 curl -fsS -o /tmp/sqio.deb https://pkg.sq.io/apt/files/sqio_0.64.0.deb
 dpkg -i /tmp/sqio.deb
 curl -fsS https://pkg.sq.io/state/new
-apt_install quiet
+apt_install
 [ "$(apt-cache madison sqio | grep -c .)" = 1 ] || fail "the repo has more than one sqio: $(apt-cache madison sqio)"
 want_sq 0.64.0
 want_moved 0.64.0
@@ -551,12 +568,11 @@ old_install '"$old_tag"'
 echo "deb [trusted=yes] file:$other ./" > /etc/apt/sources.list.d/other.list
 state new
 apt-cache madison sqio | grep -q "0\.70\.0-1" || fail "the other sqio is not available"
-apt_install notice
-want_moved 0.63.0
+switch_to_sqio 0.63.0
 want_sq 0.63.0
 apt-get purge -y -qq sqio > /dev/null
 rm "$pin" "$sqio_pin"
-apt_install quiet
+apt_install
 want_moved 0.63.0
 state later
 upgrade_all
@@ -568,8 +584,8 @@ want_debs "sqio=0.70.0-1"
 '
     ;;
   apt-held-sq)
-    # apt can't replace a held package. install.sh must stop before it changes
-    # anything, and work once the hold is removed.
+    # A hold on our old package changes nothing in install.sh. "apt remove" asks
+    # the user to confirm that a held package can go, which -y alone does not do.
     image=debian:stable
     apt_repo=local
     script="$apt_helpers"'
@@ -578,15 +594,12 @@ state old
 old_install '"$old_tag"'
 state new
 apt-mark hold sq
-before=$(cat "$pin" /etc/apt/sources.list.d/sq.list | cksum)
-install_must_fail "The sq package is on hold"
-want_debs "sq=$old_version"
+must_stop
 [ "$(apt-mark showhold)" = sq ] || fail "the hold is gone"
-[ "$(cat "$pin" /etc/apt/sources.list.d/sq.list | cksum)" = "$before" ] || fail "the apt config changed"
-no_notice
-apt-mark unhold sq
-apt_install notice
+apt remove -y --allow-change-held-packages sq
+apt_install
 want_moved 0.63.0
+[ -z "$(apt-mark showhold)" ] || fail "still on hold: $(apt-mark showhold)"
 '
     ;;
   apt-sequoia-after-debian-12 | apt-sequoia-after-debian-13)
@@ -597,7 +610,7 @@ want_moved 0.63.0
     script="$apt_helpers"'
 need_curl
 state new
-apt_install quiet
+apt_install
 want_moved 0.63.0
 apt-get install -y sq
 want_sequoia
@@ -645,14 +658,14 @@ install_must_keep_config "$down"
 want_debs ""
 old_install '"$fury_tag"'
 install_must_keep_config "$down"
+no_message
 want_debs "sq=$old_version"
 apt-get update -qq
 apt-cache policy sq | grep -q "https://apt.fury.io/neilotoole " || fail "the old address no longer works"
 ok "the old address still works"
 unblock_apt
 state new
-apt_install notice
-want_moved 0.63.0
+switch_to_sqio 0.63.0
 block_apt
 install_must_keep_config "$down"
 want_debs "sqio=0.63.0"
@@ -685,6 +698,27 @@ install_must_keep_config "https://pkg.sq.io/apt .* is not signed"
 want_debs "sq=$old_version"
 '
     ;;
+  apt-unusual-config)
+    # Settings and problems on the user's system that are nothing to do with us:
+    # apt doesn't install recommended packages, such as the certificates that curl
+    # needs, a repo that isn't ours is broken, and new files are private.
+    image=debian:stable
+    apt_repo=local
+    apt_state=new
+    sq_want=v0.63.0
+    script="$apt_helpers"'
+echo "APT::Install-Recommends \"false\";" > /etc/apt/apt.conf.d/99-no-recommends
+echo "deb [trusted=yes] http://deb.debian.org/no-such-repo stable main" > /etc/apt/sources.list.d/broken.list
+if apt-get update > /dev/null 2>&1; then fail "the broken repo is not broken, so the case tests nothing"; fi
+umask 077
+install_twice
+if grep -q "unsandboxed" /tmp/install.log; then fail "apt could not use its own user"; fi
+for f in /etc/apt/sources.list.d/sq.list /etc/apt/preferences.d/sq /etc/apt/preferences.d/sqio /usr/share/keyrings/sq.gpg; do
+  [ "$(stat -c %a "$f")" = 644 ] || fail "$f is not readable by everyone"
+done
+ok "installed in spite of it"
+'
+    ;;
   apt-no-sqio)
     # Our repo has no release of sqio, only the empty package that reserved the
     # name. install.sh must leave an older install as it is, with the pin that
@@ -697,7 +731,7 @@ state old
 old_install '"$old_tag"'
 apt-cache madison sqio | grep -q " 0\.0\.1 " || fail "no placeholder, so the case tests nothing"
 install_must_keep_config "The sqio package isn.t available from https://pkg.sq.io/apt"
-no_notice
+no_message
 upgrade_all
 want_debs "sq=$old_version"
 want_sq "$old_version"
@@ -705,7 +739,8 @@ want_sq "$old_version"
     ;;
   apt-modernized)
     # "apt modernize-sources" converts sq.list to sq.sources. install.sh must not
-    # leave both, or the old address would stay in use.
+    # leave both, or the old address would stay in use. If the user added another
+    # repo to that file, it must stay.
     image=debian:stable
     apt_repo=local
     script="$apt_helpers"'
@@ -713,12 +748,18 @@ need_curl
 old_install '"$fury_tag"'
 apt modernize-sources -y > /dev/null 2>&1 || fail "apt modernize-sources: exit $?"
 grep -q apt.fury.io /etc/apt/sources.list.d/sq.sources || fail "no sq.sources, so the case tests nothing"
-block_apt
-install_must_keep_config "The sqio package isn.t available from https://pkg.sq.io/apt"
-unblock_apt
+cp /etc/apt/sources.list.d/sq.sources /tmp/sq.sources
 state new
-apt_install notice
+switch_to_sqio 0.63.0
+[ ! -e /etc/apt/sources.list.d/sq.sources ] || fail "sq.sources is still there"
+apt-get purge -y -qq sqio > /dev/null
+cp /tmp/sq.sources /etc/apt/sources.list.d/sq.sources
+printf "\n# Mine\nTypes: deb\nURIs: http://deb.debian.org/debian\nSuites: stable\nComponents: contrib\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n" >> /etc/apt/sources.list.d/sq.sources
+apt_install
 want_moved 0.63.0
+grep -q "^# Mine" /etc/apt/sources.list.d/sq.sources || fail "the other repo in sq.sources is gone"
+apt-cache policy | grep -q "stable/contrib" || fail "apt does not use the other repo in sq.sources"
+ok "kept the other repo in sq.sources"
 '
     ;;
   apt-disk-full)
@@ -732,19 +773,21 @@ need_curl
 state old
 old_install '"$old_tag"'
 state new
+must_stop
+apt remove -y sq
 install_must_keep_config "cp: .*No space left on device"
-want_debs "sq=$old_version"
-want_sq "$old_version"
+want_debs ""
 apt-get update -qq || fail "apt-get update: exit $?"
 '
     ;;
   apt-interrupted)
     # A signal at each step, such as HUP if an SSH connection is lost, or a
-    # command that fails. All the config must be the old one, or all of it the
-    # new one, with the package that goes with it, and apt must work. There must
-    # be an sq command at all times. Wrappers for the commands that install.sh runs
-    # count them. At the Nth, they signal the process group, as a terminal does,
-    # or fail. A failed mv or rm is left out, as only a broken system has those.
+    # command that fails, after the user removed the old package. Its config is
+    # still there, and so is sqio, if an upgrade had installed that. The config can
+    # then be the old one, the new one, or some of each, but apt must work, an
+    # installed sqio must stay and still get updates, and a rerun must finish the
+    # job. Wrappers for the commands that install.sh runs count them. At the Nth,
+    # they signal the process group, as a terminal does, or fail.
     image=debian:stable
     apt_repo=local
     script="$apt_helpers"'
@@ -753,10 +796,11 @@ apt-get install -y -qq gpg > /dev/null 2>&1
 state old
 old_install '"$old_tag"'
 state new
+apt remove -y -qq sq
+curl -fsS -o /tmp/sqio.deb https://pkg.sq.io/apt/files/sqio_0.63.0.deb
 # Without the Debian repos, which play no part here, each run takes a second.
 rm -f /etc/apt/sources.list.d/debian.sources
 apt-get update -qq
-old=$(repo_config)
 mkdir /saved
 cp -a /etc/apt /saved/apt
 cp -a /usr/share/keyrings /saved/keyrings
@@ -764,10 +808,8 @@ reset() {
   rm -rf /etc/apt /usr/share/keyrings
   cp -a /saved/apt /etc/apt
   cp -a /saved/keyrings /usr/share/keyrings
-  if [ "$(debs)" != "sq=$old_version" ]; then (dpkg -P sq sqio; dpkg -i /tmp/old.deb) > /tmp/reset.log 2>&1 || { cat /tmp/reset.log; fail "reset"; }; fi
-  [ "$(debs)" = "sq=$old_version" ] || fail "reset: $(debs)"
+  [ "$(debs)" = "$start" ] || if [ -n "$start" ]; then dpkg -i /tmp/sqio.deb; else dpkg -P sqio; fi > /tmp/reset.log 2>&1 || { cat /tmp/reset.log; fail "reset"; }
 }
-curl -fsS -o /tmp/old.deb https://pkg.sq.io/apt/files/old.deb
 for cmd in apt apt-get apt-cache curl dpkg gpg cp mv rm; do
   real=$(command -v "$cmd")
   cat > "/usr/local/bin/$cmd" <<EOF
@@ -777,9 +819,8 @@ if [ -s /run/signal ]; then
   echo "\$n" > /run/n
   if [ "\$n" = "\$(cat /run/at)" ]; then
     echo "$cmd" > /run/hit
-    case "\$(cat /run/signal) $cmd" in
-      "FAIL mv" | "FAIL rm") ;;
-      FAIL*) exit 1 ;;
+    case "\$(cat /run/signal)" in
+      FAIL) exit 1 ;;
       *) kill -s "\$(cat /run/signal)" 0 ;;
     esac
   fi
@@ -794,49 +835,55 @@ run_interrupted() { # N SIGNAL, or N FAIL
   setsid -w /bin/sh -c "$(cat /install.sh)" < /dev/null > /tmp/install.log 2>&1 && st=0 || st=$?
   rm -f /run/signal
 }
-# Look for a moment without an sq command.
-while [ ! -e /run/done ]; do [ -e /usr/bin/sq ] || touch /run/gone; done &
-run_interrupted 0 HUP
-touch /run/done
-wait
-[ "$st" -eq 0 ] || { cat /tmp/install.log; fail "install.sh: exit $st"; }
-[ ! -e /run/gone ] || fail "there was no sq command for a while"
-ok "there was always an sq command"
-steps=$(cat /run/n)
-new=$(repo_config)
-[ "$new" != "$old" ] || fail "install.sh changed nothing, so the case tests nothing"
 # Without the dates, as each run writes the files again.
-undated() { printf "%s\n" "$1" | sed "s/ [A-Z][a-z][a-z] [ 0-9][0-9] [0-9:]* / /"; }
-n=1
-while [ "$n" -le "$steps" ]; do
-  case $((n % 3)) in 0) sig=HUP ;; 1) sig=INT ;; 2) sig=TERM ;; esac
-  for sig in "$sig" FAIL; do
-    reset
-    run_interrupted "$n" "$sig"
-    step="$sig at command $n of $steps, $(cat /run/hit)"
-    got=$(repo_config)
-    case "$(undated "$got")" in
-      "$(undated "$old")") state=old want="sq=$old_version" ;;
-      "$(undated "$new")") state=new want="sqio=0.63.0" ;;
-      *) fail "$step: the config is neither the old one nor the new one: $got" ;;
-    esac
-    [ "$(debs)" = "$want" ] || fail "$step: $state config, but the packages are: $(debs)"
-    want_sq "${want#*=}" > /dev/null
-    apt-get update -qq || fail "$step: apt-get update: exit $?"
-    # apt must still be able to move the old package to sqio.
-    if [ "$state" = old ]; then upgrade_all && want_sq 0.63.0 > /dev/null; fi
-    ok "$step: exit $st, $state config"
+undated() { repo_config | sed "s/ [A-Z][a-z][a-z] [ 0-9][0-9] [0-9:]* / /"; }
+for start in "" "sqio=0.63.0"; do
+  echo "--- before install.sh: ${start:-no package}"
+  reset
+  old=$(undated)
+  run_interrupted 0 HUP
+  [ "$st" -eq 0 ] || { cat /tmp/install.log; fail "install.sh: exit $st"; }
+  steps=$(cat /run/n)
+  new=$(undated)
+  [ "$new" != "$old" ] || fail "install.sh changed nothing, so the case tests nothing"
+  mixed=0
+  n=1
+  while [ "$n" -le "$steps" ]; do
+    case $((n % 3)) in 0) sig=HUP ;; 1) sig=INT ;; 2) sig=TERM ;; esac
+    for sig in "$sig" FAIL; do
+      reset
+      run_interrupted "$n" "$sig"
+      # An interruption can leave this, which does no harm.
+      rm -rf /tmp/sq-install.*
+      step="$sig at command $n of $steps, $(cat /run/hit)"
+      got=$(undated)
+      case "$got" in "$old") state=old ;; "$new") state=new ;; *) state=mixed mixed=$((mixed + 1)) ;; esac
+      apt-get update -qq || fail "$step: apt-get update: exit $?"
+      got=$(debs)
+      case "$got" in "$start" | "sqio=0.63.0") ;; *) fail "$step: packages: $got" ;; esac
+      apt-cache policy sqio > /tmp/policy
+      grep -q "^  Candidate: 0\.63\.0\$" /tmp/policy || fail "$step: no updates for sqio: $(cat /tmp/policy)"
+      ok "$step: exit $st, $state config, packages: $got"
+      if [ "$state" != new ] || [ -z "$got" ]; then
+        run_install > /tmp/install.log 2>&1 || { cat /tmp/install.log; fail "$step: rerun: exit $?"; }
+        [ "$(undated)" = "$new" ] || fail "$step: a rerun did not finish the config: $(undated)"
+        [ "$(debs)" = "sqio=0.63.0" ] || fail "$step: a rerun did not install sqio: $(debs)"
+      fi
+    done
+    n=$((n + 1))
   done
-  n=$((n + 1))
+  [ "$mixed" -gt 0 ] || fail "no step left a mixed config, so the case does not test that"
 done
+ok "a rerun always finished the job"
 '
     ;;
-  yum-fedora | yum-rocky-9 | yum-rocky-8 | yum-amazonlinux)
+  yum-fedora | yum-rocky-9 | yum-rocky-8 | yum-amazonlinux | yum-amazonlinux-2)
     case "$test_case" in
       yum-fedora) image=fedora:latest ;;
       yum-rocky-9) image=rockylinux/rockylinux:9 ;;
       yum-rocky-8) image=rockylinux/rockylinux:8 ;;
       yum-amazonlinux) image=amazonlinux:2023 ;;
+      yum-amazonlinux-2) image=amazonlinux:2 ;;
     esac
     sq_want=latest
     # The packages aren't signed (gpgcheck=0), so yum imports our key only to

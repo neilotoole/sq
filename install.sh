@@ -39,47 +39,25 @@ fail_if_other_sq_owner() {
   exit 1
 }
 
-# Make a temporary directory, $tmp, that's removed when the script ends. Some
-# shells don't run the EXIT trap for a signal, such as HUP if an SSH connection
-# is lost, so turn signals into exits. apt downloads as another user, who must be
-# able to read the directory, so don't use $TMPDIR, which can be private.
+# Make a temporary directory, $tmp, that's removed when the script ends. apt
+# downloads as another user, who must be able to read the directory, so don't use
+# $TMPDIR, which can be private.
 make_tmp() {
+  umask 022
   tmp=$(mktemp -d /tmp/sq-install.XXXXXX)
-  new_files=""
-  trap remove_tmp EXIT
-  exit_on_signals
+  trap 'rm -rf "$tmp"' EXIT
   chmod 0755 "$tmp"
 }
-# shellcheck disable=SC2317,SC2329 # The trap calls it.
-remove_tmp() {
-  trap '' HUP INT TERM
-  # shellcheck disable=SC2086 # The paths have no spaces.
-  rm -rf "$tmp" $new_files
-}
-exit_on_signals() {
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-}
 
-# Replace config files in two steps, so that a full disk or an interruption can't
-# leave a damaged file, or only some of the files. First, stage_file SRC DEST
-# copies each new file to a hidden file next to DEST, which apt and yum ignore.
-# Then install_staged_files moves them all into place, and ignores signals
-# meanwhile.
-stage_file() {
+# replace_file SRC DEST copies SRC next to DEST, then moves it into place, so that
+# a full disk or an interruption can't leave a damaged file. apt and yum ignore
+# the temporary name.
+replace_file() {
   new="$(dirname "$2")/.$(basename "$2").new"
-  new_files="$new_files $new"
-  cp "$1" "$new"
-  chmod 0644 "$new"
-}
-install_staged_files() {
-  trap '' HUP INT TERM
-  for new in $new_files; do
-    dest=$(basename "$new" .new)
-    mv -f "$new" "$(dirname "$new")/${dest#.}"
-  done
-  new_files=""
+  if ! { cp "$1" "$new" && mv -f "$new" "$2"; }; then
+    rm -f "$new"
+    return 1
+  fi
 }
 
 get_distribution
@@ -124,47 +102,51 @@ if [ -r /etc/debian_version ] && command_exists apt; then
   }
   fail_if_other_sq
 
-  # apt won't replace a package that's on hold. Stop before changing anything.
-  # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
-  if has_deb sq && [ "$(dpkg-query -W -f='${db:Status-Want}' sq)" = "hold" ]; then
-    printf "The sq package is on hold, so it can't be replaced with sqio, its new name\n" >&2
-    exit 1
-  fi
-
-  apt update -y && apt install -y --no-upgrade curl gpg
-
-  # Tell people who had our old sq package about the new name. The notice doesn't
-  # mention Sequoia, because that's better known as a version of macOS.
-  print_rename_notice() {
+  # Explain the new name of our package to people who have the old one.
+  print_rename_message() {
     bold="" reset=""
-    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-      bold=$(printf '\033[1;33m') reset=$(printf '\033[0m')
+    if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then
+      bold=$(printf '\033[1;31m') reset=$(printf '\033[0m')
     fi
-    rule="========================================================================"
-    printf "%s\n" "$bold$rule" '  NOTICE: The apt package for sq is now called "sqio"' "$rule$reset"
-    cat <<'EOF'
+    cat <<EOF
 
-  sq is installed, and works as before. The command is still "sq", and
-  your sq config and data sources haven't changed.
+${bold}The apt package for sq, the data wrangler from https://sq.io, is now
+called "sqio". The command is still "sq".${reset}
 
-  Only the name of the apt package is new. Debian and Ubuntu have their
-  own package called "sq": an encryption tool that has nothing to do
-  with this project (https://sq.io). apt could confuse the two, so we
-  renamed ours. The other program has NOT been installed.
+Why? Debian and Ubuntu have an unrelated package called "sq" (Sequoia
+PGP, an encryption tool), and "apt upgrade" could replace ours with it.
 
-  From now on, use the new name with apt:
+${bold}This installer has stopped.${reset} Your current sq hasn't been changed, and
+still works.
 
-    Upgrade:  sudo apt update && sudo apt install --only-upgrade sqio
-    Remove:   sudo apt remove sqio
+To switch to the new package:
 
-  Don't run "apt install sq". It would replace this program with the
-  unrelated encryption tool.
+1. Remove the old package. Your sq config and data sources won't be
+   touched.
 
-  More about this change: https://sq.io/docs/install/other#sqio
+     sudo apt remove sq
+
+2. Run the install command again:
+
+     sudo /bin/sh -c "\$(curl -fsSL https://sq.io/install.sh)"
+
+After you switch:
+
+  Package name, for apt:  sqio
+  Command you run:        sq, as before
+
+Sequoia PGP's command is also called "sq", so you can't have both
+packages. "apt install sq" would remove sqio, and install Sequoia PGP.
+
+More: https://sq.io/docs/install/other#sqio
 
 EOF
-    printf "%s\n\n" "$bold$rule$reset"
   }
+
+  # apt update also fails if another repo on this system is broken. Go on, because
+  # apt can still install from the others.
+  apt update -y || true
+  apt install -y --no-upgrade ca-certificates curl gpg
 
   # pkg.sq.io is our own name for our repos, which Gemfury hosts. Before
   # v0.62.0, we used Gemfury's names, apt.fury.io and yum.fury.io. A rerun moves
@@ -177,7 +159,6 @@ EOF
   mkdir -p "$tmp/lists/partial"
   curl -fsSL -o "$tmp/key" https://pkg.sq.io/apt/gpg.key
   gpg --dearmor < "$tmp/key" > "$tmp/sq.gpg"
-  chmod 0644 "$tmp/sq.gpg"
   echo "deb [signed-by=$tmp/sq.gpg] https://pkg.sq.io/apt/ * *" > "$tmp/try.list"
 
   # Run an apt command with only our repo, and without what apt has cached.
@@ -199,23 +180,17 @@ EOF
     exit 1
   fi
 
-  # If our old sq is installed, download sqio now, to replace it below. The sq
-  # package from v0.63.0 is the empty one that moves older installs to sqio.
-  renamed="" sqio_deb=""
+  # Don't replace our old package. That would take more steps, each of which could
+  # go wrong, so leave it to the user. Only say so once we know that sqio is
+  # available, so that they can't end up without either. This includes the empty sq
+  # package, from "apt upgrade", which moved older installs to sqio.
   fail_if_other_sq
   if has_deb sq; then
-    renamed=true
-    # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
-    if dpkg --compare-versions "$(dpkg-query -W -f='${Version}' sq)" lt 0.63.0; then
-      (cd "$tmp" && try_apt apt-get -o APT::Sandbox::User=root download "sqio=$sqio_version")
-      sqio_deb=$(echo "$tmp"/sqio_*.deb)
-    fi
+    print_rename_message >&2
+    exit 1
   fi
 
   echo "deb [signed-by=/usr/share/keyrings/sq.gpg] https://pkg.sq.io/apt/ * *" > "$tmp/sq.list"
-
-  # The pins also name the old address, in case something else, such as a config
-  # management tool, sets it up again.
 
   # If Debian or Ubuntu ever has its own sqio, the higher version would win, so an
   # upgrade could replace ours. The default priority is 500.
@@ -233,7 +208,7 @@ EOF
   # Our repo also has packages called sq: the older releases, and an empty one
   # that moves older installs to sqio. On older Debian and Ubuntu releases, their
   # versions are higher than Sequoia's, so without this pin, apt could replace
-  # Sequoia with ours. The priority is -2 because sq v0.58.1 to v0.62.0 looks for
+  # Sequoia with ours. The priority is -2 because sq v0.59.0 to v0.62.0 looks for
   # "Pin-Priority: -1" in this file, which meant that Sequoia was blocked. If
   # someone goes back to one of those, its upgrade advice must not suggest apt.
   cat <<EOF > "$tmp/sq-pin"
@@ -247,39 +222,41 @@ Package: sq
 Pin: origin apt.fury.io
 Pin-Priority: -2
 EOF
-  stage_file "$tmp/sq.gpg" /usr/share/keyrings/sq.gpg
-  stage_file "$tmp/sqio-pin" /etc/apt/preferences.d/sqio
-  stage_file "$tmp/sq-pin" /etc/apt/preferences.d/sq
-  stage_file "$tmp/sq.list" /etc/apt/sources.list.d/sq.list
 
-  # Replace our old sq before its pin, which stops apt from replacing it with
-  # Sequoia. dpkg swaps the files, so there's always an sq command, and changes
-  # nothing if it fails. apt would remove the old package first, and could then be
-  # interrupted. sqio works with the old config too.
-  if [ -n "$sqio_deb" ]; then
-    trap '' HUP INT TERM
-    dpkg -i "$sqio_deb"
+  # The pins name both addresses, and come first, so an installed sqio keeps
+  # getting updates if the script stops between any of these steps. A rerun then
+  # finishes the job.
+  replace_file "$tmp/sqio-pin" /etc/apt/preferences.d/sqio
+  replace_file "$tmp/sq-pin" /etc/apt/preferences.d/sq
+  replace_file "$tmp/sq.gpg" /usr/share/keyrings/sq.gpg
+  replace_file "$tmp/sq.list" /etc/apt/sources.list.d/sq.list
+
+  # "apt modernize-sources" converts sq.list to sq.sources. Don't leave our repo in
+  # both, or apt would also keep using the old address. Keep any other repo that
+  # the user added to the file.
+  sources=/etc/apt/sources.list.d/sq.sources
+  if [ -e "$sources" ]; then
+    awk -v RS= -v ORS='\n\n' '
+      !/(^|\n)[Uu][Rr][Ii][Ss]:[ \t]*https:\/\/(pkg\.sq\.io\/apt|apt\.fury\.io\/neilotoole)\/?[ \t]*(\n[^ \t]|$)/
+    ' "$sources" > "$tmp/sq.sources"
+    if grep -qi '^uris:' "$tmp/sq.sources"; then
+      replace_file "$tmp/sq.sources" "$sources"
+    else
+      rm -f "$sources"
+    fi
   fi
-  install_staged_files
-  # "apt modernize-sources" converts sq.list to sq.sources. Don't leave both, or
-  # apt would also keep using the old address.
-  rm -f /etc/apt/sources.list.d/sq.sources
-  exit_on_signals
 
-  apt update -y
+  # Our repo works, so go on if only another one is broken, as above.
+  apt update -y || true
 
-  # Install sqio, or upgrade it. If it's already installed and is newer than our
-  # repo's, such as a release .deb, apt keeps it. "sq-" removes the empty sq
-  # package that moved older installs to sqio. Check for Sequoia again, because
-  # "sq-" would remove that too.
+  # If sqio is already installed, and is newer than our repo's, such as a release
+  # .deb, apt keeps it. Check for Sequoia again, because apt would remove it.
   fail_if_other_sq
-  apt install -y sqio sq-
+  apt install -y sqio
 
   printf "\n"
   sq version
   printf "\n"
-  # Last, so that it isn't lost in apt's output.
-  if [ -n "$renamed" ]; then print_rename_notice; fi
   exit
 fi
 
@@ -321,9 +298,7 @@ EOF
   # already installed, it can succeed without reaching the repo.
   yum_sq makecache --setopt=reposdir="$tmp/repos" --setopt=cachedir="$tmp/cache"
 
-  stage_file "$tmp/repos/sq.repo" /etc/yum.repos.d/sq.repo
-  install_staged_files
-  exit_on_signals
+  replace_file "$tmp/repos/sq.repo" /etc/yum.repos.d/sq.repo
 
   yum_sq install sq
 
