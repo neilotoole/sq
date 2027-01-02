@@ -175,6 +175,10 @@ nav.docs-links {
 
   li {
     margin-bottom: 0.75rem;
+
+    table {
+      margin-bottom: 1rem;
+    }
   }
 }
 
@@ -253,6 +257,7 @@ table > code,
 p > code,
 li > code,
 li > strong > code,
+li > p > strong > code,
 a > code,
 td > code,
 small > code,
