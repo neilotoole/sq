@@ -253,11 +253,12 @@ $ sq @legacy.visits --jsonl
 
 If you [`--insert`](/docs/output#insert) the column into another table:
 
-- Empty text becomes `NULL`, so the insert fails if the destination column is `NOT NULL`.
+- Empty text becomes `NULL` in a date column, so the insert fails if that column is `NOT NULL`.
 - SQLite saves other text as it is. Databases that check dates, such as Postgres and DuckDB, reject
   text that they can't read as a date.
-- Postgres and DuckDB read some dates that `sq` doesn't, but ignore a time zone name. For example,
-  they save `2024-07-15 12:34:56 EST` as `2024-07-15 12:34:56`.
+- Postgres and DuckDB read some dates that `sq` doesn't, but ignore a time zone name unless the column
+  has a time zone. For example, they save `2024-07-15 12:34:56 EST` as `2024-07-15 12:34:56` in a
+  `TIMESTAMP` column.
 
 To insert the column as text, cast it in a SQL query:
 

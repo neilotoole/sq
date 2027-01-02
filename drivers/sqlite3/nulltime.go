@@ -2,6 +2,7 @@ package sqlite3
 
 import (
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -79,37 +80,50 @@ func (n *nullTime) scanText(s string) {
 	*n = nullTime{String: s, Valid: true}
 }
 
-// offsetFormats are the formats, other than mattn's SQLiteTimestampFormats, that
-// parseTimeText accepts. SQLiteTimestampFormats has an offset only after the
-// seconds, as -07:00 and with no space before it.
+// offsetRegex matches a date with a UTC offset, including in the forms that
+// mattn's SQLiteTimestampFormats doesn't have: an offset such as -0400 or -04, one
+// with a space before it, one after a time with no seconds, and trailing space.
+// The offset can be up to 14 hours, as in SQLite's own date functions.
 //
 // If such a date were returned as text, then inserting it into DuckDB or Postgres
-// would drop its offset without an error, and so store the wrong time.
-var offsetFormats = func() []string {
-	var formats []string
-	for _, base := range []string{
-		"2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02 15:04", "2006-01-02T15:04",
-	} {
-		for _, offset := range []string{"-07:00", " -07:00", "-0700", " -0700", "-07", " -07"} {
-			formats = append(formats, base+offset)
-		}
-	}
-	return formats
-}()
+// could drop its offset without an error, and so store the wrong time.
+var offsetRegex = regexp.MustCompile(
+	`^(\d{4}-\d\d-\d\d)[ T](\d{1,2}:\d\d)(:\d\d(?:\.\d+)?)? *([-+](?:0\d|1[0-4])):?([0-5]\d)? *$`,
+)
 
 // parseTimeText parses s using mattn's SQLiteTimestampFormats, the same set
-// mattn applies to date/datetime/timestamp columns, and then offsetFormats. It
+// mattn applies to date/datetime/timestamp columns, and then offsetRegex. It
 // returns false if none of them matches.
 func parseTimeText(s string) (t time.Time, ok bool) {
-	s = strings.TrimSuffix(s, "Z")
-	for _, formats := range [][]string{mattn.SQLiteTimestampFormats, offsetFormats} {
-		for _, format := range formats {
-			if t, err := time.ParseInLocation(format, s, time.UTC); err == nil {
-				return t, true
+	// Each format that fails allocates an error, so first rule out text that can't
+	// match any of them. They all start with a date such as 2006-01-02.
+	if len(s) < len(time.DateOnly) || s[4] != '-' || s[7] != '-' {
+		return time.Time{}, false
+	}
+
+	// They also all end in a digit, after the Z that mattn removes.
+	if v := strings.TrimSuffix(s, "Z"); v[len(v)-1] >= '0' && v[len(v)-1] <= '9' {
+		for _, format := range mattn.SQLiteTimestampFormats {
+			if parsed, err := time.ParseInLocation(format, v, time.UTC); err == nil {
+				return parsed, true
 			}
 		}
 	}
-	return time.Time{}, false
+
+	m := offsetRegex.FindStringSubmatch(s)
+	if m == nil {
+		return time.Time{}, false
+	}
+	date, hourMin, secs, offsetHour, offsetMin := m[1], m[2], m[3], m[4], m[5]
+	if secs == "" {
+		secs = ":00"
+	}
+	if offsetMin == "" {
+		offsetMin = "00"
+	}
+	t, err := time.ParseInLocation("2006-01-02 15:04:05-07:00",
+		date+" "+hourMin+secs+offsetHour+":"+offsetMin, time.UTC)
+	return t, err == nil
 }
 
 // epochToTime converts an integer epoch to a time.Time, mirroring
