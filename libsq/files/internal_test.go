@@ -127,8 +127,8 @@ func TestFiles_CachePaths_Versioned(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, wantDir, srcCacheDir)
 
-	require.Equal(t, filepath.Join(srcCacheDir, "cache.v6.sqlite.db"), cacheDB)
-	require.Equal(t, filepath.Join(srcCacheDir, "checksums.v6.txt"), checksums)
+	require.Equal(t, filepath.Join(srcCacheDir, "cache.v7.sqlite.db"), cacheDB)
+	require.Equal(t, filepath.Join(srcCacheDir, "checksums.v7.txt"), checksums)
 }
 
 // TestFiles_CachedBackingSourceFor_IgnoresOldCache verifies that an ingest
@@ -148,12 +148,10 @@ func TestFiles_CachedBackingSourceFor_IgnoresOldCache(t *testing.T) {
 
 	sum, err := checksum.ForFile(fp)
 	require.NoError(t, err)
-	require.NoError(t, checksum.WriteFile(filepath.Join(srcCacheDir, "checksums.txt"), sum, fp))
-	require.NoError(t, os.WriteFile(filepath.Join(srcCacheDir, "cache.sqlite.db"), []byte("old"), 0o600))
-	require.NoError(t, checksum.WriteFile(filepath.Join(srcCacheDir, "checksums.v2.txt"), sum, fp))
-	require.NoError(t, os.WriteFile(filepath.Join(srcCacheDir, "cache.v2.sqlite.db"), []byte("old"), 0o600))
-	require.NoError(t, checksum.WriteFile(filepath.Join(srcCacheDir, "checksums.v3.txt"), sum, fp))
-	require.NoError(t, os.WriteFile(filepath.Join(srcCacheDir, "cache.v3.sqlite.db"), []byte("old"), 0o600))
+	for _, version := range []string{"", ".v2", ".v3", ".v4", ".v5", ".v6"} {
+		require.NoError(t, checksum.WriteFile(filepath.Join(srcCacheDir, "checksums"+version+".txt"), sum, fp))
+		require.NoError(t, os.WriteFile(filepath.Join(srcCacheDir, "cache"+version+".sqlite.db"), []byte("old"), 0o600))
+	}
 
 	_, ok, err := fs.CachedBackingSourceFor(ctx, src)
 	require.NoError(t, err)

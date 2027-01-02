@@ -382,6 +382,33 @@ all the way down to nanosecond precision (`2006-01-02T15:04:05.999999999Z`).
 | `time`     | <code>3:04pm</code>                                                     |                                                                                                   |
 | `time`     | <code>3:04&nbsp;pm</code>                                               |                                                                                                   |
 
+#### Time zone abbreviations
+
+In the formats that end in `MST` above, or have it before the year, `sq` knows these abbreviations:
+
+| Abbreviation   | Offset from UTC |
+| -------------- | --------------- |
+| `UTC`, `GMT`   | 0               |
+| `EST`, `EDT`   | -5, -4 hours    |
+| `CST`, `CDT`   | -6, -5 hours    |
+| `MST`, `MDT`   | -7, -6 hours    |
+| `PST`, `PDT`   | -8, -7 hours    |
+| `GMT+3`, `+03` | As written      |
+
+`EST` to `PDT` are always the US time zones, as the standard for dates in email,
+[RFC822](https://datatracker.ietf.org/doc/html/rfc822), defines them. So `CST` isn't the time in
+China or Cuba, and `PST` isn't the time in the Philippines.
+
+If a column has any other abbreviation, such as `IST` or `CET`, its kind is `text`, because many
+abbreviations are used for more than one zone: `IST` can be the time in India, Ireland or Israel.
+
+- **If you insert that column into an existing table,** the destination column should be text too. A
+  datetime column can reject the values, or, in SQLite, store text that `sq` can't read as a date.
+- **If the abbreviation first appears after the [sample](/docs/config#ingestsample-size),** dates
+  that were already ingested keep their converted form, such as `2020-01-02 13:14:15-05:00`.
+
+To avoid any doubt, write the offset in the data, such as `Mon, 02 Jan 2006 15:04:05 +0530`.
+
 {{< alert icon="👉" >}}
 If a `datetime` format does not specify a timezone/offset, the value is
 ingested as [UTC](https://en.wikipedia.org/wiki/Coordinated_Universal_Time).

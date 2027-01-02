@@ -70,6 +70,11 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"date_over_text", [][]string{{"2024-01-02", "a"}, {"foo", "b"}, {"bar", "c"}}, false},
 		{"one_over_bools", [][]string{{"1"}, {"true"}, {"false"}}, false},
 		{"mixed_date_layouts", [][]string{{"2024/01/01"}, {"2024-01-02"}, {"2024-01-03"}}, false},
+		{
+			"mixed_zones",
+			[][]string{{"Thu, 02 Jan 2020 13:14:15 IST"}, {"Thu, 02 Jan 2020 13:14:15 EST"}},
+			false,
+		},
 		{"typed_over_blanks", [][]string{{"1", "Alice"}, {"", "Bob"}, {"", "Cara"}}, false},
 		{"int_over_decimal", [][]string{{"3", "1"}, {"4", "1.5"}, {"5", "2.25"}}, false},
 		{"decimal_over_int", [][]string{{"3", "1.5"}, {"4", "1"}, {"5", "2"}}, false},
@@ -103,6 +108,8 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"text_over_mixed_numeric", [][]string{{"x"}, {"3"}, {"1.5"}}, true},
 		{"multi_col_header", [][]string{{"", "name", "age"}, {"x", "Alice", "30"}, {"y", "Bob", "40"}}, true},
 		{"two_rows_header", [][]string{{"a", "b"}, {"1", "2"}}, true},
+		// The dates are ingested as text, because IST isn't a known time zone.
+		{"text_over_unknown_zone", [][]string{{"no"}, {"Thu, 02 Jan 2020 13:14:15 IST"}}, true},
 		{"ragged_rows", [][]string{{"id"}, {"1", "extra"}, {"2"}}, true},
 		{"empty_second_row", [][]string{{"id"}, nil, {"1"}}, true},
 		{"text_over_uuids", [][]string{{"local-key"}, {uuid1}, {uuid2}}, true},
