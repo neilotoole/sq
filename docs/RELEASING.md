@@ -211,11 +211,12 @@ background and changes that users won't notice.
 - **Headings.** Link each heading to its reference page, if it has one, and give it an anchor that
   starts with the version's, as in `### [Tables](/docs/inspect/table) {#v0-58-0-tables}`. The
   automatic anchor would include the link's path.
-- **JSON Schema.** At release, end the entry with a "JSON Schema" section. Say whether people who
-  validate the output or generate code need to update, and link to the new and previous revisions.
+- **JSON Schema.** At release, end the entry with a "JSON Schema" section. Start with whether there's
+  a new revision, and then say whether the fields and types in `sq inspect` output changed. If they
+  did, tell people who use the schemas to update. Link to the new and previous revisions.
 - **Opening line.** Add one only if several bullets depend on it, for example to explain a field. Start
-  "Database properties" by saying that they're in `--dbprops`, and if there are SQLite changes, that
-  those also apply to document sources.
+  "Database properties" with the commands that the changes affect, and if there are SQLite changes,
+  say that those also affect document sources.
 - **Bullets.** Write one bullet per change. Start with the change in bold: the database, then the
   field or flag, and what it does now. A reader who skims only the bold text should know whether the
   change affects them. Then say what it did before, if that isn't clear, and what to do about it, in
@@ -264,7 +265,7 @@ background and changes that users won't notice.
    ```
 
    If the file says "No structural changes", delete it, and say in the entry's "JSON Schema"
-   section that nothing needs to change. Otherwise, include it at the end of that section, with `{{< readfile file="v0.58.0.diff.md" required="true" >}}`.
+   section that the fields and types haven't changed. Otherwise, include it at the end of that section, with `{{< readfile file="v0.58.0.diff.md" required="true" >}}`.
    Use a new filename for each release. Keep past fragments and excerpts unchanged.
    Set `preview_revision: rev2` in the page's front matter and use the planned permanent
    URLs in the Markdown. On a `dev` checkout Hugo links that revision to the development

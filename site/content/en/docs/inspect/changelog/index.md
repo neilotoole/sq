@@ -13,11 +13,7 @@ changed in each release, and what to do about it. If you only read the output yo
 it. For other changes to `sq`, see the
 [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md).
 
-Read each release after the one you're upgrading from. ☢️ marks a change that can break a script. We
-expect fewer of these as the output settles.
-
-Field names are those of the JSON output. Most headings link to the reference for that part of the
-output.
+☢️ marks a change that can break a script. We expect fewer of these as the output settles.
 
 <div class="inspect-changelog">
 
@@ -49,8 +45,8 @@ database properties and the SVG diagrams also changed.
 
 ### [Database properties](/docs/inspect/dbprops) {#v0-62-0-database-properties}
 
-These are the properties in `--dbprops`, and in `db_properties` with `--verbose`. Changes for SQLite also
-apply to [document sources](/docs/concepts#document-source), such as CSV.
+These changes affect `sq inspect --dbprops` and `sq inspect --verbose`. The SQLite changes also
+affect [document sources](/docs/concepts#document-source), such as CSV.
 
 - ☢️ **SQLite, rqlite: `module_list` no longer includes built-in pragma and JSON modules**, such as
   `pragma_cache_size`. To list the pragmas, run
@@ -71,10 +67,9 @@ apply to [document sources](/docs/concepts#document-source), such as CSV.
 
 ### JSON Schema {#v0-62-0-json-schema}
 
-If you validate the output or generate code from the [JSON Schemas](/docs/jsonschema), you don't
-need to change anything. The new revision,
-[`rev6`](https://sq.io/jsonschema/rev6/schemacatalog.json), has the same fields and types as
-[`rev5`](https://sq.io/jsonschema/rev5/schemacatalog.json).
+The [JSON Schemas](/docs/jsonschema) have a new revision,
+[`rev6`](https://sq.io/jsonschema/rev6/schemacatalog.json), but the fields and types in `sq inspect`
+output haven't changed since [`rev5`](https://sq.io/jsonschema/rev5/schemacatalog.json).
 
 </details>
 
@@ -122,8 +117,7 @@ Postgres foreign tables and MariaDB system-versioned tables.
 
 ### JSON Schema {#v0-61-0-json-schema}
 
-If you validate the output or generate code from the [JSON Schemas](/docs/jsonschema), you don't
-need to change anything. This release still uses
+The [JSON Schemas](/docs/jsonschema) haven't changed. This release still uses
 [`rev5`](https://sq.io/jsonschema/rev5/schemacatalog.json).
 
 </details>
@@ -185,8 +179,8 @@ Many database properties changed, and rqlite's version fields now describe the s
 
 ### [Database properties](/docs/inspect/dbprops) {#v0-60-0-database-properties}
 
-These are the properties in `--dbprops`, and in `db_properties` with `--verbose`. Changes for SQLite also
-apply to [document sources](/docs/concepts#document-source), such as CSV.
+These changes affect `sq inspect --dbprops` and `sq inspect --verbose`. The SQLite changes also
+affect [document sources](/docs/concepts#document-source), such as CSV.
 
 - ☢️ **ClickHouse, Oracle, rqlite: `--dbprops` now lists the database's settings, not its version and
   name.** Get those from `--overview` instead. On Oracle, the old keys are still there if your login
@@ -226,9 +220,9 @@ apply to [document sources](/docs/concepts#document-source), such as CSV.
 
 ### JSON Schema {#v0-60-0-json-schema}
 
-If you validate the output or generate code from the [JSON Schemas](/docs/jsonschema), update to
-[`rev5`](https://sq.io/jsonschema/rev5/schemacatalog.json). These are all the changes since
-[`rev4`](https://sq.io/jsonschema/rev4/schemacatalog.json).
+The [JSON Schemas](/docs/jsonschema) have a new revision,
+[`rev5`](https://sq.io/jsonschema/rev5/schemacatalog.json). If you use them, update to it. These are
+the changes since [`rev4`](https://sq.io/jsonschema/rev4/schemacatalog.json):
 
 {{< readfile file="v0.60.0.diff.md" required="true" >}}
 
@@ -280,7 +274,7 @@ describe the schema you set.
 
 ### [Database properties](/docs/inspect/dbprops) {#v0-59-0-database-properties}
 
-These are the properties in `--dbprops`, and in `db_properties` with `--verbose`.
+These changes affect `sq inspect --dbprops` and `sq inspect --verbose`.
 
 - ☢️ **CSV, Excel and other document sources: `query_only` is gone.** It was always `0`. ([#2236])
 - ☢️ **CSV, Excel and other document sources: `journal_mode` is now always `delete`.** Before, it could
@@ -292,10 +286,9 @@ These are the properties in `--dbprops`, and in `db_properties` with `--verbose`
 
 ### JSON Schema {#v0-59-0-json-schema}
 
-If you validate the output or generate code from the [JSON Schemas](/docs/jsonschema), you don't
-need to change anything. The new revision,
-[`rev4`](https://sq.io/jsonschema/rev4/schemacatalog.json), has the same fields and types as
-[`rev3`](https://sq.io/jsonschema/rev3/schemacatalog.json).
+The [JSON Schemas](/docs/jsonschema) have a new revision,
+[`rev4`](https://sq.io/jsonschema/rev4/schemacatalog.json), but the fields and types in `sq inspect`
+output haven't changed since [`rev3`](https://sq.io/jsonschema/rev3/schemacatalog.json).
 
 </details>
 
@@ -437,9 +430,9 @@ These are changes to the items in `columns`. For example, this is the first colu
 
 ### JSON Schema {#v0-58-1-json-schema}
 
-If you validate the output or generate code from the [JSON Schemas](/docs/jsonschema), update to
-[`rev3`](https://sq.io/jsonschema/rev3/schemacatalog.json). These are all the changes since
-[`rev1`](https://sq.io/jsonschema/rev1/schemacatalog.json).
+The [JSON Schemas](/docs/jsonschema) have a new revision,
+[`rev3`](https://sq.io/jsonschema/rev3/schemacatalog.json). If you use them, update to it. These are
+the changes since [`rev1`](https://sq.io/jsonschema/rev1/schemacatalog.json):
 
 {{< readfile file="v0.58.1.diff.md" required="true" >}}
 
