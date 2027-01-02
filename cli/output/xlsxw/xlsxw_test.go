@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -436,4 +437,51 @@ func TestRecordWriter_LongText_LongName(t *testing.T) {
 	require.ErrorContains(t, err, "cell A1: text has 32768 characters, but Excel allows 32767")
 	require.ErrorContains(t, err, "column {xxxxxxxx")
 	require.Less(t, len(err.Error()), 200)
+}
+
+// TestRecordWriter_Time verifies that a cell has the exact value of a time with
+// fractional seconds.
+func TestRecordWriter_Time(t *testing.T) {
+	testCases := []struct {
+		in    string
+		nanos float64 // The value in the cell, as nanoseconds since midnight.
+	}{
+		{"00:00:00", 0},
+		{"00:00:00.001", 1e6},
+		{"13:14:15", 47655e9},
+		{"13:14:15.5", 47655.5e9},
+		{"13:14:15.123456789", 47655.123456789e9},
+		{"23:59:59.9", 86399.9e9},
+		{"23:59:59.999999999", 86399.999999999e9},
+	}
+
+	ctx := t.Context()
+	recMeta := testh.NewRecordMeta([]string{"text", "time"}, []kind.Kind{kind.Time, kind.Time})
+	buf := &bytes.Buffer{}
+	w := xlsxw.NewRecordWriter(buf, output.NewPrinting())
+	require.NoError(t, w.Open(ctx, recMeta))
+	for _, tc := range testCases {
+		tm, err := time.Parse(time.TimeOnly, tc.in)
+		require.NoError(t, err)
+		require.NoError(t, w.WriteRecords(ctx, []record.Record{{tc.in, tm}}))
+	}
+	require.NoError(t, w.Close(ctx))
+
+	xl, err := excelize.OpenReader(buf)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, xl.Close()) })
+	rows, err := xl.GetRows("data", excelize.Options{RawCellValue: true})
+	require.NoError(t, err)
+
+	for i, tc := range testCases {
+		t.Run(tc.in, func(t *testing.T) {
+			require.Len(t, rows[i+1], 2)
+			for _, cell := range rows[i+1] {
+				f, err := strconv.ParseFloat(cell, 64)
+				require.NoError(t, err)
+				require.InDelta(t, tc.nanos, f*86400e9, 0.5)
+				require.Less(t, f, 1.0)
+			}
+		})
+	}
 }

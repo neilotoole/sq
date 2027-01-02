@@ -450,3 +450,32 @@ func TestDetector_UUIDNoOtherKind(t *testing.T) {
 		})
 	}
 }
+
+// TestDetector_TimeMunge verifies that the MungeFunc for a Time column keeps
+// fractional seconds, without trailing zeros.
+func TestDetector_TimeMunge(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"13:14:15", "13:14:15"},
+		{"13:14:15.5", "13:14:15.5"},
+		{"13:14:15.050", "13:14:15.05"},
+		{"13:14:15.000", "13:14:15"},
+		{"13:14:15.123456", "13:14:15.123456"},
+		{"13:14:15.123456789", "13:14:15.123456789"},
+		{"13:14:15,5", "13:14:15.5"},
+		{"1:14:15.5 PM", "13:14:15.5"},
+		{"23:59:59.999999999", "23:59:59.999999999"},
+		{"13:14", "13:14:00"},
+		{"1:14PM", "13:14:00"},
+	} {
+		t.Run(tc.in, func(t *testing.T) {
+			kd := kind.NewDetector()
+			kd.Sample(tc.in)
+			knd, munge, err := kd.Detect()
+			require.NoError(t, err)
+			require.Equal(t, kind.Time, knd)
+			got, err := munge(tc.in)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

@@ -1,7 +1,6 @@
 package xlsxw
 
 import (
-	"math"
 	"time"
 
 	excelize "github.com/xuri/excelize/v2"
@@ -88,33 +87,17 @@ func validateDatetimeFormatString(s string) error {
 	return errz.Err(err)
 }
 
-// timeOnlyToExcelFloat returns a float value for the time-only part
-// of t. This is needed because Excel really prefers that time values
-// are represented as a float.
+// timeOnlyToExcelFloat returns a float value for the time-only part of t: the
+// fraction of a day since midnight. This is needed because Excel really prefers
+// that time values are represented as a float.
 //
 // See: https://xuri.me/excelize/en/cell.html#SetCellStyle
-func timeOnlyToExcelFloat(t time.Time) (float64, error) {
-	now := time.Now().UTC()
-	t2 := time.Date(
-		now.Year(),
-		now.Month(),
-		now.Day(),
-		t.Hour(),
-		t.Minute(),
-		t.Second(),
-		t.Nanosecond(),
-		now.Location(),
-	)
-
-	f, err := timeToExcelTime(t2, false)
-	if err != nil {
-		return 0, errz.Err(err)
-	}
-
-	// We're only interested in the fractional part
-	_, f = math.Modf(f)
-
-	return f, nil
+func timeOnlyToExcelFloat(t time.Time) float64 {
+	sinceMidnight := time.Duration(t.Hour())*time.Hour +
+		time.Duration(t.Minute())*time.Minute +
+		time.Duration(t.Second())*time.Second +
+		time.Duration(t.Nanosecond())
+	return float64(sinceMidnight) / float64(24*time.Hour)
 }
 
 // timeOnlyStringToExcelFloat is a convenience wrapper
@@ -126,5 +109,5 @@ func timeOnlyStringToExcelFloat(s string) (float64, error) {
 		return 0, errz.Err(err)
 	}
 
-	return timeOnlyToExcelFloat(t)
+	return timeOnlyToExcelFloat(t), nil
 }

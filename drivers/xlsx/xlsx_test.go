@@ -1036,6 +1036,14 @@ func TestIngestCellValues(t *testing.T) {
 		{name: "long_date", custom: `[$-F800]dddd\,\ mmmm\ dd\,\ yyyy`, value: birthday, want: "1950-04-03", kind: kind.Date},
 		{name: "minutes", numFmt: 20, value: clock, want: "14:30:15", kind: kind.Time},
 		{name: "am_pm", custom: "h:mm AM/PM", value: clock, want: "14:30:15", kind: kind.Time},
+		// A time in text keeps its fraction.
+		{name: "time_text", numFmt: 49, value: "14:30:15.5", want: "14:30:15.5", kind: kind.Time},
+		// A time that Excel computes can be slightly less than a whole second. These
+		// are 2024-04-04 01:42:13 minus 2024-04-03 19:07:34, a difference of 24 hours,
+		// and MOD(A1,1) of 10:00 in a schedule that adds 5 minutes many times.
+		{name: "time_difference", numFmt: 21, value: 0.2740624999933061, want: "06:34:39", kind: kind.Time},
+		{name: "time_day", numFmt: 21, value: 0.999999999992724, want: "00:00:00", kind: kind.Time},
+		{name: "time_mod", numFmt: 21, value: 0.41666665976, want: "10:00:00", kind: kind.Time},
 		{name: "datetime", numFmt: 22, value: moment, want: "2024-04-03T14:30:15Z", kind: kind.Datetime},
 		{
 			name: "day_first_datetime", custom: "dd/mm/yyyy hh:mm",

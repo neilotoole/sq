@@ -4,6 +4,7 @@ import (
 	sqldriver "database/sql/driver"
 	"encoding/base64"
 	"math/big"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -143,16 +144,32 @@ func argText(typ string, arg any) string {
 		if typ == typeBytes {
 			return base64.StdEncoding.EncodeToString(arg)
 		}
+		if typ == typeTime {
+			return cutTimeText(string(arg))
+		}
 		return string(arg)
 	case string:
 		if typ == typeBytes {
 			return base64.StdEncoding.EncodeToString([]byte(arg))
+		}
+		if typ == typeTime {
+			return cutTimeText(arg)
 		}
 		return arg
 	default:
 		// normalizeArg returns no other type.
 		return ""
 	}
+}
+
+// timeFractionRe matches the text of a time that has digits finer than
+// microseconds.
+var timeFractionRe = regexp.MustCompile(`^(\d{1,2}:\d{1,2}:\d{1,2}\.\d{6})\d+$`)
+
+// cutTimeText drops digits finer than microseconds from s, the text of a TIME,
+// as [timeText] does.
+func cutTimeText(s string) string {
+	return timeFractionRe.ReplaceAllString(s, "$1")
 }
 
 // timeText returns the text of t as a parameter of type typ. The formats drop
