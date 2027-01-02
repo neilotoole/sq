@@ -29,12 +29,13 @@ func TestZonelessTimes(t *testing.T) {
 	if zone := os.Getenv("SQ_TEST_ORACLE_SERVER_TZ"); zone != "" {
 		th := testh.New(t)
 		db := th.OpenDB(th.Source(sakila.Ora))
-		var serverOffset, expectedOffset string
-		require.NoError(t, db.QueryRowContext(th.Context, `SELECT
-  TO_CHAR(SYSTIMESTAMP, 'TZH:TZM'),
-  TO_CHAR(SYSTIMESTAMP AT TIME ZONE :1, 'TZH:TZM')
-FROM DUAL`, zone).Scan(&serverOffset, &expectedOffset))
-		require.Equal(t, expectedOffset, serverOffset, "SYSTIMESTAMP offset for %s", zone)
+		loc, err := time.LoadLocation(zone)
+		require.NoError(t, err)
+		var serverOffset string
+		require.NoError(t, db.QueryRowContext(th.Context,
+			`SELECT TO_CHAR(SYSTIMESTAMP, 'TZH:TZM') FROM DUAL`).Scan(&serverOffset))
+		require.Equal(t, time.Now().In(loc).Format("-07:00"), serverOffset,
+			"SYSTIMESTAMP offset for %s", zone)
 	}
 
 	newYork, err := time.LoadLocation("America/New_York")
