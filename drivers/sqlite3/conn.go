@@ -66,8 +66,9 @@ func (s *wrappedStmt) QueryContext(ctx context.Context, args []sqldriver.NamedVa
 }
 
 // wrappedRows wraps go-sqlite3's rows. It converts the values of the columns of a date
-// or time type as go-sqlite3 does, except that it returns text that it can't
-// parse as it's stored, instead of the zero time.
+// or time type as go-sqlite3 does, except that it reads more forms of offset (see
+// offsetFormats), and returns text that it can't parse as it's stored, instead of
+// the zero time.
 type wrappedRows struct {
 	*msqlite3.SQLiteRows
 	loc *time.Location

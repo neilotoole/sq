@@ -249,9 +249,6 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 	}
 
 	switch fieldMeta.Kind() { //nolint:exhaustive
-	case kind.Datetime:
-		timeFormatter = pr.FormatDatetime
-		asNumber = pr.FormatDatetimeAsNumber
 	case kind.Date:
 		timeFormatter = pr.FormatDate
 		asNumber = pr.FormatDateAsNumber
@@ -259,9 +256,11 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 		timeFormatter = pr.FormatTime
 		asNumber = pr.FormatTimeAsNumber
 	default:
-		// Shouldn't happen
-		return "", errz.Errorf("unexpected data kind: expected a time-like value, but got {%s}: %v",
-			fieldMeta.Kind(), val)
+		// As well as kind.Datetime, this is for a column whose declared type doesn't
+		// give its kind. Its first value does, and a later one can be a time. The
+		// other record writers do the same.
+		timeFormatter = pr.FormatDatetime
+		asNumber = pr.FormatDatetimeAsNumber
 	}
 
 	v := timeFormatter(tm)

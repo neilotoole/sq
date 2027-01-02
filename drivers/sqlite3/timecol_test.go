@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -64,7 +65,7 @@ func queryTimeCols(t *testing.T, th *testh.Helper, src *source.Source) []any {
 func TestQueryTimeColumn_Unparseable(t *testing.T) {
 	want := []string{
 		"not-a-date", "2024-13-45", "", "Thu, 02 Jan 2020 13:14:15 CET", "0000-00-00", " 2020-01-02", "Z", "not-a-dateZ",
-		"2024-07-15 12:34:56-0400",
+		"2024-07-15 12:34:56 EST", "2024-07-15 12:34:56 -0400 EDT", "2024-07-15 12:34:56-0", "2024-07-15 -0400",
 	}
 	vals := make([]string, len(want))
 	for i := range want {
@@ -99,7 +100,7 @@ func TestQueryTimeColumn_SameAsDriver(t *testing.T) {
 	}
 	fp := newTimeColDB(t, vals)
 
-	for _, params := range []string{"", "?_loc=America%2FNew_York", "?_loc=UTC", "?_loc=auto"} {
+	for _, params := range []string{"", "?_loc=America%2FNew_York", "?_loc=UTC", "?_loc=auto", "?_loc=AUTO"} {
 		t.Run(tu.Name("params", params), func(t *testing.T) {
 			db, err := sql.Open("sqlite3", "file:"+fp+params)
 			require.NoError(t, err)
@@ -137,6 +138,82 @@ func TestQueryTimeColumn_SameAsDriver(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestQueryTimeColumn_Offset verifies that a date is read with its offset if the
+// offset is in a form that the DB driver can't parse. As text, some databases
+// would drop the offset on insert, and so store the wrong time.
+func TestQueryTimeColumn_Offset(t *testing.T) {
+	wantSecs := time.Date(2024, 7, 15, 16, 34, 56, 0, time.UTC)
+	wantFrac := wantSecs.Add(500 * time.Millisecond)
+	wantMins := time.Date(2024, 7, 15, 16, 34, 0, 0, time.UTC)
+
+	var vals []string
+	var want []time.Time
+	for _, sep := range []string{" ", "T"} {
+		for _, offset := range []string{"-04:00", " -04:00", "-0400", " -0400", "-04", " -04"} {
+			vals = append(vals,
+				"'2024-07-15"+sep+"12:34:56"+offset+"'",
+				"'2024-07-15"+sep+"12:34:56.5"+offset+"'",
+				"'2024-07-15"+sep+"12:34"+offset+"'",
+			)
+			want = append(want, wantSecs, wantFrac, wantMins)
+		}
+	}
+
+	th := testh.New(t)
+	src := th.Add(&source.Source{
+		Handle:   "@timecol",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+newTimeColDB(t, vals)),
+	})
+	got := queryTimeCols(t, th, src)
+	require.Len(t, got, len(vals))
+	for i := range vals {
+		for j, v := range got[i].([]any) {
+			require.IsType(t, time.Time{}, v, "%s in a %s column", vals[i], timeColTypes[j])
+			require.Equal(t, want[i], v.(time.Time).UTC(), "%s in a %s column", vals[i], timeColTypes[j])
+		}
+	}
+}
+
+// TestQueryTimeColumn_Output verifies that every output format can print a
+// column of a date or time type, when its first value isn't a date.
+func TestQueryTimeColumn_Output(t *testing.T) {
+	fp := newTimeColDB(t, []string{"''", "'not-a-date'", "NULL", "'2024-01-15 12:34:56+02:00'"})
+
+	for _, f := range []string{
+		"--text", "--json", "--jsona", "--jsonl", "--csv", "--tsv", "--xml", "--html", "--markdown", "--yaml", "--raw",
+	} {
+		t.Run(tu.Name(f), func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Add(&source.Source{
+				Handle:   "@timecol",
+				Location: location.Parse(drivertype.SQLite, "sqlite3://"+fp),
+			})
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			require.NoError(t, tr.Exec("sql", "--src", src.Handle, "SELECT * FROM t", f))
+			require.Contains(t, tr.Out.String(), "not-a-date")
+			require.Contains(t, tr.Out.String(), "2024")
+		})
+	}
+}
+
+// TestQueryTimeColumn_StatementLoc verifies that the rows of a prepared
+// statement use the _loc param.
+func TestQueryTimeColumn_StatementLoc(t *testing.T) {
+	th := testh.New(t)
+	src := th.Add(&source.Source{
+		Handle: "@timecol",
+		Location: location.Parse(drivertype.SQLite,
+			"sqlite3://"+newTimeColDB(t, []string{"'2024-01-15 12:34:56'"})+"?_loc=America%2FNew_York"),
+	})
+	stmt, err := th.OpenDB(src).PrepareContext(th.Context, "SELECT c1 FROM t")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, stmt.Close()) }()
+
+	var got time.Time
+	require.NoError(t, stmt.QueryRowContext(th.Context).Scan(&got))
+	require.Equal(t, "2024-01-15T07:34:56-05:00", got.Format(time.RFC3339))
 }
 
 // TestQueryTimeColumn_Statement verifies that a prepared statement, a repeated

@@ -251,9 +251,15 @@ $ sq @legacy.visits --jsonl
 {"id": 3, "seen": ""}
 ```
 
-If you copy the column to a new table in a database that checks dates, such as Postgres or DuckDB,
-empty text becomes `NULL`, and the copy fails on any other text that isn't a date. To copy the column
-as text, cast it in a SQL query:
+If you [`--insert`](/docs/output#insert) the column into another table:
+
+- Empty text becomes `NULL`, so the insert fails if the destination column is `NOT NULL`.
+- SQLite saves other text as it is. Databases that check dates, such as Postgres and DuckDB, reject
+  text that they can't read as a date.
+- Postgres and DuckDB read some dates that `sq` doesn't, but ignore a time zone name. For example,
+  they save `2024-07-15 12:34:56 EST` as `2024-07-15 12:34:56`.
+
+To insert the column as text, cast it in a SQL query:
 
 ```shell
 $ sq sql --src @legacy 'SELECT id, CAST(seen AS TEXT) AS seen FROM visits' --insert @dk.visits
