@@ -31,6 +31,7 @@ var (
 	GetTableColumnNames   = getTableColumnNames
 	GetTableMetadata      = getTableMetadata
 	IsErrRelationNotExist = isErrRelationNotExist
+	NewInsertMungeFunc    = newInsertMungeFunc
 	StableReadSetting     = stableReadSetting
 	WithEmptySearchPath   = withEmptySearchPath
 )

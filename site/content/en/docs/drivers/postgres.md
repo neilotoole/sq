@@ -133,6 +133,26 @@ prints `canceled`, even if the server didn't answer.
 A `UUID` column is reported as kind `uuid`, and its values are read as lowercase text. When `sq`
 creates a table with a `uuid` column, e.g. on `--insert` into a new table, it uses `UUID`.
 
+## Dates and time zones
+
+A `TIMESTAMP` column has no time zone, and `sq` reads its values as UTC. So when you
+[`--insert`](/docs/output#insert) a time with a UTC offset into one, `sq` converts the time to UTC.
+This includes a new table, where `sq` uses `TIMESTAMP` for a `datetime` column:
+
+```shell
+$ cat visits.csv
+id,seen
+1,2024-07-15T22:34:56-04:00
+
+$ sq @visits_csv.data --insert @sakila/pg.visits
+1 row inserted into @sakila/pg.visits
+
+$ sq @sakila/pg.visits --jsonl
+{"id": 1, "seen": "2024-07-16T02:34:56Z"}
+```
+
+A `DATE` column gets the date as written, here `2024-07-15`.
+
 ## Materialized views
 
 `sq` treats a [materialized view](https://www.postgresql.org/docs/current/rules-materializedviews.html)
