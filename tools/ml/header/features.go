@@ -119,9 +119,7 @@ func casesOf(s *sample, language string, limits []int, lists []map[string]bool) 
 			Limit: t.limit, Rows: len(t.rows), Header: t.copy.header, Rules: a.Header, Title: t.title,
 		}
 		c.features = headerdetect.Features(t.rows, a.Evidence, lists[0])[:sharedFeatures]
-		for _, list := range lists {
-			c.features = append(c.features, headerdetect.NameFeatures(t.rows, list)...)
-		}
+		c.features = append(c.features, headerdetect.NameFeatures(t.rows, lists)...)
 		out = append(out, c)
 	}
 	return out, nil
@@ -200,8 +198,8 @@ func scoresCmd(fs *flag.FlagSet, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return errz.Err(err)
 	}
-	if fs.NArg() != 2 || *path == "" {
-		return errz.New("scores: need -model, SAMPLES and OUT")
+	if fs.NArg() != 2 || *path == "" || *first < 1 {
+		return errz.New("scores: need -model, SAMPLES and OUT, and at least 1 for -first")
 	}
 	model, err := loadModel(*path)
 	if err != nil {
@@ -248,13 +246,13 @@ func scoresCmd(fs *flag.FlagSet, args []string) error {
 		}
 		return scores, nil
 	}, func(scores []score) error {
-		if n++; n > *first {
-			return nil
-		}
 		for _, s := range scores {
 			if encErr := enc.Encode(s); encErr != nil {
 				return errz.Err(encErr)
 			}
+		}
+		if n++; n == *first {
+			return errStop
 		}
 		return nil
 	})

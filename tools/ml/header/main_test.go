@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -151,6 +153,53 @@ func TestFeatures(t *testing.T) {
 	require.NoError(t, binary.Read(bytes.NewReader(vectors), binary.LittleEndian, x))
 	require.Zero(t, x[sharedFeatures])
 	require.EqualValues(t, 1, x[sharedFeatures+4])
+}
+
+// TestScores_First verifies that only the first samples are scored.
+func TestScores_First(t *testing.T) {
+	model, set := "../../../internal/headerdetect/model.json", writeSamples(t)
+	scoresOf := func(first string) string {
+		out := filepath.Join(tu.TempDir(t), "scores.jsonl")
+		require.NoError(t, run([]string{"scores", "-first", first, "-model", model, set, out}, nil))
+		b, err := os.ReadFile(out)
+		require.NoError(t, err)
+		return string(b)
+	}
+	all := scoresOf("600")
+	require.Contains(t, all, `"id":"a"`)
+	require.Contains(t, all, `"id":"b"`)
+	require.ErrorContains(t, run([]string{"scores", "-first", "0", "-model", model, set, "unused"}, nil), "at least 1")
+	one := scoresOf("1")
+	require.NotContains(t, one, `"id":"b"`)
+	require.True(t, one != "" && strings.HasPrefix(all, one))
+}
+
+// TestForEachSample_Stop verifies that errStop ends the reading early, and isn't
+// returned as an error. There are more samples than fit in the queues.
+func TestForEachSample_Stop(t *testing.T) {
+	const samples = 20_000
+	path := filepath.Join(tu.TempDir(t), "set.jsonl.gz")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	gz := gzip.NewWriter(f)
+	for range samples {
+		_, err = io.WriteString(gz, "{}\n")
+		require.NoError(t, err)
+	}
+	require.NoError(t, gz.Close())
+	require.NoError(t, f.Close())
+
+	var done atomic.Int64
+	var collected int
+	err = forEachSample("Testing", path, func(*sample) (int, error) {
+		return int(done.Add(1)), nil
+	}, func(int) error {
+		collected++
+		return errStop
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, collected)
+	require.Less(t, done.Load(), int64(samples))
 }
 
 // TestFetch verifies that a file that isn't in the local directory is downloaded.

@@ -55,7 +55,7 @@ This installs the packages, downloads the data and checks it against the checksu
 [`header/data.json`](header/data.json), trains, and writes
 `internal/headerdetect/model.json`. It also writes [`header/model-record.json`](header/model-record.json),
 which records the data, the settings, and the errors on publishers that a model didn't train on.
-It takes about 2 and a half minutes, plus the download the first time.
+It takes about a minute and a half, plus the download the first time.
 
 Before you commit a new model:
 

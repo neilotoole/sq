@@ -30,8 +30,11 @@ func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
 			detectors = append(detectors, kind.NewHeaderDetector())
 		}
 		for i, v := range row {
-			if strings.TrimSpace(v) == "" {
+			switch {
+			case strings.TrimSpace(v) == "":
 				v = "" // Only spaces: blank, rather than text.
+			case isLongText(v):
+				v = "text" // The same kind, but much faster to detect.
 			}
 			detectors[i].Sample(plainNumber(v))
 		}
@@ -48,6 +51,35 @@ func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
 	return kinds, nil
 }
 
+// numberChars are the characters of a number, with its formatting.
+const numberChars = "0123456789+-.,$% \t\n\f\r"
+
+// isLongText reports whether s is text because it's too long to be a number or a
+// time. The kind detector would try s as a time in every layout that it knows, and
+// each try copies s into an error. That's slow for a value such as the outline of
+// a map.
+//
+// A number only has numberChars and an exponent. A time can be this long only if
+// it has many digits in a fraction of a second, or many spaces.
+func isLongText(s string) bool {
+	if len(s) <= 100 {
+		return false
+	}
+	var run int // How many digits and spaces there are in a row.
+	var isOther bool
+	for _, r := range s {
+		if r == ' ' || (r >= '0' && r <= '9') {
+			if run++; run > 20 {
+				return false
+			}
+			continue
+		}
+		run = 0
+		isOther = isOther || (r != 'e' && r != 'E' && !strings.ContainsRune(numberChars, r))
+	}
+	return isOther
+}
+
 // formattedNumberRegex matches a number that has separators between thousands,
 // a dollar sign or a percent sign, but also one without these.
 var formattedNumberRegex = regexp.MustCompile(
@@ -62,7 +94,7 @@ func plainNumber(s string) string {
 	const marks = ",$% \t\n\f\r"
 	// Checking the bytes is much faster than the regex, which most text would fail.
 	for i := range len(s) {
-		if !strings.ContainsRune("0123456789+-.,$% \t\n\f\r", rune(s[i])) {
+		if !strings.ContainsRune(numberChars, rune(s[i])) {
 			return s
 		}
 	}
