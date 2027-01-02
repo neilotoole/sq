@@ -25,8 +25,9 @@ upgrade. ☢️ marks a change that can break a script. For general `sq` changes
 ## v0.62.0 {#v0-62-0}
 
 On Postgres, SQLite and rqlite, broken views and tables, such as a view that depends on a dropped
-table, are now listed with a `row_count` of `-1`. Some `--dbprops` values changed for SQLite, rqlite
-and files such as CSV, and SVG diagrams have a new structure.
+table, are now listed with a `row_count` of `-1`. Column names and `row_count` can change for CSV, TSV
+and Excel files, because their header row is now detected in another way. Some `--dbprops` values
+changed for SQLite, rqlite and files such as CSV, and SVG diagrams have a new structure.
 
 </summary>
 
