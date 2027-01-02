@@ -122,7 +122,7 @@ The two warnings are fine: the next command takes care of both. Train the model:
 make header-train
 ```
 
-This takes about 2 and a half minutes, plus the download. A progress bar or a spinner shows what it's
+This takes about 2 minutes, plus the download. A progress bar or a spinner shows what it's
 doing, and each step leaves a line when it's done:
 
 1. It installs Python and the packages, builds the tools, and downloads the data from a
