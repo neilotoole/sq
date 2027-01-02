@@ -36,17 +36,22 @@ structure.
 - ☢️ **An unknown [`row_count`](/docs/inspect/table#table-row_count) is now `null`, not `-1`**, on
   every database. If your script looks for `-1`, look for `null` instead. If it leaves out negative
   counts with `select(. >= 0)` in `jq`, it still works. ([#2629])
-- ☢️ **DuckDB: `row_count` is now `null`, not `0`, for a view that depends on a dropped table.**
-  ([#2629])
+- ☢️ **DuckDB: `row_count` is now `null`, not `0`, for a view that depends on a dropped table.** This
+  affects `sq inspect @sales`. Inspecting the view itself still fails. ([#2629])
+- ☢️ **MySQL, MariaDB: `row_count` is now `null`, not `0`, for a table that's dropped while
+  `sq inspect @sales` runs.** ([#2629])
 - ☢️ **Postgres: tables and views that can't be counted because another table is missing are now
   listed.** Their `row_count` is `null`, and the source's `table_count` or `view_count` includes them.
   Before, `sq inspect @sales` left them out. ([#2583])
 - ☢️ **SQLite, rqlite: views and virtual tables that can't be read are now listed.** Before,
   `sq inspect @sales` failed or left them out. To find them, check for
   [`error`](/docs/inspect/table#table-error). Their `row_count` is `null`. ([#2490], [#2604])
-- **MySQL: `row_count` is now correct for two tables whose names differ only in case.** Before, if
-  they had the same number of rows, one of them showed `0`. So did a table with a backslash in its
-  name. ([#2629])
+- **MySQL, MariaDB: two tables whose names differ only in case are now described correctly.** Before,
+  `sq inspect @sales` could give `0` as the `row_count` of one of them. On MariaDB and older versions
+  of MySQL, it also listed each table several times, with the columns and unique keys of both.
+  ([#2629])
+- **MySQL, MariaDB: `row_count` is now correct for a table with a backslash in its name.** Before, it
+  could be `0`. ([#2629])
 - **SQLite, rqlite: a view with the same name as a trigger is now described correctly.** Before,
   `sq inspect @sales` could describe it as a trigger, or list each column twice. ([#2490], [#2604])
 - **rqlite: a foreign key to a view now has the view's own name in `ref_table`.** For a view named
