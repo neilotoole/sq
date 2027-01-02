@@ -276,6 +276,19 @@ func TestExecScript(t *testing.T) {
 			nil,
 		},
 		{
+			// MySQL reports how many rows it copied, but none changed.
+			"create_index", "", "",
+			"INSERT INTO t VALUES (1), (2); CREATE INDEX i ON t(a) ALGORITHM=COPY;",
+			libsq.ScriptResult{Stmts: 2, Affected: 2},
+			nil,
+		},
+		{
+			"only_queries", "", "",
+			"BEGIN /* a; b */; SELECT count(*) INTO @n FROM t; COMMIT;",
+			libsq.ScriptResult{Stmts: 3},
+			nil,
+		},
+		{
 			"uncounted", "", "",
 			"CREATE PROCEDURE p() INSERT INTO t VALUES (1), (2); CALL p(); CALL p();",
 			libsq.ScriptResult{Stmts: 3, Affected: dialect.RowsAffectedUnsupported},

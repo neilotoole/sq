@@ -212,6 +212,12 @@ func TestExecScript(t *testing.T) {
 			nil,
 		},
 		{
+			// Despite their first word, these can't change rows.
+			"not_changes", "\nGO\nUPDATE STATISTICS #t\nGO\nEXECUTE AS USER = 'dbo'\nGO\nREVERT",
+			libsq.ScriptResult{Stmts: 4},
+			nil,
+		},
+		{
 			"partly_counted", "\nGO\nINSERT INTO #t VALUES (1)\nGO\nEXEC('SET NOCOUNT ON; DELETE FROM #t')",
 			libsq.ScriptResult{Stmts: 3, Affected: 1},
 			nil,
@@ -708,6 +714,9 @@ func TestExecStmt(t *testing.T) {
 		{"EXEC('INSERT INTO tbl VALUES (3)')", 1, nil},
 		{"EXEC('SET NOCOUNT ON; INSERT INTO tbl VALUES (3)')", dialect.RowsAffectedUnsupported, nil},
 		{"UPDATE tbl SET a = 4 WHERE a = 99", 0, nil},
+		{"WITH [statistics] AS (SELECT a FROM tbl) UPDATE [statistics] SET a = 1 WHERE a = 1", 1, nil},
+		{"SELECT a INTO tbl2 FROM tbl", 4, nil},
+		{"TRUNCATE TABLE tbl2", dialect.RowsAffectedUnsupported, nil},
 	} {
 		got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.name+".dbo.t"))
 		require.NoError(t, err, tc.stmt)

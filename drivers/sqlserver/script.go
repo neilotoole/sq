@@ -35,24 +35,36 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 				// go-mssqldb would send "?" instead of each invalid byte.
 				return driver.StmtClass{}, errz.Err(errNotUTF8)
 			}
-			switch stmt.Verb {
-			case "DELETE", "EXEC", "EXECUTE", "INSERT", "MERGE", "UPDATE":
-				batch.changesRows = true
-			default:
-				batch.changesRows = false
-			}
+			batch.changesRows = mayChangeRows(stmt)
 			return driver.StmtClass{Query: true, ChangesRows: true, QueryArgs: true}, nil
 		},
 		TxOpen:    txOpen,
 		QueryArgs: func(*sql.Conn) ([]any, error) { return []any{batch}, nil },
 		Affected: func() int64 {
 			if batch.changesRows && !batch.counted {
-				// For example, a procedure has "SET NOCOUNT ON".
+				// For example, a procedure has "SET NOCOUNT ON", or it's a TRUNCATE.
 				return dialect.RowsAffectedUnsupported
 			}
 			return batch.affected
 		},
 		ErrLine: scriptErrLine,
+	}
+}
+
+// mayChangeRows returns true if the first statement of stmt, which is a batch, can change
+// rows. The others aren't checked.
+func mayChangeRows(stmt sqlsplit.Stmt) bool {
+	switch stmt.Verb {
+	case "DELETE", "INSERT", "MERGE", "TRUNCATE":
+		return true
+	case "EXEC", "EXECUTE", "UPDATE":
+		// "EXECUTE AS USER = 'a'" and "UPDATE STATISTICS t" can't. After a WITH, the
+		// first token isn't the verb.
+		toks := batchTokens(stmt.Text)
+		return len(toks) < 2 || !strings.EqualFold(toks[0], stmt.Verb) ||
+			(!strings.EqualFold(toks[1], "AS") && !strings.EqualFold(toks[1], "STATISTICS"))
+	default:
+		return false
 	}
 }
 

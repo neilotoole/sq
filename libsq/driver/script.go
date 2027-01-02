@@ -99,7 +99,7 @@ type StmtClass struct {
 
 	// Uncounted is true for a statement that isn't ChangesRows, but that can change rows
 	// all the same, without a count of them. For example, it runs other code, such as
-	// a block. It's not needed for the kinds of statement that libsq.ExecStmt knows.
+	// a block, or it's a TRUNCATE in Postgres. It's not needed for the kinds of statement that libsq.ExecStmt knows.
 	Uncounted bool
 
 	// QueryAlone is true for a statement that isn't a Query in a script, because nobody

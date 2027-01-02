@@ -492,6 +492,7 @@ func TestExecScript_Tx(t *testing.T) {
 		{"rollback_first", "BEGIN; " + ret + "ROLLBACK; " + ret, 4, 2, false},
 		{"commit", "BEGIN; " + ret + ins + "COMMIT; " + ret, 5, 5, false},
 		{"commit_as_end", "BEGIN; " + ins + "END; " + ret + "BEGIN; " + ret + "ROLLBACK;", 5, 3, false},
+		{"semicolon_in_comment", "BEGIN /* ; */ TRANSACTION; ROLLBACK;", 0, 0, false},
 		{"savepoint", "SAVEPOINT x; " + ret + "ROLLBACK TO x; " + ret + "RELEASE x; " + ins, 5, 3, true},
 		{"savepoint_in_tx", "BEGIN; SAVEPOINT x; " + ret + "RELEASE x; " + ret + "ROLLBACK;", 4, 0, true},
 	}
@@ -988,7 +989,7 @@ func TestExecStmt_Unknown(t *testing.T) {
 		class driver.StmtClass
 		want  int64
 	}{
-		{"SELECT 1 INTO x", driver.StmtClass{Query: true}, unknown},
+		{"SELECT 1 INTO x", driver.StmtClass{Query: true}, 0},
 		{"CALL p()", driver.StmtClass{Query: true}, unknown},
 		{"CALL p()", driver.StmtClass{}, unknown},
 		{"EXECUTE p", driver.StmtClass{Query: true}, unknown},
@@ -996,6 +997,7 @@ func TestExecStmt_Unknown(t *testing.T) {
 		{"ALTER TABLE t REBUILD PARTITION p", driver.StmtClass{Query: true}, unknown},
 		{"ALTER TABLE t ADD a INT", driver.StmtClass{}, 0},
 		{"BEGIN;", driver.StmtClass{Query: true}, 0},
+		{"BEGIN /* ; */;", driver.StmtClass{Query: true}, 0},
 		{"DROP TABLE t", driver.StmtClass{Query: true}, 0},
 		{"DELETE FROM t RETURNING a", driver.StmtClass{Query: true, ChangesRows: true}, 0},
 	} {
@@ -1011,7 +1013,17 @@ func TestExecStmt_Unknown(t *testing.T) {
 			rules := grip.SQLDriver().(driver.Scripter).ScriptSupport().Rules
 			stmt, err := sqlsplit.New(strings.NewReader(tc.stmt), rules).Next()
 			require.NoError(t, err)
-			stmt.Lead, stmt.Text = "", "PRAGMA foreign_keys=1 -- "+stmt.Text // It has no result.
+			// What runs is a PRAGMA without a result, with any semicolons in the same places.
+			const pragma = "PRAGMA foreign_keys=1"
+			stmt.Lead = ""
+			switch tc.stmt {
+			case "BEGIN p(); END;":
+				stmt.Text = pragma + "; " + pragma + ";"
+			case "BEGIN /* ; */;":
+				stmt.Text = pragma + " /* ; */;"
+			default:
+				stmt.Text = pragma + " -- " + stmt.Text
+			}
 			got, err := libsq.ExecStmt(st.th.Context, grip, stmt, st.opts().NewRecordWriter)
 			require.NoError(t, err)
 			require.Equal(t, libsq.StmtResult{Affected: tc.want}, got)

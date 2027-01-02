@@ -35,12 +35,16 @@ func classifyStmt(stmt sqlsplit.Stmt) (driver.StmtClass, error) {
 		return driver.StmtClass{Query: !isInto, ChangesRows: isInto}, err
 	}
 	switch stmt.Verb {
+	case "SELECT":
+		// If "WITH x AS (SELECT 1) SELECT * INTO t FROM x" is run as a query, its number of
+		// affected rows is lost.
+		return driver.StmtClass{Query: true, Uncounted: true}, nil
 	case "COPY":
 	case "CREATE":
 		// "CREATE TABLE t AS SELECT 1" has a number of affected rows. For others, it's zero.
 		return driver.StmtClass{ChangesRows: true}, nil
-	case "DO":
-		// It's a block, and Postgres doesn't count the rows that it changes.
+	case "DO", "TRUNCATE":
+		// Postgres doesn't count the rows that a block changes, or that TRUNCATE deletes.
 		return driver.StmtClass{Uncounted: true}, nil
 	default:
 		return driver.DefaultStmtClass(stmt, dialect.DefaultExecModeFor), nil

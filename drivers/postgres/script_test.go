@@ -235,6 +235,19 @@ func TestExecScript(t *testing.T) {
 			nil,
 		},
 		{
+			"truncate", "",
+			"CREATE TABLE t AS SELECT 1 AS a WHERE false; TRUNCATE t;",
+			libsq.ScriptResult{Stmts: 2, Affected: dialect.RowsAffectedUnsupported},
+			nil,
+		},
+		{
+			// A cursor and a transaction change nothing. They aren't blocks.
+			"semicolon_in_quotes", "",
+			"BEGIN /* a; b */; DECLARE c CURSOR FOR SELECT ';'; CLOSE c; COMMIT;",
+			libsq.ScriptResult{Stmts: 4},
+			nil,
+		},
+		{
 			// The sum is of what Postgres reports, and the block isn't in it.
 			"partly_counted", "",
 			"CREATE TABLE t(a INT); INSERT INTO t VALUES (1); DO $$ BEGIN INSERT INTO t VALUES (1), (2); END $$;",
@@ -553,6 +566,9 @@ func TestExecStmt(t *testing.T) {
 		{"COPY tbl FROM STDIN;\n7\n8\n\\.\n", 2, nil},
 		{"DO $$ BEGIN INSERT INTO tbl VALUES (1); END $$", dialect.RowsAffectedUnsupported, nil},
 		{"BEGIN", 0, nil},
+		{"TRUNCATE tbl2", dialect.RowsAffectedUnsupported, nil},
+		{"WITH x AS (SELECT a FROM tbl) SELECT a INTO tbl5 FROM x", dialect.RowsAffectedUnsupported, nil},
+		{"WITH x AS (SELECT a FROM tbl) SELECT a FROM x WHERE a = 7", 0, []int{1}},
 	} {
 		got, sinks, err := st.th.ExecStmt(st.grip, strings.ReplaceAll(tc.stmt, "tbl", st.schema+".t"))
 		require.NoError(t, err, tc.stmt)

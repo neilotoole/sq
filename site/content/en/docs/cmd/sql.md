@@ -164,8 +164,13 @@ What separates the results depends on the [format](/docs/output):
 
 The number of affected rows is the sum of what the database reports for each statement. It includes
 rows that the script then rolls back. Most databases don't report the rows that a procedure or a
-block changes, so the sum leaves those out. If a statement like that is the only one that changed
-rows, the number is unknown: the summary leaves it out, or has `"rows_affected": null` in JSON.
+block changes, so the sum leaves those out. If the sum is zero, but the script has a statement like
+that, the number is unknown: the summary leaves it out, or has `"rows_affected": null` in JSON. On
+Postgres and SQL Server, that's also so for a `TRUNCATE`.
+
+On SQL Server, `SET NOCOUNT ON` stops the server from reporting the number. `sq` then says that it's
+unknown only if a batch starts with the statement that changes rows. If the `SET` or another statement
+comes first in the batch, the number is zero.
 
 If you pipe the output to a command that exits early, such as `head`, the script stops when it next
 has output to write. Statements without output still run until then.

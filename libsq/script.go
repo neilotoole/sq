@@ -317,7 +317,7 @@ func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
 	}
 	res.Results = scriptRes.Results
 	if err == nil && res.Affected == 0 && (dlct.IsRowsAffectedUnsupported ||
-		(res.Results == 0 && support.Affected == nil && mayChangeUncounted(stmt, class))) {
+		(res.Results == 0 && support.Affected == nil && mayChangeUncounted(stmt, class, support.Rules))) {
 		res.Affected = dialect.RowsAffectedUnsupported
 	}
 	return res, err
@@ -325,7 +325,7 @@ func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
 
 // mayChangeUncounted returns true if stmt can change rows without a count of them. It
 // can do that by running other code, for example.
-func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
+func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass, rules *sqlsplit.Rules) bool {
 	if class.ChangesRows {
 		return false
 	}
@@ -333,13 +333,15 @@ func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
 		return true
 	}
 	switch stmt.Verb {
-	case "", "SELECT", "WITH", "CALL", "EXECUTE":
+	case "", "WITH", "CALL", "EXECUTE":
 		return true
 	case "ALTER":
 		return class.Query // For example, it's about a partition in MySQL.
 	case "BEGIN", "DECLARE":
 		// Without a semicolon in it, it begins a transaction or declares a cursor.
-		return strings.Contains(strings.TrimSuffix(stmt.Text, ";"), ";")
+		toks, _ := sqlsplit.Tokens(stmt.Text, rules) // The splitter has already read it.
+		i := slices.Index(toks, ";")
+		return i >= 0 && i < len(toks)-1
 	default:
 		return false
 	}
@@ -470,7 +472,8 @@ func (x *scriptExec) addAffected(stmt sqlsplit.Stmt, class driver.StmtClass, aff
 		x.uncounted = true
 	case class.ChangesRows:
 		x.affected += affected
-	case x.support.Affected == nil && mayChangeUncounted(stmt, class) && (!hasResult || stmt.Verb == "CALL"):
+	case x.support.Affected == nil && mayChangeUncounted(stmt, class, x.support.Rules) &&
+		(!hasResult || stmt.Verb == "CALL"):
 		// Other statements with a result are almost always only queries.
 		x.uncounted = true
 	}
