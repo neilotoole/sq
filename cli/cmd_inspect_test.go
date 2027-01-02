@@ -1634,7 +1634,7 @@ func TestCmdInspect_NumericSchema(t *testing.T) {
 			require.NoError(t, json.Unmarshal(tr2.Out.Bytes(), tblMeta))
 			require.Equal(t, tblName, tblMeta.Name,
 				"table inspect should return correct table name")
-			require.Equal(t, int64(2), tblMeta.RowCount,
+			require.Equal(t, new(int64(2)), tblMeta.RowCount,
 				"table inspect should show correct row count")
 		})
 	}
@@ -1733,7 +1733,7 @@ func TestCmdInspect_NumericCatalogSchema(t *testing.T) {
 			require.NoError(t, json.Unmarshal(tr2.Out.Bytes(), tblMeta))
 			require.Equal(t, tblName, tblMeta.Name,
 				"table inspect should return correct table name")
-			require.Equal(t, int64(3), tblMeta.RowCount,
+			require.Equal(t, new(int64(3)), tblMeta.RowCount,
 				"table inspect should show correct row count")
 		})
 	}
@@ -1896,7 +1896,7 @@ func TestCmdInspect_DocumentSource_ReadOnlyCache(t *testing.T) {
 		md := &metadata.Source{}
 		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
 		require.Equal(t, []string{source.MonotableName}, md.TableNames())
-		require.Equal(t, int64(sakila.TblActorCount), md.Tables[0].RowCount)
+		require.Equal(t, new(int64(sakila.TblActorCount)), md.Tables[0].RowCount)
 		tr = tr.Reset()
 	}
 }
@@ -1921,7 +1921,7 @@ func TestCmdInspect_UnreadableVTab_Source(t *testing.T) {
 		require.Equal(t, []string{"no_module", "no_tokenizer", "plain"}, md.TableNames())
 		require.Equal(t, testh.VTabNoModuleErr, md.Table("no_module").Error)
 		require.Equal(t, testh.VTabNoModuleDDL, md.Table("no_module").Definition)
-		require.Equal(t, int64(2), md.Table("plain").RowCount)
+		require.Equal(t, new(int64(2)), md.Table("plain").RowCount)
 		require.Equal(t, 2, strings.Count(tr.Out.String(), `"error":`))
 		require.Equal(t, 2, strings.Count(tr.Out.String(), `"definition":`))
 	})

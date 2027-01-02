@@ -553,7 +553,7 @@ CREATE VIEW "" AS SELECT x + 0 AS z FROM base;`
 			i := slices.IndexFunc(tbls, func(tbl *metadata.Table) bool { return tbl.Name == viewName })
 			require.GreaterOrEqual(t, i, 0, "the view should be listed")
 			require.Equal(t, "no such table: main.base", tbls[i].Error)
-			require.Equal(t, int64(-1), tbls[i].RowCount)
+			require.Nil(t, tbls[i].RowCount)
 			require.Empty(t, tbls[i].Columns)
 		})
 	}

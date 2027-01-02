@@ -43,7 +43,9 @@ Other tools depend on the task.
   On macOS and Linux, run `make lint-shell` to check just the shell scripts. On the first run,
   [the ShellCheck launcher](../.devcontainer/shellcheck.sh) downloads the release with `curl`,
   verifies its SHA-256, and caches the binary under `cache/shellcheck/`. The dev container
-  preinstalls the same release.
+  preinstalls the same release. `make lint` runs the shell script tests only if your branch changes
+  something they read, such as a file in `scripts/`. CI always runs them, as does
+  `make lint-script-tests`.
 - **Code generation.** `make gen` uses Java to run [ANTLR](https://www.antlr.org) and
   regenerate the [SLQ parser](./GRAMMAR.md). On macOS, run `brew install --cask temurin`, or
   `brew install java` and then the `sudo ln -sfn` command from its caveats (`brew info java`).
@@ -78,6 +80,7 @@ make fmt         # format the repo: Go imports (goimports-reviser) + dprint for 
 make fmt-check   # dprint check, read-only (does not modify files)
 make lint        # golangci-lint + shellcheck + dprint check + biome (site JS)
 make lint-shell  # shell scripts only, using the same version and file list as CI
+make lint-script-tests # all the shell script tests, changed or not
 make build       # build the sq binary to dist/sq
 make install     # build + install sq into the Go bin dir
 ```

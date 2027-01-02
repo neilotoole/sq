@@ -328,7 +328,7 @@ func TestExecTableDiff_CountsUnknown_Data(t *testing.T) {
 			tdB := source.Table{Handle: srcB.Handle, Name: "t"}
 			mdA, _, err := ru.MDCache.TableMetaPair(th.Context, tdA, tdB, driver.WithRowCounts)
 			require.NoError(t, err)
-			mdA.Meta.RowCount = -1
+			mdA.Meta.RowCount = nil
 
 			pr := output.NewPrinting()
 			pr.EnableColor(false)

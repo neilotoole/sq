@@ -186,11 +186,11 @@ func TestMetadata_VanishedBeforeColumnRead(t *testing.T) {
 					require.Equal(t, tc.wantCols, gotCols)
 
 					if counts == driver.NoRowCounts {
-						require.Equal(t, int64(-1), tbl.RowCount)
+						require.Nil(t, tbl.RowCount)
 						require.Zero(t, hookDB.rowCounts)
 						return
 					}
-					require.Equal(t, tc.wantRows, tbl.RowCount)
+					require.Equal(t, new(tc.wantRows), tbl.RowCount)
 					require.Equal(t, 1, hookDB.rowCounts, "the rows should be counted once")
 				}
 
@@ -248,7 +248,7 @@ BEGIN PERFORM 1 FROM no_such_table; RETURN true; END; $$; `
 		// wantType is the relation's type, or empty if it shouldn't be found.
 		wantType string
 		wantCol  string
-		wantRows int64
+		wantRows *int64 // Nil if unknown.
 		// lookupFails is whether a lookup of the relation itself returns an error
 		// that doesn't name it. A scan of the source tries again.
 		lookupFails bool
@@ -258,7 +258,7 @@ BEGIN PERFORM 1 FROM no_such_table; RETURN true; END; $$; `
 			create:   brokenView,
 			wantType: sqlz.TableTypeView,
 			wantCol:  "id",
-			wantRows: -1,
+			wantRows: nil,
 		},
 		{
 			name:      "check_fails",
@@ -287,7 +287,7 @@ BEGIN PERFORM 1 FROM no_such_table; RETURN true; END; $$; `
 			afterCount:  "CREATE MATERIALIZED VIEW probe AS SELECT 1 AS new_id",
 			wantType:    sqlz.TableTypeMaterializedView,
 			wantCol:     "new_id",
-			wantRows:    1,
+			wantRows:    new(int64(1)),
 			lookupFails: true,
 		},
 	}
@@ -893,7 +893,7 @@ func TestPostgres_QuotedTableName_Metadata(t *testing.T) {
 	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, tbl, md.Name)
-	require.Equal(t, int64(2), md.RowCount, "RowCount must load for a quoted table name")
+	require.Equal(t, new(int64(2)), md.RowCount, "RowCount must load for a quoted table name")
 	require.Len(t, md.Columns, 2)
 
 	idCol := md.Column("id")
@@ -934,7 +934,7 @@ func TestPostgres_QuotedMatviewName_Metadata(t *testing.T) {
 	require.NoError(t, err, "TableMetadata must load for a quoted matview name")
 	require.Equal(t, mv, md.Name)
 	require.Equal(t, sqlz.TableTypeMaterializedView, md.TableType)
-	require.Equal(t, int64(1), md.RowCount, "RowCount must load for a quoted matview name")
+	require.Equal(t, new(int64(1)), md.RowCount, "RowCount must load for a quoted matview name")
 	require.Len(t, md.Columns, 2)
 	require.NotEmpty(t, md.ViewDefinition, "ViewDefinition must load for a quoted matview name")
 }
@@ -985,7 +985,7 @@ func TestPostgres_TempTableShadow_TableMetadata(t *testing.T) {
 
 	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
-	require.Equal(t, int64(2), md.RowCount,
+	require.Equal(t, new(int64(2)), md.RowCount,
 		"RowCount must come from the schema table, not the pg_temp shadow")
 	idCol := md.Column("id")
 	require.NotNil(t, idCol)
@@ -1214,7 +1214,7 @@ func TestPostgres_Matview(t *testing.T) {
 		"ViewDefinition should contain a recognizable column fragment")
 	require.NotNil(t, pgIndexByName(mvMd.Indexes, ix),
 		"index %q should appear in matview indexes", ix)
-	require.Equal(t, int64(3), mvMd.RowCount, "RowCount should match inserted rows")
+	require.Equal(t, new(int64(3)), mvMd.RowCount, "RowCount should match inserted rows")
 	requirePgMatviewTypeFields(t, mvMd)
 
 	// Source-wide path.

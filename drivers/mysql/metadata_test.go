@@ -90,8 +90,30 @@ func TestDatabase_SourceMetadata_MySQL(t *testing.T) {
 
 			tblActor := md.Tables[0]
 			require.Equal(t, sakila.TblActor, tblActor.Name)
-			require.Equal(t, int64(sakila.TblActorCount), tblActor.RowCount)
+			require.Equal(t, new(int64(sakila.TblActorCount)), tblActor.RowCount)
 			require.Equal(t, len(sakila.TblActorCols()), len(tblActor.Columns))
+		})
+	}
+}
+
+// TestSetTableRowCounts_Dropped verifies that the row count of a table that was
+// dropped after it was listed is unknown, rather than zero.
+func TestSetTableRowCounts_Dropped(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			db := th.OpenDB(th.Source(handle))
+			actor := &metadata.Table{Name: sakila.TblActor}
+			dropped := &metadata.Table{Name: stringz.UniqTableName("dropped")}
+			err := mysql.SetTableRowCounts(th.Context, db, []*metadata.Table{dropped, actor}, driver.WithRowCounts)
+			require.NoError(t, err)
+			require.Nil(t, dropped.RowCount)
+			require.Equal(t, new(int64(sakila.TblActorCount)), actor.RowCount)
 		})
 	}
 }
@@ -127,6 +149,78 @@ func TestGetTableRowCounts(t *testing.T) {
 			require.Len(t, counts, 2)
 			require.Equal(t, int64(sakila.TblActorCount), counts[sakila.TblActor])
 			require.Equal(t, int64(sakila.TblFilmCount), counts[sakila.TblFilm])
+		})
+	}
+}
+
+// TestGetTableRowCounts_Backslash verifies the row count of a table that has a
+// backslash in its name.
+func TestGetTableRowCounts_Backslash(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			st := newScriptTest(t, handle)
+			_, err := st.exec("CREATE TABLE `a\\b` AS SELECT 1 AS id")
+			require.NoError(t, err)
+
+			md := st.sourceMetadata(t)
+			require.Len(t, md.Tables, 1)
+			require.Equal(t, `a\b`, md.Tables[0].Name)
+			require.Equal(t, new(int64(1)), md.Tables[0].RowCount)
+		})
+	}
+}
+
+// TestSourceMetadata_NamesDifferInCase verifies that two tables whose names differ
+// only in case are each listed once, with their own columns, keys and row count.
+// MariaDB and old versions of MySQL ignore case when they compare names in
+// information_schema.
+func TestSourceMetadata_NamesDifferInCase(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			st := newScriptTest(t, handle)
+			db, err := st.grip.DB(st.th.Context)
+			require.NoError(t, err)
+			var lowerCase int
+			require.NoError(t, db.QueryRowContext(st.th.Context, "SELECT @@lower_case_table_names").Scan(&lowerCase))
+			if lowerCase != 0 {
+				t.Skip("the server ignores case in table names")
+			}
+
+			// The tables have the same number of rows, and a key with the same name.
+			_, err = st.exec("CREATE TABLE `Sales` (id INT, a INT, CONSTRAINT uq UNIQUE (a)); " +
+				"CREATE TABLE `sales` (id INT, b INT, c INT, CONSTRAINT uq UNIQUE (b, c)); " +
+				"INSERT INTO `Sales` (id) VALUES (1), (2); " +
+				"INSERT INTO `sales` (id) VALUES (1), (2)")
+			require.NoError(t, err)
+
+			md := st.sourceMetadata(t)
+			require.Equal(t, int64(2), md.TableCount)
+			require.Len(t, md.Tables, 2)
+			for name, want := range map[string]struct{ cols, key []string }{
+				"Sales": {cols: []string{"id", "a"}, key: []string{"a"}},
+				"sales": {cols: []string{"id", "b", "c"}, key: []string{"b", "c"}},
+			} {
+				tbl := md.Table(name)
+				require.NotNil(t, tbl, name)
+				require.Equal(t, new(int64(2)), tbl.RowCount, name)
+				var cols []string
+				for _, col := range tbl.Columns {
+					cols = append(cols, col.Name)
+				}
+				require.Equal(t, want.cols, cols, name)
+				require.Len(t, tbl.UniqueConstraints, 1, name)
+				require.Equal(t, want.key, tbl.UniqueConstraints[0].Columns, name)
+			}
 		})
 	}
 }

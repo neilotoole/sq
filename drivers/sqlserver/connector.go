@@ -73,6 +73,12 @@ type batchResult struct {
 	// affected is the number of rows that the batch changed. It's set once the query
 	// has completed.
 	affected int64
+
+	// counted is true if the server reported a number of changed rows, even zero.
+	counted bool
+
+	// changesRows is true if the batch starts with a statement that can change rows.
+	changesRows bool
 }
 
 // CheckNamedValue implements sqldriver.NamedValueChecker.
@@ -109,7 +115,7 @@ func (c *conn) QueryContext(ctx context.Context, query string, _ []sqldriver.Nam
 
 // queryBatch runs query, which is a batch.
 func (c *conn) queryBatch(ctx context.Context, query string, batch *batchResult) (*batchRows, error) {
-	batch.affected = 0
+	batch.affected, batch.counted = 0, false
 	messages := &sqlexp.ReturnMessage{}
 	// It's for the next query of c.Conn.
 	err := c.Conn.CheckNamedValue(&sqldriver.NamedValue{Value: messages})
@@ -328,6 +334,7 @@ func (r *batchRows) completeStmt() (done bool, err error) {
 			// those of an OUTPUT clause.
 			if !r.hasCols || (r.isFirst && startsWithOutput(batchTokens(r.query))) {
 				r.batch.affected += msg.Count
+				r.batch.counted = true
 			}
 		case sqlexp.MsgNextResultSet:
 			r.hasCols, r.isFirst = false, false

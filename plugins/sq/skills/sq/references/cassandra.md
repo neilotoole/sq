@@ -80,4 +80,4 @@ thousands of `INSERT` statements take minutes: for a lot of data, use `--insert`
 text on insert. `timestamp` is `datetime`, `varint` and `decimal` are `decimal`, `timeuuid` is
 `uuid`, and `duration` is text such as `1h30m`.
 
-Row counts are unknown: an empty `ROWS` cell, or `-1` in JSON and YAML.
+Row counts are unknown: an empty `ROWS` cell, or `null` in JSON and YAML.

@@ -610,10 +610,10 @@ seconds in all. The BigQuery, Postgres, MySQL and rqlite drivers are examples.
 #### Rows affected
 
 - **The sentinel**: `dialect.RowsAffectedUnsupported` (-1) means the count is unknown.
-  `Truncate`, `CopyTable` and the `PrepareUpdateStmt` execer may return it, and the CLI prints no
-  count for it.
+  `Truncate`, `CopyTable` and the `PrepareUpdateStmt` execer may return it. It's only for Go code: the
+  CLI prints no count for it in text, and `null` in JSON.
 - **`IsRowsAffectedUnsupported`**: set when the client's `RowsAffected` is unreliable, so that
-  `sq sql` reports a 0 as unknown. Only ClickHouse sets it.
+  `sq sql` reports a 0 as unknown. ClickHouse and Cassandra set it.
 - **`CountSubmittedRows`**: set when the client reports a missing count as 0, so that
   `DefaultNewBatchInsert` counts the rows of each successful batch instead of trusting the count.
   Only Databricks sets it.
@@ -642,7 +642,8 @@ seconds in all. The BigQuery, Postgres, MySQL and rqlite drivers are examples.
 The compiler can't tell when a `metadata.Source` field is left unset, and several have been:
 ClickHouse once left `Catalog` unset ([#555](https://github.com/neilotoole/sq/issues/555)).
 Fill the source identity, version, size, and table fields the engine supports. Leave `Size` nil
-when the engine can't report it. `inspect` loads `DBProperties` through `SQLDriver.DBProperties`
+when the engine can't report it. Leave a table's `RowCount` nil too if the count is unknown, and never
+set it to 0 or -1 instead. `inspect` loads `DBProperties` through `SQLDriver.DBProperties`
 for verbose JSON and YAML, after opening the source grip.
 
 Some `SQLDriver` methods have contracts that only their doc comments, in
@@ -796,9 +797,11 @@ These are optional, and only some drivers need them:
     nil otherwise. For a single statement, `sq` calls `QueryArgs` only if `Classify` sets
     `StmtClass.QueryArgs`, for a query that doesn't work without the options.
     `StmtClass.QueryAlone` is for a statement whose rows aren't printed in a script, but are for a
-    single statement, such as Databricks's `SET`. `StmtClass.Uncounted` is for a query that can
-    change rows without a count of them, such as a block in MariaDB. If it has no results, `sq` then
-    prints `rows affected: unsupported`, and not a false `0`.
+    single statement, such as Databricks's `SET`. `StmtClass.Uncounted` is for a statement
+    that can change rows without a count of them, such as a block in MariaDB. If it has no results, `sq`
+    then doesn't give a false `0`. For a single statement, it prints `rows affected: unsupported`. A
+    script's count is the sum of those that the database reports. It's unknown only if the sum is zero
+    and there's such a statement, and the text summary then leaves it out.
   - `IsPartial` is for a dialect where a statement can have semicolons in its body that the rules
     split at, unless the script says otherwise. MySQL's returns true for the start of a
     `CREATE PROCEDURE` with a `BEGIN ... END` body, which needs `DELIMITER` in a script. `sq` then

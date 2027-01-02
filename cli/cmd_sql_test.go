@@ -260,15 +260,25 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 						}
 
 						result := tr.BindMap()
-						gotAffected, ok := result["rows_affected"].(float64)
-						require.True(t, ok, "expected 'rows_affected' in output")
-						require.Equal(t, wantAffected, int64(gotAffected),
-							"expected rows_affected=%d, got %d", wantAffected, int64(gotAffected))
+						requireRowsAffected(t, wantAffected, result)
 					}
 				})
 			}
 		})
 	}
+}
+
+// requireRowsAffected requires that result, the JSON output of "sq sql" for a
+// statement, has want as its rows_affected. If want is
+// dialect.RowsAffectedUnsupported, that must be null.
+func requireRowsAffected(t *testing.T, want int64, result map[string]any) {
+	t.Helper()
+	require.Contains(t, result, "rows_affected")
+	if want == dialect.RowsAffectedUnsupported {
+		require.Nil(t, result["rows_affected"])
+		return
+	}
+	require.EqualValues(t, want, result["rows_affected"])
 }
 
 // TestCmdSQL_ExecMode_WithDML verifies that "sq sql" runs a statement that
@@ -364,9 +374,7 @@ func TestCmdSQL_ExecMode_WithDML(t *testing.T) {
 				execSQL("INSERT INTO test_exec_type (id, name) VALUES (1, 'a'), (2, 'b'), (3, 'c')")
 
 				execSQL(tc.sql)
-				gotAffected, ok := tr.BindMap()["rows_affected"].(float64)
-				require.True(t, ok, "expected 'rows_affected' in output, got: %s", tr.Out.String())
-				require.Equal(t, wantAffected, int64(gotAffected))
+				requireRowsAffected(t, wantAffected, tr.BindMap())
 
 				execSQL("SELECT id FROM test_exec_type ORDER BY id")
 				var rows []struct {
@@ -601,11 +609,7 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 						require.NotNil(t, results, "expected query results for: %s", tc.sql)
 					} else {
 						result := tr.BindMap()
-						gotAffected, ok := result["rows_affected"].(float64)
-						require.True(t, ok, "expected 'rows_affected' in output for: %s", tc.sql)
-						require.Equal(t, cfg.wantDMLRowsAffected, int64(gotAffected),
-							"expected rows_affected=%d, got %d for: %s",
-							cfg.wantDMLRowsAffected, int64(gotAffected), tc.sql)
+						requireRowsAffected(t, cfg.wantDMLRowsAffected, result)
 					}
 				})
 			}

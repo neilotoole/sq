@@ -251,9 +251,8 @@ func writeTableHeading(buf *bytes.Buffer, tbl *metadata.Table, level int) {
 		typ = "table"
 	}
 	summary := escapeMarkdown(typ)
-	if tbl.RowCount >= 0 {
-		// A count of -1 is unknown, and is omitted.
-		summary += " · " + strconv.FormatInt(tbl.RowCount, 10) + " rows"
+	if tbl.RowCount != nil {
+		summary += " · " + strconv.FormatInt(*tbl.RowCount, 10) + " rows"
 	}
 	if tbl.Size != nil {
 		summary += " · " + stringz.ByteSized(*tbl.Size, 1, "")

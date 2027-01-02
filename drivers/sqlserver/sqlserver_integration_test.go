@@ -315,7 +315,7 @@ func TestDriver_QuotedView_RowCount_MSSQL(t *testing.T) {
 	md, err := grip.TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err, "view metadata must load for a quoted view name")
 	require.Equal(t, viewName, md.Name)
-	require.Equal(t, int64(2), md.RowCount, "row count must load via the COUNT_BIG(*) fallback")
+	require.Equal(t, new(int64(2)), md.RowCount, "row count must load via the COUNT_BIG(*) fallback")
 }
 
 // TestSourceMetadata_BrokenView_MSSQL pins that a metadata scan tolerates a
@@ -368,14 +368,14 @@ func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
 		}
 	}
 	require.NotNil(t, foundView, "the broken view stays visible in the results")
-	require.Equal(t, int64(-1), foundView.RowCount, "unknown row count for a broken view")
+	require.Nil(t, foundView.RowCount, "unknown row count for a broken view")
 
 	// Per-table path: same behavior.
 	tblMd, err := grip.TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err,
 		"per-table metadata must tolerate a view with binding errors (error 4413)")
 	require.Equal(t, viewName, tblMd.Name)
-	require.Equal(t, int64(-1), tblMd.RowCount, "unknown row count for a broken view")
+	require.Nil(t, tblMd.RowCount, "unknown row count for a broken view")
 }
 
 // TestDriver_Truncate_QuotedIdentity_MSSQL exercises Truncate's reseed path

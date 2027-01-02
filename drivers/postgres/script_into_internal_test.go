@@ -28,6 +28,6 @@ func TestClassifyStmt_SelectInto(t *testing.T) {
 		require.NoError(t, err)
 		got, err := classifyStmt(stmt)
 		require.NoError(t, err)
-		require.Equal(t, driver.StmtClass{Query: isQuery}, got, text)
+		require.Equal(t, driver.StmtClass{Query: isQuery, ChangesRows: !isQuery}, got, text)
 	}
 }

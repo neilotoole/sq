@@ -492,6 +492,7 @@ func TestExecScript_Tx(t *testing.T) {
 		{"rollback_first", "BEGIN; " + ret + "ROLLBACK; " + ret, 4, 2, false},
 		{"commit", "BEGIN; " + ret + ins + "COMMIT; " + ret, 5, 5, false},
 		{"commit_as_end", "BEGIN; " + ins + "END; " + ret + "BEGIN; " + ret + "ROLLBACK;", 5, 3, false},
+		{"semicolon_in_comment", "BEGIN /* ; */ TRANSACTION; ROLLBACK;", 0, 0, false},
 		{"savepoint", "SAVEPOINT x; " + ret + "ROLLBACK TO x; " + ret + "RELEASE x; " + ins, 5, 3, true},
 		{"savepoint_in_tx", "BEGIN; SAVEPOINT x; " + ret + "RELEASE x; " + ret + "ROLLBACK;", 4, 0, true},
 	}
@@ -536,13 +537,13 @@ func TestExecScript_DuckDB(t *testing.T) {
 		{
 			"no_result",
 			"PRAGMA threads=2; PRAGMA enable_object_cache; CALL enable_logging(); SET threads=2; LOAD json; PRAGMA version;",
-			libsq.ScriptResult{Stmts: 6, Results: 1},
+			libsq.ScriptResult{Stmts: 6, Results: 1, Affected: dialect.RowsAffectedUnsupported},
 			[]int{1},
 		},
 		{
 			"prepared",
 			"CREATE TABLE t(a INT); PREPARE i AS INSERT INTO t VALUES ($1); PREPARE q AS FROM t; EXECUTE i(5); EXECUTE q;",
-			libsq.ScriptResult{Stmts: 5, Results: 1},
+			libsq.ScriptResult{Stmts: 5, Results: 1, Affected: 1},
 			[]int{1},
 		},
 		{
@@ -552,7 +553,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 				"EXECUTE r; PREPARE i AS INSERT INTO t VALUES ($1) RETURNING a AS Count; EXECUTE i(5); " +
 				"PREPARE i AS INSERT INTO t VALUES ($1); EXECUTE i(6); " +
 				"WITH x AS (FROM t) (SELECT a FROM x) ORDER BY a;",
-			libsq.ScriptResult{Stmts: 10, Results: 4},
+			libsq.ScriptResult{Stmts: 10, Results: 4, Affected: 2},
 			[]int{1, 1, 1, 2},
 		},
 		{
@@ -577,7 +578,7 @@ func TestExecScript_DuckDB(t *testing.T) {
 		{
 			"call_macro",
 			"CREATE MACRO m() AS TABLE SELECT count(*) AS \"Count\" FROM range(3); CALL m(); CALL enable_logging();",
-			libsq.ScriptResult{Stmts: 3, Results: 1},
+			libsq.ScriptResult{Stmts: 3, Results: 1, Affected: dialect.RowsAffectedUnsupported},
 			[]int{1},
 		},
 		{
@@ -616,11 +617,11 @@ func TestExecScript_DuckDB(t *testing.T) {
 			[]int{1, 1},
 		},
 		{
-			// A COPY to a file, and a CREATE TABLE AS, report a count too.
+			// A COPY to a file reports a count too, but it isn't of changed rows.
 			"copy_and_truncate",
 			"CREATE TABLE t AS FROM range(3); COPY t TO '" + csv + "'; COPY (SELECT 1 FROM t) TO '" + csv + ".2'; " +
 				"COPY t(range) FROM '" + csv + "'; TRUNCATE t;",
-			libsq.ScriptResult{Stmts: 5, Affected: 9},
+			libsq.ScriptResult{Stmts: 5, Affected: 12},
 			nil,
 		},
 		{
@@ -988,7 +989,7 @@ func TestExecStmt_Unknown(t *testing.T) {
 		class driver.StmtClass
 		want  int64
 	}{
-		{"SELECT 1 INTO x", driver.StmtClass{Query: true}, unknown},
+		{"SELECT 1 INTO x", driver.StmtClass{Query: true}, 0},
 		{"CALL p()", driver.StmtClass{Query: true}, unknown},
 		{"CALL p()", driver.StmtClass{}, unknown},
 		{"EXECUTE p", driver.StmtClass{Query: true}, unknown},
@@ -996,6 +997,7 @@ func TestExecStmt_Unknown(t *testing.T) {
 		{"ALTER TABLE t REBUILD PARTITION p", driver.StmtClass{Query: true}, unknown},
 		{"ALTER TABLE t ADD a INT", driver.StmtClass{}, 0},
 		{"BEGIN;", driver.StmtClass{Query: true}, 0},
+		{"BEGIN /* ; */;", driver.StmtClass{Query: true}, 0},
 		{"DROP TABLE t", driver.StmtClass{Query: true}, 0},
 		{"DELETE FROM t RETURNING a", driver.StmtClass{Query: true, ChangesRows: true}, 0},
 	} {
@@ -1011,7 +1013,17 @@ func TestExecStmt_Unknown(t *testing.T) {
 			rules := grip.SQLDriver().(driver.Scripter).ScriptSupport().Rules
 			stmt, err := sqlsplit.New(strings.NewReader(tc.stmt), rules).Next()
 			require.NoError(t, err)
-			stmt.Lead, stmt.Text = "", "PRAGMA foreign_keys=1 -- "+stmt.Text // It has no result.
+			// What runs is a PRAGMA without a result, with any semicolons in the same places.
+			const pragma = "PRAGMA foreign_keys=1"
+			stmt.Lead = ""
+			switch tc.stmt {
+			case "BEGIN p(); END;":
+				stmt.Text = pragma + "; " + pragma + ";"
+			case "BEGIN /* ; */;":
+				stmt.Text = pragma + " /* ; */;"
+			default:
+				stmt.Text = pragma + " -- " + stmt.Text
+			}
 			got, err := libsq.ExecStmt(st.th.Context, grip, stmt, st.opts().NewRecordWriter)
 			require.NoError(t, err)
 			require.Equal(t, libsq.StmtResult{Affected: tc.want}, got)

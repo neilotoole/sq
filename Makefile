@@ -46,10 +46,10 @@ endif
 
 # CGO build tags for the SQLite features sq turns on (vtable, FTS5, stat4, math
 # functions). JSON and the introspection pragmas are built into SQLite and need
-# no tag. Keep this list in sync with BUILD_TAGS in the CI workflows and the
-# SQLite build tags in the per-platform GoReleaser configs. `git grep sqlite_fts5`
-# finds the lists. sqlite_icu is left out because it adds a runtime dependency
-# on ICU. See #1518.
+# no tag. Keep this list in sync with BUILD_TAGS in the CI workflows, the SQLite
+# build tags in the per-platform GoReleaser configs, and build-tags in
+# .golangci.yml. `git grep sqlite_fts5` finds the lists. sqlite_icu is left out
+# because it adds a runtime dependency on ICU. See #1518.
 export BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions
 
 # On macOS (Xcode 15+), CGO/SQLite pass -lm to the linker more than once, which
@@ -254,23 +254,34 @@ lint: jsonschema-lint lint-shell ## Run linters: golangci-lint, shellcheck, dpri
 	@# CI. `run` accepts some values that `config verify` rejects.
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint config verify
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint run --output.tab.path stdout
-	@bash scripts/run-script-tests.sh \
-		scripts/build-db-matrix_test.sh \
-		scripts/dedup-db-matrix_test.sh \
-		scripts/release-notes_test.sh \
-		scripts/release-checks_test.sh \
-		scripts/docker-publish_test.sh \
-		scripts/publish-clickhouse-source_test.sh \
-		scripts/docker-sbom_test.sh \
-		scripts/repology-check_test.sh \
-		scripts/cpe-check_test.sh \
-		scripts/assert-go-test-leaves_test.sh \
-		scripts/go-test-shard_test.sh
+	@# CI always runs these. Here, skip them unless something they read has changed.
+	@bash scripts/run-script-tests.sh --if-changed "$(SCRIPT_TEST_INPUTS)" $(SCRIPT_TESTS)
 	@bash scripts/check-duckdb-pin.sh
 	@# Repo-wide formatting gate (markdown, JSON, YAML, TOML, SCSS, Go, JS).
 	@bunx dprint check
 	@# Static analysis for site JS (replaces eslint).
 	@bunx biome lint
+
+# Hermetic tests for the shell scripts (no network; they stub docker, regctl, gh
+# and so on), and the paths that they and the scripts read.
+SCRIPT_TESTS := \
+	scripts/build-db-matrix_test.sh \
+	scripts/dedup-db-matrix_test.sh \
+	scripts/release-notes_test.sh \
+	scripts/release-checks_test.sh \
+	scripts/docker-publish_test.sh \
+	scripts/publish-clickhouse-source_test.sh \
+	scripts/docker-sbom_test.sh \
+	scripts/repology-check_test.sh \
+	scripts/cpe-check_test.sh \
+	scripts/assert-go-test-leaves_test.sh \
+	scripts/go-test-shard_test.sh \
+	scripts/run-script-tests_test.sh
+SCRIPT_TEST_INPUTS := scripts .github packages/docker Makefile
+
+.PHONY: lint-script-tests
+lint-script-tests: ## Run all the shell script tests, changed or not.
+	@bash scripts/run-script-tests.sh $(SCRIPT_TESTS)
 
 .PHONY: lint-shell
 lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck release.
@@ -327,6 +338,7 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/repology-check.sh \
 		scripts/repology-check_test.sh \
 		scripts/run-script-tests.sh \
+		scripts/run-script-tests_test.sh \
 		scripts/test-install-sh.sh \
 		scripts/verify-docker-release.sh \
 		scripts/verify-schema-asset.sh \

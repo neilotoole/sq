@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -64,6 +65,17 @@ func (st *scriptTest) exec(script string) (libsq.ScriptResult, error) {
 		strings.NewReader("USE "+st.schema+"; "+script), st.opts())
 }
 
+// sourceMetadata returns the metadata of the test's database.
+func (st *scriptTest) sourceMetadata(t *testing.T) *metadata.Source {
+	t.Helper()
+	src := st.grip.Source().Clone()
+	src.Handle += "_" + st.schema
+	src.Schema = st.schema
+	md, err := st.th.Open(src).SourceMetadata(st.th.Context, false, driver.WithRowCounts)
+	require.NoError(t, err)
+	return md
+}
+
 func (st *scriptTest) rowCount(t *testing.T, tbl string) (n int64) {
 	t.Helper()
 	db, err := st.grip.DB(st.th.Context)
@@ -96,7 +108,7 @@ func TestExecScript(t *testing.T) {
 			"no_result", "", "",
 			"SET @x = 1; DO sleep(0); CREATE TABLE u AS SELECT 1 AS a; TRUNCATE t; LOCK TABLES t WRITE; UNLOCK TABLES; " +
 				"PREPARE s FROM 'DO 1'; EXECUTE s; DEALLOCATE PREPARE s; SELECT 1 INTO @x;",
-			libsq.ScriptResult{Stmts: 10},
+			libsq.ScriptResult{Stmts: 10, Affected: 1},
 			nil,
 		},
 		{
@@ -117,7 +129,7 @@ func TestExecScript(t *testing.T) {
 			"prepared", "", "",
 			"PREPARE i FROM 'INSERT INTO t VALUES (?)'; PREPARE q FROM 'SELECT a FROM t'; SET @a = 5; " +
 				"EXECUTE i USING @a; EXECUTE q;",
-			libsq.ScriptResult{Stmts: 5, Results: 1},
+			libsq.ScriptResult{Stmts: 5, Results: 1, Affected: dialect.RowsAffectedUnsupported},
 			[]int{1},
 		},
 		{
@@ -126,7 +138,7 @@ func TestExecScript(t *testing.T) {
 				"  SELECT a, ';' FROM t WHERE a = 7;\n  SELECT 3;\n  DELETE FROM t WHERE a = 1;\nEND//\n" +
 				"CREATE PROCEDURE q() BEGIN DELETE FROM t; END //\nCALL p()//\nDELIMITER ;\n" +
 				"CALL q(); SELECT count(*) FROM t;",
-			libsq.ScriptResult{Stmts: 5, Results: 4},
+			libsq.ScriptResult{Stmts: 5, Results: 4, Affected: dialect.RowsAffectedUnsupported},
 			[]int{2, 0, 1, 1},
 		},
 		{
@@ -256,6 +268,31 @@ func TestExecScript(t *testing.T) {
 				"SET STATEMENT max_statement_time=SUBSTRING('60' FROM 1 FOR 2)+0 FOR INSERT INTO t VALUES (1);",
 			libsq.ScriptResult{Stmts: 4, Results: 1, Affected: 3},
 			[]int{1},
+		},
+		{
+			"create_as", "", "",
+			"CREATE TABLE u AS SELECT 1 AS a UNION SELECT 2;",
+			libsq.ScriptResult{Stmts: 1, Affected: 2},
+			nil,
+		},
+		{
+			// MySQL reports how many rows it copied, but none changed.
+			"create_index", "", "",
+			"INSERT INTO t VALUES (1), (2); CREATE INDEX i ON t(a) ALGORITHM=COPY;",
+			libsq.ScriptResult{Stmts: 2, Affected: 2},
+			nil,
+		},
+		{
+			"only_queries", "", "",
+			"BEGIN /* a; b */; SELECT count(*) INTO @n FROM t; COMMIT;",
+			libsq.ScriptResult{Stmts: 3},
+			nil,
+		},
+		{
+			"uncounted", "", "",
+			"CREATE PROCEDURE p() INSERT INTO t VALUES (1), (2); CALL p(); CALL p();",
+			libsq.ScriptResult{Stmts: 3, Affected: dialect.RowsAffectedUnsupported},
+			nil,
 		},
 	}
 

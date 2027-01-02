@@ -55,7 +55,7 @@ func TestDetails_ProblemScrubbed(t *testing.T) {
 func TestDetails_Table(t *testing.T) {
 	m := newTestModel(t)
 	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"film"}})
-	tmd := &metadata.Table{Name: "film", RowCount: 1000, TableType: "table", Columns: []*metadata.Column{
+	tmd := &metadata.Table{Name: "film", RowCount: new(int64(1000)), TableType: "table", Columns: []*metadata.Column{
 		{Name: "id", BaseType: "int", PrimaryKey: true}, {Name: "title", BaseType: "text"},
 	}}
 	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: "film", meta: tmd})
@@ -67,7 +67,7 @@ func TestDetails_Table(t *testing.T) {
 	require.NotContains(t, v, "INDEXES")
 	require.NotContains(t, v, "FOREIGN KEYS")
 	require.NotContains(t, v, "VIEW DEFINITION")
-	tmd.RowCount = -1
+	tmd.RowCount = nil
 	require.NotContains(t, m.content(), "Rows:")
 }
 
@@ -75,7 +75,7 @@ func TestDetails_View(t *testing.T) {
 	m := newTestModel(t)
 	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"slow"}})
 	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: "slow", meta: &metadata.Table{
-		Name: "slow", TableType: "view", RowCount: 1,
+		Name: "slow", TableType: "view", RowCount: new(int64(1)),
 		Columns:        []*metadata.Column{{Name: "total", Kind: kind.Int, Nullable: true}},
 		ViewDefinition: "CREATE VIEW slow AS\r\n  SELECT sum(i) AS total FROM seq",
 	}})
@@ -113,7 +113,7 @@ func TestDetails_ViewDefinition(t *testing.T) {
 	m := newTestModel(t)
 	d := details{pr: m.cfg.Pr, width: 16}
 	tbl := &metadata.Table{
-		TableType: "materialized view", RowCount: -1,
+		TableType: "materialized view", RowCount: nil,
 		ViewDefinition: "SELECT id, name FROM film\n\n\tWHERE id > 0\n-- \x1b[2J\n",
 	}
 	d.table(tbl, &schemaNode{kind: nodeTable})
@@ -181,7 +181,7 @@ func TestDetails_TableError(t *testing.T) {
 	m := newTestModel(t)
 	d := details{pr: m.cfg.Pr, width: 60}
 	d.table(&metadata.Table{
-		TableType: "virtual", RowCount: -1, Error: "no such module: sq_missing",
+		TableType: "virtual", RowCount: nil, Error: "no such module: sq_missing",
 	}, &schemaNode{kind: nodeTable})
 	require.Contains(t, strings.Join(d.lines, "\n"), "Error:        no such module: sq_missing")
 }

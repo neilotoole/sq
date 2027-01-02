@@ -9,8 +9,9 @@ upgrade.
 ## Unreleased
 
 Every command now starts faster, and [diagrams](https://sq.io/docs/inspect/diagrams) have a new
-look. There's also a new revision (`rev6`) of the [JSON Schemas](https://sq.io/docs/jsonschema),
-which adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
+look. In JSON output, a count that `sq` doesn't know is now `null`. The
+[JSON Schemas](https://sq.io/docs/jsonschema) have a new revision (`rev6`), which also adds
+[`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
 [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate).
 
 > [!IMPORTANT]
@@ -26,10 +27,15 @@ which adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
 
 ### Changed
 
+- ☢️ [#2629], [#2634]: **Unknown counts are now `null`** in JSON and YAML output, not a `-1`
+  sentinel as before (or, in some cases, `0`). This could affect `row_count` in
+  [`sq inspect`](https://sq.io/docs/inspect) and `rows_affected` in
+  [`sq sql`](https://sq.io/docs/cmd/sql#results). If your script looks for `-1`, look for `null`
+  instead.
 - **[`sq inspect`](https://sq.io/docs/inspect)**. If you have a script that reads `sq inspect`
   output, see the [inspect changelog](https://sq.io/docs/inspect/changelog/#v0-62-0).
   - ☢️ [#2490], [#2583], [#2604]: On Postgres, SQLite and rqlite, some views and tables that `sq`
-    can't read or count are now listed, with a row count of `-1`.
+    can't read or count are now listed, with a row count of `null`.
     (🫡: [@ump45nose](https://github.com/ump45nose))
   - ☢️ [#1194], [#2582]:
     [SVG and PNG diagrams](https://sq.io/docs/inspect/diagrams#svg-and-png) have a new look, in
@@ -91,6 +97,8 @@ which adds [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) and
     didn't answer.
   - [#2588]: [MySQL](https://sq.io/docs/drivers/mysql): `sq` crashed if the location had the
     parameter `strict`.
+  - [#2629]: MySQL and [MariaDB](https://sq.io/docs/drivers/mysql#mariadb): `sq inspect` mixed up
+    tables whose names differ only in case, such as `Sales` and `sales`.
   - [#2558], [#2572]: [DuckDB](https://sq.io/docs/drivers/duckdb): clearer errors for a `sum()`
     that's infinite or `NaN`. (🫡: [@1akashkalita](https://github.com/1akashkalita))
 - [#2613]: You can now opt in to **[release notices](https://sq.io/docs/cmd/version#notices)**,
@@ -2754,6 +2762,8 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2619]: https://github.com/neilotoole/sq/pull/2619
 [#2621]: https://github.com/neilotoole/sq/pull/2621
 [#2622]: https://github.com/neilotoole/sq/pull/2622
+[#2629]: https://github.com/neilotoole/sq/pull/2629
+[#2634]: https://github.com/neilotoole/sq/pull/2634
 [#2515]: https://github.com/neilotoole/sq/pull/2515
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

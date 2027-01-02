@@ -102,6 +102,34 @@ DROP TABLE reporting.base`)
 	}
 }
 
+// TestSourceMetadata_BrokenView verifies that a view whose table was dropped is
+// still listed, and that its row count is unknown rather than zero. The other
+// tables are still counted, and an empty one has a count of zero.
+func TestSourceMetadata_BrokenView(t *testing.T) {
+	th := testh.New(t)
+	src := th.Add(&source.Source{
+		Handle:   "@broken_view",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(tu.TempDir(t), "broken_view.duckdb")),
+	})
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	_, err = db.ExecContext(th.Context, `CREATE TABLE base (id INTEGER);
+CREATE VIEW broken AS SELECT * FROM base;
+DROP TABLE base;
+CREATE TABLE empty (id INTEGER);
+CREATE TABLE orders (id INTEGER);
+INSERT INTO orders VALUES (1), (2)`)
+	require.NoError(t, err)
+
+	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+	require.NoError(t, err)
+	require.Equal(t, []string{"broken", "empty", "orders"}, md.TableNames())
+	require.Nil(t, md.Table("broken").RowCount)
+	require.Equal(t, new(int64(0)), md.Table("empty").RowCount)
+	require.Equal(t, new(int64(2)), md.Table("orders").RowCount)
+}
+
 // openReadOnly opens src read-only. The tests in this file open the same file
 // from more than one source, which Windows allows only read-only.
 func openReadOnly(t *testing.T, th *testh.Helper, src *source.Source) driver.Grip {
@@ -223,7 +251,7 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 		}
 		require.NoError(t, err, "%+v", tc)
 		require.Equal(t, tc.wantFQ, md.FQName)
-		require.Equal(t, tc.wantRows, md.RowCount)
+		require.Equal(t, new(tc.wantRows), md.RowCount)
 	}
 }
 

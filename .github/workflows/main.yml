@@ -553,22 +553,7 @@ jobs:
           "$RUNNER_TEMP/actionlint" -shellcheck "$shellcheck_bin" -color -ignore 'unexpected key "queue" for "concurrency" section'
 
       - name: Test shell scripts
-        run: |
-          # Hermetic unit tests for the shared DB-matrix scripts (no network;
-          # dedup stubs docker on PATH), the release notes generator, the docker-publish
-          # script, the ClickHouse source script (stubs regctl), the Repology check (stubs gh),
-          # the CPE check, and the check that named Go tests passed.
-          bash scripts/build-db-matrix_test.sh
-          bash scripts/dedup-db-matrix_test.sh
-          bash scripts/release-notes_test.sh
-          bash scripts/release-checks_test.sh
-          bash scripts/docker-publish_test.sh
-          bash scripts/publish-clickhouse-source_test.sh
-          bash scripts/docker-sbom_test.sh
-          bash scripts/repology-check_test.sh
-          bash scripts/cpe-check_test.sh
-          bash scripts/assert-go-test-leaves_test.sh
-          bash scripts/go-test-shard_test.sh
+        run: make lint-script-tests
 
       - name: Set up Go
         uses: ./.github/actions/setup-go

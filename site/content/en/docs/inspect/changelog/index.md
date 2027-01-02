@@ -24,22 +24,34 @@ upgrade. ☢️ marks a change that can break a script. For general `sq` changes
 
 ## v0.62.0 {#v0-62-0}
 
-On Postgres, SQLite and rqlite, broken views and tables, such as a view that depends on a dropped
-table, are now listed with a `row_count` of `-1`. Some `--dbprops` values changed for SQLite, rqlite
-and files such as CSV, and SVG diagrams have a new structure.
+If a `row_count` is unknown, it's now `null`, not `-1`, on every database. On Postgres, SQLite and
+rqlite, broken views and tables, such as a view that depends on a dropped table, are now listed. Some
+`--dbprops` values changed for SQLite, rqlite and files such as CSV, and SVG diagrams have a new
+structure.
 
 </summary>
 
 ### [Tables](/docs/inspect/table) {#v0-62-0-tables}
 
+- ☢️ **An unknown [`row_count`](/docs/inspect/table#table-row_count) is now `null`, not `-1`**, on
+  every database. If your script looks for `-1`, look for `null` instead. If it leaves out negative
+  counts with `select(. >= 0)` in `jq`, it still works. ([#2629])
+- ☢️ **DuckDB: `row_count` is now `null`, not `0`, for a view that depends on a dropped table.** This
+  affects `sq inspect @sales`. Inspecting the view itself still fails. ([#2629])
+- ☢️ **MySQL, MariaDB: `row_count` is now `null`, not `0`, for a table that's dropped while
+  `sq inspect @sales` runs.** ([#2629])
 - ☢️ **Postgres: tables and views that can't be counted because another table is missing are now
-  listed.** Their [`row_count`](/docs/inspect/table#table-row_count) is `-1` (unknown), and the
-  source's `table_count` or `view_count` includes them. Before, `sq inspect @sales` left them out.
-  If you add up row counts, leave out the negative ones. ([#2583])
+  listed.** Their `row_count` is `null`, and the source's `table_count` or `view_count` includes them.
+  Before, `sq inspect @sales` left them out. ([#2583])
 - ☢️ **SQLite, rqlite: views and virtual tables that can't be read are now listed.** Before,
   `sq inspect @sales` failed or left them out. To find them, check for
-  [`error`](/docs/inspect/table#table-error). Their `row_count` is `-1`. If you add up row counts,
-  leave out the negative ones. ([#2490], [#2604])
+  [`error`](/docs/inspect/table#table-error). Their `row_count` is `null`. ([#2490], [#2604])
+- **MySQL, MariaDB: two tables whose names differ only in case are now described correctly.** Before,
+  `sq inspect @sales` could give `0` as the `row_count` of one of them. On MariaDB and older versions
+  of MySQL, it also listed each table several times, with the columns and unique keys of both.
+  ([#2629])
+- **MySQL, MariaDB: `row_count` is now correct for a table with a backslash in its name.** Before, it
+  could be `0`. ([#2629])
 - **SQLite, rqlite: a view with the same name as a trigger is now described correctly.** Before,
   `sq inspect @sales` could describe it as a trigger, or list each column twice. ([#2490], [#2604])
 - **rqlite: a foreign key to a view now has the view's own name in `ref_table`.** For a view named
@@ -71,8 +83,10 @@ affect [document sources](/docs/concepts#document-source), such as CSV.
 ### JSON Schema {#v0-62-0-json-schema}
 
 The [JSON Schemas](/docs/jsonschema) have a new revision,
-[`rev6`](https://sq.io/jsonschema/rev6/schemacatalog.json), but the fields and types in `sq inspect`
-output haven't changed since [`rev5`](https://sq.io/jsonschema/rev5/schemacatalog.json).
+[`rev6`](https://sq.io/jsonschema/rev6/schemacatalog.json). If you use the schemas to check `sq inspect`
+output, or to generate code, update them: `row_count` can now be `null`, and its minimum is `0`, not
+`-1`. Nothing else has changed since [`rev5`](https://sq.io/jsonschema/rev5/schemacatalog.json) for
+`sq inspect`.
 
 </details>
 
@@ -496,3 +510,4 @@ the changes since [`rev1`](https://sq.io/jsonschema/rev1/schemacatalog.json):
 [#2599]: https://github.com/neilotoole/sq/pull/2599
 [#2603]: https://github.com/neilotoole/sq/pull/2603
 [#2604]: https://github.com/neilotoole/sq/pull/2604
+[#2629]: https://github.com/neilotoole/sq/pull/2629

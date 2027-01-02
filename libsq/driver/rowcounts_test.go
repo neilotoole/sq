@@ -20,7 +20,7 @@ import (
 )
 
 // TestGrip_NoRowCounts verifies that on every driver, metadata that's read with
-// driver.NoRowCounts has a row count of -1, and is otherwise the same as with
+// driver.NoRowCounts has a nil row count, and is otherwise the same as with
 // driver.WithRowCounts.
 func TestGrip_NoRowCounts(t *testing.T) {
 	t.Parallel()
@@ -58,7 +58,7 @@ func TestGrip_NoRowCounts(t *testing.T) {
 			got, err := grip.SourceMetadata(th.Context, false, driver.NoRowCounts)
 			require.NoError(t, err)
 			for _, tbl := range got.Tables {
-				require.Equal(t, int64(-1), tbl.RowCount, tbl.Name)
+				require.Nil(t, tbl.RowCount, tbl.Name)
 			}
 
 			// Other tests can create tables in the database at the same time, so
@@ -81,9 +81,9 @@ func TestGrip_NoRowCounts(t *testing.T) {
 // got is otherwise the same as want.
 func requireSameExceptRowCount(t *testing.T, want, got *metadata.Table) {
 	t.Helper()
-	require.Equal(t, int64(-1), got.RowCount, got.Name)
+	require.Nil(t, got.RowCount, got.Name)
 	want = want.Clone()
-	want.RowCount = -1
+	want.RowCount = nil
 	require.Equal(t, want, got.Clone())
 }
 
@@ -138,7 +138,7 @@ func TestGrip_NoRowCounts_ViewNotRun(t *testing.T) {
 
 				tblMD, err := grip.TableMetadata(th.Context, name, driver.NoRowCounts)
 				require.NoError(t, err, name)
-				require.Equal(t, int64(-1), tblMD.RowCount)
+				require.Nil(t, tblMD.RowCount)
 				require.Empty(t, tblMD.Error)
 				require.Len(t, tblMD.Columns, 1)
 			}

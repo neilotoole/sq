@@ -252,7 +252,7 @@ func TestRecordMetadata(t *testing.T) {
 			gotTblMeta, err := grip.TableMetadata(th.Context, tc.tbl, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, tc.tbl, gotTblMeta.Name)
-			require.Equal(t, tc.rowCount, gotTblMeta.RowCount)
+			require.Equal(t, new(tc.rowCount), gotTblMeta.RowCount)
 			require.Equal(t, len(tc.colsMeta), len(gotTblMeta.Columns))
 
 			for i := range tc.colsMeta {
@@ -809,7 +809,7 @@ CREATE VIRTUAL TABLE vt USING fts4(content);`)
 	require.Equal(t, "t", md.Name)
 	require.True(t, strings.HasSuffix(md.FQName, ".t"), md.FQName)
 	require.Equal(t, sqlz.TableTypeTable, md.TableType)
-	require.Equal(t, int64(1), md.RowCount)
+	require.Equal(t, new(int64(1)), md.RowCount)
 	require.Len(t, md.Columns, 1)
 	require.Equal(t, "id", md.Columns[0].Name)
 	require.Len(t, md.Triggers, 1)
@@ -829,7 +829,7 @@ CREATE VIRTUAL TABLE vt USING fts4(content);`)
 	md, err = grip.TableMetadata(ctx, "t", driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "t", md.Name)
-	require.Equal(t, int64(1), md.RowCount)
+	require.Equal(t, new(int64(1)), md.RowCount)
 
 	_, err = grip.TableMetadata(ctx, "missing", driver.WithRowCounts)
 	require.Error(t, err)
@@ -964,7 +964,7 @@ func TestTableMetadata_ProblematicTableNames(t *testing.T) {
 			md, err := grip.TableMetadata(th.Context, tblName, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, tblName, md.Name)
-			require.Equal(t, int64(2), md.RowCount)
+			require.Equal(t, new(int64(2)), md.RowCount)
 			require.Equal(t, sqlz.TableTypeTable, md.TableType)
 			require.Len(t, md.Columns, 2)
 			require.Equal(t, "id", md.Columns[0].Name)
@@ -1295,7 +1295,7 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 		want, ok := wantTables[got.Name]
 		require.True(t, ok, "%s: unexpected table %q", label, got.Name)
 		require.Equal(t, want.tableType, got.TableType, "%s: table %s TableType", label, got.Name)
-		require.Equal(t, want.rowCount, got.RowCount, "%s: table %s RowCount", label, got.Name)
+		require.Equal(t, new(want.rowCount), got.RowCount, "%s: table %s RowCount", label, got.Name)
 		require.Len(t, got.Columns, len(want.cols), "%s: table %s column count", label, got.Name)
 		for i, wc := range want.cols {
 			col := got.Columns[i]

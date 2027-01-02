@@ -1,17 +1,47 @@
 #!/usr/bin/env bash
 #
-# Run shell script tests in parallel, for `make lint`.
+# Run shell script tests in parallel, for `make lint` and CI.
 #
-# Usage: run-script-tests.sh TEST...
+# Usage: run-script-tests.sh [--if-changed PATHS] TEST...
+#
+#   --if-changed PATHS  skip the tests if none of PATHS (space-separated files or
+#                       directories, relative to the repo root) differ from the
+#                       merge base with master, counting uncommitted and untracked
+#                       files. If there's no merge base to compare with, as in a
+#                       shallow clone, the tests run.
 #
 # Each test must be hermetic: it keeps its files in its own temp directory. Output
 # is printed one test at a time, in argument order. Every test runs even if another
 # fails, and the exit status is 1 if any failed.
 set -euo pipefail
 
-if [ $# -eq 0 ]; then
-  echo "usage: ${0##*/} TEST..." >&2
+usage() {
+  echo "usage: ${0##*/} [--if-changed PATHS] TEST..." >&2
   exit 2
+}
+
+# unchanged PATH...: succeeds only if git confirms that no PATH has changed.
+unchanged() {
+  local base untracked
+  base="$(git merge-base HEAD origin/master 2>/dev/null \
+    || git merge-base HEAD master 2>/dev/null)" || return 1
+  git diff --quiet "$base" -- "$@" 2>/dev/null || return 1
+  untracked="$(git ls-files --others --exclude-standard -- "$@")" || return 1
+  [ -z "$untracked" ]
+}
+
+paths=()
+if [ "${1:-}" = --if-changed ]; then
+  [ $# -ge 2 ] || usage
+  read -r -a paths <<<"$2"
+  [ "${#paths[@]}" -gt 0 ] || usage
+  shift 2
+fi
+[ $# -gt 0 ] || usage
+
+if [ "${#paths[@]}" -gt 0 ] && unchanged "${paths[@]}"; then
+  echo "Skipping $# script tests: no changes in ${paths[*]}"
+  exit 0
 fi
 
 logs="$(mktemp -d)"
