@@ -312,10 +312,10 @@ func TestDriver_QuotedView_RowCount_MSSQL(t *testing.T) {
 		_, _ = db.ExecContext(th.Context, `DROP VIEW IF EXISTS `+qView)
 	})
 
-	md, err := grip.TableMetadata(th.Context, viewName)
+	md, err := grip.TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err, "view metadata must load for a quoted view name")
 	require.Equal(t, viewName, md.Name)
-	require.Equal(t, int64(2), md.RowCount, "row count must load via the COUNT_BIG(*) fallback")
+	require.Equal(t, new(int64(2)), md.RowCount, "row count must load via the COUNT_BIG(*) fallback")
 }
 
 // TestSourceMetadata_BrokenView_MSSQL pins that a metadata scan tolerates a
@@ -356,7 +356,7 @@ func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
 
 	// Source-wide path: the scan succeeds, and the broken view stays visible
 	// with an unknown row count.
-	md, err := grip.SourceMetadata(th.Context, false)
+	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err,
 		"source scan must tolerate a view with binding errors (error 4413)")
 
@@ -368,14 +368,14 @@ func TestSourceMetadata_BrokenView_MSSQL(t *testing.T) {
 		}
 	}
 	require.NotNil(t, foundView, "the broken view stays visible in the results")
-	require.Equal(t, int64(-1), foundView.RowCount, "unknown row count for a broken view")
+	require.Nil(t, foundView.RowCount, "unknown row count for a broken view")
 
 	// Per-table path: same behavior.
-	tblMd, err := grip.TableMetadata(th.Context, viewName)
+	tblMd, err := grip.TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err,
 		"per-table metadata must tolerate a view with binding errors (error 4413)")
 	require.Equal(t, viewName, tblMd.Name)
-	require.Equal(t, int64(-1), tblMd.RowCount, "unknown row count for a broken view")
+	require.Nil(t, tblMd.RowCount, "unknown row count for a broken view")
 }
 
 // TestDriver_Truncate_QuotedIdentity_MSSQL exercises Truncate's reseed path
@@ -401,6 +401,39 @@ func TestDriver_Truncate_QuotedIdentity_MSSQL(t *testing.T) {
 	affected, err := drvr.Truncate(th.Context, src, tblName, true)
 	require.NoError(t, err, "Truncate+reset must handle a quoted identity table name")
 	require.Equal(t, int64(2), affected)
+}
+
+// TestDriver_Truncate_View_MSSQL verifies that Truncate refuses a view, and
+// deletes nothing. SQL Server accepts DELETE FROM a view, and deletes the rows
+// of the view's table.
+func TestDriver_Truncate_View_MSSQL(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.MS)
+
+	tblName := stringz.UniqTableName("trunc_tbl")
+	viewName := stringz.UniqTableName(`trunc"].vw`)
+	_, err := db.ExecContext(th.Context,
+		`CREATE TABLE `+stringz.DoubleQuote(tblName)+` (id INT IDENTITY(1,1) PRIMARY KEY, val NVARCHAR(20))`)
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(src, tablefq.New(tblName)) })
+	th.Insert(src, tblName, []string{"val"}, []any{"a"}, []any{"b"})
+
+	_, err = db.ExecContext(th.Context,
+		`CREATE VIEW `+stringz.DoubleQuote(viewName)+` AS SELECT * FROM `+stringz.DoubleQuote(tblName))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := db.ExecContext(context.WithoutCancel(th.Context), `DROP VIEW `+stringz.DoubleQuote(viewName))
+		assert.NoError(t, err)
+	})
+
+	for _, reset := range []bool{true, false} {
+		affected, err := drvr.Truncate(th.Context, src, viewName, reset)
+		require.ErrorContains(t, err, "is a view, not a table")
+		require.Zero(t, affected)
+		require.Equal(t, int64(2), th.RowCount(src, tblName))
+	}
 }
 
 // TestDriver_AlterTable_QuotedIdentifier_MSSQL exercises the ALTER-family DDL
@@ -429,7 +462,7 @@ func TestDriver_AlterTable_QuotedIdentifier_MSSQL(t *testing.T) {
 		"AlterTableRename must escape quoted names")
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(newName)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, newName)
+	md, err := th.Open(src).TableMetadata(th.Context, newName, driver.WithRowCounts)
 	require.NoError(t, err, "renamed quoted table must load")
 	require.Equal(t, newName, md.Name)
 	require.Len(t, md.Columns, 3, "expected c\"1b, id, c\"2 after the alters")

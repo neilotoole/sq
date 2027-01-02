@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/dev/cmd/tbl/tbl-copy.schema.json",
+  "title": "sq tbl copy @sakila/pg.actor --json",
+  "description": "The source table, the new table, and the number of rows copied.",
+  "examples": [
+    {
+      "target": "@sakila/pg",
+      "from_table": "actor",
+      "to_table": "actor_copy",
+      "data_copied": true,
+      "rows_affected": 200
+    },
+    {
+      "target": "@sakila/pg",
+      "from_table": "actor",
+      "to_table": "actor_copy",
+      "data_copied": false,
+      "rows_affected": null
+    }
+  ],
+  "type": "object",
+  "required": [
+    "data_copied",
+    "from_table",
+    "rows_affected",
+    "target",
+    "to_table"
+  ],
+  "properties": {
+    "data_copied": {
+      "description": "data_copied is true if the rows were copied, and false if only the table structure was copied.",
+      "type": "boolean"
+    },
+    "from_table": {
+      "description": "from_table is the name of the table that was copied.",
+      "type": "string"
+    },
+    "rows_affected": {
+      "description": "rows_affected is the number of rows copied. It is null if the rows weren't copied, or if the database can't report a count.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "target": {
+      "description": "target is the handle of the source that has both tables.",
+      "type": "string"
+    },
+    "to_table": {
+      "description": "to_table is the name of the new table.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

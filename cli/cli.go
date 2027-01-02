@@ -104,6 +104,9 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		if err == nil {
 			return
 		}
+		if ru != nil {
+			ru.UpdateSession.Stop()
+		}
 		err = commandExitError(invokedCmd, err)
 		PrintError(ctx, ru, err)
 	}()
@@ -229,6 +232,11 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 			err = driver.NewCanceledWriteError(err)
 		}
 	}
+	if err == nil {
+		// Don't do this in a deferred func, where err is also nil if the
+		// command panics.
+		printUpdateNotice(ctx, ru)
+	}
 	return err
 }
 
@@ -308,8 +316,8 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	addCmd(ru, rootCmd, newSQLCmd())
 
 	tblCmd := addCmd(ru, rootCmd, newTblCmd())
-	addCmd(ru, tblCmd, newTblCopyCmd())
-	addCmd(ru, tblCmd, newTblTruncateCmd())
+	addCmd(ru, tblCmd, newTblCopyCmd(registry))
+	addCmd(ru, tblCmd, newTblTruncateCmd(registry))
 	addCmd(ru, tblCmd, newTblDropCmd())
 
 	dbCmd := addCmd(ru, rootCmd, newDBCmd())
@@ -379,6 +387,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	// the command tree when ExecuteWith looks for the command that the args
 	// invoke, as in "sq --config X completion bash".
 	rootCmd.InitDefaultCompletionCmd()
+	fixBashCompletion(rootCmd)
 
 	return rootCmd, registry
 }

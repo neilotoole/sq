@@ -124,14 +124,14 @@ func TestExecScript(t *testing.T) {
 				"CREATE OR REPLACE PACKAGE BODY tbl_pkg AS\n  FUNCTION f(n NUMBER) RETURN NUMBER IS\n" +
 				"  BEGIN\n    RETURN n\n      / 2;\n  END;\nEND;\n/\nCREATE TYPE tbl_t AS OBJECT (a NUMBER)\n/\n" +
 				"SELECT tbl_pkg.f(4) AS a FROM dual;\n<<lbl>>\nBEGIN\n  INSERT INTO tbl VALUES (1, 'a');\n  COMMIT;\nEND;",
-			6, 0, 1,
+			6, dialect.RowsAffectedUnsupported, 1,
 			[]string{"[[2]]"},
 		},
 		{
 			"implicit_results", "DECLARE\n  c SYS_REFCURSOR;\nBEGIN\n  OPEN c FOR SELECT 1 AS a FROM dual;\n" +
 				"  DBMS_SQL.RETURN_RESULT(c);\n  OPEN c FOR SELECT 'x' AS b, 2 AS c FROM dual;\n" +
 				"  DBMS_SQL.RETURN_RESULT(c);\nEND;\n/\nBEGIN NULL; END;\n/",
-			3, 0, 0,
+			3, dialect.RowsAffectedUnsupported, 0,
 			[]string{"[[1]]", "[[x 2]]"},
 		},
 		{
@@ -157,7 +157,7 @@ func TestExecScript(t *testing.T) {
 			"compiled_specification", "CREATE PACKAGE tbl_k AS\n  PROCEDURE p;\nEND;\n/\nBEGIN\n" +
 				"  EXECUTE IMMEDIATE 'CREATE PACKAGE BODY tbl_k AS nope; END;';\nEXCEPTION WHEN OTHERS THEN NULL;\nEND;\n/\n" +
 				"ALTER PACKAGE tbl_k COMPILE SPECIFICATION;\nALTER PACKAGE tbl_k COMPILE DEBUG SPECIFICATION;",
-			5, 0, 0, nil,
+			5, dialect.RowsAffectedUnsupported, 0, nil,
 		},
 		{
 			// It has errors at first, but not at the end.

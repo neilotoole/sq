@@ -85,6 +85,15 @@ details > :last-child:not(summary) {
   margin-bottom: 16px;
 }
 
+/* The card on a link to a GitHub issue or PR (link-hovercard). Its styles are in a shadow root, so the
+   theme can set only these. */
+:root {
+  --link-hovercard-bg: var(--sq-raised);
+  --link-hovercard-border: var(--sq-edge);
+  --link-hovercard-text: var(--sq-ink);
+  --link-hovercard-muted: var(--sq-muted);
+}
+
 /* The alert shortcode: a note, tinted by how serious it is. */
 .alert {
   --sq-alert: var(--sq-accent);

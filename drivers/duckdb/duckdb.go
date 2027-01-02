@@ -7,6 +7,7 @@ import (
 	sqldriver "database/sql/driver"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -75,6 +76,10 @@ type driveri struct {
 	database string
 	catalog  string
 	schema   string
+
+	// isScratch is true if the driver is for a scratch database that executes a
+	// query: see ScratchEngine.QueryDriver.
+	isScratch bool
 }
 
 // defaultSchema is the schema of a source without a schema override.
@@ -84,7 +89,7 @@ const defaultSchema = "main"
 // overrides, if any. The arg db is a connection to src.
 func (d *driveri) forSource(ctx context.Context, db sqlz.DB, src *source.Source) (*driveri, error) {
 	if src.Catalog == "" && src.Schema == "" {
-		return &driveri{log: d.log}, nil
+		return &driveri{log: d.log, isScratch: d.isScratch}, nil
 	}
 
 	database, err := d.CurrentCatalog(ctx, db)
@@ -92,10 +97,11 @@ func (d *driveri) forSource(ctx context.Context, db sqlz.DB, src *source.Source)
 		return nil, err
 	}
 	return &driveri{
-		log:      d.log,
-		database: database,
-		catalog:  cmp.Or(src.Catalog, database),
-		schema:   cmp.Or(src.Schema, defaultSchema),
+		log:       d.log,
+		database:  database,
+		catalog:   cmp.Or(src.Catalog, database),
+		schema:    cmp.Or(src.Schema, defaultSchema),
+		isScratch: d.isScratch,
 	}, nil
 }
 
@@ -249,7 +255,17 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 	// schema(), native SQL in sq sql and sq inspect follow it, not only the
 	// table names SLQ renders (#1744). SET schema is a cheap statement, not
 	// an extension load.
-	connector, err := duckdbdriver.NewConnector(dsn, schemaInitFn(ctx, src.Schema))
+	//
+	// A scratch database that executes a query has no override, but it needs a
+	// setting: see scratchInitStmt.
+	initFn := schemaInitFn(ctx, src.Schema)
+	if d.isScratch {
+		initFn = func(execer sqldriver.ExecerContext) error {
+			_, execErr := execer.ExecContext(context.Background(), scratchInitStmt, nil)
+			return errw(execErr)
+		}
+	}
+	connector, err := duckdbdriver.NewConnector(dsn, initFn)
 	if err != nil {
 		return nil, errz.Err(err)
 	}
@@ -599,9 +615,17 @@ func newRecordFuncForDuckDB(log *slog.Logger, recMeta record.Meta) driver.NewRec
 
 			// ---- floats ----
 			case float32:
-				rec[i] = coerceDuckDBFloat(recMeta, i, float64(v))
+				var err error
+				rec[i], err = coerceDuckDBFloat(recMeta, i, float64(v))
+				if err != nil {
+					return nil, err
+				}
 			case float64:
-				rec[i] = coerceDuckDBFloat(recMeta, i, v)
+				var err error
+				rec[i], err = coerceDuckDBFloat(recMeta, i, v)
+				if err != nil {
+					return nil, err
+				}
 
 			// ---- DECIMAL (duckdb.Decimal → shopspring decimal.Decimal) ----
 			case duckdbdriver.Decimal:
@@ -694,12 +718,15 @@ func newRecordFuncForDuckDB(log *slog.Logger, recMeta record.Meta) driver.NewRec
 // the other drivers. DuckDB still computed the value in float, so it can carry
 // float drift; this is the same tradeoff accepted for sqlite3/rqlite. Otherwise
 // the column defaults to float and the value is returned unchanged.
-func coerceDuckDBFloat(recMeta record.Meta, i int, v float64) any {
+func coerceDuckDBFloat(recMeta record.Meta, i int, v float64) (any, error) {
 	if recMeta[i].Kind() == kind.Decimal {
-		return decimal.NewFromFloat(v)
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return nil, errz.Errorf("duckdb: cannot convert %v to decimal for column {%s}", v, recMeta[i].Name())
+		}
+		return decimal.NewFromFloat(v), nil
 	}
 	record.SetKindIfUnknown(recMeta, i, kind.Float)
-	return v
+	return v, nil
 }
 
 // CreateTable implements driver.SQLDriver.
@@ -1007,8 +1034,9 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 }
 
 // SourceMetadata implements driver.Grip.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
-	return getSourceMetadata(ctx, g.src, g.db, noSchema)
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
+	return getSourceMetadata(ctx, g.src, g.db, noSchema, counts)
 }
 
 // DBSemver implements driver.Grip.
@@ -1017,7 +1045,8 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 }
 
 // TableMetadata implements driver.Grip.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	catalog, err := g.drvr.CurrentCatalog(ctx, g.db)
 	if err != nil {
 		return nil, err
@@ -1039,7 +1068,7 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 		return nil, err
 	}
 	fqName := g.QualifyTable(tblName)
-	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, fqName.Render(g.drvr.Dialect().Enquote))
+	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, fqName.Render(g.drvr.Dialect().Enquote), counts)
 	// The lookup searches only non-internal tables and views, so it misses
 	// an internal view such as duckdb_tables, which a query finds.
 	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, fqName, err)

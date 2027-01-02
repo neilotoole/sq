@@ -188,8 +188,8 @@ func Target(src *Source, tbl string) string {
 	return src.Handle + "." + tbl
 }
 
-// validSource performs basic checking on source s.
-func validSource(s *Source) error {
+// ValidSource performs basic checking on source s.
+func ValidSource(s *Source) error {
 	if s == nil {
 		return errz.New("source is nil")
 	}

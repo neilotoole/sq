@@ -177,11 +177,25 @@ exit 3
 			want:   "postgres://alice:xxxxx@127.0.0.1:1/d",
 		},
 		{
+			// The text before the "?" could be a host and port.
+			name:   "password with question mark",
+			loc:    "postgres://alice:2024?Winter@127.0.0.1:1/d?sslmode=disable&application_name=sq",
+			secret: "Winter",
+			want:   "postgres://alice:xxxxx@127.0.0.1:1/d?sslmode=disable&application_name=sq&connect_timeout=10",
+		},
+		{
 			// Any part of this could be the password.
 			name:   "ambiguous",
 			loc:    "postgres://127.0.0.1:1/d?$$hunter2#user=",
 			secret: "hunter2",
-			want:   "postgres://xxxxx:1/xxxxx?xxxxx%23user=",
+			want:   "postgres://xxxxx&connect_timeout=10",
+		},
+		{
+			// sq replaces the timeout, so the tool quotes only parts of the location.
+			name:   "ambiguous and changed",
+			loc:    "postgres://127.0.0.1:1/d?connect_timeout=3&$$hunter2#user=",
+			secret: "hunter2",
+			want:   "postgres://xxxxx:1/xxxxx?xxxxx#user=&connect_timeout=10",
 		},
 	}
 	cmds := [][]string{

@@ -86,7 +86,8 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 			children := expr.Children()
 			if len(children) == 1 {
 				if colSel, ok := children[0].(*ast.ColSelectorNode); ok {
-					// TODO: should be able to handle ast.TblColSelector also?
+					// A column with its table name is handled by the parser: see
+					// expandJoinCol in package ast.
 					colName := colSel.ColName()
 					leftCol := colName
 					if i == 0 && rc.Subquery != "" && rc.SubqueryCols != nil {

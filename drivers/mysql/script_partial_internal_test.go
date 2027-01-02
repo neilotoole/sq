@@ -27,6 +27,11 @@ func TestIsPartial(t *testing.T) {
 		"BEGIN NOT ATOMIC SELECT 1; SELECT 2; END":                                               true,
 		"FOR i IN 1..2 DO SELECT i; END FOR":                                                     true,
 
+		// These are names, and not keywords.
+		"BEGIN NOT ATOMIC SET @end = 1; SELECT @end; END":             true,
+		"BEGIN NOT ATOMIC SELECT t.end FROM t; END":                   true,
+		"CREATE PROCEDURE p() SELECT @begin, t.case FROM t; CALL p()": false,
+
 		"CREATE DEFINER=CURRENT_USER() PROCEDURE p() BEGIN SELECT 1; END":                 true,
 		"CREATE DEFINER = user@localhost FUNCTION f() RETURNS INT BEGIN RETURN 1; END":    true,
 		"CREATE DEFINER=a@b TRIGGER r AFTER INSERT ON t FOR EACH ROW BEGIN SELECT 1; END": true,

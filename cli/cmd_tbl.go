@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/progress"
@@ -15,7 +16,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -37,11 +37,12 @@ func newTblCmd() *cobra.Command {
 	return cmd
 }
 
-func newTblCopyCmd() *cobra.Command {
+func newTblCopyCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "copy @HANDLE.TABLE NEWTABLE",
 		Short:             "Make a copy of a table",
 		Long:              `Make a copy of a table in the same database. The table data is also copied by default.`,
+		Args:              validateTblCopyArgs,
 		ValidArgsFunction: completeTblCopy,
 		RunE:              execTblCopy,
 		Example: `  # Copy table "actor" in @sakila_sl3 to new table "actor2"
@@ -60,18 +61,24 @@ func newTblCopyCmd() *cobra.Command {
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
+	schemas.add(cmd, tblCopyContracts, nil)
 	cmd.Flags().Bool(flag.TblData, true, flag.TblDataUsage)
 
 	return cmd
 }
 
-func execTblCopy(cmd *cobra.Command, args []string) error {
-	ctx := cmd.Context()
-	ru := run.FromContext(ctx)
+// validateTblCopyArgs checks the number and syntax of the args for
+// "sq tbl copy".
+func validateTblCopyArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 || len(args) > 2 {
 		return errz.New("one or two table args required")
 	}
+	return validateTblArgs(cmd, args)
+}
 
+func execTblCopy(cmd *cobra.Command, args []string) error {
+	ctx := cmd.Context()
+	ru := run.FromContext(ctx)
 	tblHandles, err := parseTableHandleArgs(ru.DriverRegistry, ru.Config.Collection, args)
 	if err != nil {
 		return err
@@ -152,36 +159,22 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 			tblHandles[1].handle, tblHandles[1].tbl)
 	}
 
-	msg := fmt.Sprintf("Copied table: %s.%s --> %s.%s",
-		tblHandles[0].handle, tblHandles[0].tbl,
-		tblHandles[1].handle, tblHandles[1].tbl)
-
-	if copyData {
-		// Handle the row count display. Some drivers (e.g., ClickHouse) do not
-		// support reporting row counts for INSERT ... SELECT operations and return
-		// dialect.RowsAffectedUnsupported (-1). In that case, we display a
-		// message indicating the count is unsupported rather than showing
-		// an incorrect "0 rows copied" message.
-		switch copied {
-		case dialect.RowsAffectedUnsupported:
-			msg += " (rows copied: unsupported)"
-		case 1:
-			msg += " (1 row copied)"
-		default:
-			msg += fmt.Sprintf(" (%d rows copied)", copied)
-		}
-	}
-
-	fmt.Fprintln(ru.Out, msg)
-	return nil
+	return ru.Writers.Tbl.Copied(newTblCopyResult(
+		tblHandles[0].src.Handle, // Not tblHandle.handle, which can be "@active".
+		tblHandles[0].tbl,
+		tblHandles[1].tbl,
+		copyData,
+		copied,
+	))
 }
 
-func newTblTruncateCmd() *cobra.Command {
+func newTblTruncateCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "truncate @HANDLE.TABLE|.TABLE",
 		Short: "Truncate one or more tables",
 		Long: `Truncate one or more tables. Note that this command
 only applies to SQL sources.`,
+		Args: validateTblArgs,
 		RunE: execTblTruncate,
 		ValidArgsFunction: (&handleTableCompleter{
 			onlySQL: true,
@@ -198,6 +191,8 @@ only applies to SQL sources.`,
 
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
+	addOptionFlag(cmd.Flags(), OptCompact)
+	schemas.add(cmd, tblTruncateContracts, nil)
 
 	return cmd
 }
@@ -218,24 +213,47 @@ func execTblTruncate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	return truncateTables(ctx, ru.SecretRegistry, ru.Writers.Tbl, tblHandles)
+}
+
+// truncateTables truncates each of tblHandles in turn, stopping at the first
+// that fails. It reports each truncated table to w, including those truncated
+// before a failure. A failed write doesn't stop it: that error is returned
+// only if every table was truncated.
+func truncateTables(ctx context.Context, reg *secret.Registry, w output.TblWriter, tblHandles []tblHandle) error {
+	var err, writeErr error
 	for _, tblH := range tblHandles {
-		var affected int64
 		if !tblH.drvr.DriverMetadata().IsSQL {
-			return errz.Errorf("driver {%s} for source %s doesn't support truncate",
+			err = errz.Errorf("driver {%s} for source %s doesn't support truncate",
 				tblH.drvr.DriverMetadata().Type, tblH.src.Handle)
+			break
 		}
 
+		var affected int64
 		bar := progress.FromContext(ctx).NewWaiter("Truncate table")
-		affected, err = truncateTable(ctx, ru.SecretRegistry, tblH.drvr.(driver.SQLDriver), tblH.src, tblH.tbl)
+		affected, err = truncateTable(ctx, reg, tblH.drvr.(driver.SQLDriver), tblH.src, tblH.tbl)
 		bar.Stop()
 		if err != nil {
-			return err
+			break
 		}
 
-		fmt.Fprintln(ru.Out, truncatedMsg(tblH.src.Handle, tblH.tbl, affected))
+		wErr := w.Truncated(newTblTruncateResult(tblH.src.Handle, tblH.tbl, affected))
+		if writeErr == nil {
+			writeErr = wErr
+		}
 	}
 
-	return nil
+	if wErr := w.TruncateDone(); writeErr == nil {
+		writeErr = wErr
+	}
+
+	// Don't combine the errors. If writeErr is a closed stdout, PrintError
+	// would then print neither on Windows. Elsewhere, a closed stdout takes
+	// precedence over err anyway: see brokenPipeEndsProcess.
+	if err != nil {
+		return err
+	}
+	return writeErr
 }
 
 // truncateTable truncates table tbl of src, using drvr. A driver's Truncate
@@ -251,14 +269,21 @@ func truncateTable(ctx context.Context, reg *secret.Registry, drvr driver.SQLDri
 	return drvr.Truncate(ctx, src, tbl, true)
 }
 
-// truncatedMsg returns the message that "sq tbl truncate" prints after it
-// truncates table tbl of the source with handle. If affected is
-// dialect.RowsAffectedUnsupported, the message has no count.
-func truncatedMsg(handle, tbl string, affected int64) string {
-	if affected == dialect.RowsAffectedUnsupported {
-		return fmt.Sprintf("Truncated %s.%s", handle, tbl)
+// newTblCopyResult builds the copy result passed to the output writer.
+// RowsAffected is nil when data was not copied or the driver cannot report
+// a row count.
+func newTblCopyResult(handle, fromTbl, toTbl string, copyData bool, copied int64) output.TblCopyResult {
+	result := output.TblCopyResult{Target: handle, FromTable: fromTbl, ToTable: toTbl, DataCopied: copyData}
+	if copyData {
+		result.RowsAffected = output.RowsAffected(copied)
 	}
-	return stringz.Plu(fmt.Sprintf("Truncated %d row(s) from %s.%s", affected, handle, tbl), int(affected))
+	return result
+}
+
+// newTblTruncateResult builds the truncate result passed to the output
+// writer. RowsAffected is nil when the driver cannot report a row count.
+func newTblTruncateResult(handle, tbl string, affected int64) output.TblTruncateResult {
+	return output.TblTruncateResult{Target: handle, Table: tbl, RowsAffected: output.RowsAffected(affected)}
 }
 
 func newTblDropCmd() *cobra.Command {
@@ -331,6 +356,41 @@ func execTblDrop(cmd *cobra.Command, args []string) (err error) {
 	return nil
 }
 
+// validateTblArgs checks that there's at least one arg, and that each names a
+// table. It's a cobra.PositionalArgs, so that --jsonschema can check the args
+// without loading the config.
+func validateTblArgs(_ *cobra.Command, args []string) error {
+	_, err := splitTableHandleArgs(args)
+	return err
+}
+
+// splitTableHandleArgs splits each arg into its handle, which is empty for an
+// arg such as ".TABLE", and its table. The src and drvr fields of the returned
+// elements aren't set: see parseTableHandleArgs.
+func splitTableHandleArgs(args []string) ([]tblHandle, error) {
+	if len(args) == 0 {
+		return nil, errz.New(msgInvalidArgs)
+	}
+
+	// We iterate over the args several times, because we want
+	// to present error checks consistently.
+	tblHandles := make([]tblHandle, len(args))
+	for i, arg := range args {
+		handle, tbl, err := source.ParseTableHandle(arg)
+		if err != nil {
+			return nil, err
+		}
+		tblHandles[i] = tblHandle{handle: handle, tbl: tbl}
+	}
+
+	for i := range tblHandles {
+		if tblHandles[i].tbl == "" {
+			return nil, errz.Errorf("arg[%d] {%s} doesn't specify a table", i, args[i])
+		}
+	}
+	return tblHandles, nil
+}
+
 // parseTableHandleArgs parses args of the form:
 //
 //	@HANDLE1.TABLE1 .TABLE2 .TABLE3 @HANDLE2.TABLE4 .TABLEN
@@ -339,32 +399,13 @@ func execTblDrop(cmd *cobra.Command, args []string) (err error) {
 // does not have a HANDLE, the active src is assumed: it's an error
 // if no active src. It is also an error if len(args) is zero.
 func parseTableHandleArgs(dp driver.Provider, coll *source.Collection, args []string) ([]tblHandle, error) {
-	if len(args) == 0 {
-		return nil, errz.New(msgInvalidArgs)
+	tblHandles, err := splitTableHandleArgs(args)
+	if err != nil {
+		return nil, err
 	}
 
-	var tblHandles []tblHandle
 	activeSrc := coll.Active()
-
-	// We iterate over the args several times, because we want
-	// to present error checks consistently.
-	for _, arg := range args {
-		handle, tbl, err := source.ParseTableHandle(arg)
-		if err != nil {
-			return nil, err
-		}
-
-		tblHandles = append(tblHandles, tblHandle{
-			handle: handle,
-			tbl:    tbl,
-		})
-	}
-
 	for i := range tblHandles {
-		if tblHandles[i].tbl == "" {
-			return nil, errz.Errorf("arg[%d] {%s} doesn't specify a table", i, args[i])
-		}
-
 		if tblHandles[i].handle == "" {
 			// It's a table name without a handle, so we use the active src
 			if activeSrc == nil {

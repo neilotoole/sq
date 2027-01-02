@@ -1,0 +1,64 @@
+# Hourly refresh of the cards that sq.io shows for links to GitHub issues and PRs.
+#
+# Looks up every issue and PR that the site links to, and publishes the result
+# as cards.json on the site-link-hovercard branch. Netlify serves that file at
+# https://sq.io/link-hovercard/cards.json (site/static/_redirects), so the cards
+# stay current without a site deploy. If a run fails, the last file stays in place.
+#
+# The branch isn't protected, so unlike site-data-nightly.yml, this needs only
+# the built-in token.
+name: Site link cards (hourly)
+
+on:
+  schedule:
+    # GitHub is most likely to delay jobs scheduled at the start of an hour.
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-link-cards
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    # Don't run on a schedule in forks.
+    if: github.repository == 'neilotoole/sq'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # push the site-link-hovercard branch
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A manual run from another branch must not publish that branch's links.
+          ref: master
+          sparse-checkout: site
+
+      - name: Look up the linked issues and PRs, and publish cards.json
+        id: cards
+        uses: neilotoole/link-hovercard@20c8628e2af2949ebe2272f506b0d5c9a6b08b22 # v0.0.10
+        with:
+          paths: |
+            site/content
+            site/layouts
+          branch: site-link-hovercard
+
+      # Until the next production deploy, sq.io still gets its cards from the
+      # site-gh-cards branch. After it, delete this step, push-gh-cards.sh and
+      # that branch. This runs even if publishing to site-link-hovercard failed,
+      # because the released site doesn't use that branch yet.
+      - name: Publish gh-cards.json for the released site
+        if: ${{ !cancelled() && steps.cards.outputs.dir }}
+        env:
+          DIR: ${{ steps.cards.outputs.dir }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: site/scripts/push-gh-cards.sh "${DIR}/cards.json"

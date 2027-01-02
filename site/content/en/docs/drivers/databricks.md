@@ -234,7 +234,7 @@ sq: insert @sakila/dbx.big failed: insert into big: 0 rows written; the table ma
 ### Tables that `sq` creates
 
 When `--insert` creates the destination table, it types each column by its
-[kind](/docs/detect#kinds):
+[kind](/docs/source/detect#kinds):
 
 | Kind       | Databricks type |
 | ---------- | --------------- |
@@ -499,7 +499,7 @@ table or schema fails: `sq inspect` reads Unity Catalog's `information_schema`, 
 
 ## Type mapping
 
-`sq` maps Databricks types to [kinds](/docs/detect#kinds) as follows:
+`sq` maps Databricks types to [kinds](/docs/source/detect#kinds) as follows:
 
 | Databricks type                                    | Kind       |
 | -------------------------------------------------- | ---------- |
@@ -629,14 +629,14 @@ If the location's `schema` doesn't exist, `sq inspect` fails with a not-found er
 
 `sq` counts the rows of Delta tables only, in one statement for all of them. Counting a view, or a
 table in another format, could run an expensive query, so its row count is unknown: an empty cell
-in text output, and `-1` in JSON and YAML.
+in text output, and `null` in JSON and YAML.
 
 ```shell {output=json}
 $ sq inspect --json @sakila/dbx.film_list | jq '{name, table_type, row_count}'
 {
   "name": "film_list",
   "table_type": "view",
-  "row_count": -1
+  "row_count": null
 }
 ```
 
@@ -672,10 +672,10 @@ A materialized view is reported with type `materialized_view`, and counts as a v
 
 ### Per-table fields
 
-| Field       | Source                                                 |
-| ----------- | ------------------------------------------------------ |
-| `row_count` | `count(*)` for a Delta table; otherwise unknown (`-1`) |
-| `size`      | not reported                                           |
+| Field       | Source                                                   |
+| ----------- | -------------------------------------------------------- |
+| `row_count` | `count(*)` for a Delta table; otherwise unknown (`null`) |
+| `size`      | not reported                                             |
 
 ## Warehouse cost and cold starts
 

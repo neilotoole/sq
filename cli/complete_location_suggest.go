@@ -83,12 +83,14 @@ func suggestCreds(m driver.MatchedLoc, src driver.Suggestions) []string {
 }
 
 // suggestAuthority generates candidates when MatchedLoc.Current is
-// SegAuthority. Offers "localhost", default port, and history hosts.
+// SegAuthority. Offers "localhost" (unless NoLocalhost is set on
+// the segment), default port, and history hosts.
 func suggestAuthority(m driver.MatchedLoc, src driver.Suggestions,
 	defaultPort int, shape driver.LocationShape,
 ) []string {
 	cs := candidateSet{prefix: m.Loc}
 	const localhost = "localhost"
+	noLocalhost := shape.SegmentFor(driver.SegAuthority).NoLocalhost
 	afterHost, nextOptional, _ := nextSegmentAfter(shape, driver.SegAuthority)
 	if afterHost == "" {
 		afterHost = "/" // sensible fallback.
@@ -116,15 +118,24 @@ func suggestAuthority(m driver.MatchedLoc, src driver.Suggestions,
 		base = m.Scheme + "://"
 	}
 
-	hosts := src.Values(driver.SegAuthority)
-	tails := src.Tails(driver.SegAuthority)
-
-	if m.Hostname == "" {
-		// Empty host: offer localhost + history hosts/tails.
+	// addLocalhost offers localhost (with optional default port), unless
+	// NoLocalhost is set on the segment.
+	addLocalhost := func() {
+		if noLocalhost {
+			return
+		}
 		addContinuation(base + localhost)
 		if defaultPort > 0 {
 			addContinuation(base + localhost + ":" + strconv.Itoa(defaultPort))
 		}
+	}
+
+	hosts := src.Values(driver.SegAuthority)
+	tails := src.Tails(driver.SegAuthority)
+
+	if m.Hostname == "" {
+		// Empty host: offer localhost (unless NoLocalhost) + history hosts/tails.
+		addLocalhost()
 		cs.addPrefixed(base, tails...)
 		for _, h := range hosts {
 			addContinuation(base + h)
@@ -139,10 +150,7 @@ func suggestAuthority(m driver.MatchedLoc, src driver.Suggestions,
 		if defaultPort > 0 {
 			addContinuation(m.Loc + ":" + strconv.Itoa(defaultPort))
 		}
-		addContinuation(base + localhost)
-		if defaultPort > 0 {
-			addContinuation(base + localhost + ":" + strconv.Itoa(defaultPort))
-		}
+		addLocalhost()
 		cs.addPrefixed(base, tails...)
 		for _, h := range hosts {
 			addContinuation(base + h)
@@ -158,10 +166,7 @@ func suggestAuthority(m driver.MatchedLoc, src driver.Suggestions,
 	} else {
 		addContinuation(m.Loc)
 	}
-	if defaultPort > 0 {
-		addContinuation(base + localhost + ":" + strconv.Itoa(defaultPort))
-	}
-	addContinuation(base + localhost)
+	addLocalhost()
 	cs.addPrefixed(base, tails...)
 	for _, h := range hosts {
 		addContinuation(base + h)

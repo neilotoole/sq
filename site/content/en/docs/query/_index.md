@@ -181,16 +181,16 @@ sets the schema of that source.
 driver with `--ingest.driver`. The driver must be one that reads files: a document driver such as
 `csv` or `json`, or `sqlite3` or `duckdb`.
 
-For example, `sq` doesn't detect piped CSV or TSV data that has only one or two columns:
+For example, `sq` doesn't detect piped CSV or TSV data that has only one column, or only two
+columns with fewer than three rows:
 
 ```shell
-$ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'
+$ printf 'name,score\nalice,90\n' | sq --ingest.driver csv '.data'
 name   score
 alice  90
-bob    85
 ```
 
-As with any CSV or TSV data, `sq` can get the [header row](/docs/detect#header-row) wrong. If every
+As with any CSV or TSV data, `sq` can get the [header row](/docs/source/detect#header-row) wrong. If every
 column is text, it can take the first row of data for a header. If your data has no header, add
 `--ingest.header=false`, and `sq` names the columns `A`, `B`, and so on:
 
@@ -306,6 +306,21 @@ $ sq '.people | where(.is_alive == true)'
 name         is_alive
 Kaiser Soze  true
 ```
+
+Or use the column itself as the condition. Put `!` before it for the opposite.
+
+```shell
+$ sq '.people | where(.is_alive)'
+name         is_alive
+Kaiser Soze  true
+
+$ sq '.people | where(!.is_alive)'
+name        is_alive
+Kubla Khan  false
+```
+
+On most databases, this also works for an integer column, where zero is false. Stricter databases,
+such as Postgres and BigQuery, accept only a boolean column.
 
 ### Arithmetic
 
@@ -453,7 +468,23 @@ GROUP BY "customer_id" HAVING sum("amount") > 180 AND sum("amount") < 195
 ORDER BY "customer_id"
 ```
 
-<span id="oracle-before-23ai"></span>On Oracle before 23ai, `group_by` and `having`
+You can also use the total's [alias](#column-aliases). If a column of the table has the same name,
+`having` uses the alias, unless you group by that column. This filter uses the total, and not the
+amount of each payment:
+
+```shell
+$ sq '.payment
+    | .customer_id, sum(.amount):amount
+    | group_by(.customer_id)
+    | having(.amount > 180 && .amount < 195)
+    | order_by(.customer_id)'
+customer_id  amount
+137          194.61
+178          194.61
+459          186.62
+```
+
+<span id="oracle-before-23ai"></span>On Oracle before 23ai, `group_by`
 [can't use a column alias](/docs/drivers/oracle#column-aliases-before-23ai).
 
 ### `order_by`

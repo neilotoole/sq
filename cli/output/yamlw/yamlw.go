@@ -6,7 +6,6 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	goccy "github.com/goccy/go-yaml"
@@ -20,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
@@ -145,30 +145,9 @@ func normalizeUTF8(s string) string {
 func quoteScalar(n *ast.StringNode, forceQuote bool) {
 	value, prequoted := scalarText(n)
 	n.Value = normalizeUTF8(value)
-	// goccy can leave controls in plain or block scalars. CR must also
-	// be escaped to keep YAML's line-break normalization from changing it.
-	// A single LF needs quotes because an empty clipped block decodes as empty.
-	if prequoted || forceQuote || n.Value == "\n" || strings.ContainsFunc(n.Value, needsYAMLEscape) ||
-		isLiteralUnsafe(n.Value) {
+	if prequoted || forceQuote || ioz.YAMLNeedsQuotes(n.Value) {
 		n.Token.Type = token.DoubleQuoteType
 	}
-}
-
-// isLiteralUnsafe returns true if s is a multiline string that goccy's literal
-// style doesn't preserve.
-func isLiteralUnsafe(s string) bool {
-	if !strings.ContainsRune(s, '\n') {
-		return false
-	}
-	// YAML detects a literal block's indentation from its first non-empty line.
-	// If that line starts with a space, the block needs an explicit indentation
-	// indicator, which goccy doesn't write.
-	if strings.HasPrefix(strings.TrimLeft(s, "\n"), " ") {
-		return true
-	}
-	// goccy can trim the spaces from a final line that has only spaces.
-	s = strings.TrimRight(s, "\n")
-	return strings.HasSuffix(strings.TrimRight(s, " "), "\n")
 }
 
 // explicitKey moves the delimiter that goccy appends onto its own line.
@@ -177,17 +156,6 @@ type explicitKey struct{ *ast.StringNode }
 func (k explicitKey) String() string {
 	indent := strings.Repeat(" ", k.Token.Position.Column-1)
 	return "? " + k.StringNode.String() + "\n" + indent
-}
-
-func needsYAMLEscape(r rune) bool {
-	switch r {
-	case '\n':
-		return false
-	case '\u2028', '\u2029', '\ufeff', '\ufffe', '\uffff':
-		return true
-	default:
-		return unicode.IsControl(r)
-	}
 }
 
 // Colorize returns the YAML text b colored with pr's YAML styles, as in

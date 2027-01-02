@@ -93,6 +93,9 @@ func (ScratchEngine) NewSource(ctx context.Context, fpath string) (src *source.S
 	return src, clnup, nil
 }
 
+// QueryDriver implements driver.ScratchEngine.
+func (ScratchEngine) QueryDriver(drvr driver.SQLDriver) driver.SQLDriver { return drvr }
+
 // CreateCopyTable implements driver.ScratchEngine. A column of kind.Unknown has
 // no declared type, so SQLite stores each value as it is. With a declared type,
 // it could change the text '001' to the number 1, or the reverse. See gh1629.

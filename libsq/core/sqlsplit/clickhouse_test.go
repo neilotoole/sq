@@ -1,6 +1,7 @@
 package sqlsplit_test
 
 import (
+	"io"
 	"strings"
 	"testing"
 
@@ -176,22 +177,32 @@ func TestSplitter_ClickHouse_Returning(t *testing.T) {
 // the verb.
 func TestSplitter_ClickHouse_Verb(t *testing.T) {
 	for stmt, want := range map[string]string{
-		"WITH 1 AS a SELECT a":                                        "SELECT",
-		"WITH 1 AS a FROM t SELECT a":                                 "SELECT",
-		"WITH 1 AS update SELECT update":                              "SELECT",
-		"WITH 1 AS insert SELECT insert":                              "SELECT",
-		"WITH x -> replace(x, 'a', 'b') AS f SELECT f('a')":           "SELECT",
-		"WITH 1 AS a SELECT a insert INTO OUTFILE 'b'":                "SELECT",
-		"WITH 1 AS select SELECT select":                              "SELECT",
-		"WITH a AS (SELECT 1) (SELECT * FROM a)":                      "WITH",
-		"WITH 1 AS values INSERT INTO t SELECT values":                "INSERT",
-		"WITH 1 AS select INSERT INTO t SELECT select":                "INSERT",
-		"WITH 1 AS insert INSERT INTO t SELECT insert":                "INSERT",
-		"WITH quantile(0.5)(1) AS a INSERT INTO t SELECT a":           "INSERT",
-		"WITH a AS (SELECT 1) INSERT INTO t SELECT * FROM a":          "INSERT",
-		"EXECUTE AS bob":                                              "EXECUTE",
-		"EXECUTE AS as SELECT 1":                                      "SELECT",
-		"EXECUTE AS `bob`@`%` SELECT 1":                               "SELECT",
+		"WITH 1 AS a SELECT a":                                             "SELECT",
+		"WITH 1 AS a FROM t SELECT a":                                      "SELECT",
+		"WITH 1 AS update SELECT update":                                   "SELECT",
+		"WITH 1 AS insert SELECT insert":                                   "SELECT",
+		"WITH x -> replace(x, 'a', 'b') AS f SELECT f('a')":                "SELECT",
+		"WITH 1 AS a SELECT a insert INTO OUTFILE 'b'":                     "SELECT",
+		"WITH 1 AS select SELECT select":                                   "SELECT",
+		"WITH a AS (SELECT 1) (SELECT * FROM a)":                           "WITH",
+		"WITH 1 AS values INSERT INTO t SELECT values":                     "INSERT",
+		"WITH 1 AS select INSERT INTO t SELECT select":                     "INSERT",
+		"WITH 1 AS insert INSERT INTO t SELECT insert":                     "INSERT",
+		"WITH quantile(0.5)(1) AS a INSERT INTO t SELECT a":                "INSERT",
+		"WITH a AS (SELECT 1) INSERT INTO t SELECT * FROM a":               "INSERT",
+		"WITH a.select AS b INSERT INTO t SELECT b":                        "INSERT",
+		"WITH a.select AS b SELECT b":                                      "SELECT",
+		"WITH 1 AS select, 1 + select AS b INSERT INTO t SELECT b":         "INSERT",
+		"WITH 1 AS select, NOT select AS b INSERT INTO t SELECT b":         "INSERT",
+		"WITH 1 AS select, 1 + select AS b SELECT b":                       "SELECT",
+		"WITH 1 AS a INSERT INTO outfile SELECT a":                         "INSERT",
+		"WITH a.select AS b INSERT INTO outfile SELECT b":                  "INSERT",
+		"WITH 1 AS select, 1 + select AS b INSERT INTO outfile SELECT b":   "INSERT",
+		"WITH 1 AS select, 1 + select AS b INSERT INTO outfile.t SELECT b": "INSERT",
+		"WITH 1 AS a SELECT a insert INTO OUTFILE $$b$$ FORMAT CSV":        "SELECT",
+		"EXECUTE AS bob":                "EXECUTE",
+		"EXECUTE AS as SELECT 1":        "SELECT",
+		"EXECUTE AS `bob`@`%` SELECT 1": "SELECT",
 		"EXECUTE AS bob@localhost WITH 1 AS a INSERT INTO t SELECT a": "INSERT",
 		"EXECUTE AS bob (SELECT 1)":                                   "",
 		"EXECUTE AS bob DROP TABLE t":                                 "DROP",
@@ -200,5 +211,40 @@ func TestSplitter_ClickHouse_Verb(t *testing.T) {
 		require.NoError(t, err, stmt)
 		require.Len(t, stmts, 1, stmt)
 		require.Equal(t, want, stmts[0].Verb, stmt)
+		got, err := sqlsplit.ClickHouseVerb(stmt)
+		require.NoError(t, err, stmt)
+		require.Equal(t, want, got, stmt)
 	}
+}
+
+// TestClickHouseVerb verifies that ClickHouseVerb finds the first statement, and doesn't read what comes
+// after the verb. Here, that would be an error.
+func TestClickHouseVerb(t *testing.T) {
+	const noEnd = " 'no ending"
+	for stmt, want := range map[string]string{
+		"INSERT INTO t FORMAT CSV" + noEnd:                                "INSERT",
+		"insert into t format csv" + noEnd:                                "INSERT",
+		"SELECT" + noEnd:                                                  "SELECT",
+		"/* a */ ;; -- b\n SELECT" + noEnd:                                "SELECT",
+		"(SELECT 1)" + noEnd:                                              "",
+		"EXECUTE AS a INSERT INTO t FORMAT CSV" + noEnd:                   "INSERT",
+		"WITH 1 AS a INSERT INTO t FORMAT CSV" + noEnd:                    "INSERT",
+		"WITH a.select AS b INSERT INTO t FORMAT CSV" + noEnd:             "INSERT",
+		"WITH 1 AS select, 1 + select AS b INSERT INTO t x" + noEnd:       "INSERT",
+		"WITH 1 AS select, 1 + select AS b INSERT INTO outfile x" + noEnd: "INSERT",
+		"WITH 1 AS a; INSERT INTO t":                                      "WITH",
+		"SELECT 1; INSERT INTO t":                                         "SELECT",
+	} {
+		got, err := sqlsplit.ClickHouseVerb(stmt)
+		require.NoError(t, err, stmt)
+		require.Equal(t, want, got, stmt)
+	}
+
+	for _, stmt := range []string{"", " ", ";", "/* a */ ; -- b"} {
+		_, err := sqlsplit.ClickHouseVerb(stmt)
+		require.ErrorIs(t, err, io.EOF, stmt)
+	}
+	_, err := sqlsplit.ClickHouseVerb("/* no ending")
+	require.Error(t, err)
+	require.NotErrorIs(t, err, io.EOF)
 }

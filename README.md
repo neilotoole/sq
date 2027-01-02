@@ -9,14 +9,14 @@
 [![Packaging status](https://repology.org/badge/tiny-repos/sq.svg)](https://repology.org/project/sq/versions)
 [![Discussions](https://img.shields.io/badge/Discussions-181717?logo=github&logoColor=white)](https://github.com/neilotoole/sq/discussions)
 
-_`sq` is the ergonomic lovechild of SQL+jq_
+_`sq`: the ergonomic lovechild of SQL+jq_
 
 `sq` is a command-line data wrangler for SQL databases and file formats like
 CSV, Excel, and JSON. It plays (and pipes) nicely with [jq](https://jqlang.org/) and other
 command-line tools.
 
 Explore an unfamiliar schema, join a CSV file to a Postgres table, or load an Excel worksheet
-into SQLite.
+into SQLite, and much more.
 
 **[CHANGELOG](./CHANGELOG.md) · [Install](#install) · [Try it](#try-it) ·
 [Data sources](#data-sources) · [Output options](#output-options) ·
@@ -26,7 +26,7 @@ into SQLite.
 ## Query data
 
 _SLQ_, the [query language](https://sq.io/docs/query) of `sq`, combines SQL with jq-style pipelines.
-This query starts with the `actor` table in Postgres, selects the `first_name` and `last_name`
+This query below starts with the `actor` table in Postgres, selects the `first_name` and `last_name`
 columns, then takes two rows. Add [`--jsonl`](https://sq.io/docs/output#jsonl) to get one JSON
 object per line.
 

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/timez"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -167,6 +169,41 @@ func TestRecordWriter_DoesNotMutatePrintingKey(t *testing.T) {
 	require.Contains(t, gotMono, "<records>")
 	require.Contains(t, gotMono, "<record>")
 	require.Contains(t, gotMono, "<actor_id>")
+}
+
+func TestRecordWriter_CustomTimeFormat(t *testing.T) {
+	ctx := context.Background()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	pr.FormatDatetime = timez.FormatFunc("%Y & %m")
+	pr.FormatDate = timez.FormatFunc("%Y & %d")
+	pr.FormatTime = timez.FormatFunc("%H & %M")
+
+	meta := testh.NewRecordMeta(
+		[]string{"datetime", "date", "time", "text"},
+		[]kind.Kind{kind.Datetime, kind.Date, kind.Time, kind.Text},
+	)
+	tm := time.Date(2020, time.November, 12, 13, 14, 15, 0, time.UTC)
+	var buf bytes.Buffer
+	w := xmlw.NewRecordWriter(&buf, pr)
+	require.NoError(t, w.Open(ctx, meta))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{tm, tm, tm, "plain & text"}}))
+	require.NoError(t, w.Close(ctx))
+
+	type resultRecord struct {
+		Datetime string `xml:"datetime"`
+		Date     string `xml:"date"`
+		Time     string `xml:"time"`
+		Text     string `xml:"text"`
+	}
+	var got struct {
+		Record resultRecord `xml:"record"`
+	}
+	require.NoError(t, xml.Unmarshal(buf.Bytes(), &got), buf.String())
+	require.Equal(t, "2020 & 11", got.Record.Datetime)
+	require.Equal(t, "2020 & 12", got.Record.Date)
+	require.Equal(t, "13 & 14", got.Record.Time)
+	require.Equal(t, "plain & text", got.Record.Text)
 }
 
 // TestRecordWriter_ElementNames verifies that a column name that isn't a

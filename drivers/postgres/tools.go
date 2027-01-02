@@ -279,7 +279,12 @@ func (p *ExecToolParams) flag(name string) string {
 // ExecCmd returns the shell command to execute psql with a script file
 // or command string. Example command:
 //
-//	psql -d postgres://alice:vNgR6R@db.acme.com:5432/sales -f query.sql
+//	psql -v ON_ERROR_STOP=1 -d postgres://alice:vNgR6R@db.acme.com:5432/sales -f query.sql
+//
+// With ON_ERROR_STOP, psql stops at the first error in a script, and exits with
+// a non-zero code. Otherwise, it runs the rest of the script, and exits with 0.
+// [RestoreClusterCmd] doesn't set it, because some statements in a dump produced
+// by pg_dumpall are expected to fail, such as dropping the current database.
 //
 // See: https://www.postgresql.org/docs/9.6/app-psql.html.
 func ExecCmd(src *source.Source, p *ExecToolParams) (*execz.Cmd, error) {
@@ -293,6 +298,7 @@ func ExecCmd(src *source.Source, p *ExecToolParams) (*execz.Cmd, error) {
 	if !p.Verbose {
 		cmd.Args = append(cmd.Args, p.flag(flagQuiet))
 	}
+	cmd.Args = append(cmd.Args, p.flag(flagSet), "ON_ERROR_STOP=1")
 	addConnString(cmd, p.flag(flagDBName), cfg)
 	if p.ScriptFile != "" {
 		cmd.Args = append(cmd.Args, p.flag(flagFile), p.ScriptFile)
@@ -307,7 +313,7 @@ func ExecCmd(src *source.Source, p *ExecToolParams) (*execz.Cmd, error) {
 	return cmd, nil
 }
 
-// flags for pg_dump and pg_restore programs.
+// flags for the pg_dump, pg_dumpall, pg_restore and psql programs.
 const (
 	flagNoOwner             = "--no-owner"
 	flagVerbose             = "--verbose"
@@ -322,6 +328,7 @@ const (
 	flagNoPassword          = "--no-password"
 	flagFile                = "--file"
 	flagCommand             = "--command"
+	flagSet                 = "--set"
 )
 
 var flagsLong = map[string]string{
@@ -338,6 +345,7 @@ var flagsLong = map[string]string{
 	flagDatabase:            flagDatabase,
 	flagFile:                flagFile,
 	flagCommand:             flagCommand,
+	flagSet:                 flagSet,
 }
 
 var flagsShort = map[string]string{
@@ -354,4 +362,5 @@ var flagsShort = map[string]string{
 	flagDatabase:            "-l",
 	flagFile:                "-f",
 	flagCommand:             "-c",
+	flagSet:                 "-v",
 }

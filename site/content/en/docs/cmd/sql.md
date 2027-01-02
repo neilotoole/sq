@@ -162,14 +162,22 @@ What separates the results depends on the [format](/docs/output):
 | `--html` or `--xml` | Each is a document of its own                           |
 | `--xlsx`            | Each is a worksheet: `data`, `data2`, `data3` and so on |
 
-The number of affected rows is what the database reports. It includes rows that the script then
-rolls back. On most databases, it leaves out the rows that a procedure changes.
+The number of affected rows is the sum of what the database reports for each statement. It includes
+rows that the script then rolls back. Most databases don't report the rows that a procedure or a
+block changes, so the sum leaves those out. If the sum is zero, but the script has a statement like
+that, the number is unknown: the summary leaves it out, or has `"rows_affected": null` in JSON. On
+Postgres and SQL Server, that's also so for a `TRUNCATE`.
+
+On SQL Server, `SET NOCOUNT ON` stops the server from reporting the number. `sq` then says that it's
+unknown only if a batch starts with the statement that changes rows. If the `SET` or another statement
+comes first in the batch, the number is zero.
 
 If you pipe the output to a command that exits early, such as `head`, the script stops when it next
 has output to write. Statements without output still run until then.
 
 With `--xlsx`, `sq` writes the file once the script ends. Until then, the results are held in
-memory, and every statement runs even if the output can't be written.
+memory, and every statement runs even if the file can't be written. But if a value is
+[too long for a cell](/docs/output#xlsx), the script stops, as it does if a statement fails.
 
 If a statement fails, `stdout` still gets an XLSX file if there are any results. Its last worksheet
 can be incomplete. With `--output`, no file is written, unless it's a named pipe or a device. Those

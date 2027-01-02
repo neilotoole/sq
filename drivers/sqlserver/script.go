@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
 var _ driver.Scripter = (*driveri)(nil)
@@ -34,12 +35,36 @@ func (d *driveri) ScriptSupport() driver.ScriptSupport {
 				// go-mssqldb would send "?" instead of each invalid byte.
 				return driver.StmtClass{}, errz.Err(errNotUTF8)
 			}
+			batch.changesRows = mayChangeRows(stmt)
 			return driver.StmtClass{Query: true, ChangesRows: true, QueryArgs: true}, nil
 		},
 		TxOpen:    txOpen,
 		QueryArgs: func(*sql.Conn) ([]any, error) { return []any{batch}, nil },
-		Affected:  func() int64 { return batch.affected },
-		ErrLine:   scriptErrLine,
+		Affected: func() int64 {
+			if batch.changesRows && !batch.counted {
+				// For example, a procedure has "SET NOCOUNT ON", or it's a TRUNCATE.
+				return dialect.RowsAffectedUnsupported
+			}
+			return batch.affected
+		},
+		ErrLine: scriptErrLine,
+	}
+}
+
+// mayChangeRows returns true if the first statement of stmt, which is a batch, can change
+// rows. The others aren't checked.
+func mayChangeRows(stmt sqlsplit.Stmt) bool {
+	switch stmt.Verb {
+	case "DELETE", "INSERT", "MERGE", "TRUNCATE":
+		return true
+	case "EXEC", "EXECUTE", "UPDATE":
+		// "EXECUTE AS USER = 'a'" and "UPDATE STATISTICS t" can't. After a WITH, the
+		// first token isn't the verb.
+		toks := batchTokens(stmt.Text)
+		return len(toks) < 2 || !strings.EqualFold(toks[0], stmt.Verb) ||
+			(!strings.EqualFold(toks[1], "AS") && !strings.EqualFold(toks[1], "STATISTICS"))
+	default:
+		return false
 	}
 }
 
@@ -127,14 +152,20 @@ func scriptErrLine(stmt sqlsplit.Stmt, err error) int {
 // batchTokens returns the tokens of batch, other than comments and any semicolons that
 // it starts with.
 func batchTokens(batch string) []string {
+	toks, _ := tokens(batch) // For a script, an error isn't possible: the splitter has already read it.
+	return toks
+}
+
+// tokens is like batchTokens, but can return an error, such as for an unterminated quote.
+func tokens(batch string) ([]string, error) {
 	toks, err := sqlsplit.Tokens(batch, sqlsplit.SQLServer())
 	if err != nil {
-		return nil // Not possible, because the splitter has already read it.
+		return nil, errz.Err(err)
 	}
 	for len(toks) > 0 && toks[0] == ";" {
 		toks = toks[1:]
 	}
-	return toks
+	return toks, nil
 }
 
 // isLineOfBatch returns true if the line number of an error is known to be that of the

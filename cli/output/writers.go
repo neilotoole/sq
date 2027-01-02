@@ -76,12 +76,13 @@ type RecordInsertWriter interface {
 // RecordInsertWriter outputs the results of the "sq --insert" mechanism, which
 // pipes the results (records) of a query to a destination source/table.
 type StmtExecWriter interface {
-	// StmtExecuted writes SQL statement execution details.
+	// StmtExecuted writes SQL statement execution details. Arg affected is the
+	// number of rows affected, or dialect.RowsAffectedUnsupported if it's unknown.
 	StmtExecuted(ctx context.Context, target *source.Source, affected int64, elapsed time.Duration) error
 
 	// ScriptExecuted writes the execution details of a script of stmts
-	// statements. Arg affected is the total number of rows affected. If it's
-	// dialect.RowsAffectedUnsupported, it's left out.
+	// statements. Arg affected is the total number of rows affected, or
+	// dialect.RowsAffectedUnsupported if it's unknown.
 	ScriptExecuted(ctx context.Context, target *source.Source, stmts int, affected int64,
 		elapsed time.Duration) error
 }
@@ -162,13 +163,19 @@ type UpdateInfo struct {
 	// Latest is the latest known sq release, or empty if unknown.
 	Latest string
 
-	// Off is the reason that automatic update checks are off, or empty if
-	// they're on. It doesn't depend on whether --check is set, or on the output
-	// format.
-	Off string
-
 	// Hint is how to upgrade sq for the way it was installed, or empty.
 	Hint string
+
+	// Blocked is why sq can't look up the latest release by itself, although
+	// Notify is true. It's empty if it can, or if Notify is false. It doesn't
+	// depend on whether --check is set, or on the output format.
+	Blocked string
+
+	// Notify is true if the user has turned on notices about new releases.
+	Notify bool
+
+	// Check is true for "sq version --check".
+	Check bool
 }
 
 // VersionWriter prints the CLI version.
@@ -274,6 +281,7 @@ type Writers struct {
 	SQL      SQLWriter
 	Keyring  KeyringWriter
 	Theme    ThemeWriter
+	Tbl      TblWriter
 }
 
 // KeyringRef is one row of "sq config keyring ls" output. Each row

@@ -36,7 +36,7 @@ func BenchmarkExecTableDiff(b *testing.B) {
 		Colors:      diffdoc.NewColors(),
 		Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(th.Context)),
 	}
-	cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+	cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines, false)
 
 	b.ReportAllocs()
 	b.ResetTimer()

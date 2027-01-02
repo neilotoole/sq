@@ -253,7 +253,8 @@ var reIdxQuotedCol = regexp.MustCompile(`^'"((?:[^"]|"")*)"'$`)
 // getSourceMetadata builds a *metadata.Source for src using db.
 // When noSchema is true, column-level metadata is skipped for each table
 // (used by "sq inspect --overview").
-func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool) (*metadata.Source, error) {
+func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	md := &metadata.Source{
 		Handle:   src.Handle,
 		Location: src.Location,
@@ -303,7 +304,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	}
 
 	// Enumerate tables and views in the current schema.
-	tblMetas, err := getSchemaTableMetadata(ctx, db, schema)
+	tblMetas, err := getSchemaTableMetadata(ctx, db, schema, counts)
 	if err != nil {
 		return nil, err
 	}
@@ -356,7 +357,8 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 }
 
 // getSchemaTableMetadata returns metadata for every table/view in schemaName.
-func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) ([]*metadata.Table, error) {
+func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string, counts driver.RowCounts,
+) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
 	rows, err := db.QueryContext(ctx, stmtTables, schemaName, schemaName)
@@ -415,6 +417,10 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 		applyGeneratedColumns(tbl.Columns, generatedCols[tbl.Name])
 	}
 
+	if counts == driver.NoRowCounts {
+		return tables, nil
+	}
+
 	rowCounts, err := getTableRowCounts(ctx, db, tables, countNames)
 	if err != nil {
 		return nil, err
@@ -429,8 +435,10 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 // getTableMetadata returns metadata for a single named table in db.
 //
 // countName is the table's name as a query names it, by which its rows are
-// counted, so that the count fails as the query does.
+// counted, so that the count fails as the query does. That's also so if counts
+// is driver.NoRowCounts, although no rows are counted.
 func getTableMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName, countName string,
+	counts driver.RowCounts,
 ) (_ *metadata.Table, err error) {
 	tbl := &metadata.Table{
 		Name:   tblName,
@@ -487,8 +495,14 @@ LIMIT 1`
 	// Fetch row count by the name a query uses, so that it counts the table
 	// the query reads, such as a temp table that shadows the table in
 	// schemaName, and fails if the query does.
-	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+countName).
-		Scan(&tbl.RowCount); err != nil {
+	countQuery := "SELECT COUNT(*) FROM " + countName
+	if counts == driver.NoRowCounts {
+		// This doesn't read the table, or run the query of a view, but DuckDB
+		// still looks up the name. It returns no rows.
+		countQuery = "SELECT 1 FROM " + countName + " LIMIT 0"
+	}
+	err = db.QueryRowContext(ctx, countQuery).Scan(&tbl.RowCount)
+	if err != nil && (counts == driver.WithRowCounts || !errors.Is(err, sql.ErrNoRows)) {
 		return nil, errw(err)
 	}
 
@@ -1027,19 +1041,20 @@ func parseDuckDBIndexExpressions(s string) []string {
 // the parallel element of countNames. The returned slice is parallel to
 // tables. Each table is queried individually so that a
 // race with concurrent DROP TABLE in another session (common during parallel
-// test runs that share a fixture file) just yields a 0 count for that table
-// rather than failing the whole metadata fetch.
+// test runs that share a fixture file) just yields a nil count, unknown, for
+// that table rather than failing the whole metadata fetch. So does a view that
+// reads a table that was dropped.
 //
 // The fallback uses the typed *driver.NotExistError, so any catalog-level
 // "does not exist" error that errw recognizes (Table, View, Schema) is
-// coerced to a zero row count. A concurrent schema drop is therefore
+// treated as an unknown row count. A concurrent schema drop is therefore
 // also swallowed, which is acceptable for the parallel-test scenario this
 // guards. Errors not recognized by errw (e.g. column not found, syntax
 // errors, connection failures) surface unchanged.
 func getTableRowCounts(ctx context.Context, db sqlz.DB, tables []*metadata.Table, countNames []string,
-) ([]int64, error) {
+) ([]*int64, error) {
 	log := lg.FromContext(ctx)
-	counts := make([]int64, len(tables))
+	counts := make([]*int64, len(tables))
 	for i, tbl := range tables {
 		q := "SELECT COUNT(*) FROM " + countNames[i]
 		err := db.QueryRowContext(ctx, q).Scan(&counts[i])
@@ -1050,8 +1065,7 @@ func getTableRowCounts(ctx context.Context, db sqlz.DB, tables []*metadata.Table
 		wrapped := errw(err)
 		var nfe *driver.NotExistError
 		if errors.Is(err, sql.ErrNoRows) || errors.As(wrapped, &nfe) {
-			log.Debug("getTableRowCounts: table missing, treating count as 0",
-				"table", tbl.FQName, "err", err)
+			log.Warn("Row count is unknown", lga.Table, tbl.FQName, lga.Err, err)
 			continue
 		}
 		return nil, wrapped

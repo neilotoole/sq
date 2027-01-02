@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev5/cmd/inspect/inspect--table.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--table.schema.json",
   "title": "sq inspect @src.table --json",
   "description": "Table or view metadata.",
   "examples": [
@@ -130,9 +130,12 @@
       "minLength": 1
     },
     "row_count": {
-      "description": "row_count is the number of rows in the table. A value of -1 means the count is unknown: the driver didn't count the rows, for example because counting them would be too costly, or the count failed. The text table output shows an unknown count as an empty cell, the Markdown and HTML summaries omit it, and JSON and YAML output -1.",
-      "type": "integer",
-      "minimum": -1
+      "description": "row_count is the number of rows in the table. It is null if the count is unknown: the driver didn't count the rows, for example because counting them would be too costly, or the count failed. The text table output shows an unknown count as an empty cell, and the Markdown and HTML summaries omit it.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
     },
     "size": {
       "description": "size is the physical size of the table in bytes. Omitted if unavailable.",

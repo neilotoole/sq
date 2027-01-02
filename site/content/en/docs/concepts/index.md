@@ -4,7 +4,7 @@ description: What sq means by a source, handle, driver, schema and catalog.
 lead: ""
 draft: false
 images: []
-weight: 1040
+weight: 1050
 toc: true
 url: /docs/concepts
 aliases:
@@ -43,7 +43,7 @@ Learn more in the [sources](/docs/source) section.
 
 This is the [driver](#driver) type used to connect to the source,
 e.g. `postgres`, `sqlserver`, `clickhouse`, `csv`, etc. You can specify the type explicitly
-when invoking [`sq add`](/docs/cmd/add), but usually `sq` can [detect](/docs/detect/#driver-type)
+when invoking [`sq add`](/docs/cmd/add), but usually `sq` can [detect](/docs/source/detect/#driver-type)
 the driver automatically.
 
 ### Location

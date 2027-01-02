@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
 // propSessionID is the connection property that names the session of a statement.
@@ -215,8 +216,8 @@ func (c *connector) longPoll(ctx context.Context, job *bigquery.Job) {
 
 // childrenAffected returns the number of rows changed by the statements that job ran, such
 // as those of a BEGIN...END block. BigQuery reports it only for each of them. If it can't be
-// read, a warning is logged. Google's client isn't used, for the reason given at
-// connector.findQueryJob.
+// read, it returns dialect.RowsAffectedUnsupported, and logs a warning. Google's client isn't
+// used, for the reason given at connector.findQueryJob.
 func (c *connector) childrenAffected(ctx context.Context, job *bigquery.Job) (affected int64) {
 	call := c.rest.Jobs.List(job.ProjectID()).
 		ParentJobId(job.ID()).
@@ -229,7 +230,7 @@ func (c *connector) childrenAffected(ctx context.Context, job *bigquery.Job) (af
 		if err != nil {
 			lg.FromContext(ctx).Warn("Can't tell how many rows BigQuery job changed",
 				logJobID, job.ID(), lga.Err, errw(err))
-			return 0
+			return dialect.RowsAffectedUnsupported
 		}
 		for _, child := range page.Jobs {
 			if child.Statistics != nil && child.Statistics.Query != nil {

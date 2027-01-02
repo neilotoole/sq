@@ -50,6 +50,11 @@ func TestOracleGroupAliasHint(t *testing.T) {
 		require.NotErrorAs(t, err, &fe, q)
 	}
 
+	// An alias renders as its aggregate, which every version accepts.
+	sink, err = th.QuerySLQ(query+"having(.n > $limit)", map[string]any{"limit": "40"})
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 5)
+
 	if th.DBSemverAtLeast(src.Handle, "v23.0.0") {
 		return
 	}
@@ -60,10 +65,11 @@ func TestOracleGroupAliasHint(t *testing.T) {
 	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
 	require.NotErrorAs(t, err, &fe)
 
-	// Keep the driver error available and don't include bound values.
+	// Keep the driver error available and don't include bound values. SLQ doesn't
+	// match N to the alias n, so the HAVING has the name as it's written.
 	version, err := th.Open(src).DBSemver(th.Context)
 	require.NoError(t, err)
-	_, err = th.QuerySLQ(query+"having(.n > $limit)", map[string]any{"limit": "123456789"})
+	_, err = th.QuerySLQ(query+"having(.N > $limit)", map[string]any{"limit": "123456789"})
 	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
 	require.ErrorIs(t, err, errors.ErrUnsupported)
 	require.ErrorAs(t, err, &fe)
@@ -80,8 +86,8 @@ func TestOracleGroupAliasHint(t *testing.T) {
 	for _, q := range []string{
 		query + "having(.N > 40)",
 		query + "having(_abs(.n) > 40)",
-		src.Handle + `.payment | .customer_id, count:n, "HAVING \"N\" > 40":txt | group_by(.customer_id) | having(.n > 40)`,
-		src.Handle + ".payment | 1:g, 2:G, count:n | group_by(.g) | having(.n > 40)",
+		src.Handle + `.payment | .customer_id, count:n, "HAVING \"N\" > 40":txt | group_by(.customer_id) | having(.N > 40)`,
+		src.Handle + ".payment | 1:g, 2:G, count:n | group_by(.g) | having(.N > 40)",
 	} {
 		_, err = th.QuerySLQ(q, nil)
 		require.ErrorAs(t, err, &fe, q)
@@ -112,12 +118,12 @@ func TestOracleGroupAliasPosition(t *testing.T) {
 		query, clause string
 		rows          int
 	}{
-		{".staff_id:k, count:n | group_by(.staff_id) | having(sum(.k) > 2 && .k > 0)", "HAVING", 2},
-		{".staff_id, rownum():rn, count:n | group_by(.staff_id) | having(.n > 1)", "HAVING", 2},
+		{".staff_id:k, count:n | group_by(.staff_id) | having(sum(.k) > 2 && .K > 0)", "HAVING", 2},
+		{".staff_id, rownum():rn, count:n | group_by(.staff_id) | having(.N > 1)", "HAVING", 2},
 		{"_abs(.staff_id):k, count:n | group_by(.k)", "GROUP BY", 2},
 		{"1:k, 2:K, .staff_id | group_by(.K, .staff_id) | .[0:] | .k", "GROUP BY", 2},
 		{`.customer_id, count:n, "FROM \"A\"                  AS \"B\"":txt | group_by(.customer_id) | ` +
-			"having(.n > 40) | .[0:3] | .customer_id", "HAVING", 3},
+			"having(.N > 40) | .[0:3] | .customer_id", "HAVING", 3},
 	} {
 		sink, err := th.QuerySLQ(payment+tc.query, nil)
 		if current {
@@ -474,6 +480,78 @@ func TestQuery_groupby(t *testing.T) {
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7992"),
 			},
+		},
+		{
+			// The having names the average, and not payment's column amount.
+			name:    "group_by/having-alias-of-aggregated-column",
+			in:      `@sakila | .payment | .staff_id, avg(.amount):amount | group_by(.staff_id) | having(.amount >= 4.2)`,
+			wantSQL: `SELECT "staff_id", avg("amount") AS "amount" FROM "payment" GROUP BY "staff_id" HAVING (avg("amount")) >= 4.2`,
+			override: driverMap{
+				drivertype.Pg:         `SELECT "staff_id", CAST(avg("amount") AS DOUBLE PRECISION) AS "amount" FROM "payment" GROUP BY "staff_id" HAVING (CAST(avg("amount") AS DOUBLE PRECISION)) >= 4.2`,
+				drivertype.MySQL:      "SELECT `staff_id`, CAST(avg(`amount`) AS DOUBLE) AS `amount` FROM `payment` GROUP BY `staff_id` HAVING `amount` >= 4.2",
+				drivertype.MSSQL:      `SELECT "staff_id", avg(CAST("amount" AS FLOAT)) AS "amount" FROM "payment" GROUP BY "staff_id" HAVING (avg(CAST("amount" AS FLOAT))) >= 4.2`,
+				drivertype.ClickHouse: "SELECT `staff_id`, avg(`payment`.`amount`) AS `amount` FROM `payment` GROUP BY `staff_id` HAVING `amount` >= 4.2",
+				drivertype.DuckDB:     `SELECT "staff_id", avg("amount") AS "amount" FROM "payment" GROUP BY "staff_id" HAVING "amount" >= 4.2`,
+				drivertype.Oracle:     `SELECT "STAFF_ID", CAST(avg("AMOUNT") AS BINARY_DOUBLE) AS "AMOUNT" FROM "PAYMENT" GROUP BY "STAFF_ID" HAVING (CAST(avg("AMOUNT") AS BINARY_DOUBLE)) >= 4.2`,
+				drivertype.BigQuery:   "SELECT `staff_id`, CAST(avg(`amount`) AS FLOAT64) AS `amount` FROM `payment` AS `sq_tbl_payment` GROUP BY `staff_id` HAVING `amount` >= 4.2",
+				drivertype.Databricks: "SELECT `staff_id`, coalesce(avg(`amount`), avg(`amount`) * CAST(NULL AS DOUBLE)) AS `amount` FROM `payment` GROUP BY `staff_id` HAVING (coalesce(avg(`amount`), avg(`amount`) * CAST(NULL AS DOUBLE))) >= 4.2",
+			},
+			mysqlAvgVersionSQL: true,
+			wantRecCount:       1,
+			sinkFns:            []SinkTestFunc{assertSinkCellString(0, 0, "2")},
+		},
+		{
+			// The average has the name of another column of payment.
+			name:         "group_by/having-alias-of-other-column",
+			in:           `@sakila | .payment | .staff_id, avg(.amount):customer_id | group_by(.staff_id) | having(.customer_id < 4.2)`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1")},
+		},
+		{
+			name:         "group_by/having-alias-before-projection",
+			in:           `@sakila | .payment | group_by(.staff_id) | having(.amount >= 4.2) | .staff_id, avg(.amount):amount`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2")},
+		},
+		{
+			name:         "group_by/having-alias-join",
+			in:           `@sakila | .payment:p | join(.customer:c, .customer_id) | .c.store_id, avg(.p.amount):amount | group_by(.c.store_id) | having(.amount >= 4.2)`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1")},
+		},
+		{
+			// The query doesn't say which table has amount.
+			name:         "group_by/having-alias-join-unknown-table",
+			in:           `@sakila | .payment:p | join(.customer:c, .customer_id) | .c.store_id, avg(.amount):amount | group_by(.c.store_id) | having(.amount >= 4.2)`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1")},
+		},
+		{
+			// No column has the alias. Postgres and SQL Server don't let a HAVING
+			// name one.
+			name:         "group_by/having-alias",
+			in:           `@sakila | .payment | .staff_id, count:n | group_by(.staff_id) | having(.n * 2 > 16000 && .n < 9000)`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1")},
+		},
+		{
+			name:         "group_by/having-alias-of-key-expression",
+			in:           `@sakila | .payment | .staff_id+10:customer_id, count:n | group_by(.staff_id) | having(.customer_id > 11)`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "12")},
+		},
+		{
+			name:         "group_by/having-alias-of-key",
+			in:           `@sakila | .payment | .staff_id:customer_id, count:n | group_by(.staff_id) | having(.customer_id == 2)`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2")},
+		},
+		{
+			// The group key wins over the average's alias.
+			name:         "group_by/having-key-named-as-alias",
+			in:           `@sakila | .payment | .staff_id, avg(.amount):staff_id | group_by(.staff_id) | having(.staff_id >= 2)`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2")},
 		},
 		{
 			// The having names the result column x, the count, which differs from

@@ -36,11 +36,18 @@ ClickHouse has no transactions by default, so if a statement fails, what ran bef
 small `INSERT` statements are slow: put many rows in each. A statement that takes over five minutes
 fails, unless the source's location has a longer `read_timeout`, such as `?read_timeout=1h`.
 
+If `sq` is interrupted during a write, it prints `canceled: the write may have been saved`. It asks the
+server to stop the statement, unless the source's location starts with `http://` or `https://`: the
+server can then go on with it in the background. Some of the rows can be saved, so check the table
+before you run the write again. For a script, `sq` prints only which statement was interrupted, such as
+`statement 2 interrupted (1 completed)`, but that statement may also have saved rows. `--insert` prints
+how many rows were written.
+
 ## Behavior notes (summary)
 
 - **Schema/catalog:** a ClickHouse "database" maps to `sq`'s [schema/catalog](https://sq.io/docs/concepts/#schema--catalog); use `--src.schema` when needed. It becomes the connection's current database, so native SQL and `schema()` follow it.
 - **New tables:** `sq` creates tables with the **MergeTree** engine. A table created by `--insert` has all columns `Nullable` and `ORDER BY tuple()` (no sorting key); `sq tbl copy` orders by the first `NOT NULL` column, else `tuple()`.
 - **Mutations:** `sq` maps updates to ClickHouse-style mutations; see docs.
-- **Row counts:** `sq inspect` shows an empty `ROWS` cell (`-1` in JSON and YAML) if ClickHouse doesn't report a count, as for most views and `Distributed` tables. To count the rows, run a query.
-- **Rows affected:** often reported as unsupported / `-1` for DML.
+- **Row counts:** `sq inspect` shows an empty `ROWS` cell (`null` in JSON and YAML) if ClickHouse doesn't report a count, as for most views and `Distributed` tables. To count the rows, run a query.
+- **Rows affected:** often reported as unsupported for DML (`null` in JSON).
 - **Types:** rich ClickHouse types may be coarsened to `sq`'s [kind system](https://sq.io/docs/concepts); see the mapping table on [sq.io](https://sq.io/docs/drivers/clickhouse/).

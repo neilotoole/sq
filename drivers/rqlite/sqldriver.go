@@ -92,7 +92,7 @@ type sqConn struct {
 // WriteParameterizedContext shadows that of *gorqlite.Connection, to use c.guard.
 func (c *sqConn) WriteParameterizedContext(ctx context.Context, stmts []gorqlite.ParameterizedStatement,
 ) (results []gorqlite.WriteResult, err error) {
-	err = c.guard.write(func() (err error) {
+	err = c.guard.write(ctx, func() (err error) {
 		results, err = c.Conn.WriteParameterizedContext(ctx, stmts)
 		return err
 	})
@@ -187,7 +187,7 @@ func (s *sqStmt) queryUnified(ctx context.Context, args []driver.NamedValue, str
 	}
 	if !isReadOnly(s.query) {
 		send := request
-		request = func() error { return s.guard.write(send) }
+		request = func() error { return s.guard.write(ctx, send) }
 	}
 	var err error
 	if strong {
@@ -259,7 +259,7 @@ func errNotUTF8(what string) error {
 func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
 	var res driver.Result
 	exec := func() error {
-		return s.guard.write(func() (err error) {
+		return s.guard.write(ctx, func() (err error) {
 			res, err = s.Stmt.ExecContext(ctx, args)
 			return err
 		})

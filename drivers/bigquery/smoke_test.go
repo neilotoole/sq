@@ -44,7 +44,7 @@ func TestBQSakila(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, grip.Close()) })
 
-	md, err := grip.SourceMetadata(ctx, false)
+	md, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	// Tests in other packages may be writing to the same dataset.
 	md.Tables = slices.DeleteFunc(md.Tables, func(tbl *metadata.Table) bool {
@@ -64,7 +64,8 @@ func TestBQSakila(t *testing.T) {
 			require.Positive(t, n, tbl.Name)
 			continue
 		}
-		rows += tbl.RowCount
+		require.NotNil(t, tbl.RowCount, tbl.Name)
+		rows += *tbl.RowCount
 		require.NotEmpty(t, tbl.PKCols(), tbl.Name)
 		if tbl.FK != nil {
 			fks += len(tbl.FK.Outgoing)

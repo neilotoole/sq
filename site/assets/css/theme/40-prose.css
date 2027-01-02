@@ -65,6 +65,50 @@
   font-size: var(--sq-text-small);
 }
 
+/* The releases on /docs/inspect/changelog. Each is a box that opens. Its summary has the version's
+   heading and a sentence on what changed, which stay visible when the box is closed. */
+.inspect-changelog details {
+  margin-block: 16px;
+}
+
+.inspect-changelog summary {
+  display: block;
+  position: relative;
+  padding: 16px 20px 16px 44px;
+  font-weight: inherit;
+}
+
+.inspect-changelog summary::before {
+  position: absolute;
+  top: 27px;
+  left: 20px;
+}
+
+.inspect-changelog summary h2 {
+  margin: 0;
+  font-size: 1.375rem;
+}
+
+.inspect-changelog summary p {
+  margin: 4px 0 0;
+}
+
+.inspect-changelog details > :not(summary) {
+  margin-inline: 20px;
+}
+
+.inspect-changelog details > summary + * {
+  margin-top: 1rem;
+}
+
+.inspect-changelog details > p + * {
+  margin-top: 1.15rem;
+}
+
+.inspect-changelog details > p + :is(h3, h4) {
+  margin-top: 2.25rem;
+}
+
 /* Tables: lines between the rows, and no box. */
 .sq-prose table {
   width: 100%;

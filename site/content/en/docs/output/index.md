@@ -4,7 +4,7 @@ description: Print sq results as text, JSON, CSV, Excel and more, or write them 
 lead: ""
 draft: false
 images: []
-weight: 1230
+weight: 1240
 toc: true
 url: /docs/output
 ---
@@ -142,6 +142,10 @@ file has a worksheet for each: `data`, `data2`, `data3` and so on.
 
 Dates and times in the file use Excel's own formats. To change them, see
 [Dates and times](#datetime).
+
+Excel allows 32,767 characters in a cell, and counts some characters, such as emoji, as two. If a
+value is longer, `sq` returns an error. Binary data is written as base64, so its limit is about
+24 KB.
 
 ### markdown
 
@@ -289,8 +293,8 @@ $ echo '[{"name":"alice","score":90}]' | sq .data --insert @sakila/sl3.score
 ```
 
 If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
-with `--ingest.driver`. For example, `sq` doesn't detect piped CSV or TSV data that has only one or
-two columns:
+with `--ingest.driver`. For example, `sq` doesn't detect piped CSV or TSV data that has only one
+column, or only two columns with fewer than three rows:
 
 ```shell
 $ printf 'name,score\nbob,85\n' |

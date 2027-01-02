@@ -161,6 +161,18 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 			}
 		}
 	}
+
+	tbl := proc.curSchema.tblDefs[0]
+	var boolCols []string
+	for _, col := range tbl.Cols {
+		if _, ok := proc.strBoolCols[col.Name]; ok && col.Kind == kind.Bool {
+			boolCols = append(boolCols, col.Name)
+		}
+	}
+	if err = driver.ConvertIngestBools(ctx, drvr, db, tbl.Name, boolCols); err != nil {
+		return err
+	}
+
 	if tx != nil {
 		// The tx ctx can't be canceled (see above), so tx.Commit won't refuse
 		// on ctx's behalf. Check ctx here so that a cancel that arrived while
@@ -369,6 +381,10 @@ type processor struct {
 
 	colNamesOrdered []string
 
+	// strBoolCols is the set of columns that were given a string while their
+	// kind was Bool.
+	strBoolCols map[string]struct{}
+
 	unwrittenObjVals []objectValueSet
 
 	// leadingEmpties is the count of unwritten objects, before those in
@@ -393,6 +409,7 @@ func newProcessor(flatten bool, decimals kind.DecimalRange) *processor {
 			kinds:     map[string]kind.Kind{},
 		},
 		schemaDirtyEntities: map[*entity]struct{}{},
+		strBoolCols:         map[string]struct{}{},
 	}
 }
 
@@ -761,6 +778,11 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 				return nil, err
 			}
 			vals[i] = val
+			if _, isStr := val.(string); isStr {
+				if col, colErr := tblDef.FindCol(colName); colErr == nil && col.Kind == kind.Bool {
+					p.strBoolCols[colName] = struct{}{}
+				}
+			}
 		}
 		insertions = append(insertions, newInsertion(tblDef.Name, colNames, vals))
 	}

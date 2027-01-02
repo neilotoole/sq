@@ -67,10 +67,13 @@ type Grip interface {
 	// SourceMetadata returns metadata about the Grip.
 	// If noSchema is true, schema details are not populated
 	// on the returned metadata.Source. Read settings through SQLDriver.DBProperties.
-	SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error)
+	// The counts arg says whether to get the row count of each table: see RowCounts.
+	// It has no effect if noSchema is true.
+	SourceMetadata(ctx context.Context, noSchema bool, counts RowCounts) (*metadata.Source, error)
 
-	// TableMetadata returns metadata for the specified table in the Grip.
-	TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error)
+	// TableMetadata returns metadata for the specified table in the Grip. The
+	// counts arg says whether to get the table's row count: see RowCounts.
+	TableMetadata(ctx context.Context, tblName string, counts RowCounts) (*metadata.Table, error)
 
 	// DBSemver returns the version sq generates SQL for as a canonical semver
 	// string (e.g. "v8.0.36"). See SQLDriver.DBSemver.
@@ -79,6 +82,28 @@ type Grip interface {
 	// Close is invoked to close and release any underlying resources.
 	Close() error
 }
+
+// RowCounts says whether [Grip.SourceMetadata] and [Grip.TableMetadata] get
+// row counts.
+type RowCounts bool
+
+const (
+	// WithRowCounts gets the row count of each table. Many databases have to
+	// read the whole table, or run the query of a view, to count its rows. A
+	// count that isn't known is nil: see [metadata.Table.RowCount].
+	WithRowCounts RowCounts = true
+
+	// NoRowCounts doesn't count any rows. Each table's RowCount is nil, unknown,
+	// even if the database has the count at hand. All other metadata is the same
+	// as with WithRowCounts, with one exception: if a table or view can't be
+	// counted, WithRowCounts can return an error, or set [metadata.Table.Error] and
+	// leave out the columns, where NoRowCounts returns its metadata. One that
+	// doesn't exist is still a [NotExistError].
+	//
+	// Getting the other metadata can still run the query of a view. SQLite has to,
+	// to find the kind of a column that has no declared type, such as sum(x).
+	NoRowCounts RowCounts = false
+)
 
 // DefaultQualifyTable implements [Grip.QualifyTable] for a source src whose
 // database has the dialect dia, and needs only the overrides in a name.

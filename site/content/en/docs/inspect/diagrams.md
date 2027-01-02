@@ -47,12 +47,14 @@ If a foreign key points to a table in another schema, the diagram leaves it out.
 
 ## SVG and PNG
 
-`svg-erd` and `png-erd` draw the same image. `sq` has the drawing engine,
-[Graphviz](https://graphviz.org), built in. So you don't need to install anything, and it works
+`svg-erd` and `png-erd` draw the same diagram. `sq` has the drawing engine,
+[zuzu](https://github.com/xo/zuzu), built in. So you don't need to install anything, and it works
 offline.
 
 Each box is a table or a view, with its columns, their types, and `PK` or `FK` for keys. Each line is
-a foreign key. Views don't have foreign keys, so nothing connects to them.
+a foreign key, and joins the key columns of the two tables. If the key has more than one column, the
+line joins one column of each table. A foreign key to the same table is a loop above it. Views don't
+have foreign keys, so nothing connects to them.
 
 ```shell
 $ sq inspect @sakila/pg -f svg-erd -o sakila.svg
@@ -60,11 +62,21 @@ $ sq inspect @sakila/pg -f svg-erd -o sakila.svg
 
 `sq` won't print a PNG to the terminal, so use `--output` (`-o`), or redirect the output to a file.
 
+`sq` has a font built in too. If a name has characters that the font lacks, such as Chinese or
+Japanese, `sq` uses your machine's fonts for them. If those fonts lack them too, `sq` leaves the
+characters out of the image, and prints a warning.
+
+An SVG doesn't include any fonts, so its text can look a little different from the PNG's, depending on
+the fonts of the machine that shows it. If a name has characters that the machine may not have a font
+for, share a PNG instead.
+
+If a name or type is longer than 1,000 characters, the diagram shows the start of it, followed by `…`.
+
 ## Mermaid
 
 [Mermaid](https://mermaid.js.org) is a text format for diagrams. With `mermaid-erd`, you can paste
 the output into a Markdown file, or into the [Mermaid live editor](https://mermaid.live). The layout
-is different from the SVG and PNG images, because Mermaid draws it instead of Graphviz.
+is different from the SVG and PNG images, because Mermaid draws it instead of `sq`.
 
 ```shell
 $ sq inspect @sakila/pg.actor -f mermaid-erd

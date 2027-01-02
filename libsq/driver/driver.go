@@ -381,6 +381,17 @@ type InsertConnPreparer interface {
 	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
 }
 
+// IngestBoolConverter is an optional interface implemented by a SQLDriver whose
+// boolean columns store a string such as "true" as text, instead of converting
+// it to a boolean. A document source's booleans are ingested as strings, and a
+// filter such as "where(.active == true)" doesn't match text.
+type IngestBoolConverter interface {
+	// ConvertIngestBools converts the text in the named boolean columns of tbl
+	// to booleans. Each text value is one that strconv.ParseBool accepts.
+	// Other values, including null and the empty string, stay as they are.
+	ConvertIngestBools(ctx context.Context, db sqlz.DB, tbl string, colNames []string) error
+}
+
 // ReadOnlyConflictDetector is an optional interface implemented by
 // drivers whose location syntax can explicitly demand write access,
 // contradicting a read-only request. The canonical example is DuckDB's
@@ -428,12 +439,18 @@ type ReadOnlyEscapeDetector interface {
 
 // QueryWriteDetector is an optional interface implemented by a driver that runs some
 // SQL as a query, although it can write, and that can't tell whether the write was
-// saved if the query is canceled. For example, that's so for BigQuery's CALL. If such a
+// saved if the query is canceled, or if sq is interrupted after the query. For example,
+// that's so for BigQuery's CALL, and for an INSERT ... RETURNING in Postgres. If such a
 // query is canceled, its error is a CanceledWriteError.
 type QueryWriteDetector interface {
-	// QueryMayWrite returns true if query, which can have more than one statement,
-	// isn't known to only read. It isn't run.
-	QueryMayWrite(query string) bool
+	// QueryMayWrite is called for a query that was canceled, or one that has completed. It
+	// returns true if query, which can have more than one statement, isn't known to only
+	// read. It isn't run.
+	//
+	// Arg started is true if the query had started to return its result, which is also so
+	// if it has completed. If it's false, the driver returned an error for the query. If
+	// that error always says whether the write was saved, QueryMayWrite can return false.
+	QueryMayWrite(query string, started bool) bool
 }
 
 // ReadOnlyReopener is an optional interface implemented by a driver whose

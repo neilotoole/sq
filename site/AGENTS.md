@@ -83,7 +83,7 @@ skips `examples/`, so the files stay byte-for-byte `sq` output.
 
 Keep historical excerpts and generated comparisons in
 [`inspect/changelog/`](content/en/docs/inspect/changelog/index.md) separate from the current
-examples. Follow the [release guide](../docs/RELEASING.md#updating-the-inspect-output-changelog)
+examples. Follow the [release guide](../docs/RELEASING.md#updating-the-inspect-changelog)
 when adding a release.
 
 ## Architecture
@@ -201,6 +201,9 @@ checksums in `scripts/install-lychee.sh` together. Rust and Cargo are not requir
 - Nightly ([`site-data-nightly.yml`](../.github/workflows/site-data-nightly.yml), 07:00 UTC)
   regenerates `site/data/github.toml`; a push triggers Site CI only (no deploy).
   Requires `SITE_DATA_PUSH_TOKEN` (admin PAT with Contents read/write).
+- Hourly ([`site-link-cards.yml`](../.github/workflows/site-link-cards.yml)) updates the data for
+  the [cards on GitHub links](#cards-on-github-links), on the `site-link-hovercard` branch. It
+  doesn't deploy the site.
 
 **Third-party scripts and CSP:** when adding scripts in
 [`layouts/partials/head/custom-head.html`](layouts/partials/head/custom-head.html), update
@@ -346,6 +349,14 @@ the block has a syntax error, the build still succeeds, but the page shows the s
 error to the browser console. So look at each new diagram in the local site.
 
 To show the source instead, nest the block in a `markdown` block, as above.
+
+### Cards on GitHub links
+
+A link to a GitHub issue or PR, in any public repo, shows a preview card when a reader hovers over
+it or tabs to it. Write an ordinary Markdown link. A new link gets its card within a few hours of
+reaching `master`. [`link-hovercard`](https://github.com/neilotoole/link-hovercard) shows the cards,
+and `assets/js/link-cards.js` sets it up. See [GitHub link cards](README.md#github-link-cards) for
+where the data comes from.
 
 ### Asciinema Terminal Recordings
 

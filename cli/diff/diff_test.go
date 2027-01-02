@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,8 +17,10 @@ import (
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/colorz"
+	"github.com/neilotoole/sq/libsq/core/datasize"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
@@ -762,6 +766,174 @@ func runSQLiteDiffOpts(t *testing.T, opts map[string]any,
 	return got, err
 }
 
+// TestDiff_Data_TextMultilineValue verifies that the text format prints every
+// line of a row that has a value with newlines, each with the row's prefix, and
+// that the rows after it are still the right ones.
+func TestDiff_Data_TextMultilineValue(t *testing.T) {
+	const (
+		ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT, w TEXT)`
+		// The column has another name, so each table's rows are rendered on
+		// their own, with their own column widths.
+		ddlRenamed = `CREATE TABLE t (id INTEGER PRIMARY KEY, v2 TEXT, w TEXT)`
+		l123       = `'l1'||char(10)||'l2'||char(10)||'l3'`
+		insertLeft = `INSERT INTO t VALUES (1,'a','x'),(2,` + l123 + `,'x'),(3,'c','x'),(4,'d','x'),(5,'e','x')`
+	)
+
+	testCases := []struct {
+		name        string
+		insertRight string
+		want        []string
+	}{
+		{
+			name:        "multiline_context",
+			insertRight: `INSERT INTO t VALUES (1,'a','x'),(2,` + l123 + `,'x'),(3,'c','x'),(4,'D','x'),(5,'e','x')`,
+			want: []string{
+				"@@ -1,5 +1,5 @@",
+				" 1  a       x",
+				" 2  l1      x",
+				"    l2",
+				"    l3",
+				" 3  c       x",
+				"-4  d       x",
+				"+4  D       x",
+				" 5  e       x",
+			},
+		},
+		{
+			// The value has a different number of lines in each table, and one
+			// of the lines is empty. Rows are also removed and added.
+			name: "multiline_change",
+			insertRight: `INSERT INTO t VALUES (1,'a','x'),(2,'l1'||char(10)||char(10)||'l3'||char(10)||'l4','x'),` +
+				`(4,'d','x'),(5,'e','x'),(6,'m'||char(10)||'n','x')`,
+			want: []string{
+				"@@ -1,5 +1,5 @@",
+				" 1  a       x",
+				"-2  l1      x",
+				"-   l2",
+				"-   l3",
+				"-3  c       x",
+				"+2  l1      x",
+				"+",
+				"+   l3",
+				"+   l4",
+				" 4  d       x",
+				" 5  e       x",
+				"+6  m       x",
+				"+   n",
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		for name, ddlRight := range map[string]string{"same_columns": ddl, "renamed_column": ddlRenamed} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				got, err := runSQLiteDiff(t, ddl, ddlRight, insertLeft, tc.insertRight, "--format", "text")
+				require.Error(t, err)
+				require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+				lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+				require.Greater(t, len(lines), 2)
+				require.Equal(t, tc.want, lines[2:])
+			})
+		}
+	}
+}
+
+// TestDiff_Data_CSVMultilineValue verifies that the csv and tsv formats give
+// each line of a row the row's prefix, if a value has newlines. A line of a
+// value can itself start with "+" or "-".
+func TestDiff_Data_CSVMultilineValue(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT, w TEXT)`
+
+	got := map[string][]string{}
+	for _, format := range []string{"csv", "tsv"} {
+		out, err := runSQLiteDiff(t, ddl, ddl,
+			`INSERT INTO t VALUES (1,'l1'||char(10)||'+l2','x'),(2,'b'||char(10)||char(10)||'c','x'),(3,'d','x')`,
+			`INSERT INTO t VALUES (1,'l1'||char(10)||'+l2','x'),(2,'b'||char(10)||'-C','x'),(3,'d','x'),`+
+				`(4,'m'||char(10)||'n','x')`,
+			"--format", format)
+		require.Error(t, err)
+		require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		require.Greater(t, len(lines), 2)
+		got[format] = lines[2:]
+	}
+
+	want := []string{
+		"@@ -1,3 +1,4 @@",
+		` 1,"l1`,
+		` +l2",x`,
+		`-2,"b`,
+		`-`,
+		`-c",x`,
+		`+2,"b`,
+		`+-C",x`,
+		` 3,d,x`,
+		`+4,"m`,
+		`+n",x`,
+	}
+	require.Equal(t, want, got["csv"])
+	for i := range want[1:] {
+		want[i+1] = strings.ReplaceAll(want[i+1], ",", "\t")
+	}
+	require.Equal(t, want, got["tsv"])
+}
+
+// TestDiff_Data_TextColumnWidths verifies that the text format gives both sides
+// the same column widths if the tables have the same columns, so that a changed
+// value is easy to compare. If the columns differ, each side has its own widths.
+func TestDiff_Data_TextColumnWidths(t *testing.T) {
+	const (
+		ddl         = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT, w TEXT)`
+		ddlRenamed  = `CREATE TABLE t (id INTEGER PRIMARY KEY, v2 TEXT, w TEXT)`
+		insertLeft  = `INSERT INTO t VALUES (1,'a','x'),(2,'b','x')`
+		insertRight = `INSERT INTO t VALUES (1,'a','x'),(2,'wider','x')`
+	)
+
+	testCases := []struct {
+		name     string
+		ddlRight string
+		want     []string
+	}{
+		{
+			name:     "same_columns",
+			ddlRight: ddl,
+			want:     []string{" 1  a      x", "-2  b      x", "+2  wider  x"},
+		},
+		{
+			name:     "renamed_column",
+			ddlRight: ddlRenamed,
+			want:     []string{" 1  a  x", "-2  b  x", "+2  wider  x"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiff(t, ddl, tc.ddlRight, insertLeft, insertRight, "--format", "text")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+			lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+			require.Greater(t, len(lines), 3)
+			require.Equal(t, tc.want, lines[3:])
+		})
+	}
+}
+
+// TestDiff_Data_TextLongValue verifies that the text format prints a row that's
+// longer than the scan buffer limit, and the rows after it. The writer used to
+// read the rendered rows with a scanner, which stopped at such a row.
+func TestDiff_Data_TextLongValue(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`
+	long := strings.Repeat("z", 9000)
+	got, err := runSQLiteDiffOpts(t,
+		map[string]any{scannerz.OptScanBufLimit.Key(): datasize.MustParseString("8KB")}, ddl, ddl,
+		`INSERT INTO t VALUES (1,'a'),(2,'`+long+`'),(3,'c')`,
+		`INSERT INTO t VALUES (1,'a'),(2,'`+long+`'),(3,'C')`,
+		"--format", "text")
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+	require.Contains(t, got, "\n 1  a\n 2  "+long+"\n-3  c\n+3  C\n")
+}
+
 // TestDiff_Data_NoColorFragments verifies that a data diff larger than
 // 32 KiB leaves no fragments of color sequences at the start of lines when
 // the output is not a color terminal (issue #1780). The text, csv and tsv
@@ -1067,7 +1239,8 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 			},
 		},
 		{
-			// In json, each record is several lines, which the headers count.
+			// In json, each record is several lines, which the headers count,
+			// so the headers also give the rows.
 			name:   "hidden_and_visible_apart_json",
 			format: "json",
 			insertRight: insert + strings.Join([]string{
@@ -1075,7 +1248,22 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 				val("4", "d", "100"), val("5", "e", "200"), val("6", "f", "100"),
 			}, ", "),
 			lines:       "3",
-			wantHeaders: []string{"@@ -2,7 +2,7 @@", "@@ -5,7 +5,7 @@"},
+			wantHeaders: []string{"@@ -2,7 +2,7 @@ row 2", "@@ -5,7 +5,7 @@ row 5"},
+		},
+		{
+			// Row 3 is removed, so the row numbers after it differ.
+			name:   "hidden_with_removed_and_added_json",
+			format: "json",
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "b", "100"),
+				val("4", "d", "100"), val("5", "e", "200"), val("6", "f", "100"), val("7", "g", "100"),
+			}, ", "),
+			lines: "3",
+			wantHeaders: []string{
+				"@@ -3,7 +2,0 @@ row 3 left",
+				"@@ -5,7 +5,7 @@ row 5 left, 4 right",
+				"@@ -6,0 +7,7 @@ row 6 right",
+			},
 		},
 		{
 			name: "hidden_with_removed_and_added",
@@ -1103,13 +1291,7 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 			)
 			require.Error(t, err)
 			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
-			var gotHeaders []string
-			for _, line := range strings.Split(got, "\n") {
-				if strings.HasPrefix(line, "@@") {
-					gotHeaders = append(gotHeaders, line)
-				}
-			}
-			require.Equal(t, tc.wantHeaders, gotHeaders)
+			require.Equal(t, tc.wantHeaders, parseHunkHeaders(got))
 			if tc.want != nil {
 				require.Equal(t, tc.want, diffDataLines(got))
 			}
@@ -1182,6 +1364,31 @@ func TestDiff_Data_ColoredRows(t *testing.T) {
 				require.Regexp(t, `(?m)^`+seq+content+` *`+seq+`$`, got)
 			}
 		})
+	}
+}
+
+// TestDiff_Data_ColoredHunkRows verifies that the rows in a hunk header have
+// the color of a hunk comment, in the first header of a group of rows and in
+// the later ones.
+func TestDiff_Data_ColoredHunkRows(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "1")
+
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`
+	got, err := runSQLiteDiffOpts(t, map[string]any{"monochrome": false}, ddl, ddl,
+		`INSERT INTO t VALUES (1, 'a'), (2, 'b')`,
+		`INSERT INTO t VALUES (1, 'A'), (2, 'B')`,
+		"--unified", "0", "--format", "json")
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+
+	const seq = `(\x1b\[[0-9;]+m)`
+	re := regexp.MustCompile(`(?m)^` + seq + `@@ .+ @@` + seq + seq + `( row \d)` + seq + `$`)
+	matches := re.FindAllStringSubmatch(got, -1)
+	require.Len(t, matches, 2)
+	for i, m := range matches {
+		require.Equal(t, fmt.Sprintf(" row %d", i+1), m[4])
+		require.NotEqual(t, m[1], m[3], "the rows should have their own color")
 	}
 }
 
@@ -2561,9 +2768,11 @@ func TestDiff_Data_MissingTable(t *testing.T) {
 }
 
 // TestDiff_Data_HunkHeaderCounts verifies the unified-diff hunk headers that
-// the native text and csv writers emit, against the exact headers GNU diff
-// produces for the same line sequences (one line per row). The expected values
-// were generated with "diff -U<n>" over files with one line per row.
+// the formats with one line per row emit, against the exact headers GNU diff
+// produces for the same line sequences. The expected values were generated with
+// "diff -U<n>" over files with one line per row. In these formats, the line
+// numbers are row numbers, so the headers don't also give the rows. For the
+// other formats, see TestDiff_Data_HunkHeaderRows.
 //
 // With key-aligned diffs, an ADDED pair (Rec1()==nil) contributes zero lines to
 // the left side and one to the right; a REMOVED pair is the inverse. The header
@@ -2572,9 +2781,9 @@ func TestDiff_Data_MissingTable(t *testing.T) {
 // line 1 is "-1,0", and an empty side is "0,0". Tools such as patch(1) place
 // the change using that start, so an off-by-one there misplaces the row.
 //
-// These cases each produce a single hunk. With multiple hunks, the left start
-// line drifts once the sides have different row counts (a known limitation,
-// tracked separately), so exact headers aren't asserted for that shape.
+// The cases whose sides have different row counts each produce a single hunk.
+// With multiple hunks, the left start line then drifts (a known limitation,
+// tracked in #1390), so exact headers aren't asserted for that shape.
 func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 	const tbl = "items"
 
@@ -2615,6 +2824,12 @@ func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 			want:        []string{"@@ -2 +2 @@"},
 		},
 		{
+			name:        "separate_changes",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e'),(6,'f'),(7,'g')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'A'),(2,'b'),(3,'C'),(4,'d'),(5,'E'),(6,'f'),(7,'g')`,
+			want:        []string{"@@ -1 +1 @@", "@@ -3 +3 @@", "@@ -5 +5 @@"},
+		},
+		{
 			// A changed row and an added row in one hunk, with context.
 			name:        "mixed_with_context",
 			unified:     1,
@@ -2624,7 +2839,7 @@ func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 		},
 	}
 
-	for _, format := range []string{"text", "csv"} {
+	for _, format := range []string{"text", "csv", "tsv", "jsonl"} {
 		t.Run(format, func(t *testing.T) {
 			for _, tc := range testCases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -2634,6 +2849,320 @@ func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDiff_Data_HunkHeaderRows verifies the hunk headers of the formats that
+// don't print one line per row. The numbers count lines, as in any unified
+// diff, and the text after them gives the table rows that the hunk shows. See
+// issue #1855.
+func TestDiff_Data_HunkHeaderRows(t *testing.T) {
+	const sevenRows = `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e'),(6,'f'),(7,'g')`
+
+	testCases := []struct {
+		name        string
+		format      string
+		unified     int
+		leftInsert  string
+		rightInsert string
+		want        []string
+	}{
+		{
+			name:        "separate_changes",
+			format:      "json",
+			leftInsert:  sevenRows,
+			rightInsert: `INSERT INTO "items" VALUES (1,'A'),(2,'b'),(3,'C'),(4,'d'),(5,'E'),(6,'f'),(7,'g')`,
+			want:        []string{"@@ -4 +4 @@ row 1", "@@ -6 +6 @@ row 3", "@@ -8 +8 @@ row 5"},
+		},
+		{
+			name:        "separate_changes",
+			format:      "yaml",
+			leftInsert:  sevenRows,
+			rightInsert: `INSERT INTO "items" VALUES (1,'A'),(2,'b'),(3,'C'),(4,'d'),(5,'E'),(6,'f'),(7,'g')`,
+			want:        []string{"@@ -2 +2 @@ row 1", "@@ -4 +4 @@ row 3", "@@ -6 +6 @@ row 5"},
+		},
+		{
+			name:        "separate_changes",
+			format:      "markdown",
+			leftInsert:  sevenRows,
+			rightInsert: `INSERT INTO "items" VALUES (1,'A'),(2,'b'),(3,'C'),(4,'d'),(5,'E'),(6,'f'),(7,'g')`,
+			want:        []string{"@@ -3 +3 @@ row 1", "@@ -5 +5 @@ row 3", "@@ -7 +7 @@ row 5"},
+		},
+		{
+			// Adjacent changed rows are one group of rows, but the unchanged
+			// lines between the changes split it into two text hunks. Each has
+			// a header with its own row.
+			name:        "adjacent_changes",
+			format:      "json",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'B'),(3,'C')`,
+			want:        []string{"@@ -5 +5 @@ row 2", "@@ -8 +8 @@ row 3"},
+		},
+		{
+			// The context has the end of row 1 and the start of row 3.
+			name:        "context",
+			format:      "json",
+			unified:     3,
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'B'),(3,'c')`,
+			want:        []string{"@@ -5,7 +5,7 @@ rows 1-3"},
+		},
+		{
+			name:        "added_at_end",
+			format:      "yaml",
+			unified:     1,
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d')`,
+			want:        []string{"@@ -3 +3,5 @@ rows 2 left, 2-4 right"},
+		},
+		{
+			// With no context, the group of rows has no left row, so the hunk
+			// has the whole of the right side's document.
+			name:        "added_at_end_no_context",
+			format:      "markdown",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			want:        []string{"@@ -2,0 +3,3 @@ row 3 right"},
+		},
+		{
+			// The rows after a removed row have different numbers.
+			name:        "removed_then_changed",
+			format:      "markdown",
+			leftInsert:  sevenRows,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(3,'c'),(4,'d'),(5,'e'),(6,'F'),(7,'g')`,
+			want:        []string{"@@ -2,3 +1,0 @@ row 2 left", "@@ -8 +8 @@ row 6 left, 5 right"},
+		},
+		{
+			// XML leaves out a NULL value, so only the left side has a line in
+			// the hunk, but row 2 is in both tables.
+			name:        "value_to_null",
+			format:      "xml",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,NULL),(3,'c')`,
+			want:        []string{"@@ -6 +6 @@ row 2"},
+		},
+		{
+			// The value of row 2 has another line.
+			name:        "line_added_to_value",
+			format:      "yaml",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'||char(10)||'c'),(3,'d')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b'||char(10)||'c'||char(10)||'d'),(3,'d')`,
+			want:        []string{"@@ -6 +6 @@ row 2"},
+		},
+		{
+			name:       "right_empty",
+			format:     "html",
+			leftInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b')`,
+			want:       []string{"@@ -1,32 +0,0 @@ rows 1-2 left"},
+		},
+		{
+			name:        "left_empty",
+			format:      "xml",
+			rightInsert: `INSERT INTO "items" VALUES (1,'a')`,
+			want:        []string{"@@ -0,0 +1,7 @@ row 1 right"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name+"/"+tc.format, func(t *testing.T) {
+			got := runDiffHunkHeader(t, tc.format, "items", tc.unified, tc.leftInsert, tc.rightInsert)
+			require.Equal(t, tc.want, parseHunkHeaders(got))
+		})
+	}
+}
+
+// TestDiff_Data_HunkHeaderRows_compactXML verifies that the "<records>" line
+// isn't counted as part of row 1. If it were, a first row that's only in one
+// table would look like a row in both, with a line changed.
+func TestDiff_Data_HunkHeaderRows_compactXML(t *testing.T) {
+	// Without a primary key, all the rows are in one group.
+	const (
+		ddl      = `CREATE TABLE t (id INTEGER, name TEXT)`
+		twoRows  = `INSERT INTO t VALUES (1, 'a'), (2, 'b')`
+		firstRow = `INSERT INTO t VALUES (9, 'x'), (1, 'a'), (2, 'b')`
+	)
+
+	testCases := []struct {
+		name, left, right, want string
+	}{
+		{name: "added", left: twoRows, right: firstRow, want: "@@ -3 +3 @@ row 1 right"},
+		{name: "removed", left: firstRow, right: twoRows, want: "@@ -3 +3 @@ row 1 left"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiffOpts(t, map[string]any{"compact": true}, ddl, ddl, tc.left, tc.right,
+				"--unified", "0", "--format", "xml")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+			require.Equal(t, []string{tc.want}, parseHunkHeaders(got))
+		})
+	}
+}
+
+// TestDiff_Data_ApplyPatch verifies that the diff of two tables, applied to the
+// left table's output in the same format, gives the right table's output. So
+// each hunk header must have the right line counts, and there must be one
+// wherever the diff skips lines. See issue #1855.
+//
+// The diffs have the default number of context lines. With none, they don't
+// all apply: see "Known limitations" in README.md. Formats text, csv and tsv
+// aren't tested, because text pads its columns to fit the rows of each hunk,
+// and the diff leaves out the header row of csv and tsv.
+func TestDiff_Data_ApplyPatch(t *testing.T) {
+	const (
+		ddl    = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, city TEXT, note TEXT)`
+		numRow = 20
+	)
+	formats := []string{"json", "yaml", "markdown", "html", "xml", "jsonl", "jsona"}
+
+	// insert returns the statement that inserts rows 1 to last, except those
+	// in omit, with a different name for those in change.
+	insert := func(last int, omit, change []int) string {
+		var vals []string
+		for id := 1; id <= last; id++ {
+			if slices.Contains(omit, id) {
+				continue
+			}
+			name := fmt.Sprintf("name%d", id)
+			if slices.Contains(change, id) {
+				name = strings.ToUpper(name)
+			}
+			vals = append(vals, fmt.Sprintf("(%d, '%s', 'city%d', 'line%d\n@@ -1 +1 @@')", id, name, id, id))
+		}
+		return "INSERT INTO t VALUES " + strings.Join(vals, ", ")
+	}
+
+	testCases := []struct {
+		name        string
+		insertRight string
+	}{
+		{name: "changed_middle", insertRight: insert(numRow, nil, []int{10})},
+		{name: "changed_nearby", insertRight: insert(numRow, nil, []int{9, 11})},
+		{name: "changed_first", insertRight: insert(numRow, nil, []int{1})},
+		{name: "changed_last", insertRight: insert(numRow, nil, []int{numRow})},
+		{name: "added_at_end", insertRight: insert(numRow+2, nil, nil)},
+		{name: "removed", insertRight: insert(numRow, []int{7}, nil)},
+		{name: "removed_and_changed", insertRight: insert(numRow+1, []int{3, 15}, []int{5, 14, 18})},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+			newSrc := func(name, insertStmt string) source.Source {
+				src := source.Source{
+					Handle:   "@test_" + name,
+					Location: location.Parse(drivertype.SQLite, "sqlite3://"+filepath.Join(dir, name+".db")),
+				}
+				th.ExecSQL(&src, ddl)
+				th.ExecSQL(&src, insertStmt)
+				return src
+			}
+			left := newSrc("left", insert(numRow, nil, nil))
+			right := newSrc("right", tc.insertRight)
+			output := func(t *testing.T, args ...string) (string, error) {
+				t.Helper()
+				tr := testrun.New(th.Context, t, nil).Hush().Add(left, right)
+				err := tr.Exec(args...)
+				return tr.Out.String(), err
+			}
+
+			for _, format := range formats {
+				t.Run(format, func(t *testing.T) {
+					before, err := output(t, "--format", format, left.Handle+".t")
+					require.NoError(t, err)
+					want, err := output(t, "--format", format, right.Handle+".t")
+					require.NoError(t, err)
+
+					patch, err := output(t, "diff", "--data", "--stop", "0", "--format", format,
+						left.Handle+".t", right.Handle+".t")
+					require.Error(t, err)
+					require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+
+					require.Equal(t, want, applyPatch(t, before, patch), "diff:\n%s", patch)
+				})
+			}
+		})
+	}
+}
+
+var hunkHeaderRegexp = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@`)
+
+// applyPatch applies a unified diff to text, and returns the result. It works
+// as patch(1) does: it reads as many lines of each hunk as the hunk's header
+// says, and replaces the hunk's old lines where it finds them, as close as
+// possible to the header's start line, but after the previous hunk. (The start
+// lines in sq's diffs aren't exact.) It fails the test if the header's counts
+// don't match the lines that follow, or if text doesn't have the old lines.
+func applyPatch(t *testing.T, text, patch string) string {
+	t.Helper()
+
+	count := func(s string) int {
+		if s == "" {
+			return 1 // The count is omitted if it's one.
+		}
+		n, err := strconv.Atoi(s)
+		require.NoError(t, err)
+		return n
+	}
+
+	src := strings.SplitAfter(text, "\n")
+	lines := strings.SplitAfter(strings.TrimSuffix(patch, "\n"), "\n")
+	require.Greater(t, len(lines), 2)
+	require.True(t, strings.HasPrefix(lines[0], "--- "), lines[0])
+	require.True(t, strings.HasPrefix(lines[1], "+++ "), lines[1])
+	lines[len(lines)-1] += "\n"
+	lines = lines[2:]
+
+	var (
+		out   strings.Builder
+		pos   int // The index in src of the first line that isn't in out yet.
+		drift int // How far the previous hunk was from its start line.
+	)
+	for len(lines) > 0 {
+		header := lines[0]
+		lines = lines[1:]
+		m := hunkHeaderRegexp.FindStringSubmatch(header)
+		require.NotNil(t, m, "expected a hunk header, but got: %s", header)
+
+		var oldLines, newLines []string
+		for count1, count2 := count(m[2]), count(m[3]); len(oldLines) < count1 || len(newLines) < count2; {
+			require.NotEmpty(t, lines, "hunk is shorter than its header says: %s", header)
+			line := lines[0]
+			lines = lines[1:]
+			switch line[0] {
+			case ' ':
+				oldLines = append(oldLines, line[1:])
+				newLines = append(newLines, line[1:])
+			case '-':
+				oldLines = append(oldLines, line[1:])
+			case '+':
+				newLines = append(newLines, line[1:])
+			default:
+				require.Fail(t, "hunk is shorter than its header says", "header: %sline: %s", header, line)
+			}
+		}
+
+		start, err := strconv.Atoi(m[1])
+		require.NoError(t, err)
+		want, at := start-1+drift, -1
+		for i := pos; i+len(oldLines) <= len(src); i++ {
+			if slices.Equal(src[i:i+len(oldLines)], oldLines) && (at < 0 || abs(i-want) < abs(at-want)) {
+				at = i
+			}
+		}
+		require.GreaterOrEqual(t, at, 0, "hunk doesn't match the text: %s", header)
+		drift = at - (start - 1)
+
+		out.WriteString(strings.Join(src[pos:at], ""))
+		out.WriteString(strings.Join(newLines, ""))
+		pos = at + len(oldLines)
+	}
+	out.WriteString(strings.Join(src[pos:], ""))
+	return out.String()
+}
+
+func abs(n int) int {
+	return max(n, -n)
 }
 
 // runDiffHunkHeader creates two SQLite databases with the given table and
@@ -2747,27 +3276,20 @@ func TestDiff_Data_QuotedTableNames(t *testing.T) {
 	require.Contains(t, out, "-11\n+21", "table %q not diffed", tblQuote)
 }
 
-// TestDiff_Source_ListedNotFound verifies that a source diff reports an error
-// (exit 2) when the source metadata lists a table, but the table can't be read
-// as it exists: its data query, or its table metadata, fails as not found.
-// Treating such a table as absent on both sides made the two sides compare
-// equal, so diff reported no differences and exited 0 without comparing the
-// table. See #1498 and #1563.
-//
-// The trigger here is a SQLite view whose underlying table was dropped: the
-// view is listed, but querying it fails with "no such table". That also fails
-// reading the source's metadata, which --overview compares. The original
-// trigger was a quoting bug in the data query (#1497), since fixed.
-func TestDiff_Source_ListedNotFound(t *testing.T) {
+// TestDiff_Source_UnreadableView verifies that a SQLite view whose underlying
+// table was dropped can be compared using its available metadata (#2482), but
+// that a data diff still reports the failed query rather than treating the
+// view as empty (#1498 and #1563).
+func TestDiff_Source_UnreadableView(t *testing.T) {
 	testCases := []struct {
 		name     string
 		flags    []string
-		wantView bool // the error names the view
+		wantExit int
 	}{
-		{name: "data", flags: []string{"--data"}, wantView: true},
-		{name: "schema", flags: []string{"--schema"}, wantView: true},
-		{name: "overview", flags: []string{"--overview"}},
-		{name: "default"},
+		{name: "data", flags: []string{"--data"}, wantExit: 2},
+		{name: "schema", flags: []string{"--schema"}},
+		{name: "overview", flags: []string{"--overview"}, wantExit: 1},
+		{name: "default", wantExit: 1},
 	}
 
 	for _, tc := range testCases {
@@ -2802,11 +3324,27 @@ func TestDiff_Source_ListedNotFound(t *testing.T) {
 			args = append(args, srcA.Handle, srcB.Handle)
 			err := tr.Exec(args...)
 			require.NoError(t, ctx.Err(), "diff must complete, not block")
-			require.Error(t, err, "listed table not found must not pass as no differences")
-			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
-			require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
-			if tc.wantView {
-				require.Contains(t, err.Error(), "broken")
+			if tc.wantExit == 0 {
+				require.NoError(t, err)
+				require.Empty(t, tr.OutString())
+			} else {
+				require.Error(t, err)
+				require.Equal(t, tc.wantExit, errz.ExitCode(err), "%v", err)
+				require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+				if tc.wantExit == 2 {
+					require.ErrorContains(t, err, "broken")
+				} else {
+					// The source handles and locations differ; this isn't a read error.
+					require.Contains(t, tr.OutString(), "@listed_a")
+					require.Contains(t, tr.OutString(), "@listed_b")
+				}
+			}
+			if tc.wantExit != 2 {
+				// Comparing a source to itself never fails on the unreadable view.
+				self := testrun.New(ctx, t, nil).Hush().Add(srcA)
+				selfArgs := append([]string{"diff"}, tc.flags...)
+				require.NoError(t, self.Exec(append(selfArgs, srcA.Handle, srcA.Handle)...))
+				require.Empty(t, self.OutString())
 			}
 		})
 	}
@@ -2919,6 +3457,53 @@ func TestDiff_Source_TableMissingOneSide(t *testing.T) {
 	}
 }
 
+// TestDiff_Source_DamagedVTab verifies that a SQLite virtual table that opens,
+// but fails when its rows are read, and a view of that table, fail a source diff
+// only if it compares rows or row counts. See #2482.
+func TestDiff_Source_DamagedVTab(t *testing.T) {
+	th := testh.New(t)
+	src := source.Source{
+		Handle:   "@damaged",
+		Location: location.Parse(drivertype.SQLite, "sqlite3://"+tu.TempFile(t, "damaged.db")),
+	}
+	for _, stmt := range []string{
+		"CREATE TABLE post (body TEXT)",
+		"CREATE VIRTUAL TABLE post_fts USING fts5(body, content='post')",
+		"CREATE VIEW a_post AS SELECT body FROM post_fts",
+		"DROP TABLE post",
+	} {
+		th.ExecSQL(&src, stmt)
+	}
+
+	testCases := []struct {
+		flag    string
+		wantErr string
+	}{
+		{flag: ""},
+		{flag: "--schema"},
+		{flag: "--overview"},
+		{flag: "--counts", wantErr: "row count is unknown for 2 tables: @damaged.a_post, @damaged.post_fts"},
+		{flag: "--data", wantErr: "no such table: main.post"},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.flag), func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Hush().Add(src)
+			args := []string{"diff", src.Handle, src.Handle}
+			if tc.flag != "" {
+				args = append(args, tc.flag)
+			}
+			err := tr.Exec(args...)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				require.Empty(t, tr.OutString())
+				return
+			}
+			require.ErrorContains(t, err, tc.wantErr)
+			require.Equal(t, 2, errz.ExitCode(err))
+		})
+	}
+}
+
 // TestDiff_Table_QueryableWithoutMeta verifies that a table data diff runs the
 // data queries even when neither side has table metadata, as long as the
 // relation can be queried. SQLite's sqlite_schema has no catalog entry of its
@@ -2969,32 +3554,32 @@ func TestDiff_Table_QueryableWithoutMeta(t *testing.T) {
 	}
 }
 
-// TestDiff_Table_ListedNotFound verifies that a table diff reports an error
-// when a named table is listed by its source's metadata, but its data query,
-// or its table metadata, fails as not found. Here the left table is a SQLite
-// view whose underlying table was dropped, and the right table exists but is
-// empty. Treating the view as empty would compare two empty sides and report
-// no differences, or in schema mode, report the right table as all added.
+// TestDiff_Table_UnreadableView verifies that a data diff reports an error
+// when a listed view's data query fails, rather than treating it as empty.
+// Schema comparisons use the view's known metadata and error (#2482). A row
+// count diff reports an error, because the view's count is unknown, not zero.
+// The other table exists but is empty.
 //
 // The view is named "Broken", and is also diffed as "broken" and "BROKEN":
 // SQLite resolves names case-insensitively, so each spelling names the same
 // listed view. See #1498 and #1563.
-func TestDiff_Table_ListedNotFound(t *testing.T) {
+func TestDiff_Table_UnreadableView(t *testing.T) {
 	testCases := []struct {
 		name     string
 		view     string
 		reversed bool     // the view is the right operand
 		flags    []string // nil means --data
+		wantExit int
 	}{
-		{name: "exact", view: "Broken"},
-		{name: "lower", view: "broken"},
-		{name: "upper", view: "BROKEN"},
-		{name: "lower_reversed", view: "broken", reversed: true},
-		{name: "lower_all", view: "broken", flags: []string{"--all"}},
-		{name: "default", view: "broken", flags: []string{}},
-		{name: "schema", view: "broken", flags: []string{"--schema"}},
-		{name: "schema_reversed", view: "broken", reversed: true, flags: []string{"--schema"}},
-		{name: "counts", view: "broken", flags: []string{"--counts"}},
+		{name: "exact", view: "Broken", wantExit: 2},
+		{name: "lower", view: "broken", wantExit: 2},
+		{name: "upper", view: "BROKEN", wantExit: 2},
+		{name: "lower_reversed", view: "broken", reversed: true, wantExit: 2},
+		{name: "lower_all", view: "broken", flags: []string{"--all"}, wantExit: 2},
+		{name: "default", view: "broken", flags: []string{}, wantExit: 1},
+		{name: "schema", view: "broken", flags: []string{"--schema"}, wantExit: 1},
+		{name: "schema_reversed", view: "broken", reversed: true, flags: []string{"--schema"}, wantExit: 1},
+		{name: "counts", view: "broken", flags: []string{"--counts"}, wantExit: 2},
 	}
 
 	for _, tc := range testCases {
@@ -3039,28 +3624,36 @@ func TestDiff_Table_ListedNotFound(t *testing.T) {
 			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
 			err := tr.Exec(args...)
 			require.NoError(t, ctx.Err(), "diff must complete, not block")
-			require.Error(t, err, "listed table not found must not pass as no differences")
-			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error")
-			require.Contains(t, err.Error(), viewArg)
+			require.Error(t, err)
+			require.Equal(t, tc.wantExit, errz.ExitCode(err))
+			switch {
+			case tc.name == "counts":
+				require.ErrorContains(t, err, "row count is unknown for table @listed_tbl_a.Broken")
+			case tc.wantExit == 2:
+				require.ErrorContains(t, err, viewArg)
+			default:
+				require.Contains(t, tr.OutString(), "no such table: main.gone")
+				require.Contains(t, tr.OutString(), "view_definition:")
+			}
 		})
 	}
 }
 
-// TestDiff_Table_BothListedNoMeta verifies that a table diff of two listed
-// tables, neither of whose table metadata can be read, reports that the tables
-// can't be read, rather than that neither source has them. Each side is a
-// SQLite view whose underlying table was dropped: reading its metadata fails
-// as not found, which the metadata cache reports as no metadata. See #1563.
-func TestDiff_Table_BothListedNoMeta(t *testing.T) {
+// TestDiff_Table_BothUnreadableViews verifies that two identical unreadable
+// views compare equal in metadata-only modes (#2482), but still fail a data
+// diff rather than being treated as absent (#1563). They also fail a row count
+// diff, because neither count is known.
+func TestDiff_Table_BothUnreadableViews(t *testing.T) {
 	testCases := []struct {
-		name  string
-		flags []string
+		name    string
+		flags   []string
+		wantErr string
 	}{
 		{name: "default"},
 		{name: "schema", flags: []string{"--schema"}},
-		{name: "counts", flags: []string{"--counts"}},
-		{name: "data", flags: []string{"--data"}},
-		{name: "all", flags: []string{"--all"}},
+		{name: "counts", flags: []string{"--counts"}, wantErr: "row count is unknown for 2 tables"},
+		{name: "data", flags: []string{"--data"}, wantErr: "matches a table in source metadata"},
+		{name: "all", flags: []string{"--all"}, wantErr: "matches a table in source metadata"},
 	}
 
 	for _, tc := range testCases {
@@ -3095,10 +3688,14 @@ func TestDiff_Table_BothListedNoMeta(t *testing.T) {
 			args = append(args, srcA.Handle+".broken", srcB.Handle+".broken")
 			err := tr.Exec(args...)
 			require.NoError(t, ctx.Err(), "diff must complete, not block")
-			require.Error(t, err)
-			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
-			require.NotContains(t, err.Error(), "not found in either source")
-			require.Contains(t, err.Error(), "matches a table in source metadata")
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
+				require.NotContains(t, err.Error(), "not found in either source")
+			} else {
+				require.NoError(t, err)
+				require.Empty(t, tr.OutString())
+			}
 		})
 	}
 }

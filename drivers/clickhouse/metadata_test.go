@@ -247,7 +247,7 @@ func TestMetadata_SourceMetadata_SchemaOverride(t *testing.T) {
 
 	grip := th.Open(src)
 	for _, noSchema := range []bool{true, false} {
-		md, err := grip.SourceMetadata(th.Context, noSchema)
+		md, err := grip.SourceMetadata(th.Context, noSchema, driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Equal(t, dbName, md.Schema)
 		require.Equal(t, dbName, md.Catalog)
@@ -613,13 +613,13 @@ func TestClickHouse_ViewDefinition(t *testing.T) {
 	})
 
 	// Per-table path.
-	md, err := th.Open(src).TableMetadata(th.Context, view)
+	md, err := th.Open(src).TableMetadata(th.Context, view, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, md.ViewDefinition, "ViewDefinition must be set for a view")
 	require.Contains(t, md.ViewDefinition, "SELECT")
 
 	// Source-wide path.
-	srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+	srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	var srcView *metadata.Table
 	for _, t2 := range srcMd.Tables {
@@ -652,7 +652,7 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tbl) })
 
 	// Per-table path.
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
+	md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotEmpty(t, md.CheckConstraints, "expected at least one CHECK constraint")
 
@@ -669,7 +669,7 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 	require.Contains(t, found.Clause, "price")
 
 	// Source-wide path.
-	srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+	srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	var srcTbl *metadata.Table
 	for _, t2 := range srcMd.Tables {
@@ -689,7 +689,7 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 	require.NotNil(t, found2, "chk_price_pos should appear in source-wide metadata")
 }
 
-// TestClickHouse_RowCount verifies that a table's row count is -1, unknown, if
+// TestClickHouse_RowCount verifies that a table's row count is nil, unknown, if
 // system.tables has no count for it, and that a table that's really empty has a
 // count of zero. Both the per-table and source-wide metadata paths are checked.
 func TestClickHouse_RowCount(t *testing.T) {
@@ -714,23 +714,23 @@ func TestClickHouse_RowCount(t *testing.T) {
 		tbl  string
 		kind string // TABLE or VIEW, for DROP
 		ddl  string
-		want int64
+		want *int64 // Nil if unknown.
 	}{
-		{name: "base", tbl: base, kind: "TABLE", ddl: "CREATE TABLE " + base + mergeTree, want: 2},
-		{name: "target", tbl: target, kind: "TABLE", ddl: "CREATE TABLE " + target + mergeTree, want: 2},
-		{name: "empty", tbl: empty, kind: "TABLE", ddl: "CREATE TABLE " + empty + mergeTree, want: 0},
+		{name: "base", tbl: base, kind: "TABLE", ddl: "CREATE TABLE " + base + mergeTree, want: new(int64(2))},
+		{name: "target", tbl: target, kind: "TABLE", ddl: "CREATE TABLE " + target + mergeTree, want: new(int64(2))},
+		{name: "empty", tbl: empty, kind: "TABLE", ddl: "CREATE TABLE " + empty + mergeTree, want: new(int64(0))},
 		{
 			// ClickHouse doesn't track the row count of a TinyLog table.
-			name: "tinylog", tbl: tinyLog, kind: "TABLE", want: -1,
+			name: "tinylog", tbl: tinyLog, kind: "TABLE", want: nil,
 			ddl: "CREATE TABLE " + tinyLog + " (v Int32) ENGINE = TinyLog",
 		},
-		{name: "view", tbl: view, kind: "VIEW", ddl: "CREATE VIEW " + view + " AS SELECT v FROM " + base, want: -1},
+		{name: "view", tbl: view, kind: "VIEW", ddl: "CREATE VIEW " + view + " AS SELECT v FROM " + base, want: nil},
 		{
 			// This view's rows are in the target table. A materialized view that
 			// stores its own rows isn't tested here. It makes ClickHouse create a
 			// table named ".inner_id.<uuid>", which sorts before the Sakila tables,
 			// and could fail tests that run at the same time in other packages.
-			name: "mv_to", tbl: mvTo, kind: "VIEW", want: -1,
+			name: "mv_to", tbl: mvTo, kind: "VIEW", want: nil,
 			ddl: "CREATE MATERIALIZED VIEW " + mvTo + " TO " + target + " AS SELECT v FROM " + base,
 		},
 	}
@@ -742,12 +742,12 @@ func TestClickHouse_RowCount(t *testing.T) {
 	th.ExecSQL(src, "INSERT INTO "+base+" VALUES (1), (2)")
 	th.ExecSQL(src, "INSERT INTO "+tinyLog+" VALUES (1), (2)")
 
-	srcMeta, err := th.Open(src).SourceMetadata(th.Context, false)
+	srcMeta, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	for _, tc := range tables {
 		t.Run(tc.name, func(t *testing.T) {
-			tblMeta, err := th.Open(src).TableMetadata(th.Context, tc.tbl)
+			tblMeta, err := th.Open(src).TableMetadata(th.Context, tc.tbl, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, tblMeta.RowCount)
 
@@ -932,12 +932,12 @@ func TestClickHouse_Layout(t *testing.T) {
 	}
 
 	grip := th.Open(src)
-	srcMd, err := grip.SourceMetadata(th.Context, false)
+	srcMd, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 
 	for tbl, wantLayout := range want {
 		// Per-table path.
-		md, err := grip.TableMetadata(th.Context, tbl)
+		md, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
 		require.NoError(t, err)
 		require.Equal(t, wantLayout, md.Layout, tbl)
 
@@ -948,7 +948,7 @@ func TestClickHouse_Layout(t *testing.T) {
 	}
 
 	// A sakila table, created with ORDER BY its id column.
-	md, err := grip.TableMetadata(th.Context, sakila.TblActor)
+	md, err := grip.TableMetadata(th.Context, sakila.TblActor, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
 		{Column: "actor_id", Direction: metadata.SortAsc},

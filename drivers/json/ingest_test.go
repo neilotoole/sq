@@ -413,6 +413,62 @@ func TestIngest_IntOverflow(t *testing.T) {
 	}
 }
 
+// TestIngest_StringBools verifies that strings in a boolean column are stored
+// as booleans, alone or with real booleans, so that filters match (#2552). If a
+// later value changes the column to text, the strings keep their spelling.
+func TestIngest_StringBools(t *testing.T) {
+	t.Parallel()
+
+	for _, format := range singleColFormats {
+		for _, tc := range []struct {
+			name       string
+			vals       []string
+			sampleSize int
+			want       []any
+		}{
+			{"strings", []string{`"true"`, `"F"`, `"yes"`, `"no"`}, 0, []any{int64(1), int64(0), int64(1), int64(0)}},
+			{
+				"mixed",
+				[]string{`true`, `"FALSE"`, `null`, `"yes"`, `false`},
+				0,
+				[]any{int64(1), int64(0), nil, int64(1), int64(0)},
+			},
+			{"late_string", []string{`true`, `false`, `"no"`}, 1, []any{int64(1), int64(0), int64(0)}},
+			{"null_then_string", []string{`null`, `"T"`, `"off"`}, 1, []any{nil, int64(1), int64(0)}},
+			{"then_text", []string{`"TRUE"`, `"F"`, `"maybe"`}, 1, []any{"TRUE", "F", "maybe"}},
+		} {
+			t.Run(tu.Name(format.name, tc.name), func(t *testing.T) {
+				t.Parallel()
+
+				th := testh.New(t)
+				grip, err := th.Grips().OpenEphemeral(th.Context)
+				require.NoError(t, err)
+				newRdrFn := func(context.Context) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(format.inputFn(tc.vals))), nil
+				}
+				job := json.NewIngestJob(grip.Source(), newRdrFn, grip, tc.sampleSize, true)
+				require.NoError(t, format.ingestFn(th.Context, job))
+
+				db, err := grip.DB(th.Context)
+				require.NoError(t, err)
+				// The expression has no declared type, so the database driver
+				// returns each value as it's stored.
+				rows, err := db.QueryContext(th.Context, "SELECT coalesce(a, NULL) FROM data ORDER BY rowid")
+				require.NoError(t, err)
+				defer func() { require.NoError(t, rows.Close()) }()
+				var got []any
+				for rows.Next() {
+					var v any
+					require.NoError(t, rows.Scan(&v))
+					got = append(got, v)
+				}
+				require.NoError(t, rows.Err())
+				require.Equal(t, tc.want, got)
+			})
+		}
+	}
+}
+
 // TestIngest_LateValue verifies, for each of JSON, JSONL and JSONA, that a
 // value after the sample that doesn't fit its column's detected kind gives the
 // same kind as when every row is sampled, and the same data, unless the case

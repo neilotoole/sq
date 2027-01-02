@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -137,7 +138,7 @@ func TestSourceMetadata_ScopedToCurrentSchema(t *testing.T) {
 	_, err := drvr.CopyTable(ctx, db, srcTblFQ, destTblFQ, false)
 	require.NoError(t, err, "CopyTable into other schema should succeed")
 
-	md, err := grip.SourceMetadata(ctx, false)
+	md, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "dbo", md.Schema)
 
@@ -158,24 +159,25 @@ func TestSourceMetadata_ScopedToCurrentSchema(t *testing.T) {
 	other := src.Clone()
 	other.Schema = otherSchema
 	otherGrip := th.Open(other)
-	otherMD, err := otherGrip.SourceMetadata(ctx, false)
+	otherMD, err := otherGrip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, otherSchema, otherMD.Schema)
 	require.ElementsMatch(t, []string{sakila.TblActor, sakila.TblFilm}, otherMD.TableNames())
 
 	for _, name := range []string{sakila.TblActor, sakila.TblFilm} {
-		def, lookupErr := grip.TableMetadata(ctx, name)
+		def, lookupErr := grip.TableMetadata(ctx, name, driver.WithRowCounts)
 		require.NoError(t, lookupErr)
 		require.Equal(t, md.Catalog+".dbo."+name, def.FQName)
-		require.Positive(t, def.RowCount)
+		require.NotNil(t, def.RowCount)
+		require.Positive(t, *def.RowCount)
 
-		got, lookupErr := otherGrip.TableMetadata(ctx, name)
+		got, lookupErr := otherGrip.TableMetadata(ctx, name, driver.WithRowCounts)
 		require.NoError(t, lookupErr)
 		require.Equal(t, md.Catalog+"."+otherSchema+"."+name, got.FQName)
 		if name == sakila.TblActor {
-			require.Zero(t, got.RowCount)
+			require.Equal(t, new(int64(0)), got.RowCount)
 		} else {
-			require.EqualValues(t, 1, got.RowCount)
+			require.Equal(t, new(int64(1)), got.RowCount)
 			require.NotNil(t, got.Column("id"))
 		}
 	}
@@ -199,7 +201,7 @@ func TestSourceMetadata_SchemaOverrideCase(t *testing.T) {
 			src.Schema = tc.override
 			th.Add(src)
 
-			md, err := th.Open(src).SourceMetadata(th.Context, true)
+			md, err := th.Open(src).SourceMetadata(th.Context, true, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, md.Schema)
 			require.Equal(t, md.Catalog+"."+tc.want, md.FQName)

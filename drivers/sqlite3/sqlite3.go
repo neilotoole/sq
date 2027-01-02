@@ -1084,6 +1084,33 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, d
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
 }
 
+var _ driver.IngestBoolConverter = (*driveri)(nil)
+
+// ConvertIngestBools implements driver.IngestBoolConverter. SQLite has no
+// boolean type: true and false are the integers 1 and 0, and a column declared
+// BOOLEAN stores 'true' as text, which equals neither.
+//
+// A single UPDATE without a WHERE clause is the fastest way, as nearly every
+// row has text to convert.
+func (d *driveri) ConvertIngestBools(ctx context.Context, db sqlz.DB, tbl string, colNames []string) error {
+	enquote := d.Dialect().Enquote
+	sets := make([]string, len(colNames))
+	for i, name := range colNames {
+		col := enquote(name)
+		// There's no case for '1' or '0', which the column stores as integers.
+		sets[i] = col + " = CASE " + col +
+			" WHEN 'true' THEN 1 WHEN 'false' THEN 0 WHEN 'TRUE' THEN 1 WHEN 'FALSE' THEN 0" +
+			" WHEN 'True' THEN 1 WHEN 'False' THEN 0 WHEN 't' THEN 1 WHEN 'f' THEN 0" +
+			" WHEN 'T' THEN 1 WHEN 'F' THEN 0 ELSE " + col + " END"
+	}
+
+	q := "UPDATE " + enquote(tbl) + " SET " + strings.Join(sets, ", ")
+	if _, err := db.ExecContext(ctx, q); err != nil {
+		return errz.Wrapf(errw(err), "sqlite3: convert text to booleans in table {%s}", tbl)
+	}
+	return nil
+}
+
 var _ driver.InsertConnPreparer = (*driveri)(nil)
 
 // PrepareInsertConn implements driver.InsertConnPreparer. If the query reads
@@ -1418,6 +1445,12 @@ func normalizeQuery(handle string, u *url.URL, accessMode driver.AccessMode) (st
 			switch name {
 			case "_journal_mode", "_journal", "_auto_vacuum", "_vacuum":
 				// Changing either setting is a write, and would fail.
+				continue
+			case "_synchronous", "_sync":
+				// This has no effect without writes. Dropping it means that an
+				// ingest cache has the same PRAGMA synchronous value whether
+				// it was just ingested, with the scratch database's params, or
+				// opened from the cache, without them.
 				continue
 			}
 		}

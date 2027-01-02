@@ -449,7 +449,7 @@ func (sc *SubqueryCols) ColName(node ast.Node) (string, bool, error) {
 		col = node.ColName()
 	case *ast.TblColSelectorNode:
 		tbl, col = node.TblName(), node.ColName()
-		if !sc.Tables[tbl] {
+		if node.JoinTable() != nil || !sc.Tables[tbl] {
 			return "", false, nil
 		}
 	default:
@@ -530,6 +530,13 @@ type Renderer struct {
 	// metadata. Empty by default. See issue #839.
 	FunctionResultKinds map[string]kind.Kind
 
+	// LikeOperand, if non-nil, returns the SQL for colSQL, a rendered column
+	// that's an argument of a function of the LIKE family, such as contains or
+	// like, as text. It's nil by default. A database needs it if its LIKE
+	// rejects a column that isn't text, and SLQ shouldn't. It must be nil if a
+	// function that FunctionOverrides has appends a collation to the column.
+	LikeOperand func(colSQL string) string
+
 	// Literal renders a literal fragment.
 	Literal func(rc *Context, lit *ast.LiteralNode) (string, error)
 
@@ -547,10 +554,18 @@ type Renderer struct {
 	// Expr renders an expression fragment.
 	Expr func(rc *Context, expr *ast.ExprNode) (string, error)
 
-	// PredicateValue optionally converts a comparison or logical expression
-	// to a scalar in a value position. nullTest identifies IS [NOT] NULL.
-	// depth is 1 plus the number of such expressions that enclose expr.
-	PredicateValue func(expr *ast.ExprNode, sql string, nullTest bool, depth int) (string, error)
+	// PredicateValue optionally converts a comparison, a logical expression, or
+	// a call of contains, like or a similar function, to a scalar in a value
+	// position. The node arg is the predicate, or the outermost parentheses
+	// around it. nullTest identifies IS [NOT] NULL. depth is 1 plus the number
+	// of comparisons and logical expressions in a value position that enclose it.
+	PredicateValue func(node ast.Node, sql string, nullTest bool, depth int) (string, error)
+
+	// ValueCondition optionally converts a value, such as a column or a literal,
+	// to a predicate where the query uses it as a condition, as in
+	// .active && .a > 1. It's the reverse of PredicateValue. The operand arg is
+	// the rendered value, in parentheses if it has an operator.
+	ValueCondition func(operand string) string
 
 	// Operator renders an operator fragment.
 	Operator func(rc *Context, op *ast.OperatorNode) (string, error)

@@ -29,6 +29,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -48,6 +49,10 @@ type Provider struct {
 
 	// Scrubber gets the password that the library reads from a source's location. It can be nil.
 	Scrubber *secret.Scrubber
+
+	// Shutdown gets sq to wait, if it's interrupted, until the server has canceled the
+	// statement that's running. It can be nil.
+	Shutdown *shutdown.Grace
 }
 
 // DriverFor implements driver.Provider.
@@ -56,16 +61,23 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber, shutdown: p.Shutdown}, nil
 }
 
-var _ driver.SQLDriver = (*driveri)(nil)
+var (
+	_ driver.SQLDriver          = (*driveri)(nil)
+	_ driver.QueryWriteDetector = (*driveri)(nil)
+)
 
 // driveri is the MySQL implementation of driver.Driver.
 type driveri struct {
 	log           *slog.Logger
 	scrubber      *secret.Scrubber
 	retryInterval *time.Duration
+	shutdown      *shutdown.Grace
+
+	// cancelLimit is connector.limit. It's set only by tests.
+	cancelLimit time.Duration
 }
 
 // ConnParams implements driver.SQLDriver.
@@ -367,17 +379,17 @@ func (d *driveri) CurrentCatalog(ctx context.Context, db sqlz.DB) (string, error
 	return catalog, nil
 }
 
-// ListTableNames implements driver.SQLDriver.
+// ListTableNames implements driver.SQLDriver. MariaDB system-versioned tables
+// are listed as tables. Its sequences aren't listed.
 func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, tables, views bool) ([]string, error) {
-	var tblClause string
-	switch {
-	case tables && views:
-		tblClause = " AND (TABLE_TYPE = 'BASE TABLE' OR TABLE_TYPE = 'VIEW')"
-	case tables:
-		tblClause = " AND TABLE_TYPE = 'BASE TABLE'"
-	case views:
-		tblClause = " AND TABLE_TYPE = 'VIEW'"
-	default:
+	var types []string
+	if tables {
+		types = append(types, "'"+tableTypeBase+"'", "'"+tableTypeSystemVersioned+"'")
+	}
+	if views {
+		types = append(types, "'"+tableTypeView+"'")
+	}
+	if len(types) == 0 {
 		return []string{}, nil
 	}
 
@@ -389,7 +401,7 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 		q += "?"
 		args = append(args, schma)
 	}
-	q += tblClause + " ORDER BY TABLE_NAME"
+	q += " AND TABLE_TYPE IN (" + strings.Join(types, ", ") + ") ORDER BY TABLE_NAME"
 
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -691,7 +703,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 		return nil, false, err
 	}
 
-	cfg, err := mysql.ParseDSN(dsn)
+	cfg, err := parseDSN(dsn)
 	if err != nil {
 		return nil, false, locationError(src, err)
 	}
@@ -725,7 +737,13 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, t
 		return nil, false, locationError(src, err) // It checks cfg again, as ParseDSN did.
 	}
 
-	db = sql.OpenDB(&connector{Connector: impl})
+	db = sql.OpenDB(&connector{
+		Connector: impl,
+		cfg:       cfg,
+		log:       d.log,
+		grace:     d.shutdown,
+		limit:     d.cancelLimit,
+	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, tinyInt1IsBool, nil
 }
@@ -773,25 +791,38 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	var beforeCount int64
 	err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+stringz.BacktickQuote(tbl)).Scan(&beforeCount)
 	if err != nil {
-		return 0, errz.Append(errw(err), errw(tx.Rollback()))
+		return 0, errz.Append(errw(err), rollbackErr(tx))
 	}
 
 	affected, err = sqlz.ExecAffected(ctx, tx, "TRUNCATE TABLE "+stringz.BacktickQuote(tbl))
 	if err != nil {
-		return affected, errz.Append(errw(err), errw(tx.Rollback()))
+		return affected, errz.Append(errw(err), rollbackErr(tx))
 	}
+
+	// TRUNCATE has committed already, so this only ends the tx. It fails if ctx was canceled
+	// meanwhile, but the rows are gone all the same.
+	lg.WarnIfError(d.log, lgm.TxCommit, errw(tx.Commit()))
 
 	if affected != 0 {
 		// Note: At the time of writing, this doesn't happen:
 		// zero is always returned (which we don't like).
 		// If this changes (driver changes?) then we'll revisit.
 		d.log.Warn("Unexpectedly got non-zero rows affected from TRUNCATE", lga.Count, affected)
-		return affected, errw(tx.Commit())
+		return affected, nil
 	}
 
 	// TRUNCATE succeeded, therefore tbl is empty, therefore
 	// the count of truncated rows must be beforeCount?
-	return beforeCount, errw(tx.Commit())
+	return beforeCount, nil
+}
+
+// rollbackErr rolls back tx, and returns any error. If the context of tx was canceled,
+// database/sql has rolled it back already, and that's not an error.
+func rollbackErr(tx *sql.Tx) error {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return errw(err)
+	}
+	return nil
 }
 
 // dsnFromLocation builds the mysql driver DSN from src.Location.
@@ -820,12 +851,29 @@ func dsnFromText(loc string, parseTime bool) (string, error) {
 	// Convert the location to the desired driver DSN.
 	// Location: 	mysql://sakila:p_ssW0rd@localhost:3306/sqtest?allowOldPasswords=1
 	// Driver DSN:	sakila:p_ssW0rd@tcp(localhost:3306)/sqtest?allowOldPasswords=1
-	cfg, err := mysql.ParseDSN(u.DSN)
+	cfg, err := parseDSN(u.DSN)
 	if err != nil {
-		return "", errz.Err(err)
+		return "", err
 	}
 	cfg.ParseTime = parseTime
 	return cfg.FormatDSN(), nil
+}
+
+// parseDSN is mysql.ParseDSN, but it returns an error if the DSN has the param "strict", whatever
+// its value. The library removed that param, and panics if it's there.
+func parseDSN(dsn string) (cfg *mysql.Config, err error) {
+	defer func() {
+		switch r := recover().(type) {
+		case nil:
+		case string:
+			cfg, err = nil, errz.New(r)
+		default:
+			panic(r) // It's a bug, such as a runtime.Error.
+		}
+	}()
+
+	cfg, err = mysql.ParseDSN(dsn)
+	return cfg, errz.Err(err)
 }
 
 // locationError returns the error for src if its location can't be parsed. Arg err is the error
@@ -834,7 +882,7 @@ func locationError(src *source.Source, err error) error {
 	accepts := func(text string) bool {
 		dsn, parseErr := dsnFromText(text, true)
 		if parseErr == nil {
-			_, parseErr = mysql.ParseDSN(dsn)
+			_, parseErr = parseDSN(dsn)
 		}
 		return parseErr == nil
 	}

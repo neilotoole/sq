@@ -95,6 +95,34 @@ id  name
 - An `ALTER TABLE ... UPDATE` or `ALTER TABLE ... DELETE` can finish after the script has moved on.
   Add `SETTINGS mutations_sync = 1` to a statement to wait for its changes.
 
+## Interrupted writes
+
+If you stop a write with `Ctrl-C`, `sq` asks ClickHouse to stop the statement, and exits at once.
+ClickHouse doesn't say whether the statement was stopped or had just finished. It also saves rows in
+blocks, so a statement that was stopped can have saved some of its rows:
+
+```shell
+$ sq sql --src @sakila/ch 'INSERT INTO events SELECT * FROM big_table'
+^Csq: canceled: the write may have been saved
+```
+
+So check the table before you run the write again. The server can take a moment to stop, because it
+finishes the block that it's working on.
+
+- **For `sq tbl copy`,** the new table can be left with some of its rows.
+- **For `CREATE TABLE ... AS SELECT`,** it depends on the version of ClickHouse and the engine of the
+  database. For example, ClickHouse 25.8 leaves a table with some of the rows, but 26.12 usually
+  leaves no table.
+- **If the source's location starts with `http://` or `https://`,** the server isn't asked to stop, and
+  can go on with the statement in the background.
+- **`ALTER TABLE ... UPDATE` and `ALTER TABLE ... DELETE`** go on in the background, even if you stop
+  them.
+- **For `--insert`,** `sq` prints how many rows were written. If ClickHouse hadn't confirmed the last
+  batch, `sq` prints the number of rows in that too.
+- **For a script,** `sq` prints which statement was interrupted. That statement may also have saved some
+  rows.
+- **A query** prints only `canceled`.
+
 ## Notes
 
 ### Active schema & catalog
@@ -154,7 +182,7 @@ consistent as soon as the command returns.
 
 ClickHouse does not report the number of rows affected by DML operations
 (`INSERT`, `UPDATE`, `DELETE`). When using `sq` with ClickHouse, you'll see
-`rows affected: unsupported` in text output, or `-1` in JSON/YAML/etc output.
+`rows affected: unsupported` in text output. In JSON, `rows_affected` is `null`.
 
 ### Type mapping
 
@@ -258,7 +286,7 @@ On servers that expose a `database` setting, that setting describes the session'
 #### Row counts
 
 If ClickHouse doesn't report how many rows a table or view has, `sq` doesn't count them, because that
-could run an expensive query. The row count is then unknown: an empty cell in text output, and `-1`
+could run an expensive query. The row count is then unknown: an empty cell in text output, and `null`
 in JSON and YAML. This happens for:
 
 - Views, except for most materialized views that store their own rows. If you created the view with

@@ -154,17 +154,23 @@ Check the exit code before you use the output:
 See [Errors](https://sq.io/docs/errors/).
 
 Query results with `-j` are an array of row objects keyed by column name. `--insert` and
-a single statement run with `sq sql` print an object with `target` and `rows_affected` (-1 if it's
-not known) instead. A script, or an argument with several statements, prints an object with
-`target`, `statements` and `rows_affected`. If it has queries, stdout has one array for each, and
-that object goes to stderr.
+a single statement run with `sq sql` print an object with `target` and `rows_affected` instead. A
+script, or an argument with several statements, prints an object with `target`, `statements` and
+`rows_affected`. If it has queries, stdout has one array for each, and that object goes to stderr.
+
+A count that `sq` doesn't know is `null`: `rows_affected`, and `row_count` in `sq inspect`. Don't take
+it for zero. For a script, `rows_affected` is the sum of what the database reports, which usually
+leaves out the rows that a procedure or a block changes. In v0.61.0, `row_count` is `-1` instead, and
+`rows_affected` is `-1`, or absent for a script. In earlier versions, an unknown `row_count` can also
+be `0`, as for a ClickHouse view.
 
 From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,
 `ls`, `src`, `add`, `mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`,
-`config location` and `help`. Queries and `sq sql` have none. Put `--jsonschema` after the full
-command, in place of `-j`, to print the schema without running the command. It reads no config and
-makes no connection, and the source doesn't have to exist, so you can learn the shape of the output
-before you write a `jq` filter:
+`config location` and `help`. So does that of `tbl copy` and `tbl truncate`, in versions after
+v0.61.0. Queries and `sq sql` have none. Put `--jsonschema` after the full command, in place of
+`-j`, to print the schema without running the command. It reads no config and makes no connection,
+and the source doesn't have to exist, so you can learn the shape of the output before you write a
+`jq` filter:
 
 ```shell
 sq inspect @sakila.actor --jsonschema | jq '.examples[0]'  # sample output
@@ -185,8 +191,9 @@ use `sq <command> --help` instead. See [JSON Schema](https://sq.io/docs/jsonsche
 
 `sq` reads a file from stdin and queries it as `.data` (by sheet for Excel, and by table for a
 SQLite or DuckDB file).
-Detection fails on a CSV or TSV with only one or two columns, and can pick CSV for a TSV whose
-values contain commas; name the driver with `--ingest.driver`. `sq` detects a header row when
+Detection fails on a CSV or TSV with only one column, or with two columns and fewer than three
+rows, and can pick CSV for a TSV whose values contain commas; name the driver with
+`--ingest.driver`. `sq` detects a header row when
 a first-row value is a different type from the values below and doesn't fit them. If every column is
 text (UUIDs count as text), it assumes a header unless a first-row value looks like data: blank,
 `NULL`, a number, date, email or URL, or repeated in its column. When you know the answer, say so

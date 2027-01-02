@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -82,15 +83,37 @@ func TestDatabase_SourceMetadata_MySQL(t *testing.T) {
 			t.Parallel()
 
 			th, _, _, grip, _ := testh.NewWith(t, handle)
-			md, err := grip.SourceMetadata(th.Context, false)
+			md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, "sakila", md.Name)
 			require.Equal(t, handle, md.Handle)
 
 			tblActor := md.Tables[0]
 			require.Equal(t, sakila.TblActor, tblActor.Name)
-			require.Equal(t, int64(sakila.TblActorCount), tblActor.RowCount)
+			require.Equal(t, new(int64(sakila.TblActorCount)), tblActor.RowCount)
 			require.Equal(t, len(sakila.TblActorCols()), len(tblActor.Columns))
+		})
+	}
+}
+
+// TestSetTableRowCounts_Dropped verifies that the row count of a table that was
+// dropped after it was listed is unknown, rather than zero.
+func TestSetTableRowCounts_Dropped(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			db := th.OpenDB(th.Source(handle))
+			actor := &metadata.Table{Name: sakila.TblActor}
+			dropped := &metadata.Table{Name: stringz.UniqTableName("dropped")}
+			err := mysql.SetTableRowCounts(th.Context, db, []*metadata.Table{dropped, actor}, driver.WithRowCounts)
+			require.NoError(t, err)
+			require.Nil(t, dropped.RowCount)
+			require.Equal(t, new(int64(sakila.TblActorCount)), actor.RowCount)
 		})
 	}
 }
@@ -104,7 +127,7 @@ func TestDatabase_TableMetadata(t *testing.T) {
 			t.Parallel()
 
 			th, _, _, grip, _ := testh.NewWith(t, handle)
-			md, err := grip.TableMetadata(th.Context, sakila.TblActor)
+			md, err := grip.TableMetadata(th.Context, sakila.TblActor, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Equal(t, sakila.TblActor, md.Name)
 		})
@@ -126,6 +149,78 @@ func TestGetTableRowCounts(t *testing.T) {
 			require.Len(t, counts, 2)
 			require.Equal(t, int64(sakila.TblActorCount), counts[sakila.TblActor])
 			require.Equal(t, int64(sakila.TblFilmCount), counts[sakila.TblFilm])
+		})
+	}
+}
+
+// TestGetTableRowCounts_Backslash verifies the row count of a table that has a
+// backslash in its name.
+func TestGetTableRowCounts_Backslash(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			st := newScriptTest(t, handle)
+			_, err := st.exec("CREATE TABLE `a\\b` AS SELECT 1 AS id")
+			require.NoError(t, err)
+
+			md := st.sourceMetadata(t)
+			require.Len(t, md.Tables, 1)
+			require.Equal(t, `a\b`, md.Tables[0].Name)
+			require.Equal(t, new(int64(1)), md.Tables[0].RowCount)
+		})
+	}
+}
+
+// TestSourceMetadata_NamesDifferInCase verifies that two tables whose names differ
+// only in case are each listed once, with their own columns, keys and row count.
+// MariaDB and old versions of MySQL ignore case when they compare names in
+// information_schema.
+func TestSourceMetadata_NamesDifferInCase(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			st := newScriptTest(t, handle)
+			db, err := st.grip.DB(st.th.Context)
+			require.NoError(t, err)
+			var lowerCase int
+			require.NoError(t, db.QueryRowContext(st.th.Context, "SELECT @@lower_case_table_names").Scan(&lowerCase))
+			if lowerCase != 0 {
+				t.Skip("the server ignores case in table names")
+			}
+
+			// The tables have the same number of rows, and a key with the same name.
+			_, err = st.exec("CREATE TABLE `Sales` (id INT, a INT, CONSTRAINT uq UNIQUE (a)); " +
+				"CREATE TABLE `sales` (id INT, b INT, c INT, CONSTRAINT uq UNIQUE (b, c)); " +
+				"INSERT INTO `Sales` (id) VALUES (1), (2); " +
+				"INSERT INTO `sales` (id) VALUES (1), (2)")
+			require.NoError(t, err)
+
+			md := st.sourceMetadata(t)
+			require.Equal(t, int64(2), md.TableCount)
+			require.Len(t, md.Tables, 2)
+			for name, want := range map[string]struct{ cols, key []string }{
+				"Sales": {cols: []string{"id", "a"}, key: []string{"a"}},
+				"sales": {cols: []string{"id", "b", "c"}, key: []string{"b", "c"}},
+			} {
+				tbl := md.Table(name)
+				require.NotNil(t, tbl, name)
+				require.Equal(t, new(int64(2)), tbl.RowCount, name)
+				var cols []string
+				for _, col := range tbl.Columns {
+					cols = append(cols, col.Name)
+				}
+				require.Equal(t, want.cols, cols, name)
+				require.Len(t, tbl.UniqueConstraints, 1, name)
+				require.Equal(t, want.key, tbl.UniqueConstraints[0].Columns, name)
+			}
 		})
 	}
 }
@@ -165,7 +260,7 @@ func TestIndexes_ExpressionArity_MySQL(t *testing.T) {
 				"CREATE INDEX ix_allexpr ON "+tbl+" ((LOWER(b)))")
 			require.NoError(t, err)
 
-			md, err := th.Open(src).TableMetadata(th.Context, tbl)
+			md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 			require.NoError(t, err)
 
 			var mixed *metadata.Index
@@ -217,7 +312,7 @@ func TestForeignKey_CompositeOrdering_MySQL(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-			md, err := th.Open(src).TableMetadata(th.Context, child)
+			md, err := th.Open(src).TableMetadata(th.Context, child, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotNil(t, md.FK)
 			require.Len(t, md.FK.Outgoing, 1)
@@ -257,7 +352,7 @@ func TestMySQL_CheckConstraints(t *testing.T) {
 			t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
 			// Per-table path.
-			md, err := th.Open(src).TableMetadata(th.Context, tbl)
+			md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotEmpty(t, md.CheckConstraints, "expected at least one CHECK constraint")
 
@@ -273,7 +368,7 @@ func TestMySQL_CheckConstraints(t *testing.T) {
 			require.NotEmpty(t, found.Clause)
 
 			// Source-wide path.
-			srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+			srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			var srcTbl *metadata.Table
 			for _, t2 := range srcMd.Tables {
@@ -323,7 +418,7 @@ func TestMySQL_Triggers(t *testing.T) {
 			require.NoError(t, err)
 
 			// Per-table path.
-			md, err := th.Open(src).TableMetadata(th.Context, tbl)
+			md, err := th.Open(src).TableMetadata(th.Context, tbl, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotEmpty(t, md.Triggers, "expected at least one trigger")
 
@@ -334,7 +429,7 @@ func TestMySQL_Triggers(t *testing.T) {
 			require.Nil(t, trig.Enabled, "MySQL has no per-trigger enabled state; Enabled must be nil")
 
 			// Source-wide path.
-			srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+			srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			var srcTbl *metadata.Table
 			for _, t2 := range srcMd.Tables {
@@ -384,12 +479,12 @@ func TestMySQL_ViewDefinition(t *testing.T) {
 			})
 
 			// Per-table path.
-			md, err := th.Open(src).TableMetadata(th.Context, view)
+			md, err := th.Open(src).TableMetadata(th.Context, view, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotEmpty(t, md.ViewDefinition, "ViewDefinition must be set for a view")
 
 			// Source-wide path.
-			srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+			srcMd, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			var srcView *metadata.Table
 			for _, t2 := range srcMd.Tables {
@@ -436,7 +531,7 @@ func TestForeignKey_OnDeleteOnUpdate_MySQL(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-			md, err := th.Open(src).TableMetadata(th.Context, child)
+			md, err := th.Open(src).TableMetadata(th.Context, child, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.Len(t, md.FK.Outgoing, 1)
 			fk := md.FK.Outgoing[0]
@@ -498,7 +593,7 @@ func TestForeignKey_UnnamedPerTable_MySQL(t *testing.T) {
 			}
 
 			for tbl, want := range wantOutgoing {
-				md, err := grip.TableMetadata(th.Context, tbl)
+				md, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
 				require.NoError(t, err)
 				require.NotNil(t, md.FK)
 				require.Len(t, md.FK.Outgoing, 1, tbl)
@@ -512,7 +607,7 @@ func TestForeignKey_UnnamedPerTable_MySQL(t *testing.T) {
 			}
 
 			// The incoming path (getMySQLIncomingFKs) has the same join.
-			md, err := grip.TableMetadata(th.Context, parent)
+			md, err := grip.TableMetadata(th.Context, parent, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotNil(t, md.FK)
 			require.Len(t, md.FK.Incoming, 2)
@@ -580,15 +675,15 @@ func TestForeignKey_SameNameAsUniqueKey_MySQL(t *testing.T) {
 			}
 
 			grip := th.Open(src)
-			md, err := grip.TableMetadata(th.Context, child)
+			md, err := grip.TableMetadata(th.Context, child, driver.WithRowCounts)
 			require.NoError(t, err)
 			check("TableMetadata", md)
 
-			srcMd, err := grip.SourceMetadata(th.Context, false)
+			srcMd, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			check("SourceMetadata", srcMd.Table(child))
 
-			md, err = grip.TableMetadata(th.Context, parent)
+			md, err = grip.TableMetadata(th.Context, parent, driver.WithRowCounts)
 			require.NoError(t, err)
 			require.NotNil(t, md.FK)
 			require.Len(t, md.FK.Incoming, 1)
@@ -641,11 +736,11 @@ func TestCheckConstraints_ColumnAndTableSameName_MariaDB(t *testing.T) {
 	}
 
 	grip := th.Open(src)
-	md, err := grip.TableMetadata(th.Context, tbl)
+	md, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
 	require.NoError(t, err)
 	check("TableMetadata", md)
 
-	srcMd, err := grip.SourceMetadata(th.Context, false)
+	srcMd, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	check("SourceMetadata", srcMd.Table(tbl))
 }
@@ -704,10 +799,10 @@ func TestCheckConstraints_SameNamePerTable_MySQL(t *testing.T) {
 			}
 
 			grip := th.Open(src)
-			srcMd, err := grip.SourceMetadata(th.Context, false)
+			srcMd, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
 			require.NoError(t, err)
 			for tbl := range want {
-				md, err := grip.TableMetadata(th.Context, tbl)
+				md, err := grip.TableMetadata(th.Context, tbl, driver.WithRowCounts)
 				require.NoError(t, err)
 				check("TableMetadata", md)
 				check("SourceMetadata", srcMd.Table(tbl))

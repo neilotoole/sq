@@ -50,10 +50,12 @@ type ScriptResult struct {
 	// statement that returns no columns has no result.
 	Results int
 
-	// Affected is the total number of rows inserted, updated and deleted, as
-	// reported for each statement. That includes any that the script then rolled
-	// back. It's dialect.RowsAffectedUnsupported if the database doesn't report
-	// that.
+	// Affected is the sum of the numbers of rows inserted, updated and deleted that
+	// the database reported for the statements. That includes any rows that the script
+	// then rolled back, but not those of a statement without a count, such as a CALL on
+	// most databases. If there's such a statement, and the sum is zero, Affected is
+	// dialect.RowsAffectedUnsupported. It's also that if the database doesn't report any
+	// counts.
 	Affected int64
 }
 
@@ -315,7 +317,7 @@ func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
 	}
 	res.Results = scriptRes.Results
 	if err == nil && res.Affected == 0 && (dlct.IsRowsAffectedUnsupported ||
-		(res.Results == 0 && support.Affected == nil && mayChangeUncounted(stmt, class))) {
+		(res.Results == 0 && support.Affected == nil && mayChangeUncounted(stmt, class, support.Rules))) {
 		res.Affected = dialect.RowsAffectedUnsupported
 	}
 	return res, err
@@ -323,21 +325,53 @@ func ExecStmt(ctx context.Context, grip driver.Grip, stmt sqlsplit.Stmt,
 
 // mayChangeUncounted returns true if stmt can change rows without a count of them. It
 // can do that by running other code, for example.
-func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass) bool {
+func mayChangeUncounted(stmt sqlsplit.Stmt, class driver.StmtClass, rules *sqlsplit.Rules) bool {
 	if class.ChangesRows {
 		return false
 	}
+	if class.Uncounted {
+		return true
+	}
 	switch stmt.Verb {
-	case "", "SELECT", "WITH", "CALL", "EXECUTE", "DECLARE":
+	case "", "WITH", "CALL", "EXECUTE":
 		return true
 	case "ALTER":
 		return class.Query // For example, it's about a partition in MySQL.
-	case "BEGIN":
-		// Without a semicolon in it, it begins a transaction.
-		return strings.Contains(strings.TrimSuffix(stmt.Text, ";"), ";")
+	case "BEGIN", "DECLARE":
+		// Without a semicolon in it, it begins a transaction or declares a cursor.
+		toks, _ := sqlsplit.Tokens(stmt.Text, rules) // The splitter has already read it.
+		i := slices.Index(toks, ";")
+		return i >= 0 && i < len(toks)-1
 	default:
 		return false
 	}
+}
+
+// QueryResults runs query, which is SQL that couldn't be split into statements, and
+// writes all the results that the database's driver returns, each to a writer from
+// newRecordWriter. See ScriptOpts.NewRecordWriter. It returns the number of results, which
+// is valid even if there's an error. The caller is responsible for closing grip.
+//
+// Compare to QuerySQL, which writes only the first result, and to ExecStmt, which is for
+// one statement.
+func QueryResults(ctx context.Context, grip driver.Grip, query string,
+	newRecordWriter func(n int) (RecordWriter, error),
+) (n int, err error) {
+	var res ScriptResult
+	results := &scriptResults{
+		res:       &res,
+		newWriter: func() (RecordWriter, error) { return newRecordWriter(res.Results + 1) },
+	}
+	recw, err := results.next()
+	if err != nil {
+		return 0, err
+	}
+	err = querySQL(ctx, grip, nil, recw, nil, sqlQuery{text: query, more: results})
+	waitErr := results.wait()
+	if err != nil {
+		return res.Results, PreferWriterErr(err, waitErr)
+	}
+	return res.Results, waitErr
 }
 
 // checkStmt is for stmt, which has completed on db without a script. If its result is
@@ -382,11 +416,17 @@ type scriptExec struct {
 	// queryArgs is from driver.ScriptSupport.QueryArgs.
 	queryArgs []any
 
+	// affected is the sum of the numbers of changed rows that the database reported.
+	affected int64
+
 	// noScript is true if there's one statement, which isn't in a script.
 	noScript bool
 
 	// isStmt is that of sqlQuery.
 	isStmt bool
+
+	// uncounted is true if a statement may have changed rows without a count of them.
+	uncounted bool
 }
 
 func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
@@ -404,6 +444,7 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 		return err
 	}
 	var affected int64
+	results := x.res.Results
 	switch {
 	case stmt.CopyData != nil:
 		affected, err = x.copyIn(ctx, stmt)
@@ -415,10 +456,31 @@ func (x *scriptExec) exec(ctx context.Context, stmt sqlsplit.Stmt) error {
 	if err != nil {
 		return err
 	}
-	if class.ChangesRows && x.res.Affected != dialect.RowsAffectedUnsupported {
-		x.res.Affected += max(affected, 0)
-	}
+	x.addAffected(stmt, class, affected, x.res.Results > results)
 	return nil
+}
+
+// addAffected adds affected, the number of rows that the database reported for stmt, to
+// that of the script. Arg hasResult is true if stmt returned a result. See
+// ScriptResult.Affected.
+func (x *scriptExec) addAffected(stmt sqlsplit.Stmt, class driver.StmtClass, affected int64, hasResult bool) {
+	if x.grip.SQLDriver().Dialect().IsRowsAffectedUnsupported {
+		return
+	}
+	switch {
+	case class.ChangesRows && affected == dialect.RowsAffectedUnsupported:
+		x.uncounted = true
+	case class.ChangesRows:
+		x.affected += affected
+	case x.support.Affected == nil && mayChangeUncounted(stmt, class, x.support.Rules) &&
+		(!hasResult || stmt.Verb == "CALL"):
+		// Other statements with a result are almost always only queries.
+		x.uncounted = true
+	}
+	x.res.Affected = x.affected
+	if x.affected == 0 && x.uncounted {
+		x.res.Affected = dialect.RowsAffectedUnsupported
+	}
 }
 
 func (x *scriptExec) execStmt(ctx context.Context, stmt string) (affected int64, err error) {
@@ -439,7 +501,7 @@ func (x *scriptExec) execStmt(ctx context.Context, stmt string) (affected int64,
 func (x *scriptExec) copyIn(ctx context.Context, stmt sqlsplit.Stmt) (affected int64, err error) {
 	affected, err = x.support.CopyIn(ctx, x.conn, stmt.Text, x.bar.copyReader(stmt.CopyData))
 	if err != nil && ctx.Err() != nil {
-		return 0, ctx.Err()
+		return 0, ctxDoneErr(ctx, err)
 	}
 	if dataErr := stmt.CopyData.Err(); dataErr != nil {
 		// The database's error only repeats it.
@@ -476,7 +538,7 @@ func (x *scriptExec) query(ctx context.Context, stmt string, class driver.StmtCl
 	if err != nil {
 		return results.written, PreferWriterErr(err, waitErr)
 	}
-	return results.written, canceledQueryErr(ctx, x.grip, stmt, waitErr)
+	return results.written, canceledQueryErr(ctx, x.grip, stmt, true, waitErr)
 }
 
 var _ moreResults = (*scriptResults)(nil)

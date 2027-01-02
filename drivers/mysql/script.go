@@ -51,6 +51,9 @@ func isPartial(stmt sqlsplit.Stmt) bool {
 
 	depth := 0 // Of what an END closes.
 	for i, tok := range toks {
+		if i > 0 && (toks[i-1] == "@" || toks[i-1] == ".") {
+			continue // It's a name, as in "@end" or "t.end".
+		}
 		switch tok {
 		case "BEGIN", "CASE", "LOOP", "WHILE":
 			depth++
@@ -152,20 +155,42 @@ func classifyStmt(stmt sqlsplit.Stmt) (class driver.StmtClass, err error) {
 	case "ANALYZE":
 		var isQuery bool
 		isQuery, err = analyzeIsQuery(stmt)
-		return driver.StmtClass{Query: isQuery}, err
+		return driver.StmtClass{Query: isQuery, Uncounted: !isQuery}, err
 	case "CREATE":
-		// None returns rows, and "CREATE TABLE t AS SELECT 1" has a number of affected rows.
-		return class, nil
+		// "CREATE TABLE t AS SELECT 1" has a number of affected rows. That of "CREATE INDEX"
+		// is the number of rows that MySQL copied to do it.
+		class.ChangesRows, err = createsTable(stmt)
 	case "ALTER":
 		// So can this, but "ALTER TABLE t CHECK PARTITION p" returns rows.
 		var isPartition bool
-		if isPartition, err = sqlsplit.HasWord(stmt, sqlsplit.MySQL(), "PARTITION"); err != nil || !isPartition {
+		if isPartition, err = alterIsPartition(stmt); err != nil || !isPartition {
 			return class, err
 		}
+		class.Uncounted = true
+	case "", "WITH", "CALL", "EXECUTE":
+		// The verb of "(SELECT 1) INTO @a" is empty. This is also for a statement that a
+		// SET STATEMENT runs, which libsq.ExecStmt can't see.
+		class.Uncounted = true
+	case "BEGIN", "CASE", "FOR", "IF", "LOOP", "REPEAT", "WHILE":
+		// It's a block in MariaDB, except for a BEGIN that begins a transaction.
+		var toks []string
+		toks, err = sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+		class.Uncounted = stmt.Verb != "BEGIN" || (len(toks) > 1 && toks[1] == "NOT")
 	default:
 	}
 	class.Query = class.Query || !class.ChangesRows
 	return class, err
+}
+
+// alterIsPartition returns true if stmt, whose verb is ALTER, is like "ALTER TABLE t
+// CHECK PARTITION p". That's not so for an ALTER EVENT that has one in its body.
+func alterIsPartition(stmt sqlsplit.Stmt) (bool, error) {
+	toks, err := sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+	if err != nil {
+		return false, err
+	}
+	// It can be "ALTER ONLINE IGNORE TABLE" in MariaDB.
+	return slices.Contains(toks[1:min(len(toks), 4)], "TABLE") && slices.Contains(toks, "PARTITION"), nil
 }
 
 // analyzeIsQuery returns true if stmt, whose verb is ANALYZE, returns rows that can be
@@ -180,6 +205,18 @@ func analyzeIsQuery(stmt sqlsplit.Stmt) (bool, error) {
 	start := toks[1:min(len(toks), 4)]
 	return slices.Contains(start, "TABLE") || slices.Contains(start, "TABLES") ||
 		slices.Equal(start, []string{"FORMAT", "=", "JSON"}), nil
+}
+
+// createsTable returns true if stmt, whose verb is CREATE, is a CREATE TABLE.
+func createsTable(stmt sqlsplit.Stmt) (bool, error) {
+	toks, err := sqlsplit.Tokens(strings.ToUpper(stmt.Text), sqlsplit.MySQL())
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(toks, func(tok string) bool {
+		return !slices.Contains([]string{"CREATE", "OR", "REPLACE", "TEMPORARY"}, tok)
+	})
+	return i > 0 && toks[i] == "TABLE", nil
 }
 
 // setStatementFor returns the class of the statement that stmt runs, if stmt is

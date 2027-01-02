@@ -184,19 +184,13 @@ $ scoop install sq
 
 ## Packaging `sq` {#packaging}
 
-A build from source doesn't check for new releases automatically, so a distribution package
-doesn't need a patch to stop `sq` from contacting the network. To turn on the
-[update check](/docs/cmd/version#update-check), as the `sq` release builds do, add this ldflag:
+`sq` doesn't [look up its latest release](/docs/cmd/version#update-check) unless the user asks it to,
+so a distribution package doesn't need a patch or a build flag to stop it.
+
+The build must set `buildinfo.Version` to the release version, such as `v0.59.0`. Otherwise `sq`
+treats it as a development build, which never shows [notices](/docs/cmd/version#notices) about new
+releases. Use this ldflag:
 
 ```shell
--X github.com/neilotoole/sq/cli/buildinfo.UpdateCheck=enabled
+-X github.com/neilotoole/sq/cli/buildinfo.Version=v0.59.0
 ```
-
-The build must also set `buildinfo.Version` to the release version, such as `v0.59.0`. Otherwise
-it's a development build, which doesn't check.
-
-Homebrew builds check unless the ldflag sets `UpdateCheck=disabled`, because `sq` detects them at
-runtime. Nix installs never check automatically, and neither does `sq` in a Linux container run by
-Docker or Podman. With other container runtimes, such as those under Kubernetes, `sq` may only
-recognize its own Docker image, and it doesn't recognize Windows containers. To be sure, set
-`SQ_NO_UPDATE_CHECK=1` there. Whatever the build, the user can run `sq version --check`.

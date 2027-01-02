@@ -27,6 +27,7 @@ import (
 // tables aren't loaded. Source inspect doesn't load CHECK constraints: they
 // cost a statement per table (see getTableMetadata).
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool,
+	counts driver.RowCounts,
 ) (*metadata.Source, error) {
 	sess, err := getSession(ctx, db)
 	if err != nil {
@@ -55,7 +56,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		return md, nil
 	}
 
-	if md.Tables, err = loadTables(ctx, db, sess, ""); err != nil {
+	if md.Tables, err = loadTables(ctx, db, sess, "", counts); err != nil {
 		return nil, err
 	}
 
@@ -73,14 +74,15 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 // reads Unity Catalog's information_schema, which can miss a relation that a
 // query finds, such as a temporary view, so not found isn't authoritative for
 // the name.
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadata.Table, error) {
+func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	sess, err := getSession(ctx, db)
 	if err != nil {
 		return nil, err
 	}
 	progress.Incr(ctx, 1)
 
-	tbls, err := loadTables(ctx, db, sess, strings.ToLower(tblName))
+	tbls, err := loadTables(ctx, db, sess, strings.ToLower(tblName), counts)
 	if err != nil {
 		return nil, err
 	}
@@ -157,12 +159,13 @@ func (f tableFilter) where(col string) (clause string, args []any) {
 // loadTables returns the tables and views of the current schema, or just the
 // table tblName if it's non-empty, with their columns, keys and row counts.
 // The information_schema loaders run concurrently. Each table's row count is
-// set as by setRowCounts.
+// set as by setRowCounts, or is nil if counts is driver.NoRowCounts.
 //
 // For source inspect (tblName empty), each table's outgoing foreign keys are
 // set, and the caller links them (see metadata.LinkForeignKeys). For a single
 // table, its incoming foreign keys and its CHECK constraints are set too.
-func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string) ([]*metadata.Table, error) {
+func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string, counts driver.RowCounts,
+) ([]*metadata.Table, error) {
 	filter := tableFilter{name: tblName}
 
 	var (
@@ -187,6 +190,9 @@ func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string) 
 			if checks, err = getCheckConstraints(gCtx, db, countable[0].Name); err != nil {
 				return err
 			}
+		}
+		if counts == driver.NoRowCounts {
+			return nil // The counts stay nil.
 		}
 		return setRowCounts(gCtx, db, countable)
 	})
@@ -252,7 +258,7 @@ func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string) 
 
 // getTableRows returns the rows of information_schema.tables for the current
 // schema, restricted by filter, with each view's definition from
-// information_schema.views. Each table's row count is -1, unknown.
+// information_schema.views. Each table's row count is nil, unknown.
 func getTableRows(ctx context.Context, db sqlz.DB, sess *session, filter tableFilter) ([]tableRow, error) {
 	where, args := filter.where("t.table_name")
 	query := `SELECT t.table_name, t.table_type, t.data_source_format, t.comment, v.view_definition
@@ -278,7 +284,6 @@ WHERE t.table_schema = current_schema()` + where + ` ORDER BY t.table_name`
 				FQName:         sess.catalog + "." + sess.schema + "." + name,
 				TableType:      canonicalTableType(dbType),
 				DBTableType:    dbType,
-				RowCount:       -1,
 				Comment:        comment.String,
 				ViewDefinition: viewDef.String,
 				Columns:        []*metadata.Column{},
@@ -486,7 +491,7 @@ func checksFromTblProperties(tblName string, props [][2]string) []*metadata.Chec
 // countableTables returns the tables of rows whose rows are counted: Delta
 // tables. Views, materialized views included, and tables in other formats
 // aren't counted, since counting them could be costly. Their row count
-// stays -1, unknown.
+// stays nil, unknown.
 func countableTables(rows []tableRow) []*metadata.Table {
 	var tbls []*metadata.Table
 	for _, row := range rows {
@@ -522,7 +527,7 @@ func setRowCounts(ctx context.Context, db sqlz.DB, tbls []*metadata.Table) error
 // which returns each count by its table's index in tbls. If batch fails, it
 // counts the first maxFallbackCounts tables one at a time with one, stopping
 // if ctx is done. A table whose count fails, or that isn't counted, keeps its
-// row count, which is -1, unknown. An error is returned only if ctx is done.
+// row count, which is nil, unknown. An error is returned only if ctx is done.
 func countRows(ctx context.Context, tbls []*metadata.Table,
 	batch func(context.Context, []*metadata.Table) (map[int]int64, error),
 	one func(context.Context, *metadata.Table) (int64, error),
@@ -535,7 +540,7 @@ func countRows(ctx context.Context, tbls []*metadata.Table,
 	if err == nil {
 		for i, n := range counts {
 			if i >= 0 && i < len(tbls) {
-				tbls[i].RowCount = n
+				tbls[i].RowCount = &n
 			}
 		}
 		return nil
@@ -568,7 +573,7 @@ func countRows(ctx context.Context, tbls []*metadata.Table,
 			log.Warn("Databricks: count rows failed; row count is unknown", lga.Table, tbl.Name, lga.Err, oneErr)
 			continue
 		}
-		tbl.RowCount = n
+		tbl.RowCount = &n
 	}
 	return nil
 }

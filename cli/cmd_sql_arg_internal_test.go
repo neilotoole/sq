@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
 	"github.com/neilotoole/sq/libsq/driver"
 )
@@ -37,7 +41,10 @@ func TestSplitSQLArg(t *testing.T) {
 		{"none", sqlsplit.Postgres(), " -- a", sqlArg{unsplit: true}, ""},
 		// With the SQL mode NO_BACKSLASH_ESCAPES, this is valid.
 		{"backslash", sqlsplit.MySQL(), `SELECT 'a\'`, sqlArg{unsplit: true}, ""},
-		{"partial", sqlsplit.MySQL(), "PARTIAL; END", sqlArg{unsplit: true}, ""},
+		{"partial", sqlsplit.MySQL(), "PARTIAL; END", sqlArg{}, "PARTIAL; END"},
+		{"partial_with_comment", sqlsplit.MySQL(), " /* a; */ PARTIAL; END;", sqlArg{}, " /* a; */ PARTIAL; END;"},
+		// In MySQL, a nonbreaking space can be part of a name.
+		{"partial_nbsp", sqlsplit.MySQL(), "PARTIAL; END t\u00a0", sqlArg{}, "PARTIAL; END t\u00a0"},
 		{"partial_second", sqlsplit.MySQL(), "SELECT 1; PARTIAL; END", sqlArg{several: true, unsplit: true}, ""},
 		{"copy", sqlsplit.Postgres(), "COPY t FROM STDIN;\n1\n2\n\\.\n", sqlArg{}, "COPY t FROM STDIN;"},
 		{
@@ -52,6 +59,9 @@ func TestSplitSQLArg(t *testing.T) {
 			require.Equal(t, tc.text, got.stmt.Text)
 			require.Equal(t, tc.want.several, got.several)
 			require.Equal(t, tc.want.unsplit, got.unsplit)
+			if strings.HasPrefix(tc.name, "partial") {
+				require.Empty(t, got.stmt.Lead, "it's in the text, and must not be sent twice")
+			}
 			if tc.name == "copy" {
 				data, err := io.ReadAll(got.stmt.CopyData)
 				require.NoError(t, err)
@@ -117,4 +127,67 @@ func TestCheckInsertOneStmt(t *testing.T) {
 	drvr = scripts{support: driver.ScriptSupport{Rules: sqlsplit.Postgres()}}
 	require.EqualError(t, checkInsertOneStmt(drvr, "COPY t FROM STDIN"), "sql: unterminated COPY data")
 	require.NoError(t, checkInsertOneStmt(noScripts{}, "SELECT 1; SELECT 2"))
+}
+
+// writeDetector is a SQL driver for which a query that starts with DELETE writes.
+type writeDetector struct{ driver.SQLDriver }
+
+// QueryMayWrite implements driver.QueryWriteDetector.
+func (writeDetector) QueryMayWrite(query string, _ bool) bool {
+	return strings.HasPrefix(query, "DELETE")
+}
+
+// detectorGrip is a grip whose driver is a writeDetector.
+type detectorGrip struct{ driver.Grip }
+
+// SQLDriver implements driver.Grip.
+func (detectorGrip) SQLDriver() driver.SQLDriver { return writeDetector{} }
+
+func TestCanceledInsertErr(t *testing.T) {
+	const (
+		sel, del   = "SELECT a FROM s", "DELETE FROM s RETURNING a"
+		maybeSaved = "canceled: the write may have been saved"
+	)
+	canceled := errz.Err(context.Canceled)
+	canceledWrite := driver.NewCanceledWriteError(context.Canceled)
+	partial := func(written int64) error {
+		return errz.Err(&libsq.PartialWriteError{Cause: context.Canceled, Table: "t", Written: written})
+	}
+
+	testCases := []struct {
+		name          string
+		query         string
+		queryErr, err error
+		want          string
+	}{
+		{"select", sel, nil, canceled, "canceled"},
+		{"select_partial", sel, nil, partial(5), "insert @d.t failed: insert into t: 5 rows written: context canceled"},
+		{"completed", del, nil, canceled, maybeSaved},
+		{"completed_none_written", del, nil, partial(0), maybeSaved},
+		{
+			"completed_partial", del, nil, partial(5),
+			"insert @d.t failed: insert into t: 5 rows written; the source may have changed too: context canceled",
+		},
+		{"query_canceled", del, canceledWrite, canceledWrite, maybeSaved},
+		{
+			"query_canceled_partial", del, canceledWrite, partial(5),
+			"insert @d.t failed: insert into t: 5 rows written; the source may have changed too: context canceled",
+		},
+		{"query_undone", del, canceled, canceled, "canceled"},
+		{
+			"query_undone_partial", del, canceled, partial(5),
+			"insert @d.t failed: insert into t: 5 rows written: context canceled",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := canceledInsertErr(detectorGrip{}, tc.query, tc.queryErr, tc.err)
+			require.ErrorIs(t, err, context.Canceled)
+			require.EqualError(t, humanizeError(errz.Wrap(err, "insert @d.t failed")), tc.want)
+		})
+	}
+
+	// It isn't about an error other than the cancellation.
+	err := errz.New("disk full")
+	require.Same(t, err, canceledInsertErr(detectorGrip{}, del, nil, err))
 }

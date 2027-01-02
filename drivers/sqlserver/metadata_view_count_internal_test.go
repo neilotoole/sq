@@ -16,28 +16,25 @@ import (
 )
 
 // TestGetTableMetadata_ViewCountErrors checks how a view's COUNT_BIG(*) error
-// is handled. A server-side error leaves the row count unknown (-1) so one
+// is handled. A server-side error leaves the row count unknown (nil) so one
 // bad view doesn't hide the rest of the source; deadlocks and vanished
 // objects are returned for the caller to retry or omit, and connection or
 // context errors fail inspect. See gh2302.
 func TestGetTableMetadata_ViewCountErrors(t *testing.T) {
 	testCases := []struct {
-		name       string
-		countErr   error
-		cancel     bool
-		wantRowCnt int64
-		wantErr    error
-		checkErr   func(t *testing.T, err error)
+		name     string
+		countErr error
+		cancel   bool
+		wantErr  error
+		checkErr func(t *testing.T, err error)
 	}{
 		{
-			name:       "offline_database_942",
-			countErr:   mssql.Error{Number: 942},
-			wantRowCnt: -1,
+			name:     "offline_database_942",
+			countErr: mssql.Error{Number: 942},
 		},
 		{
-			name:       "divide_by_zero_8134",
-			countErr:   mssql.Error{Number: 8134},
-			wantRowCnt: -1,
+			name:     "divide_by_zero_8134",
+			countErr: mssql.Error{Number: 8134},
 		},
 		{
 			name:     "deadlock_1205",
@@ -94,7 +91,7 @@ func TestGetTableMetadata_ViewCountErrors(t *testing.T) {
 				fake.onCount = cancel
 			}
 
-			md, err := getTableMetadata(ctx, db, "sakila", "dbo", "gh2302_view", "VIEW", false)
+			md, err := getTableMetadata(ctx, db, "sakila", "dbo", "gh2302_view", "VIEW", false, sqdriver.WithRowCounts)
 			switch {
 			case tc.checkErr != nil:
 				require.Error(t, err)
@@ -104,7 +101,7 @@ func TestGetTableMetadata_ViewCountErrors(t *testing.T) {
 			default:
 				require.NoError(t, err)
 				require.NotNil(t, md)
-				require.Equal(t, tc.wantRowCnt, md.RowCount)
+				require.Nil(t, md.RowCount)
 			}
 		})
 	}

@@ -146,6 +146,8 @@ past drivers shipped without some of them. Work through the list.
    declares; add a `TestDriverShape_{Driver}` to
    [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
    ([#741](https://github.com/neilotoole/sq/issues/741) was ClickHouse and Oracle missing it);
+   set `NoLocalhost` on the shape's `SegAuthority` segment if the database never runs on
+   `localhost`, as with `bigquery` and `databricks`, or completion suggests it;
    and add the scheme to `locSchemes` in
    [`cli/complete_location_test.go`](../cli/complete_location_test.go).
 6. **Tests** (see [Test handles](#test-handles)):
@@ -582,24 +584,36 @@ fails before it's sent. `MaxBatchValues` alone counts values, not bytes.
 Ctrl-C cancels the command's context, and `sq` exits 2 seconds later if the command hasn't
 finished. That can be too short to cancel a statement on the server, or to find out whether a write
 was saved. [`shutdown.Grace`](../libsq/core/shutdown/shutdown.go) lets a driver ask for up to 10
-seconds in all. The BigQuery driver is an example.
+seconds in all. The BigQuery, Postgres, MySQL and rqlite drivers are examples.
 
 - **Get it from `Provider.Shutdown`,** a field that's set where the driver is registered, in
   `cli/run.go`. It can be nil.
 - **Call `Hold` before the statement starts,** with a message such as `Waiting for BigQuery to confirm
   the write`, and release it when the outcome is known.
+- **If the server can't be asked to stop a write, use `Extend`** instead of `Hold`. It returns a
+  context for the request that lives on for a while after Ctrl-C, so that the driver gets the server's
+  answer.
+- **Use `Interrupted` for work whose context isn't canceled,** such as a slow rollback, to cut it
+  short when the user interrupts `sq`.
+- **Handle the commit of a transaction too.** `--insert` begins its transaction with a context that
+  isn't canceled, and `Commit` has no context. So if the commit can take long, cancel it or limit the
+  wait for it from `OnInterrupt` or `Interrupted`. The Postgres, MySQL and SQL Server drivers are
+  examples.
 - **Give the driver's own wait a lower limit,** such as 8 seconds, so that there's time to print the
   outcome.
 - **If the outcome isn't known, return `driver.NewCanceledWriteError`.** `sq` then says that the write
-  may have been saved, instead of only `canceled`.
+  may have been saved, instead of only `canceled`. If a write can run as a query, such as `INSERT ...
+  RETURNING`, implement `driver.QueryWriteDetector` too.
+- **If the server says that it canceled the statement, return an error that wraps
+  `context.Canceled`,** and not only the server's own error. Otherwise, `sq` reports a failure.
 
 #### Rows affected
 
 - **The sentinel**: `dialect.RowsAffectedUnsupported` (-1) means the count is unknown.
-  `Truncate`, `CopyTable` and the `PrepareUpdateStmt` execer may return it, and the CLI prints no
-  count for it.
+  `Truncate`, `CopyTable` and the `PrepareUpdateStmt` execer may return it. It's only for Go code: the
+  CLI prints no count for it in text, and `null` in JSON.
 - **`IsRowsAffectedUnsupported`**: set when the client's `RowsAffected` is unreliable, so that
-  `sq sql` reports a 0 as unknown. Only ClickHouse sets it.
+  `sq sql` reports a 0 as unknown. ClickHouse and Cassandra set it.
 - **`CountSubmittedRows`**: set when the client reports a missing count as 0, so that
   `DefaultNewBatchInsert` counts the rows of each successful batch instead of trusting the count.
   Only Databricks sets it.
@@ -628,7 +642,8 @@ seconds in all. The BigQuery driver is an example.
 The compiler can't tell when a `metadata.Source` field is left unset, and several have been:
 ClickHouse once left `Catalog` unset ([#555](https://github.com/neilotoole/sq/issues/555)).
 Fill the source identity, version, size, and table fields the engine supports. Leave `Size` nil
-when the engine can't report it. `inspect` loads `DBProperties` through `SQLDriver.DBProperties`
+when the engine can't report it. Leave a table's `RowCount` nil too if the count is unknown, and never
+set it to 0 or -1 instead. `inspect` loads `DBProperties` through `SQLDriver.DBProperties`
 for verbose JSON and YAML, after opening the source grip.
 
 Some `SQLDriver` methods have contracts that only their doc comments, in
@@ -782,7 +797,11 @@ These are optional, and only some drivers need them:
     nil otherwise. For a single statement, `sq` calls `QueryArgs` only if `Classify` sets
     `StmtClass.QueryArgs`, for a query that doesn't work without the options.
     `StmtClass.QueryAlone` is for a statement whose rows aren't printed in a script, but are for a
-    single statement, such as Databricks's `SET`.
+    single statement, such as Databricks's `SET`. `StmtClass.Uncounted` is for a statement
+    that can change rows without a count of them, such as a block in MariaDB. If it has no results, `sq`
+    then doesn't give a false `0`. For a single statement, it prints `rows affected: unsupported`. A
+    script's count is the sum of those that the database reports. It's unknown only if the sum is zero
+    and there's such a statement, and the text summary then leaves it out.
   - `IsPartial` is for a dialect where a statement can have semicolons in its body that the rules
     split at, unless the script says otherwise. MySQL's returns true for the start of a
     `CREATE PROCEDURE` with a `BEGIN ... END` body, which needs `DELIMITER` in a script. `sq` then

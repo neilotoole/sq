@@ -1383,7 +1383,7 @@ func (h *Helper) SourceMetadata(src *source.Source) (*metadata.Source, error) {
 		return nil, err
 	}
 
-	return grip.SourceMetadata(h.Context, false)
+	return grip.SourceMetadata(h.Context, false, driver.WithRowCounts)
 }
 
 // TableMetadata returns metadata for src's table.
@@ -1393,7 +1393,7 @@ func (h *Helper) TableMetadata(src *source.Source, tbl string) (*metadata.Table,
 		return nil, err
 	}
 
-	return grip.TableMetadata(h.Context, tbl)
+	return grip.TableMetadata(h.Context, tbl, driver.WithRowCounts)
 }
 
 // DiffDB fails the test if it leaves src's tables different from how it
@@ -1403,7 +1403,7 @@ func (h *Helper) TableMetadata(src *source.Source, tbl string) (*metadata.Table,
 // testh/diffdb/README.md):
 //
 //  1. Tables whose name doesn't match the test-generated scratch-table
-//     pattern (see isScratchTableName), such as the sakila tables and
+//     pattern (see IsScratchTableName), such as the sakila tables and
 //     views, must be identical before and after, by name and row count.
 //     Other tests' scratch tables are ignored.
 //  2. Tables created via this Helper (Helper.CreateTable, Helper.CopyTable)
@@ -1435,7 +1435,7 @@ func (h *Helper) DiffDB(src *source.Source) {
 	checker, err := diffdb.New(h.Context, diffdb.Config{
 		Name:     src.Handle,
 		Snapshot: func(ctx context.Context) ([]diffdb.Table, error) { return h.diffDBSnapshot(ctx, snapSrc) },
-		Ignore:   isScratchTableName,
+		Ignore:   IsScratchTableName,
 		Created:  func() []string { return h.createdTblsFor(src) },
 	})
 	require.NoError(h.T, err)
@@ -1456,14 +1456,14 @@ func (h *Helper) diffDBSnapshot(ctx context.Context, src *source.Source) ([]diff
 	}
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
-	md, err := grip.SourceMetadata(ctx, false)
+	md, err := grip.SourceMetadata(ctx, false, driver.WithRowCounts)
 	if err != nil {
 		return nil, err
 	}
 
 	tbls := make([]diffdb.Table, 0, len(md.Tables))
 	for _, tbl := range md.Tables {
-		tbls = append(tbls, diffdb.Table{Name: tbl.Name, RowCount: tbl.RowCount})
+		tbls = append(tbls, diffdb.Table{Name: tbl.Name, RowCount: lo.FromPtrOr(tbl.RowCount, -1)})
 	}
 	return tbls, nil
 }
@@ -1508,9 +1508,13 @@ func uniqSuffixPattern(sep string) string {
 		`[` + stringz.CharsetAlphaLower + `][` + stringz.CharsetAlphanumericLower + `]{7}$`
 }
 
-// isScratchTableName reports whether name looks like a test-generated
+// IsScratchTableName reports whether name looks like a test-generated
 // scratch table name. See scratchTableNameRe.
-func isScratchTableName(name string) bool {
+//
+// A test that checks each table of a shared source must skip these tables:
+// other tests create and drop them at any time, so a table can be dropped
+// while its metadata is being read.
+func IsScratchTableName(name string) bool {
 	return scratchTableNameRe.MatchString(name)
 }
 

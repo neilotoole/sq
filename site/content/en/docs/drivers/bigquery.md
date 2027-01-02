@@ -304,6 +304,9 @@ $ sq sql --src @sakila/bq --insert @sakila/bq.amounts 'SELECT 1 AS id, 1.234 AS 
 sq: insert @sakila/bq.amounts failed: insert into amounts: 0 rows written: row 1: bigquery: column {amount} of type NUMERIC(5,2): value {1.234} doesn't fit NUMERIC(5,2)
 ```
 
+- If BigQuery refuses the job because there are too many at once, `sq` tries again for up to 30
+  seconds. It can't do that for an insert of more than 16 MB that's refused after its upload has
+  started.
 - If the error says `0 rows written`, and doesn't mention an unconfirmed batch, nothing was written.
   You can run the command again.
 - If the error mentions an unconfirmed batch, `sq` couldn't find out whether BigQuery wrote the rows.
@@ -313,7 +316,7 @@ sq: insert @sakila/bq.amounts failed: insert into amounts: 0 rows written: row 1
 ### Tables that `sq` creates
 
 When `--insert` creates the destination table, it types each column by its
-[kind](/docs/detect#kinds):
+[kind](/docs/source/detect#kinds):
 
 | Kind                                | BigQuery type |
 | ----------------------------------- | ------------- |
@@ -374,7 +377,7 @@ columns. An insert matches columns by name, not by position.
 
 ## Type mapping
 
-`sq` maps BigQuery types to [kinds](/docs/detect#kinds) as follows:
+`sq` maps BigQuery types to [kinds](/docs/source/detect#kinds) as follows:
 
 | BigQuery type                    | Kind       | Notes                                                       |
 | -------------------------------- | ---------- | ----------------------------------------------------------- |
@@ -422,7 +425,7 @@ usa_1910_current  table  6311504  state, gender, year, name, number
 ```
 
 - **Version:** BigQuery has no server version, so `db_version` is empty.
-- **Row counts:** a view's row count is unknown: `ROWS` is empty, and `row_count` is `-1` in JSON
+- **Row counts:** a view's row count is unknown: `ROWS` is empty, and `row_count` is `null` in JSON
   and YAML. A table's row count leaves out rows that were streamed in very recently.
 - **Foreign keys:** when you inspect a single table, `sq` doesn't list the foreign keys of other
   tables that refer to it. Inspect the source to see those.

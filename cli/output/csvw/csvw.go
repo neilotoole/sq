@@ -120,7 +120,7 @@ func (w *RecordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 				style = w.pr.ForKind(k)
 			}
 
-			switch val := val.(type) {
+			switch val := w.pr.TimeValue(w.recMeta[i].Kind(), val).(type) {
 			default:
 				// should never happen
 				fields[i] = fmt.Sprintf("%v", val)

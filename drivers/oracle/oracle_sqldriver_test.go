@@ -273,7 +273,7 @@ func TestDriver_Catalogs(t *testing.T) {
 		require.Equal(t, gotCatalog, md.Catalog, "schema %s", md.Name)
 	}
 
-	srcMeta, err := th.Open(s.src).SourceMetadata(th.Context, true)
+	srcMeta, err := th.Open(s.src).SourceMetadata(th.Context, true, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, gotCatalog, srcMeta.Catalog)
 }
@@ -372,10 +372,10 @@ func TestDriver_SourceMetadata_MaterializedView(t *testing.T) {
 	require.Equal(t, "MATERIALIZED VIEW", dbType)
 
 	// The single-object path must also resolve it as a materialized view.
-	mvMeta, err := th.Open(s.src).TableMetadata(th.Context, mvName)
+	mvMeta, err := th.Open(s.src).TableMetadata(th.Context, mvName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "MATERIALIZED VIEW", mvMeta.DBTableType)
-	require.Equal(t, int64(2), mvMeta.RowCount)
+	require.Equal(t, new(int64(2)), mvMeta.RowCount)
 }
 
 // TestDriver_ListTableNames_Variants covers the views-only and tables+views

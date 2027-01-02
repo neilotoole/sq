@@ -35,7 +35,7 @@ $ sq add ./actor.tsv --handle @actor_tsv
 ```
 
 `sq` knows the `.csv` and `.tsv` extensions. If the file has a different extension, or none, `sq`
-tries to [detect](/docs/detect#driver-type) the format from its content. If it can't, or gets it
+tries to [detect](/docs/source/detect#driver-type) the format from its content. If it can't, or gets it
 wrong, specify `--driver=csv` or `--driver=tsv`:
 
 ```shell
@@ -99,7 +99,7 @@ Note:
 - `comma` is the default. You generally never need to specify this.
 - `tab` is the delimiter for TSV files. Because this is such a common variant, `sq` allows
   you to specify `--driver=tsv` instead. But usually `sq` will
-  [detect](/docs/detect/#driver-type) that it's a TSV file.
+  [detect](/docs/source/detect/#driver-type) that it's a TSV file.
   If no `driver.csv.delim` is set in the base config, the following are equivalent:
 
   ```shell
@@ -122,7 +122,7 @@ CSV files will often have a header row containing column names. If the sheet
 doesn't have a header row, by default `sq` will name the columns `A`, `B`, `C`, etc.
 (Note that the column naming behavior is [configurable](/docs/config/#ingestcolumnrename).)
 
-Generally, `sq` will automatically [detect](/docs/detect)
+Generally, `sq` will automatically [detect](/docs/source/detect)
 whether or not the first row of a CSV file is a header row. If the header row detection
 is having difficulty with your CSV file, you can explicitly specify that a
 header row is present (or not) via [`--ingest.header`](/docs/config/#ingestheader).
@@ -154,7 +154,7 @@ The renaming behavior is configurable via [`ingest.column.rename`](/docs/config#
 
 ## Column kind
 
-`sq` detects the [kind](/docs/detect/#column-kind) of data in each column of a CSV file, such as
+`sq` detects the [kind](/docs/source/detect/#column-kind) of data in each column of a CSV file, such as
 `int`, `float` or `text`. For example, a column of dates such as `1989-11-09` becomes a date column
 in the backing DB, and a column of numbers becomes an int or float column.
 

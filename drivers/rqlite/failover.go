@@ -8,14 +8,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptrace"
 	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlsplit"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 // writeGuard is an http.RoundTripper that keeps a write from running more than once on a
@@ -29,31 +30,51 @@ import (
 //
 // Each connection has its own writeGuard, and database/sql doesn't use a connection from more
 // than one goroutine at a time, so the fields need no lock.
+//
+// It also waits for the outcome of a write that's canceled: see roundTripWrite.
 type writeGuard struct {
 	inner http.RoundTripper
+	grace *shutdown.Grace
+
+	// ctx is that of the current write. The context of its request can also end because of
+	// http.Client's timeout, and doesn't always say which it was.
+	ctx context.Context //nolint:containedctx // It's only for the write.
 
 	// unconfirmed is an unconfirmedWriteError for the current write, once it may have completed
 	// without sq knowing. Otherwise, it's nil.
 	unconfirmed error
 
+	// cancelLimit is how long to wait for the outcome of a write that's canceled.
+	cancelLimit time.Duration
+
 	// writing is true during a call to write.
 	writing bool
 }
 
-// write calls fn, which makes gorqlite send one write. If the write may have completed, but
-// there's no valid response that says so, write returns an unconfirmedWriteError instead of
-// fn's error. If g is nil, write only calls fn.
-func (g *writeGuard) write(fn func() error) error {
+// write calls fn, which makes gorqlite send one write with ctx. If the write may have completed,
+// but there's no valid response that says so, write returns an unconfirmedWriteError instead of
+// fn's error. If ctx was canceled, that's in a driver.CanceledWriteError. If g is nil, write only
+// calls fn.
+func (g *writeGuard) write(ctx context.Context, fn func() error) error {
 	if g == nil {
 		return fn()
 	}
-	g.writing = true
-	defer func() { g.writing, g.unconfirmed = false, nil }()
+	g.writing, g.ctx = true, ctx
+	defer func() { g.writing, g.ctx, g.unconfirmed = false, nil, nil }()
 	err := fn()
-	if g.unconfirmed != nil {
+	switch {
+	case g.unconfirmed == nil:
+		return err
+	case g.isCanceled():
+		return driver.NewCanceledWriteError(g.unconfirmed)
+	default:
 		return g.unconfirmed
 	}
-	return err
+}
+
+// isCanceled returns true if the current write was canceled, and didn't merely time out.
+func (g *writeGuard) isCanceled() bool {
+	return errors.Is(g.ctx.Err(), context.Canceled)
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -64,19 +85,35 @@ func (g *writeGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if g.unconfirmed != nil {
 		return nil, g.unconfirmed
 	}
+	return g.roundTripWrite(req)
+}
 
-	// The node can't have the request until there's a connection to it. The transport can try
-	// again by itself, with another connection, but for a POST, it does that only if the node
-	// can't have handled the first try.
-	var connected atomic.Bool
-	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
-		GetConn: func(string) { connected.Store(false) },
-		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
-	})
-	resp, err := g.inner.RoundTrip(req.WithContext(ctx))
+// roundTripWrite sends the request of a write.
+//
+// rqlite has no way to stop a write, and completes it even if the client is gone. So if the
+// write is canceled once the node may have it, roundTripWrite goes on waiting for the response,
+// for up to g.cancelLimit. If it's canceled before that, it isn't sent.
+func (g *writeGuard) roundTripWrite(req *http.Request) (*http.Response, error) {
+	ctx, stop := g.grace.Extend(req.Context(), g.cancelLimit, "Waiting for rqlite to finish the write")
+	defer stop()
+	ctx, abort := context.WithCancel(ctx)
+	defer abort()
+	gate := &sendGate{abort: abort}
+	req = gate.wrap(req.WithContext(ctx))
+	unwatch := context.AfterFunc(g.ctx, gate.cancel)
+	defer unwatch()
+	if g.ctx.Err() != nil {
+		gate.cancel() // The other goroutine may not have got to it.
+	}
+
+	resp, err := g.inner.RoundTrip(req)
 	if err != nil {
-		if connected.Load() {
-			g.unconfirmed = newUnconfirmedWriteError(req, err)
+		switch {
+		case gate.isSent():
+			g.unconfirmed = g.newUnconfirmedWriteError(req, err)
+		case g.ctx.Err() != nil:
+			err = errz.Err(g.ctx.Err())
+		default:
 		}
 		return nil, err
 	}
@@ -88,11 +125,101 @@ func (g *writeGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 		err = checkWriteResponse(resp, body)
 	}
 	if err != nil {
-		g.unconfirmed = newUnconfirmedWriteError(req, err)
+		g.unconfirmed = g.newUnconfirmedWriteError(req, err)
 		return nil, g.unconfirmed
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	return resp, nil
+}
+
+// sendGate decides whether the request of a write can still be sent, and records whether a node
+// may have it. That's so once the transport starts to read its body: without the whole body, a
+// node can't do anything.
+//
+// The transport can have a connection already, and then a canceled context doesn't always keep it
+// from sending the request. So after a cancellation, the gate refuses the body.
+type sendGate struct {
+	// abort cancels the request's context.
+	abort func()
+
+	mu             sync.Mutex
+	canceled, sent bool
+}
+
+// errNotSent is the error of a request that a sendGate refuses.
+var errNotSent = errors.New("canceled before the request was sent")
+
+// wrap returns req with a body that goes through s. It doesn't change req itself.
+func (s *sendGate) wrap(req *http.Request) *http.Request {
+	if req.Body == nil || req.Body == http.NoBody {
+		s.sent = true
+		return req
+	}
+	req = req.Clone(req.Context())
+	req.Body = &gatedBody{ReadCloser: req.Body, gate: s}
+	if getBody := req.GetBody; getBody != nil {
+		// The transport calls this to try again by itself, with another connection. For a POST,
+		// it does that only if the node can't have handled the first try.
+		req.GetBody = func() (io.ReadCloser, error) {
+			if !s.reset() {
+				return nil, errNotSent
+			}
+			body, err := getBody()
+			if err != nil {
+				return nil, err
+			}
+			return &gatedBody{ReadCloser: body, gate: s}, nil
+		}
+	}
+	return req
+}
+
+// cancel is called when the write is canceled. If no node can have it yet, it aborts the request.
+func (s *sendGate) cancel() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.canceled = true
+	if !s.sent {
+		s.abort()
+	}
+}
+
+// reset is called when the transport tries again. It returns false if the write was canceled.
+func (s *sendGate) reset() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sent = false
+	return !s.canceled
+}
+
+// send is called when the transport is about to send the body. It returns false if the write was
+// canceled before that.
+func (s *sendGate) send() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sent = s.sent || !s.canceled
+	return s.sent
+}
+
+// isSent returns true if a node may have the write.
+func (s *sendGate) isSent() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sent
+}
+
+// gatedBody is the body of a request that goes through a sendGate.
+type gatedBody struct {
+	io.ReadCloser
+	gate *sendGate
+}
+
+// Read implements io.Reader.
+func (b *gatedBody) Read(p []byte) (int, error) {
+	if !b.gate.send() {
+		return 0, errNotSent
+	}
+	return b.ReadCloser.Read(p)
 }
 
 // errTextNoLeader is the body of rqlite's HTTP 503 for a write that it had no leader for.
@@ -130,8 +257,8 @@ func checkWriteResponse(resp *http.Response, body []byte) error {
 	}
 
 	var result struct {
-		Error   string          `json:"error"`
-		Results json.RawMessage `json:"results"`
+		Error   string                       `json:"error"`
+		Results []map[string]json.RawMessage `json:"results"` // As gorqlite expects.
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
 		return errz.Wrap(err, "invalid response")
@@ -144,7 +271,7 @@ func checkWriteResponse(resp *http.Response, body []byte) error {
 			return errz.New(result.Error)
 		}
 		return nil
-	case len(result.Results) == 0 || string(result.Results) == "null":
+	case result.Results == nil:
 		return errz.New("invalid response: no results")
 	default:
 		return nil
@@ -159,9 +286,11 @@ type unconfirmedWriteError struct {
 }
 
 // newUnconfirmedWriteError returns an unconfirmedWriteError for req, which failed with err.
-func newUnconfirmedWriteError(req *http.Request, err error) error {
+func (g *writeGuard) newUnconfirmedWriteError(req *http.Request, err error) error {
 	ctx := req.Context()
-	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+	if g.isCanceled() {
+		err = g.ctx.Err()
+	} else if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 		// http.Client also cancels the request at its timeout, and err can be either one's.
 		err = context.DeadlineExceeded
 	} else if ctx.Err() != nil {
@@ -188,12 +317,42 @@ func isUnconfirmedWrite(err error) bool {
 	return ok
 }
 
+// QueryMayWrite implements driver.QueryWriteDetector.
+func (d *driveri) QueryMayWrite(query string, started bool) bool {
+	// If the query hasn't started to return its result, its error says it: see writeGuard.
+	if !started || isReadOnly(query) {
+		return false
+	}
+	toks, err := sqlsplit.Tokens(query, sqlsplit.SQLite())
+	if err != nil || len(toks) == 0 {
+		return err != nil
+	}
+	var writeToks []string
+	switch strings.ToUpper(toks[0]) {
+	case "EXPLAIN":
+		return false
+	case "PRAGMA":
+		writeToks = []string{"="}
+	case "SELECT", "VALUES", "WITH":
+		// It can also be several statements.
+		writeToks = []string{"INTO", "UPDATE", "DELETE", ";"}
+		if toks[len(toks)-1] == ";" {
+			toks = toks[:len(toks)-1]
+		}
+	default:
+		return true
+	}
+	return slices.ContainsFunc(toks, func(tok string) bool {
+		return slices.Contains(writeToks, strings.ToUpper(tok))
+	})
+}
+
 // isReadOnly returns true if query is one statement that can't change anything. If in doubt, it
 // returns false.
 func isReadOnly(query string) bool {
 	splitter := sqlsplit.New(strings.NewReader(query), sqlsplit.SQLite())
 	stmt, err := splitter.Next()
-	if err != nil || (stmt.Verb != "SELECT" && stmt.Verb != "VALUES") {
+	if err != nil || (stmt.Verb != "SELECT" && stmt.Verb != "VALUES" && stmt.Verb != "EXPLAIN") {
 		return false
 	}
 	_, err = splitter.Next()

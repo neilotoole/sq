@@ -102,7 +102,7 @@ func (fs *Store) Load(ctx context.Context) (*config.Config, error) {
 			// is set to: use the default.
 			unlock, err := fs.acquireLock(ctx, config.OptConfigLockTimeout.Default())
 			if err != nil {
-				return nil, wrapHuman(err, "failed to upgrade config")
+				return nil, errz.WrapHuman(err, "failed to upgrade config")
 			}
 			defer unlock()
 
@@ -176,7 +176,7 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 
 	unlock, lockErr := fs.acquireLock(ctx, config.OptConfigLockTimeout.Get(cfg.Options))
 	if lockErr != nil {
-		return nil, combineHuman(err, wrapHuman(lockErr, "failed to repair config"))
+		return nil, combineHuman(err, errz.WrapHuman(lockErr, "failed to repair config"))
 	}
 	defer unlock()
 
@@ -186,7 +186,7 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 	}
 
 	if saveErr := fs.Save(ctx, cfg); saveErr != nil {
-		return nil, combineHuman(err, wrapHuman(saveErr, "failed to repair config"))
+		return nil, combineHuman(err, errz.WrapHuman(saveErr, "failed to repair config"))
 	}
 	return nil, errz.Combine(err, errz.New("config has been repaired: please try again"))
 }
@@ -500,17 +500,6 @@ func (fs *Store) acquireLock(ctx context.Context, timeout time.Duration) (unlock
 	return func() {
 		lg.WarnIfFuncError(lg.FromContext(ctx), "Release config lock", lock.Unlock)
 	}, nil
-}
-
-// wrapHuman wraps err with msg. If err has a message for the user (see
-// errz.HumanReadable), that message gets the prefix msg too. With errz.Wrap
-// alone, the user wouldn't see msg.
-func wrapHuman(err error, msg string) error {
-	wrapped := errz.Wrap(err, msg)
-	if _, ok := errors.AsType[errz.HumanReadable](err); !ok {
-		return wrapped
-	}
-	return errz.WithHuman(wrapped, msg+": "+errz.HumanMessage(err))
 }
 
 // combineHuman combines err1 and err2. If err2 has a message for the user (see

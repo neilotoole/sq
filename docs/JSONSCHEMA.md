@@ -95,6 +95,14 @@ For `mv`, the first argument selects the output. Moving or renaming a handle ret
 a source. Renaming a group returns the destination group tree. The `add` preview checks
 explicit handles and storage flags without probing the location or reading a password.
 
+The same goes for `tbl copy` and `tbl truncate`, which change a database. The preview checks that
+each argument names a table, but not that the source or the table exists.
+
+```sh
+sq tbl copy @pg.actor --jsonschema
+sq tbl truncate @pg.actor .film --jsonschema
+```
+
 ### Empty results in JSON and YAML
 
 The table describes successful commands with `--json` or `--yaml`. To inspect the
@@ -262,6 +270,11 @@ keys. The type of a duration in JSON is a string.
 
 Test the actual writer with `go test -count=1 -run '^TestJSONSchema$' ./cli`.
 Use the [Sakila configuration](SAKILA.md) for external databases.
+
+If the value of a required field isn't known, such as a row count that the database doesn't report,
+output `null`. Don't use a sentinel such as `-1`, which a script can add up or compare by mistake. In
+Go, use a pointer without `omitempty`, and add `schemagen.OrNull` after any other constraint on the
+property. An optional field, such as `size`, can be left out instead.
 
 Keep driver-specific properties open. For metadata objects, name the allowed
 keys, including optional ones. Verify omissions, explicit zeros and nulls against

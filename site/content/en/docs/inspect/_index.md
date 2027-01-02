@@ -26,7 +26,7 @@ actor  table  200   actor_id, first_name, last_name, last_update
 - **What does a field mean?** See the reference for the output of a [source](/docs/inspect/source),
   a [table](/docs/inspect/table), [database properties](/docs/inspect/dbprops),
   [catalogs](/docs/inspect/catalogs) or [schemata](/docs/inspect/schemata).
-- **Upgrading `sq`?** The [output changelog](/docs/inspect/changelog) says what changed in each
+- **Upgrading `sq`?** The [inspect changelog](/docs/inspect/changelog) says what changed in each
   release, and how to update your scripts.
 
 Most of the examples on this page use
@@ -127,7 +127,7 @@ db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpi
 db_version: "18.7"
 db_semver: v18.7.0
 user: sakila
-size: 16758463
+size: 16996031
 ```
 
 To see the database version and settings together, use **`--overview -v`** with YAML or JSON.
@@ -401,7 +401,7 @@ Excel and database files keep their own table names. For example, an Excel file 
 sheet.
 
 If `sq` can't detect the format of the data, or gets it wrong, specify the driver with the
-`--ingest.driver` flag, such as `--ingest.driver csv`. See [Detect](/docs/detect#driver-type).
+`--ingest.driver` flag, such as `--ingest.driver csv`. See [Detect](/docs/source/detect#driver-type).
 
 If you want to inspect the same data more than once, [add it as a source](/docs/source#add) instead.
 `sq` can [cache](/docs/source#ingest) the data from a file, but not from a pipe.
@@ -416,7 +416,7 @@ country, and each address belongs to a city. You can see both in a
 $ sq inspect @sakila/pg.city -f svg-erd -o city.svg
 ```
 
-{{< figure src="/images/sq_inspect_erd_city.svg" width="902" height="195" alt="The city table, with one line to country, labeled city_country_id_fkey, and one to address, labeled address_city_id_fkey" >}}
+{{< figure src="/images/sq_inspect_erd_city.svg" width="728" height="140" alt="The city table, with one line to country, labeled city_country_id_fkey, and one to address, labeled address_city_id_fkey" >}}
 
 In the YAML and JSON output, they're in the table's `fk` field. The comments here aren't part of the
 output:

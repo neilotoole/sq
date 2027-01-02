@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -40,18 +41,18 @@ INSERT INTO only_temp VALUES (1), (2)`)
 	// A query names the table without a schema, as TableMetadata passes it
 	// for a source without overrides.
 	for tbl, wantCount := range map[string]int64{"only_temp": 2, "shadowed": 3} {
-		md, err := getTableMetadata(ctx, conn, "main", tbl, `"`+tbl+`"`)
+		md, err := getTableMetadata(ctx, conn, "main", tbl, `"`+tbl+`"`, driver.WithRowCounts)
 		require.NoError(t, err, tbl)
-		require.Equal(t, wantCount, md.RowCount, tbl)
+		require.Equal(t, new(wantCount), md.RowCount, tbl)
 	}
 
-	tables, err := getSchemaTableMetadata(ctx, conn, "main")
+	tables, err := getSchemaTableMetadata(ctx, conn, "main", driver.WithRowCounts)
 	require.NoError(t, err)
 	var found bool
 	for _, tbl := range tables {
 		if tbl.Name == "only_temp" {
 			found = true
-			require.Equal(t, int64(2), tbl.RowCount)
+			require.Equal(t, new(int64(2)), tbl.RowCount)
 		}
 	}
 	require.True(t, found)
@@ -75,10 +76,10 @@ CREATE TABLE other.main.attachcase (id INTEGER);
 CREATE VIEW main.attachcase AS SELECT 1 AS id`)
 	require.NoError(t, err)
 
-	md, err := getTableMetadata(ctx, conn, "main", "attachcase", `"attachcase"`)
+	md, err := getTableMetadata(ctx, conn, "main", "attachcase", `"attachcase"`, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, "VIEW", md.DBTableType)
-	require.Equal(t, int64(1), md.RowCount)
+	require.Equal(t, new(int64(1)), md.RowCount)
 }
 
 // TestTableExists_OtherDatabase verifies that a table in another attached

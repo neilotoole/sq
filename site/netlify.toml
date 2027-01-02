@@ -153,6 +153,13 @@ for = "/version.json"
 [headers.values]
 Cache-Control = "public, max-age=300"
 
+# Without this rule, the default in layouts/index.headers would let a browser keep
+# the last deploy's copy, or a 404, for a year.
+[[headers]]
+for = "/link-hovercard-saved/*"
+[headers.values]
+Cache-Control = "public, max-age=300"
+
 # /install.sh is a redirect (static/_redirects). Without this rule, Netlify
 # serves external redirects with a one-year Cache-Control, so browsers and
 # proxies could keep following an old target long after it's changed.

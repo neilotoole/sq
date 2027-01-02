@@ -28,7 +28,9 @@ const (
 )
 
 // DetectCSVOrTSV compares both delimiters. It samples more rows on a confident
-// tie, then prefers CSV if the scores are still equal.
+// tie, then prefers CSV if the scores are still equal. It prefers TSV if every
+// row has two fields with either delimiter, because commas are common in text,
+// and tabs aren't.
 func DetectCSVOrTSV(ctx context.Context, newRdrFn files.NewReaderFunc) (drivertype.Type, float32, error) {
 	csvScore, tsvScore, err := scoreDelimiters(ctx, newRdrFn, initialSampleRows)
 	if err != nil {
@@ -43,6 +45,8 @@ func DetectCSVOrTSV(ctx context.Context, newRdrFn files.NewReaderFunc) (driverty
 
 	switch {
 	case tsvScore > csvScore:
+		return drivertype.TSV, tsvScore, nil
+	case tsvScore == scoreTwoCols && csvScore == scoreTwoCols:
 		return drivertype.TSV, tsvScore, nil
 	case csvScore > 0:
 		return drivertype.CSV, csvScore, nil
@@ -108,14 +112,29 @@ const (
 	scoreNo       float32 = 0
 	scoreMaybe    float32 = 0.1
 	scoreProbably float32 = 0.2
+	// scoreTwoCols is above the files detection threshold (0.5) so that a
+	// consistent two-column CSV/TSV with several rows is detected, while
+	// staying below the score of structured formats such as JSON. Fewer rows
+	// still score scoreProbably, because a couple of lines with one comma
+	// each is common in prose.
+	scoreTwoCols float32 = 0.6
+	// minTwoColumnRows is the minimum number of records (including any
+	// header) needed to score a consistent two-column input as scoreTwoCols.
+	minTwoColumnRows = 3
 	// scoreYes is less than 1.0 because other detectors
 	// (e.g. XLSX) can be more confident.
 	scoreYes float32 = 0.9
-	// scoreRagged is scoreYes minus a margin. It's used when the records
-	// don't all have the same number of fields, so that a delimiter that
-	// yields a consistent field count (e.g. tab for a TSV whose values
-	// contain commas) beats one that doesn't.
-	scoreRagged float32 = 0.8
+	// scoreRagged is above the files detection threshold, but below
+	// scoreTwoCols. It's used when the records don't all have the same number
+	// of fields, so that a delimiter that yields a consistent field count
+	// (e.g. tab for a TSV whose values contain commas) beats one that doesn't,
+	// even with only two columns.
+	scoreRagged float32 = 0.55
+	// scoreRaggedTabs is used instead of scoreRagged when every record has a
+	// tab. It's above scoreTwoCols, because a tab in every row is stronger
+	// evidence than one comma in every row. Such data is probably TSV with a
+	// malformed row, which should be an error, not split at the commas.
+	scoreRaggedTabs float32 = 0.65
 )
 
 // isCSV returns a score indicating the confidence that cr is reading
@@ -129,6 +148,7 @@ func isCSV(ctx context.Context, cr *csv.Reader, maxRecords int) (score float32) 
 	var avgFields float32
 	firstFieldCount := -1
 	consistent := true
+	delimInEveryRecord := true
 
 	for range maxRecords {
 		select {
@@ -149,6 +169,9 @@ func isCSV(ctx context.Context, cr *csv.Reader, maxRecords int) (score float32) 
 		}
 		totalFieldCount += len(rec)
 		recordCount++
+		if len(rec) < 2 {
+			delimInEveryRecord = false
+		}
 		if firstFieldCount < 0 {
 			firstFieldCount = len(rec)
 		} else if len(rec) != firstFieldCount {
@@ -174,12 +197,18 @@ func isCSV(ctx context.Context, cr *csv.Reader, maxRecords int) (score float32) 
 	case avgFields <= 1:
 		return scoreMaybe
 	case avgFields <= 2:
+		if consistent && recordCount >= minTwoColumnRows {
+			return scoreTwoCols
+		}
 		return scoreProbably
 	default:
 		// avgFields > 2
-		if !consistent {
-			return scoreRagged
+		if consistent {
+			return scoreYes
 		}
-		return scoreYes
+		if delimInEveryRecord && cr.Comma == csvw.Tab {
+			return scoreRaggedTabs
+		}
+		return scoreRagged
 	}
 }

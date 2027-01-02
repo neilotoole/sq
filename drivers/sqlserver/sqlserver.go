@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/microsoft/go-mssqldb/msdsn"
@@ -27,6 +28,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
+	"github.com/neilotoole/sq/libsq/core/shutdown"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -47,6 +49,10 @@ type Provider struct {
 
 	// Scrubber gets the password that the library reads from a source's location. It can be nil.
 	Scrubber *secret.Scrubber
+
+	// Shutdown gives the driver time to wait for the outcome of a write that was canceled. It can
+	// be nil.
+	Shutdown *shutdown.Grace
 }
 
 // DriverFor implements driver.Provider.
@@ -55,7 +61,7 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 		return nil, errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
-	return &driveri{log: p.Log, scrubber: p.Scrubber}, nil
+	return &driveri{log: p.Log, scrubber: p.Scrubber, shutdown: p.Shutdown}, nil
 }
 
 var _ driver.SQLDriver = (*driveri)(nil)
@@ -64,12 +70,16 @@ var _ driver.SQLDriver = (*driveri)(nil)
 type driveri struct {
 	log      *slog.Logger
 	scrubber *secret.Scrubber
+	shutdown *shutdown.Grace
 
 	// schema is the schema override of the source that the driver was opened
 	// for, or empty. SQL Server can't change a session's default schema, so
 	// statements must name the schema: see qualify. It's set only on the driver
 	// that a grip returns, not on the one that Provider returns.
 	schema string
+
+	// cancelLimit overrides defaultCancelLimit, if it's not zero. Only tests set it.
+	cancelLimit time.Duration
 }
 
 // withSchema returns a driver like d, but with schma, which may be empty, as its
@@ -78,7 +88,9 @@ func (d *driveri) withSchema(schma string) *driveri {
 	if schma == d.schema {
 		return d
 	}
-	return &driveri{log: d.log, scrubber: d.scrubber, schema: schma}
+	d2 := *d
+	d2.schema = schma
+	return &d2
 }
 
 // qualify returns tbl with d's schema override, if tbl has no schema and d has
@@ -206,6 +218,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	// Custom functions for SQLServer-specific stuff.
 	r.Range = renderRange
 	r.PredicateValue = renderPredicateValue
+	r.ValueCondition = renderValueCondition
 	r.PreRender = append(r.PreRender, preRender)
 
 	r.FunctionNames[ast.FuncNameSchema] = "SCHEMA_NAME"
@@ -354,7 +367,13 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		return nil, locationError(src, err)
 	}
 
-	db := sql.OpenDB(&connector{Connector: impl})
+	db := sql.OpenDB(&connector{
+		Connector:   impl,
+		log:         d.log,
+		grace:       d.shutdown,
+		keepAlive:   cfg.KeepAlive,
+		cancelLimit: d.cancelLimit,
+	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
@@ -389,6 +408,9 @@ func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any,
 // delete all rows. Then, if reset is true, the table sequence counter
 // is reset via RESEED.
 //
+// It's an error if tbl is a view, or a synonym for one. SQL Server would delete
+// the rows of the table that the view reads, but can't RESEED through a view.
+//
 //nolint:lll
 func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, reset bool,
 ) (affected int64, err error) {
@@ -412,13 +434,17 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	// another source.
 	tblName := d.withSchema(src.Schema).qualify(tablefq.New(tbl))
 
-	// Look up the table to reseed before deleting, so that nothing is deleted if
-	// the lookup fails.
-	var reseedName string
-	if reset {
-		if reseedName, err = baseTableName(ctx, db, tblName); err != nil {
-			return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
+	// Look up the table before deleting, so that nothing is deleted if the lookup
+	// fails, or if it's a view.
+	baseName, err := baseTableName(ctx, db, tblName)
+	if err != nil {
+		return 0, errz.Wrapf(err, "truncate: deleted no rows from %q", tbl)
+	}
+	if isView(ctx, db, baseName) {
+		if baseName != tblName.Render(bracketQuote) {
+			return 0, errz.Errorf("truncate: %q is a synonym for a view, not a table", tbl)
 		}
+		return 0, errz.Errorf("truncate: %q is a view, not a table", tbl)
 	}
 
 	affected, err = sqlz.ExecAffected(ctx, db, `DELETE FROM `+tblfmt(tblName))
@@ -432,7 +458,11 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		// quoting as sp_spaceused: bracket-quote so a name with a '.' resolves
 		// as one identifier (matching the DELETE above), then single-quote the
 		// literal. Raw single-quoting diverged from the DELETE for such names.
-		_, err = db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(reseedName)+`, RESEED, 1)`)
+		//
+		// The rows are gone, so finish the job, even if ctx is canceled meanwhile.
+		resetCtx, stop := d.shutdown.Extend(ctx, resetCancelLimit, "Waiting for SQL Server to reset the identity column")
+		_, err = db.ExecContext(resetCtx, `DBCC CHECKIDENT (`+nstring(baseName)+`, RESEED, 1)`)
+		stop()
 		if err != nil {
 			if hasErrCode(err, errNoIdentityColumn) {
 				// The table has no identity column, so we can't reseed.
@@ -440,12 +470,21 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 					lga.Src, src, lga.Table, tbl, lga.Err, errw(err))
 				return affected, nil
 			}
-			return affected, errz.Wrapf(errw(err), "truncate: deleted %d rows from %q but RESEED failed", affected, tbl)
+			err = errz.Wrapf(errw(err), "truncate: deleted %d rows from %q but RESEED failed", affected, tbl)
+			if errors.Is(err, context.Canceled) && !errz.Has[*driver.CanceledWriteError](err) {
+				err = driver.NewCanceledWriteError(err) // Whatever became of the RESEED, the rows are gone.
+			}
+			return affected, err
 		}
 	}
 
 	return affected, nil
 }
+
+// resetCancelLimit is how long Truncate has to reset the table's identity column after it was
+// canceled. It comes on top of defaultCancelLimit, and the two together must be less than
+// shutdown.HoldLimit.
+const resetCancelLimit = time.Second
 
 // TableColumnTypes implements driver.SQLDriver.
 func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName string,
@@ -1073,6 +1112,18 @@ WHERE s.object_id = OBJECT_ID(@p1)`
 	default:
 		return tablefq.T{Catalog: catalog.String, Schema: schma.String, Table: table.String}.Render(bracketQuote), nil
 	}
+}
+
+// isView returns true if name, which must be quoted and can include a database
+// and schema, is a view. It works even if the user isn't allowed to see the
+// view's definition, in which case OBJECT_ID and sys.views don't have the view.
+//
+// With NORESEED, DBCC CHECKIDENT changes nothing. Other errors are ignored: the
+// table may have no identity column, or the user may not have the permission
+// that DBCC CHECKIDENT needs, which SQL Server checks after the object's type.
+func isView(ctx context.Context, db sqlz.DB, name string) bool {
+	_, err := db.ExecContext(ctx, `DBCC CHECKIDENT (`+nstring(name)+`, NORESEED)`)
+	return hasErrCode(err, errCodeDBCCObjectType)
 }
 
 // setIdentityInsert enables (or disables) "identity insert" for tbl on db. If

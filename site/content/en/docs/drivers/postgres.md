@@ -85,8 +85,9 @@ For the same reason, the statements of a script, or of an argument to `sq sql`, 
 transaction. `psql -c` does put them in one. If all of them must succeed or none, start with `BEGIN;`
 and end with `COMMIT;`.
 
-- If you stop `sq` with `Ctrl-C`, the server can still finish the statement that's running, and keep
-  its changes. The rest of the script doesn't run.
+- If you stop `sq` with `Ctrl-C`, it [cancels](#interrupted-writes) the statement that's running. The
+  rest of the script doesn't run. The changes of the statements before it are kept, unless they're in
+  a transaction.
 - `COPY ... TO STDOUT` is an error. Use a query instead.
 - [`psql` commands](https://www.postgresql.org/docs/current/app-psql.html#APP-PSQL-META-COMMANDS),
   such as `\connect` and `\copy`, are an error. The exceptions are `\restrict` and `\unrestrict`,
@@ -94,10 +95,82 @@ and end with `COMMIT;`.
 - The setting `standard_conforming_strings` must be `on`, which is the default. `sq` doesn't check
   this. If it's `off`, `sq` can find the wrong end of a string with a backslash in it.
 
+## Interrupted writes
+
+If you stop a write with `Ctrl-C`, `sq` asks Postgres to cancel the statement, and waits for up to 8
+seconds to find out whether it was saved. Usually, Postgres answers at once. Press `Ctrl-C` again to
+exit without waiting.
+
+```shell
+$ sq sql --src @sakila/pg 'INSERT INTO account SELECT * FROM big_table'
+^Csq: canceled
+```
+
+- **Saved:** the output is the same as if you hadn't stopped it. That can happen if the statement was
+  about to finish.
+- **Not saved:** `sq` prints `canceled`.
+- **Not known:** `sq` prints `canceled: the write may have been saved`. For example, the server doesn't
+  answer, or a connection proxy doesn't support canceling a statement.
+
+The same applies to `--insert`, which uses a transaction. If you stop it while Postgres commits the
+transaction, for example while it runs deferred triggers, `sq` asks Postgres to cancel the commit.
+If Postgres was only waiting for a synchronous replica, it stops waiting, and `sq` reports the rows as
+inserted. They're saved on the server, but may not be on the replica yet.
+
+`sq` always says that the write may have been saved if you stop one of these:
+
+- `CALL` or `DO`, because the code that it runs can commit some of its changes.
+- `VACUUM`, `ANALYZE`, `CLUSTER` or `REINDEX`, which can commit after each table.
+- `DROP DATABASE`, `ALTER DATABASE`, or a statement with `CONCURRENTLY`, such as `CREATE INDEX
+  CONCURRENTLY`. These can be left partly done. For example, the index can exist, but be invalid.
+- A statement such as `INSERT ... RETURNING`, after it has started to return rows.
+
+`sq` treats a `SELECT` as a read, even if it calls a function that writes. So if you stop one, `sq`
+prints `canceled`, even if the server didn't answer.
+
 ## UUID
 
 A `UUID` column is reported as kind `uuid`, and its values are read as lowercase text. When `sq`
 creates a table with a `uuid` column, e.g. on `--insert` into a new table, it uses `UUID`.
+
+## Materialized views
+
+`sq` treats a [materialized view](https://www.postgresql.org/docs/current/rules-materializedviews.html)
+as a view, and lists it only if you have permission to read it.
+
+If a materialized view was created or refreshed `WITH NO DATA`, it isn't filled, and Postgres can't
+read it until you run `REFRESH MATERIALIZED VIEW`. Until then, `sq inspect` shows its columns, but its
+[`row_count`](/docs/inspect/table#table-row_count) is `null`, which means unknown. The same goes for a
+view that reads it.
+
+[`sq diff --data`](/docs/diff#--data) can't compare a source that has one: it stops with an error.
+With [`--counts`](/docs/diff#compare-row-counts) by itself, `sq diff` prints the other differences, and then an
+error for the unknown count.
+
+## Foreign tables
+
+`sq` treats a [foreign table](https://www.postgresql.org/docs/current/ddl-foreign-data.html) as a
+table. To count its rows, `sq inspect` has to read them from the other server or file, which can be
+slow. If the server isn't available, or the file is missing, `sq inspect` stops with an error. If it's a
+Postgres server that's available, but its table is gone, the row count is
+[unknown](#unknown-row-counts).
+
+[`sq diff`](/docs/diff) also counts the rows by default. To compare only the structure of the tables,
+use `--schema`. That doesn't read the foreign table's data, so it works even if the server isn't
+available.
+
+## Unknown row counts
+
+To count the rows of a view, `sq inspect` has to run its query. The
+[`row_count`](/docs/inspect/table#table-row_count) of a table or view is `null`, which means unknown, if:
+
+- Postgres isn't ready to read it. Examples are a [materialized view](#materialized-views) that isn't
+  filled, and a view that calls `currval()` for a sequence that the session hasn't used.
+- Postgres can't find another table that it needs for the count. For example, a view can call a function
+  that reads a table that was dropped, or that isn't on the source's `search_path`.
+
+To see the reason, turn on [logging](/docs/config#logging). Other errors, such as a permission error,
+make `sq inspect` fail.
 
 ## Inspect field provenance
 
@@ -118,5 +191,5 @@ creates a table with a `uuid` column, e.g. on `--insert` into a new table, it us
 
 | Field       | Source                                                                           |
 | ----------- | -------------------------------------------------------------------------------- |
-| `row_count` | live `SELECT COUNT(*)`                                                           |
+| `row_count` | live `SELECT COUNT(*)`, or `null` if it's [unknown](#unknown-row-counts)         |
 | `size`      | `pg_total_relation_size('tbl')` — table data plus its indexes and TOAST segments |

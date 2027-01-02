@@ -75,12 +75,13 @@ func (g *grip) QualifyTable(tblName string) tablefq.T {
 // SourceMetadata implements driver.Grip. It retrieves metadata for the source,
 // including database version, current database, and optionally table/column
 // information.
-func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Source, error) {
+func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.RowCounts,
+) (*metadata.Source, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getSourceMetadata(ctx, g.src, g.db, noSchema)
+	return getSourceMetadata(ctx, g.src, g.db, noSchema, counts)
 }
 
 // DBSemver implements driver.Grip.
@@ -90,12 +91,13 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 
 // TableMetadata implements driver.Grip. It retrieves metadata for a specific
 // table, including column information.
-func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.RowCounts,
+) (*metadata.Table, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+"."+tblName+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getTableMetadata(ctx, g.db, tblName)
+	return getTableMetadata(ctx, g.db, tblName, counts)
 }
 
 // Close implements driver.Grip. It closes the database connection, ensuring

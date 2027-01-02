@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,9 +44,25 @@ func TestDialect_SingleWriter(t *testing.T) {
 
 var (
 	KindFromDBTypeName = kindFromDBTypeName
-	GetTblRowCounts    = getTblRowCounts
 	RTypeNullTime      = rtypeNullTime
 )
+
+// GetTblRowCounts exports getTblRowCounts. The count of a table that couldn't
+// be counted is -1.
+func GetTblRowCounts(ctx context.Context, db sqlz.DB, tblNames []string) ([]int64, error) {
+	results, err := getTblRowCounts(ctx, db, tblNames)
+	if err != nil {
+		return nil, err
+	}
+	counts := make([]int64, len(results))
+	for i := range results {
+		counts[i] = results[i].count
+		if results[i].err != nil {
+			counts[i] = -1
+		}
+	}
+	return counts, nil
+}
 
 func TestPlaceholders(t *testing.T) {
 	testCases := []struct {
@@ -192,6 +209,7 @@ func TestConnDSN_ReadOnlyExplicit(t *testing.T) {
 		{"test.db?mode=memory&mode=rwc", "file:test.db?mode=memory&mode=rwc&mode=ro"},
 		{"test.db?_journal_mode=WAL&_loc=UTC&_journal=OFF", "file:test.db?_loc=UTC&mode=ro"},
 		{"test.db?_auto_vacuum=full&_loc=UTC&_vacuum=2", "file:test.db?_loc=UTC&mode=ro"},
+		{"test.db?_synchronous=OFF&_loc=UTC&_sync=0", "file:test.db?_loc=UTC&mode=ro"},
 		{":memory:", ":memory:"},
 	} {
 		t.Run(tc.dsn, func(t *testing.T) {
@@ -474,7 +492,7 @@ func (d *dropBeforeTypeofDB) QueryRowContext(ctx context.Context, query string, 
 // getAllTableMetadata omits a table that's dropped after its row count and
 // before the types of its untyped columns are read, rather than failing the
 // whole scan. A view whose query reads a table that's dropped at that point
-// still fails: the view itself exists.
+// still exists, so it's listed with its error.
 func TestGetAllTableMetadata_VanishedBeforeTypeof(t *testing.T) {
 	const ddl = `
 CREATE TABLE base (x INTEGER);
@@ -508,7 +526,7 @@ CREATE VIEW "" AS SELECT x + 0 AS z FROM base;`
 
 	t.Run("dropped_table_omitted", func(t *testing.T) {
 		db := &dropBeforeTypeofDB{DB: openDB(t), tblName: "gone", dropStmt: `DROP TABLE gone`}
-		tbls, err := getAllTableMetadata(callCtx(t), db, "main")
+		tbls, err := getAllTableMetadata(callCtx(t), db, "main", driver.WithRowCounts)
 		require.True(t, db.dropped)
 		require.NoError(t, db.dropErr)
 		require.NoError(t, err)
@@ -525,14 +543,18 @@ CREATE VIEW "" AS SELECT x + 0 AS z FROM base;`
 	// The view named "" checks that the empty Name of the error for a
 	// schema-qualified table doesn't match the view's empty name.
 	for _, viewName := range []string{"vb", ""} {
-		t.Run("view_of_dropped_table_fails/"+viewName, func(t *testing.T) {
+		t.Run("view_of_dropped_table_listed/"+viewName, func(t *testing.T) {
 			db := &dropBeforeTypeofDB{DB: openDB(t), tblName: viewName, dropStmt: `DROP TABLE base`}
-			_, err := getAllTableMetadata(callCtx(t), db, "main")
+			tbls, err := getAllTableMetadata(callCtx(t), db, "main", driver.WithRowCounts)
 			require.True(t, db.dropped)
 			require.NoError(t, db.dropErr)
-			require.Error(t, err)
-			require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
-			require.False(t, isNotExistFor(err, viewName), "%v", err)
+			require.NoError(t, err)
+
+			i := slices.IndexFunc(tbls, func(tbl *metadata.Table) bool { return tbl.Name == viewName })
+			require.GreaterOrEqual(t, i, 0, "the view should be listed")
+			require.Equal(t, "no such table: main.base", tbls[i].Error)
+			require.Nil(t, tbls[i].RowCount)
+			require.Empty(t, tbls[i].Columns)
 		})
 	}
 }
@@ -640,7 +662,7 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 		require.NoError(t, err, stmt)
 	}
 
-	allTables, err := getAllTableMetadata(ctx, db, "main")
+	allTables, err := getAllTableMetadata(ctx, db, "main", driver.WithRowCounts)
 	require.NoError(t, err)
 	metadata.LinkForeignKeys(lgt.New(t), &metadata.Source{Tables: allTables})
 	bulk := map[string]*metadata.Table{}
@@ -657,7 +679,7 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 		{"orphan", "", []string{"missing_id"}, []string{""}},
 	}
 	for _, tc := range testCases {
-		single, err := getTableMetadata(ctx, db, tc.child)
+		single, err := getTableMetadata(ctx, db, tc.child, driver.WithRowCounts)
 		require.NoError(t, err)
 		for _, tbl := range []*metadata.Table{single, bulk[tc.child]} {
 			require.NotNil(t, tbl.FK)
@@ -669,7 +691,7 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 		if tc.parent == "" {
 			continue
 		}
-		single, err = getTableMetadata(ctx, db, tc.parent)
+		single, err = getTableMetadata(ctx, db, tc.parent, driver.WithRowCounts)
 		require.NoError(t, err)
 		for _, tbl := range []*metadata.Table{single, bulk[tc.parent]} {
 			require.NotNil(t, tbl.FK)

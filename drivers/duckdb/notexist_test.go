@@ -50,13 +50,13 @@ CREATE TABLE main.other (id INTEGER)`)
 		th.Add(src)
 
 		grip := openReadOnly(t, th, src)
-		md, err := grip.TableMetadata(th.Context, "orders")
+		md, err := grip.TableMetadata(th.Context, "orders", driver.WithRowCounts)
 		require.NoError(t, err, "override %+v", tc)
 		require.Equal(t, "reporting.orders", md.FQName, "override %+v", tc)
 		require.Len(t, md.Columns, 1, "override %+v", tc)
 
 		// A table that's only in the default schema isn't in the override.
-		_, err = grip.TableMetadata(th.Context, "other")
+		_, err = grip.TableMetadata(th.Context, "other", driver.WithRowCounts)
 		require.True(t, errz.Has[*driver.NotExistError](err), "override %+v: %v", tc, err)
 	}
 }
@@ -94,12 +94,40 @@ DROP TABLE reporting.base`)
 		}
 		th.Add(src)
 
-		_, err = openReadOnly(t, th, src).TableMetadata(th.Context, tc.view)
+		_, err = openReadOnly(t, th, src).TableMetadata(th.Context, tc.view, driver.WithRowCounts)
 		require.Error(t, err, "override %q", tc.override)
 		require.False(t, errz.Has[*driver.NotExistError](err), "override %q: %v", tc.override, err)
 		// The error is the dropped table's, and keeps DuckDB's error.
 		require.True(t, errz.Has[*duckdbdriver.Error](err), "override %q: %v", tc.override, err)
 	}
+}
+
+// TestSourceMetadata_BrokenView verifies that a view whose table was dropped is
+// still listed, and that its row count is unknown rather than zero. The other
+// tables are still counted, and an empty one has a count of zero.
+func TestSourceMetadata_BrokenView(t *testing.T) {
+	th := testh.New(t)
+	src := th.Add(&source.Source{
+		Handle:   "@broken_view",
+		Location: location.Parse(drivertype.DuckDB, "duckdb://"+filepath.Join(tu.TempDir(t), "broken_view.duckdb")),
+	})
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	_, err = db.ExecContext(th.Context, `CREATE TABLE base (id INTEGER);
+CREATE VIEW broken AS SELECT * FROM base;
+DROP TABLE base;
+CREATE TABLE empty (id INTEGER);
+CREATE TABLE orders (id INTEGER);
+INSERT INTO orders VALUES (1), (2)`)
+	require.NoError(t, err)
+
+	md, err := grip.SourceMetadata(th.Context, false, driver.WithRowCounts)
+	require.NoError(t, err)
+	require.Equal(t, []string{"broken", "empty", "orders"}, md.TableNames())
+	require.Nil(t, md.Table("broken").RowCount)
+	require.Equal(t, new(int64(0)), md.Table("empty").RowCount)
+	require.Equal(t, new(int64(2)), md.Table("orders").RowCount)
 }
 
 // openReadOnly opens src read-only. The tests in this file open the same file
@@ -132,7 +160,7 @@ func TestTableMetadata_SchemaOverrideIsDefault(t *testing.T) {
 		}
 		th.Add(src)
 
-		_, err = openReadOnly(t, th, src).TableMetadata(th.Context, "does_not_exist")
+		_, err = openReadOnly(t, th, src).TableMetadata(th.Context, "does_not_exist", driver.WithRowCounts)
 		require.True(t, errz.Has[*driver.NotExistError](err), "override %q: %v", override, err)
 	}
 }
@@ -171,7 +199,7 @@ CREATE TABLE main.orders (id INTEGER)`)
 		}
 		th.Add(src)
 
-		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
+		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders", driver.WithRowCounts)
 		require.Error(t, err, "%+v", tc)
 		require.Nil(t, md, "%+v", tc)
 		require.True(t, errz.Has[*driver.NotExistError](err), "%+v: %v", tc, err)
@@ -215,7 +243,7 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 			Schema:   tc.schema,
 		}
 		th.Add(src)
-		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, tc.table)
+		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, tc.table, driver.WithRowCounts)
 		if tc.wantFQ == "" {
 			require.Nil(t, md, "%+v", tc)
 			require.True(t, errz.Has[*driver.NotExistError](err), "%+v: %v", tc, err)
@@ -223,7 +251,7 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 		}
 		require.NoError(t, err, "%+v", tc)
 		require.Equal(t, tc.wantFQ, md.FQName)
-		require.Equal(t, tc.wantRows, md.RowCount)
+		require.Equal(t, new(tc.wantRows), md.RowCount)
 	}
 }
 
@@ -249,11 +277,11 @@ func TestTableMetadata_CatalogOnly(t *testing.T) {
 		th.Add(src)
 
 		grip := openReadOnly(t, th, src)
-		md, err := grip.TableMetadata(th.Context, "t")
+		md, err := grip.TableMetadata(th.Context, "t", driver.WithRowCounts)
 		require.NoError(t, err, "catalog %q", catalog)
 		require.Equal(t, "main.t", md.FQName, "catalog %q", catalog)
 
-		_, err = grip.TableMetadata(th.Context, "does_not_exist")
+		_, err = grip.TableMetadata(th.Context, "does_not_exist", driver.WithRowCounts)
 		require.True(t, errz.Has[*driver.NotExistError](err), "catalog %q: %v", catalog, err)
 	}
 }

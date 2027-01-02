@@ -35,6 +35,8 @@ func TestPublicDefinitions(t *testing.T) {
 		"cmd/group/group":               {"Group", "Source", "SourceOptions"},
 		"cmd/ls/ls":                     {"Source", "SourceOptions"},
 		"cmd/ls/ls--group":              {"Group", "Source", "SourceOptions"},
+		"cmd/tbl/tbl-copy":              nil,
+		"cmd/tbl/tbl-truncate":          {"TruncatedTable"},
 		"cmd/version/version":           {"Host", "JSONSchema"},
 		"cmd/cache/cache-stat":          nil,
 		"cmd/cache/cache-location":      nil,

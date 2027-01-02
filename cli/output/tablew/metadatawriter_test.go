@@ -398,7 +398,7 @@ func TestPrintTablesVerbose_COLSPlainNumeric(t *testing.T) {
 		{
 			Name:      "actor",
 			TableType: "table",
-			RowCount:  200,
+			RowCount:  new(int64(200)),
 			Columns: []*metadata.Column{
 				{Name: "actor_id", BaseType: "INTEGER", PrimaryKey: true},
 				{Name: "first_name", BaseType: "TEXT"},
@@ -409,7 +409,7 @@ func TestPrintTablesVerbose_COLSPlainNumeric(t *testing.T) {
 			// short-circuit that also pre-styled "0" before round-3.
 			Name:      "empty_view",
 			TableType: "view",
-			RowCount:  0,
+			RowCount:  new(int64(0)),
 			Columns:   nil,
 		},
 	}
@@ -462,7 +462,7 @@ func TestPrintTablesVerbose_AutoPopulationMarkers(t *testing.T) {
 		{
 			Name:      "accounts",
 			TableType: "table",
-			RowCount:  10,
+			RowCount:  new(int64(10)),
 			Columns: []*metadata.Column{
 				{Name: "id", BaseType: "BIGINT", Identity: true},
 				{Name: "code", BaseType: "TEXT", AutoIncrement: true},
@@ -536,7 +536,7 @@ func TestPrintTablesVerbose_GoldenLayout(t *testing.T) {
 		{
 			Name:      "demo",
 			TableType: "table",
-			RowCount:  42,
+			RowCount:  new(int64(42)),
 			Columns: []*metadata.Column{
 				{Name: "id", BaseType: "INTEGER", PrimaryKey: true},
 				{Name: "email", BaseType: "TEXT"},
@@ -610,21 +610,21 @@ func TestPrintTablesVerbose_GoldenLayout(t *testing.T) {
 		"the UC name must appear in both the INDEXES (wrapped) and UNIQUE (bare) cells")
 }
 
-// TestTableWriter_UnknownRowCount checks that a row count of -1, which means
+// TestTableWriter_UnknownRowCount checks that a row count of nil, which means
 // unknown, renders as an empty ROWS cell in every table layout, while a known
 // zero still renders as "0".
 func TestTableWriter_UnknownRowCount(t *testing.T) {
 	newTables := func() []*metadata.Table {
 		return []*metadata.Table{
 			{
-				Name: "unk_tbl", TableType: "table", RowCount: -1,
+				Name: "unk_tbl", TableType: "table", RowCount: nil,
 				Columns: []*metadata.Column{{Name: "a", ColumnType: "int", BaseType: "int"}},
 			},
 			{
-				Name: "zero_tbl", TableType: "table", RowCount: 0,
+				Name: "zero_tbl", TableType: "table", RowCount: new(int64(0)),
 				Columns: []*metadata.Column{{Name: "b", ColumnType: "int", BaseType: "int"}},
 			},
-			{Name: "empty_tbl", TableType: "table", RowCount: -1, Columns: []*metadata.Column{}},
+			{Name: "empty_tbl", TableType: "table", RowCount: nil, Columns: []*metadata.Column{}},
 		}
 	}
 
@@ -695,11 +695,11 @@ func TestMetadataWriter_TableError(t *testing.T) {
 		ddl     = "CREATE VIRTUAL TABLE bad USING sq_missing(a)"
 	)
 	bad := &metadata.Table{
-		Name: "bad", TableType: "virtual", RowCount: -1, Error: errText,
+		Name: "bad", TableType: "virtual", RowCount: nil, Error: errText,
 		Definition: strings.ReplaceAll(ddl, " USING", "\x1b USING"),
 	}
 	good := &metadata.Table{
-		Name: "good", TableType: "table", RowCount: 2,
+		Name: "good", TableType: "table", RowCount: new(int64(2)),
 		Columns: []*metadata.Column{{Name: "id", ColumnType: "INTEGER"}},
 	}
 	src := &metadata.Source{Handle: "@test", Tables: []*metadata.Table{bad, good}}

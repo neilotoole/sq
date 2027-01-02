@@ -336,7 +336,7 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 	// and we fall back to the legacy positional alignment.
 	var pkColNames []string
 	var md1, md2 *metadata.Table
-	r1, r2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
+	r1, r2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2, cfg.rowCounts())
 	if mdErr == nil {
 		md1, md2 = r1.Meta, r2.Meta
 		if names, ok := pkMergeKey(md1, md2); ok {
@@ -378,7 +378,7 @@ func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCau
 			// too, such as when the first failure canceled it. A side that
 			// isn't sorted doesn't need its metadata.
 			tableMeta := func(td source.Table) (*metadata.Table, error) {
-				r, err := cfg.Run.MDCache.TableMeta(ctx, td)
+				r, err := cfg.Run.MDCache.TableMeta(ctx, td, cfg.rowCounts())
 				return r.Meta, err
 			}
 			if sr1.OrderByColumns {
@@ -670,9 +670,9 @@ func notExistNamesTable(nfe *driver.NotExistError, td source.Table) bool {
 // fetched, the table can't be treated as absent: an error is returned. For a
 // table that is absent, nil is returned.
 //
-// The not-found error isn't necessarily for the table itself: reading the
-// metadata of a SQLite view whose underlying table was dropped fails as not
-// found too, and that error doesn't name the view.
+// The not-found error isn't necessarily for the table itself: if a view reads a
+// table that was dropped, a driver may fail to read the view's metadata with a
+// not-found error for that table.
 func errTableNoMeta(ctx context.Context, td source.Table, nfe *driver.NotExistError, side *sideListing) error {
 	if notExistNamesTable(nfe, td) {
 		return nil
@@ -1065,15 +1065,33 @@ type recordDiffer struct {
 	// fallback note.
 	hadDiffs bool
 
-	// rows1 and rows2 are set to true by exec when it gets a record of td1 or
-	// td2. execAndSeal omits the positional fallback note if either is false.
-	rows1, rows2 bool
+	// rows1 and rows2 are the number of records of td1 and td2 that exec has
+	// got. exec uses them to number each hunk's rows, and execAndSeal omits the
+	// positional fallback note if either is zero.
+	rows1, rows2 int
 }
 
-// sawRecords sets rd.rows1 and rd.rows2 for the records of rp.
+// sawRecords adds the records of rp to rd.rows1 and rd.rows2.
 func (rd *recordDiffer) sawRecords(rp record.Pair) {
-	rd.rows1 = rd.rows1 || rp.Rec1() != nil
-	rd.rows2 = rd.rows2 || rp.Rec2() != nil
+	if rp.Rec1() != nil {
+		rd.rows1++
+	}
+	if rp.Rec2() != nil {
+		rd.rows2++
+	}
+}
+
+// countRecords returns the number of records on each side of pairs.
+func countRecords(pairs []record.Pair) (n1, n2 int) {
+	for i := range pairs {
+		if pairs[i].Rec1() != nil {
+			n1++
+		}
+		if pairs[i].Rec2() != nil {
+			n2++
+		}
+	}
+	return n1, n2
 }
 
 // exec compares the record pairs from recPairsCh, writing the diff results to
@@ -1141,7 +1159,8 @@ LOOP:
 
 		// Create a new hunk in doc. The actual diff text will get written to that
 		// hunk.
-		if hunk, err = doc.NewHunk(row - (len(hunkPairs) - 1)); err != nil {
+		n1, n2 := countRecords(hunkPairs)
+		if hunk, err = doc.NewHunk(row-(len(hunkPairs)-1), rd.rows1-n1, rd.rows2-n2); err != nil {
 			break
 		}
 		pendingHunk = hunk
@@ -1286,8 +1305,8 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 ) {
 	log := lg.FromContext(ctx)
 
-	if err := rd.exec(ctx, recPairsCh, doc); err != nil {
-		// Something bad happened; propagate err to the doc and bail.
+	// fail propagates err to the doc, when something bad happened.
+	fail := func(err error) {
 		if !errz.IsErrContext(err) {
 			// No need to generate logs for context errors; the cause will be
 			// logged elsewhere.
@@ -1299,6 +1318,10 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 			}
 		}
 		doc.Seal(err)
+	}
+
+	if err := rd.exec(ctx, recPairsCh, doc); err != nil {
+		fail(err)
 		return
 	}
 
@@ -1327,10 +1350,10 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	// reached the cap without finding one (errStopUnchecked). Either way, write
 	// a trailer: the truncation is never silent.
 	if errz.IsContextStop(dbCtx) {
-		if h, hErr := doc.NewHunk(0); hErr == nil {
-			unchecked := errors.Is(context.Cause(dbCtx), errStopUnchecked)
-			_, _ = io.WriteString(h, stopTrailer(rd.cfg.StopAfter, unchecked))
-			h.Seal(nil, nil)
+		unchecked := errors.Is(context.Cause(dbCtx), errStopUnchecked)
+		if err := writeNote(doc, stopTrailer(rd.cfg.StopAfter, unchecked)); err != nil {
+			fail(err)
+			return
 		}
 	}
 
@@ -1341,14 +1364,14 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	// don't line up. If one side has no rows, as when its table doesn't exist,
 	// every row is one-sided and nothing can be out of step, so the note is
 	// omitted.
-	if rd.pkColNames == nil && rd.hadDiffs && rd.rows1 && rd.rows2 {
-		if h, hErr := doc.NewHunk(0); hErr == nil {
-			note := positionalNote
-			if rd.sorted {
-				note = positionalNoteSorted
-			}
-			_, _ = io.WriteString(h, note)
-			h.Seal(nil, nil)
+	if rd.pkColNames == nil && rd.hadDiffs && rd.rows1 > 0 && rd.rows2 > 0 {
+		note := positionalNote
+		if rd.sorted {
+			note = positionalNoteSorted
+		}
+		if err := writeNote(doc, note); err != nil {
+			fail(err)
+			return
 		}
 	}
 
@@ -1360,6 +1383,17 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 		log.Error("Record differ: post-execution: error in ctx", lga.Err, err)
 	}
 	doc.Seal(err)
+}
+
+// writeNote adds a hunk to doc that has only the text of note.
+func writeNote(doc *diffdoc.HunkDoc, note string) error {
+	hunk, err := doc.NewHunk(0, 0, 0)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(hunk, note)
+	hunk.Seal(nil, err)
+	return err
 }
 
 // execDataQuery executes query, one side of a table-data diff of table td,

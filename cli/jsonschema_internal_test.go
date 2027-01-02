@@ -63,6 +63,8 @@ func TestJSONSchemaDiscovery(t *testing.T) {
 		"cmd/mv/mv--source.schema.json",
 		"cmd/rm/rm.schema.json",
 		"cmd/src/src.schema.json",
+		"cmd/tbl/tbl-copy.schema.json",
+		"cmd/tbl/tbl-truncate.schema.json",
 		"cmd/version/version.schema.json",
 		"config.schema.json",
 		"error.schema.json",

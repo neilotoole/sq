@@ -2,6 +2,11 @@
 
 /version /version.json 200!
 
+# The data for the cards on links to GitHub issues and PRs. An hourly job
+# (.github/workflows/site-link-cards.yml) updates cards.json there, without a site deploy.
+# This is a rewrite, so Netlify fetches the file, and the browser never contacts GitHub.
+/link-hovercard/* https://raw.githubusercontent.com/neilotoole/sq/site-link-hovercard/:splat 200
+
 # Only the root leads to the guide. Schema files and catalogs return JSON.
 /jsonschema/ /docs/jsonschema/ 302
 
@@ -16,6 +21,9 @@
 # The Overview page is now /docs itself. This is a server redirect, not a Hugo alias, so that a
 # link to a section, such as /docs/overview#issues, keeps its fragment.
 /docs/overview /docs/ 301
+
+# Detect is now under Sources.
+/docs/detect /docs/source/detect/ 301
 
 # The former "Develop" docs moved into the repo (contributor docs live in the
 # repo, not on sq.io). Redirect the old URLs to the relevant repo pages.

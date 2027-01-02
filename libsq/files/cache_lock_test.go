@@ -405,10 +405,9 @@ func TestFiles_CachedBackingSourceOnDisk(t *testing.T) {
 
 // TestFiles_CachedBackingSourceFor_streamOfOtherSource verifies that a
 // completed download counts for a remote source's cache check only if it's
-// that source's download. Streams are registered by handle, but the download
-// of a source with the same handle and location, and no type, as format
-// detection uses, is written to another file: the typed source's download on
-// disk, which its cache matches, is then an earlier one.
+// that source's download. A source with the same handle and location, and no
+// type, as format detection uses, has its own download: the typed source's
+// download on disk, which its cache matches, is then an earlier one.
 func TestFiles_CachedBackingSourceFor_streamOfOtherSource(t *testing.T) {
 	const body1, body2 = "a,b,c\n1,2,3\n", "a,b,c\n4,5,6\n7,8,9\n"
 	var second atomic.Bool
@@ -675,7 +674,7 @@ func TestFiles_Close_sweepsPrivateDirs(t *testing.T) {
 
 // TestFiles_Close_prunesEmptyDirs verifies that closing Files prunes the empty
 // dirs in the cache dir, including when the cache dir holds a file, such as
-// the update-check.json that "sq version" writes there. A leaf with a cache
+// the version-check.json that "sq version" writes there. A leaf with a cache
 // DB is left alone.
 func TestFiles_Close_prunesEmptyDirs(t *testing.T) {
 	for _, topFile := range []bool{false, true} {
@@ -687,7 +686,7 @@ func TestFiles_Close_prunesEmptyDirs(t *testing.T) {
 			require.NoError(t, os.MkdirAll(emptyDir, 0o700))
 			leafDB := populateLeaf(t, filepath.Join(sources, "prod", "abcd1234"))
 
-			topFilePath := filepath.Join(fs.CacheDir(), "update-check.json")
+			topFilePath := filepath.Join(fs.CacheDir(), "version-check.json")
 			if topFile {
 				require.NoError(t, os.WriteFile(topFilePath, []byte("{}"), 0o600))
 			}

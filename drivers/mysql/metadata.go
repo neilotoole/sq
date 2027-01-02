@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -178,14 +179,38 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 	}
 }
 
+// prepareCount has the server prepare a query that counts the rows of tblName,
+// but doesn't run it. That fails in the same way as the count if the table
+// doesn't exist, or if it's a view of a table that doesn't.
+//
+// Putting the count in a query that never needs it, such as in a CASE, or with
+// LIMIT 0, isn't enough. While the server plans a query, it can run a subquery
+// of a view, or the whole of a view that reads no table. That can be slow, or
+// fail.
+func prepareCount(ctx context.Context, db sqlz.DB, tblName string) error {
+	stmt, err := db.PrepareContext(ctx, "SELECT COUNT(*) FROM "+stringz.BacktickQuote(tblName))
+	if err != nil {
+		return errw(err)
+	}
+	return errw(stmt.Close())
+}
+
 // getTableMetadata gets the metadata for a single table. It is the
 // implementation of Grip.TableMetadata. srv is the server's version, or the
 // zero value if unknown. If tinyInt1Bool is true, a signed TINYINT(1) column
 // is kind bool (see OptTinyint1As).
 func getTableMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tinyInt1Bool bool, tblName string,
+	counts driver.RowCounts,
 ) (*metadata.Table, error) {
+	countExpr := "(SELECT COUNT(*) FROM " + stringz.BacktickQuote(tblName) + ")"
+	if counts == driver.NoRowCounts {
+		if err := prepareCount(ctx, db, tblName); err != nil {
+			return nil, err
+		}
+		countExpr = "NULL"
+	}
 	query := `SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_COMMENT, (DATA_LENGTH + INDEX_LENGTH) AS table_size,
-(SELECT COUNT(*) FROM ` + stringz.BacktickQuote(tblName) + `) AS row_count
+` + countExpr + ` AS row_count
 FROM information_schema.TABLES
 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 
@@ -252,6 +277,7 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 	if err != nil {
 		return nil, err
 	}
+	removeHiddenKeyColumn(tblMeta)
 
 	tblMeta.CheckConstraints, err = getMySQLCheckConstraints(ctx, db, srv, tblName)
 	if err != nil {
@@ -269,6 +295,20 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 	}
 
 	return tblMeta, nil
+}
+
+// removeHiddenKeyColumn removes, from the UNIQUE constraints of a MariaDB
+// system-versioned table, the hidden row_end column that MariaDB adds to each
+// one. It's in KEY_COLUMN_USAGE, but not in the table's columns or indexes, or
+// in SHOW CREATE TABLE. If the table declares its own row-end column, that's a
+// real part of each constraint, and is kept.
+func removeHiddenKeyColumn(tbl *metadata.Table) {
+	if tbl.DBTableType != tableTypeSystemVersioned {
+		return
+	}
+	for _, uc := range tbl.UniqueConstraints {
+		uc.Columns = slices.DeleteFunc(uc.Columns, func(name string) bool { return tbl.Column(name) == nil })
+	}
 }
 
 // getMySQLUniqueConstraints returns the UNIQUE constraints declared on
@@ -294,6 +334,7 @@ JOIN information_schema.KEY_COLUMN_USAGE  AS kcu
   ON  kcu.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
   AND kcu.CONSTRAINT_NAME   = tc.CONSTRAINT_NAME
   AND kcu.TABLE_NAME        = tc.TABLE_NAME
+  AND CAST(kcu.TABLE_NAME AS BINARY) = CAST(tc.TABLE_NAME AS BINARY)
   AND kcu.REFERENCED_TABLE_NAME IS NULL
 WHERE tc.CONSTRAINT_TYPE = 'UNIQUE'
   AND tc.CONSTRAINT_SCHEMA = DATABASE()
@@ -463,6 +504,7 @@ JOIN information_schema.KEY_COLUMN_USAGE         AS kcu
   ON  kcu.CONSTRAINT_SCHEMA = rc.CONSTRAINT_SCHEMA
   AND kcu.CONSTRAINT_NAME   = rc.CONSTRAINT_NAME
   AND kcu.TABLE_NAME        = rc.TABLE_NAME
+  AND CAST(kcu.TABLE_NAME AS BINARY) = CAST(rc.TABLE_NAME AS BINARY)
   AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
 WHERE rc.CONSTRAINT_SCHEMA = DATABASE()
 `
@@ -545,6 +587,7 @@ JOIN information_schema.KEY_COLUMN_USAGE         AS kcu
   ON  kcu.CONSTRAINT_SCHEMA = rc.CONSTRAINT_SCHEMA
   AND kcu.CONSTRAINT_NAME   = rc.CONSTRAINT_NAME
   AND kcu.TABLE_NAME        = rc.TABLE_NAME
+  AND CAST(kcu.TABLE_NAME AS BINARY) = CAST(rc.TABLE_NAME AS BINARY)
 WHERE rc.CONSTRAINT_SCHEMA           = DATABASE()
   AND kcu.REFERENCED_TABLE_SCHEMA    = DATABASE()
   AND kcu.REFERENCED_TABLE_NAME      = ?
@@ -697,29 +740,14 @@ ORDER BY cols.ordinal_position ASC`
 // getSourceMetadata is the implementation of driver.Grip.SourceMetadata.
 //
 // Multiple queries are required to build the SourceMetadata, and this
-// impl makes use of errgroup to make concurrent queries. In the initial
-// relatively sequential implementation of this function, the main perf
-// roadblock was getting the row count for each table/view. For accuracy,
-// it is necessary to perform "SELECT COUNT(*) FROM tbl" for each table/view.
-// For other databases (such as sqlite) it was performant to UNION ALL
-// these SELECTs into one (or a few) queries, e.g.:
-//
-//	SELECT COUNT(*) FROM actor
-//	UNION ALL
-//	SELECT COUNT(*) FROM address
-//	UNION ALL
-//	[...]
-//
-// However, this seemed to perform poorly (at least for MySQL 5.6 which
-// was the main focus of testing). We do seem to be getting fairly
-// reasonable results by spinning off a goroutine (via errgroup) for
-// each SELECT COUNT(*) query. That said, the testing/benchmarking was
-// far from exhaustive, and this entire thing has a bit of a code smell.
+// impl makes use of errgroup to make concurrent queries. For accuracy, each
+// table or view is counted with "SELECT COUNT(*) FROM tbl". Those SELECTs are
+// joined with UNION ALL into batches (see getTableRowCountsBatch).
 //
 // srv is the server's version, or the zero value if unknown. If tinyInt1Bool
 // is true, a signed TINYINT(1) column is kind bool (see OptTinyint1As).
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv serverVersion,
-	tinyInt1Bool, noSchema bool,
+	tinyInt1Bool, noSchema bool, counts driver.RowCounts,
 ) (*metadata.Source, error) {
 	ctx = sourceOptionsContext(ctx, src)
 
@@ -748,7 +776,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv 
 					md.Tables, exactCols, err = getAllTblMetas(gCtx, db, srv, tinyInt1Bool)
 					return exactCols, err
 				},
-				func() error { return setTableRowCounts(gCtx, db, md.Tables) },
+				func() error { return setTableRowCounts(gCtx, db, md.Tables, counts) },
 				func(tblName string) func(context.Context) (string, error) { return showCreateTable(db, tblName) })
 		})
 	}
@@ -773,6 +801,9 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv 
 			return nil, err
 		}
 		metadata.AssignUniqueConstraints(log, md.Tables, allUCs)
+		for _, tbl := range md.Tables {
+			removeHiddenKeyColumn(tbl)
+		}
 
 		allChecks, err := getMySQLCheckConstraints(ctx, db, srv, "")
 		if err != nil {
@@ -925,6 +956,12 @@ func getAllTblMetas(ctx context.Context, db sqlz.DB, srv serverVersion, tinyInt1
 	// case we fall back to queryLegacy which omits the column; generated columns
 	// did not exist before 5.7.6, so leaving Column.Generated/GeneratedExpr empty
 	// is correct. COLLATION_NAME has been present since MySQL 4.x; no guard needed.
+	//
+	// The names are also compared, and sorted, as binary, because MariaDB and old
+	// versions of MySQL ignore case when they compare names in information_schema,
+	// although tables named Sales and sales can both exist. Without that, each table
+	// gets the columns of both. The joins in getMySQLUniqueConstraints,
+	// getMySQLForeignKeys and getMySQLIncomingFKs do the same.
 	const query = `SELECT t.TABLE_SCHEMA, t.TABLE_NAME, t.TABLE_TYPE, t.TABLE_COMMENT,
        (DATA_LENGTH + INDEX_LENGTH) AS table_size,
        c.COLUMN_NAME, c.ORDINAL_POSITION, c.COLUMN_KEY, c.DATA_TYPE, c.COLUMN_TYPE,
@@ -938,8 +975,9 @@ FROM information_schema.TABLES t
                    ON c.TABLE_CATALOG = t.TABLE_CATALOG
                        AND c.TABLE_SCHEMA = t.TABLE_SCHEMA
                        AND c.TABLE_NAME = t.TABLE_NAME
+                       AND CAST(c.TABLE_NAME AS BINARY) = CAST(t.TABLE_NAME AS BINARY)
 WHERE t.TABLE_SCHEMA = DATABASE()
-ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
+ORDER BY c.TABLE_NAME ASC, CAST(c.TABLE_NAME AS BINARY) ASC, c.ORDINAL_POSITION ASC`
 
 	const queryLegacy = `SELECT t.TABLE_SCHEMA, t.TABLE_NAME, t.TABLE_TYPE, t.TABLE_COMMENT,
        (DATA_LENGTH + INDEX_LENGTH) AS table_size,
@@ -953,8 +991,9 @@ FROM information_schema.TABLES t
                    ON c.TABLE_CATALOG = t.TABLE_CATALOG
                        AND c.TABLE_SCHEMA = t.TABLE_SCHEMA
                        AND c.TABLE_NAME = t.TABLE_NAME
+                       AND CAST(c.TABLE_NAME AS BINARY) = CAST(t.TABLE_NAME AS BINARY)
 WHERE t.TABLE_SCHEMA = DATABASE()
-ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
+ORDER BY c.TABLE_NAME ASC, CAST(c.TABLE_NAME AS BINARY) ASC, c.ORDINAL_POSITION ASC`
 
 	//nolint:lll
 	// Query results look like:
@@ -1096,8 +1135,14 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 	return tblMetas, exactCols, nil
 }
 
-// setTableRowCounts sets the RowCount of each table in tblMetas.
-func setTableRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table) error {
+// setTableRowCounts sets the RowCount of each table in tblMetas. If counts is
+// driver.NoRowCounts, it leaves them nil, and makes no query.
+func setTableRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table, counts driver.RowCounts,
+) error {
+	if counts == driver.NoRowCounts {
+		return nil
+	}
+
 	tblNames := make([]string, 0, len(tblMetas))
 	for i := range tblMetas {
 		tblNames = append(tblNames, tblMetas[i].Name)
@@ -1109,7 +1154,11 @@ func setTableRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Tab
 	}
 
 	for i := range tblMetas {
-		tblMetas[i].RowCount = mTblRowCounts[tblMetas[i].Name]
+		// The count is missing, and stays unknown, if the table was dropped
+		// after it was listed.
+		if count, ok := mTblRowCounts[tblMetas[i].Name]; ok {
+			tblMetas[i].RowCount = &count
+		}
 	}
 	return nil
 }
@@ -1156,10 +1205,11 @@ func getTableRowCounts(ctx context.Context, db sqlz.DB, tblNames []string) (map[
 		var qb strings.Builder
 		for i := 0; i < len(tblNames); i++ {
 			if i > 0 {
-				qb.WriteString("\nUNION\n")
+				qb.WriteString("\nUNION ALL\n")
 			}
-			fmt.Fprintf(&qb, "SELECT %s AS tn, COUNT(*) AS rc FROM %s",
-				stringz.SingleQuote(tblNames[i]), stringz.BacktickQuote(tblNames[i]))
+			// Use the index, because MySQL could return the name changed: a backslash in a
+			// string is an escape.
+			fmt.Fprintf(&qb, "SELECT %d AS i, COUNT(*) AS rc FROM %s", i, stringz.BacktickQuote(tblNames[i]))
 		}
 
 		query := qb.String()
@@ -1177,10 +1227,16 @@ func getTableRowCounts(ctx context.Context, db sqlz.DB, tblNames []string) (map[
 			// the fun in that...
 			schema, tblName, ok := extractTblNameFromNotExistErr(err)
 			if ok && tblName != "" {
-				log.Warn("Table doesn't exist, will try again without that table",
-					lga.Schema, schema, lga.Table, tblName)
-				tblNames = lo.Without(tblNames, tblName)
-				continue
+				remaining := lo.Without(tblNames, tblName)
+				if len(remaining) < len(tblNames) {
+					log.Warn("Table doesn't exist, will try again without that table",
+						lga.Schema, schema, lga.Table, tblName)
+					tblNames = remaining
+					continue
+				}
+				// The name isn't in the list. It's wrong if the message isn't in
+				// English, or if the schema's name has a dot. The same query would
+				// only fail again.
 			}
 		}
 		return nil, err
@@ -1189,18 +1245,18 @@ func getTableRowCounts(ctx context.Context, db sqlz.DB, tblNames []string) (map[
 	defer sqlz.CloseRows(log, rows)
 
 	var (
-		m       = make(map[string]int64, len(tblNames))
-		count   int64
-		tblName string
+		m     = make(map[string]int64, len(tblNames))
+		i     int
+		count int64
 	)
 	for rows.Next() {
-		if err = rows.Scan(&tblName, &count); err != nil {
+		if err = rows.Scan(&i, &count); err != nil {
 			return nil, errw(err)
 		}
 		progress.Incr(ctx, 1)
 		debugz.DebugSleep(ctx)
 
-		m[tblName] = count
+		m[tblNames[i]] = count
 	}
 
 	if err = rows.Err(); err != nil {
@@ -1491,15 +1547,25 @@ WHERE TABLE_SCHEMA = DATABASE()`
 	return defs, errw(rows.Err())
 }
 
-// canonicalTableType returns the canonical name for "BASE TABLE"
-// and "VIEW".
+// Values of information_schema.TABLES.TABLE_TYPE.
+const (
+	tableTypeBase = "BASE TABLE"
+	tableTypeView = "VIEW"
+
+	// tableTypeSystemVersioned is a MariaDB table that keeps the history of its
+	// rows.
+	tableTypeSystemVersioned = "SYSTEM VERSIONED"
+)
+
+// canonicalTableType returns the canonical name for a TABLE_TYPE that is a
+// table or view, or the empty string for any other, such as SEQUENCE.
 func canonicalTableType(dbType string) string {
 	switch dbType {
 	default:
 		return ""
-	case "BASE TABLE":
+	case tableTypeBase, tableTypeSystemVersioned:
 		return sqlz.TableTypeTable
-	case "VIEW":
+	case tableTypeView:
 		return sqlz.TableTypeView
 	}
 }

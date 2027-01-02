@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -58,7 +59,7 @@ func TestInspectDeclaredColumnTypes_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl))
+	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl), driver.WithRowCounts)
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -105,7 +106,7 @@ func TestInspectDeclaredColumnTypes_Oracle(t *testing.T) {
 			"ALTER TABLE "+tbl+" ADD (vec VECTOR(3, FLOAT32))")
 		require.NoError(t, err)
 
-		md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl))
+		md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl), driver.WithRowCounts)
 		require.NoError(t, err)
 		vec := findColumn(t, md, "vec")
 		// VECTOR_INFO keeps the dictionary form, including the default density.
@@ -143,7 +144,7 @@ END;`)
 		require.NoError(t, err)
 		t.Cleanup(func() { th.DropTable(src, tablefq.New(charTbl)) })
 
-		md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(charTbl))
+		md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(charTbl), driver.WithRowCounts)
 		require.NoError(t, err)
 		vc, ch := findColumn(t, md, "vc"), findColumn(t, md, "ch")
 		require.Equal(t, "VARCHAR2", vc.BaseType)
@@ -184,9 +185,9 @@ func TestInspectColumnDefaults_Oracle(t *testing.T) {
 		require.NoError(t, dropErr)
 	})
 
-	tableMeta, err := grip.TableMetadata(th.Context, strings.ToUpper(tbl))
+	tableMeta, err := grip.TableMetadata(th.Context, strings.ToUpper(tbl), driver.WithRowCounts)
 	require.NoError(t, err)
-	viewMeta, err := grip.TableMetadata(th.Context, strings.ToUpper(view))
+	viewMeta, err := grip.TableMetadata(th.Context, strings.ToUpper(view), driver.WithRowCounts)
 	require.NoError(t, err)
 	sourceMeta, err := th.SourceMetadata(src)
 	require.NoError(t, err)
@@ -266,7 +267,7 @@ func TestInspectDefaultComments_Oracle(t *testing.T) {
 		inspect func(string) (*metadata.Table, error)
 	}{
 		{"table", func(name string) (*metadata.Table, error) {
-			return grip.TableMetadata(th.Context, name)
+			return grip.TableMetadata(th.Context, name, driver.WithRowCounts)
 		}},
 		{"source", func(name string) (*metadata.Table, error) {
 			md, err := th.SourceMetadata(src)
@@ -387,7 +388,7 @@ func TestForeignKey_CompositeOrdering_Oracle(t *testing.T) {
 
 	// Oracle stores unquoted identifiers upper-case; TableMetadata
 	// looks them up by the stored form.
-	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(child))
+	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(child), driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md.FK)
 	require.Len(t, md.FK.Outgoing, 1)
@@ -424,7 +425,7 @@ func TestForeignKey_OnDelete_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(child)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(child))
+	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(child), driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Len(t, md.FK.Outgoing, 1)
 	fk := md.FK.Outgoing[0]
@@ -470,7 +471,7 @@ func TestInspectCheckConstraint_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.New(tbl)) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl))
+	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl), driver.WithRowCounts)
 	require.NoError(t, err)
 
 	require.Len(t, md.CheckConstraints, 1,
@@ -511,7 +512,7 @@ func TestInspectTrigger_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	// The trigger drops with the table; no separate cleanup needed.
 
-	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl))
+	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl), driver.WithRowCounts)
 	require.NoError(t, err)
 
 	require.Len(t, md.Triggers, 1)
@@ -557,7 +558,7 @@ func TestInspectTriggerUpdateOf_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	// The trigger drops with the table; no separate cleanup needed.
 
-	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl))
+	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl), driver.WithRowCounts)
 	require.NoError(t, err)
 
 	require.Len(t, md.Triggers, 1)
@@ -607,7 +608,7 @@ func TestInspectViewInsteadOfTrigger_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	// INSTEAD OF triggers are dropped with the view; no separate DROP needed.
 
-	md, err := th.Open(src).TableMetadata(th.Context, viewName)
+	md, err := th.Open(src).TableMetadata(th.Context, viewName, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, sqlz.TableTypeView, md.TableType)
 	require.NotEmpty(t, md.Triggers,
@@ -652,7 +653,7 @@ func TestInspectViewDefinition_Oracle(t *testing.T) {
 	// view first (th.DropTable does not drop views).
 	t.Cleanup(func() { _, _ = db.ExecContext(th.Context, "DROP VIEW "+vw) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, vw)
+	md, err := th.Open(src).TableMetadata(th.Context, vw, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, sqlz.TableTypeView, md.TableType)
 	require.NotEmpty(t, md.ViewDefinition, "USER_VIEWS.TEXT (LONG) should be readable")
@@ -688,7 +689,7 @@ func TestInspectMaterializedViewType_Oracle(t *testing.T) {
 	// matview first (th.DropTable does not drop materialized views).
 	t.Cleanup(func() { _, _ = db.ExecContext(th.Context, "DROP MATERIALIZED VIEW "+mv) })
 
-	md, err := th.Open(src).TableMetadata(th.Context, mv)
+	md, err := th.Open(src).TableMetadata(th.Context, mv, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.Equal(t, sqlz.TableTypeMaterializedView, md.TableType,
 		"materialized view must use the canonical materialized_view type")
@@ -708,7 +709,7 @@ func TestGrip_SourceMetadata_OracleViewsAndCounts(t *testing.T) {
 	}
 	src := th.Source(sakila.Ora)
 
-	md, err := th.Open(src).SourceMetadata(th.Context, false)
+	md, err := th.Open(src).SourceMetadata(th.Context, false, driver.WithRowCounts)
 	require.NoError(t, err)
 	require.NotNil(t, md)
 

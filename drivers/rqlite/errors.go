@@ -86,6 +86,33 @@ func isNotAuthorized(err error) bool {
 	return ok && stmtErr.SQLite != nil && stmtErr.SQLite.Code == sqliteAuth
 }
 
+// isColumnCountErr reports whether err, from a query that counts the columns of one
+// view or virtual table, means that they can't be counted. It's the isColumnCountErr
+// argument of [pragma.Properties], and the equivalent of the SQLite driver's function.
+//
+// An error from the server without SQLite's code counts too. Servers older than
+// v10.6.0 never return the code, and newer ones leave it out if the error isn't
+// from SQLite.
+func isColumnCountErr(err error) bool {
+	const sqliteBusy, sqliteNoMem, sqliteInterrupt = 5, 7, 9
+
+	if stmtErr, ok := errors.AsType[*gorqlite.StatementError](err); ok {
+		if stmtErr.SQLite == nil {
+			return true
+		}
+		switch stmtErr.SQLite.Code {
+		case sqliteBusy, sqliteNoMem, sqliteInterrupt:
+			return false
+		default:
+			return true
+		}
+	}
+
+	// For SQLITE_CORRUPT, which SQLite returns for a damaged virtual table too, the
+	// server can fail the whole request, without a code for the statement.
+	return err != nil && strings.Contains(err.Error(), "database disk image is malformed")
+}
+
 // noSuchTable reports whether err, a statement error, is SQLite's error for
 // a missing table, as in "no such table: actor", and returns the name of the
 // table. See sqlparser.NoSuchTableName.

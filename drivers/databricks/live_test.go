@@ -154,6 +154,61 @@ func TestLive_CatalogOverride(t *testing.T) {
 	})
 }
 
+// TestLive_CatalogOverrideTableReads checks that an unqualified SLQ selector
+// reads the same-named view in the catalog and schema given by --src.schema.
+// The views return different markers, so the wrong schema fails the comparison,
+// and a missing catalog switch fails because the starting catalog has no such
+// view. See https://github.com/neilotoole/sq/issues/1844.
+func TestLive_CatalogOverrideTableReads(t *testing.T) {
+	th, grip, db := scratchGrip(t)
+	catalog := th.DBXCatalog()
+	scratchSchema := grip.Source().Schema
+	viewName := stringz.UniqTableName("catalog_marker")
+
+	// Registered after scratchGrip, so each drop runs before the grip closes
+	// and before the scratch schema is dropped. The default-schema view is
+	// outside that schema, so the schema drop would not remove it.
+	createMarkerView := func(schema string, marker int) {
+		t.Helper()
+		fq := stringz.BacktickQuote(catalog) + "." + stringz.BacktickQuote(schema) + "." +
+			stringz.BacktickQuote(viewName)
+		// CREATE may commit even if its response is lost.
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(th.Context), time.Minute)
+			defer cancel()
+			_, dropErr := db.ExecContext(ctx, "DROP VIEW IF EXISTS "+fq)
+			require.NoError(t, dbxfixture.Redact(dropErr))
+		})
+		_, err := db.ExecContext(th.Context, "CREATE VIEW "+fq+" AS SELECT "+strconv.Itoa(marker)+" AS marker")
+		require.NoError(t, dbxfixture.Redact(err))
+	}
+	createMarkerView("default", 1840)
+	createMarkerView(scratchSchema, 1844)
+
+	// Same starting point as TestLive_CatalogOverride: system.information_schema.
+	from := url.Values{"catalog": {"system"}, "schema": {"information_schema"}}
+	selector := "." + viewName
+	for _, tc := range []struct {
+		name     string
+		override string
+		want     [][]string
+	}{
+		{name: "catalog_only", override: catalog + ".", want: [][]string{{"1840"}}},
+		{
+			name:     "catalog_and_schema",
+			override: catalog + "." + scratchSchema,
+			want:     [][]string{{"1844"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr, _ := newLiveRunParams(t, testContext(t), from)
+			err := tr.Hush().Exec("--src.schema", tc.override, "--csv", "-H", selector)
+			require.NoError(t, dbxfixture.Redact(err))
+			require.Equal(t, tc.want, tr.BindCSV())
+		})
+	}
+}
+
 // TestLive_QueryNulls checks that NULL values scan: address.address2 has
 // NULLs.
 func TestLive_QueryNulls(t *testing.T) {
@@ -291,7 +346,7 @@ func TestLive_InspectSource(t *testing.T) {
 	for _, tbl := range md.Tables {
 		if tbl.TableType == sqlz.TableTypeView {
 			require.NotEmpty(t, tbl.Columns, tbl.Name)
-			require.Equal(t, int64(-1), tbl.RowCount, "a view's row count is unknown: %s", tbl.Name)
+			require.Nil(t, tbl.RowCount, "a view's row count is unknown: %s", tbl.Name)
 			continue
 		}
 		wantCount, ok := wantRowCounts[tbl.Name]
@@ -301,7 +356,7 @@ func TestLive_InspectSource(t *testing.T) {
 		gotSakila[tbl.Name] = true
 		require.NotEmpty(t, tbl.Columns, tbl.Name)
 		require.Equal(t, sqlz.TableTypeTable, tbl.TableType, tbl.Name)
-		require.Equal(t, int64(wantCount), tbl.RowCount, tbl.Name)
+		require.Equal(t, new(int64(wantCount)), tbl.RowCount, tbl.Name)
 		require.Empty(t, tbl.CheckConstraints, "source inspect omits checks: %s", tbl.Name)
 		if tbl.Name == sakila.TblActor {
 			require.Len(t, tbl.Columns, 4)
@@ -334,7 +389,7 @@ func TestLive_InspectActor(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &tbl))
 	require.Equal(t, sakila.TblActor, tbl.Name)
 	require.Equal(t, sqlz.TableTypeTable, tbl.TableType)
-	require.Equal(t, int64(sakila.TblActorCount), tbl.RowCount)
+	require.Equal(t, new(int64(sakila.TblActorCount)), tbl.RowCount)
 	require.Len(t, tbl.Columns, 4)
 
 	wantNames := []string{"actor_id", "first_name", "last_name", "last_update"}
@@ -493,7 +548,7 @@ func TestLive_DestColumns(t *testing.T) {
 	}
 	require.Equal(t, want, cols)
 
-	tbl, err := grip.TableMetadata(th.Context, "dest")
+	tbl, err := grip.TableMetadata(th.Context, "dest", driver.WithRowCounts)
 	require.NoError(t, dbxfixture.Redact(err))
 	coll := tbl.Column("c_coll")
 	require.NotNil(t, coll)

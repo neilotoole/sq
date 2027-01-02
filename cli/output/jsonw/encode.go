@@ -53,10 +53,8 @@ func (e monoEncoder) doEncodeTime(b []byte, v any, fn func(time.Time) string, as
 				return b, nil
 			}
 		}
-		b = append(b, '"')
-		b = append(b, []byte(s)...)
-		b = append(b, '"')
-		return b, nil
+		// A custom format can have any characters in it, such as a quote.
+		return encodeString(b, s, false)
 	case string:
 		// If we've got a string, assume it's in the correct format
 		return encodeString(b, v, false)
@@ -178,9 +176,12 @@ func (e *colorEncoder) doEncodeTime(b []byte, v any, fn func(time.Time) string, 
 			}
 		}
 
-		b = append(b, '"')
-		b = append(b, []byte(s)...)
-		b = append(b, '"')
+		// A custom format can have any characters in it, such as a quote.
+		var err error
+		b, err = encodeString(b, s, false)
+		if err != nil {
+			return b[0:start], err
+		}
 		b = append(b, clr.Suffix...)
 		return b, nil
 
@@ -320,7 +321,9 @@ func getFieldEncoders(recMeta record.Meta, pr *output.Printing) []func(b []byte,
 		for i := range recMeta {
 			switch recMeta[i].Kind() { //nolint:exhaustive
 			case kind.Time:
-				encodeFns[i] = enc.encodeTime
+				encodeFns[i] = func(b []byte, v any) ([]byte, error) {
+					return enc.encodeTime(b, pr.TimeValue(kind.Time, v))
+				}
 			case kind.Date:
 				encodeFns[i] = enc.encodeDate
 			case kind.Datetime:
@@ -353,7 +356,9 @@ func getFieldEncoders(recMeta record.Meta, pr *output.Printing) []func(b []byte,
 		colEnc.kindClr = kindColor(clrs, recMeta[i].Kind())
 		switch recMeta[i].Kind() { //nolint:exhaustive
 		case kind.Time:
-			encodeFns[i] = colEnc.encodeTime
+			encodeFns[i] = func(b []byte, v any) ([]byte, error) {
+				return colEnc.encodeTime(b, pr.TimeValue(kind.Time, v))
+			}
 		case kind.Date:
 			encodeFns[i] = colEnc.encodeDate
 		case kind.Datetime:

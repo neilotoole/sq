@@ -214,7 +214,7 @@ func Test_combineHuman(t *testing.T) {
 	require.EqualError(t, got, "bad config; full error")
 	require.Equal(t, got.Error(), errz.HumanMessage(got))
 
-	got = combineHuman(err1, wrapHuman(errz.WithHuman(err2, "short error"), "failed to repair config"))
+	got = combineHuman(err1, errz.WrapHuman(errz.WithHuman(err2, "short error"), "failed to repair config"))
 	require.EqualError(t, got, "bad config; failed to repair config: full error")
 	require.Equal(t, "bad config; failed to repair config: short error", errz.HumanMessage(got))
 	require.ErrorIs(t, got, err1)

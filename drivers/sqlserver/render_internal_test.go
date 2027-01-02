@@ -25,6 +25,9 @@ func TestRenderPredicateValue_Depth(t *testing.T) {
 		}
 		return s
 	}
+	nestContains := func(levels int) string {
+		return strings.Replace(nest(levels, true), ".a == 1", `contains(.a, "x")`, 1)
+	}
 
 	testCases := []struct {
 		name      string
@@ -36,6 +39,9 @@ func TestRenderPredicateValue_Depth(t *testing.T) {
 		{name: "left/60", expr: nest(60, true)},
 		{name: "right/10", expr: nest(10, false), wantCases: 1<<10 - 1},
 		{name: "right/60", expr: nest(60, false)},
+		// contains renders as a comparison, so it's a level too.
+		{name: "contains/10", expr: nestContains(10), wantCases: 1<<10 - 1},
+		{name: "contains/11", expr: nestContains(11)},
 		// The condition of iif isn't converted, but iif itself is a level.
 		{name: "iif/10", expr: "_iif(" + nest(10, true) + ", 1, 0)", wantCases: 1<<9 - 1},
 		{name: "iif/11", expr: "_iif(" + nest(11, true) + ", 1, 0)"},
@@ -50,10 +56,10 @@ func TestRenderPredicateValue_Depth(t *testing.T) {
 			r := d.Renderer()
 			rc := &render.Context{Renderer: r, Dialect: d.Dialect(), Fragments: &render.Fragments{}}
 			var got string
-			if fn := ast.FindFirstNode[*ast.FuncNode](a); fn != nil {
-				got, err = r.Function(rc, fn)
+			if expr := ast.FindFirstNode[*ast.ExprElementNode](a); expr != nil {
+				got, err = r.Expr(rc, expr.ExprNode())
 			} else {
-				got, err = r.Expr(rc, ast.FindFirstNode[*ast.ExprElementNode](a).ExprNode())
+				got, err = r.Function(rc, ast.FindFirstNode[*ast.FuncNode](a))
 			}
 			if tc.wantCases == 0 {
 				require.ErrorContains(t, err, "nested too deeply")

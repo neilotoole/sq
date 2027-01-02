@@ -60,11 +60,11 @@ func (t *table) renderResultCell(knd kind.Kind, val any) string {
 		style = t.pr.ForKind(knd)
 	}
 
-	switch val := val.(type) {
+	switch val := t.pr.TimeValue(knd, val).(type) {
 	case string:
 		// Although val is string, we allow for the case where
 		// the kind is not kind.Text: for example, sqlite returns
-		// values of kind.Time as a string.
+		// values of kind.Time as a string. See Printing.TimeValue.
 		switch knd { //nolint:exhaustive
 		case kind.Decimal:
 			if d, err := decimal.NewFromString(val); err == nil {

@@ -10,15 +10,15 @@ links = [
   { url = "/docs", name = "Docs home" },
   { url = "/docs/install", pages = true },
   { url = "/docs/tutorial" },
-  { url = "/docs/concepts" },
   { url = "/docs/cookbook" },
+  { url = "/docs/concepts" },
 ]
 
 [[groups]]
 title = "Sources"
 links = [
-  { url = "/docs/source" },
-  { url = "/docs/detect" },
+  { url = "/docs/source", pages = true },
+  { url = "/docs/secrets" },
 ]
 
 [[groups]]
@@ -31,9 +31,9 @@ links = [
 title = "Query"
 links = [
   { url = "/docs/query", pages = true },
+  { url = "/docs/diff" },
   { url = "/docs/output" },
   { url = "/docs/jsonschema" },
-  { url = "/docs/diff" },
   { url = "/docs/errors" },
 ]
 
@@ -47,7 +47,6 @@ links = [
 title = "Configure"
 links = [
   { url = "/docs/config", pages = true },
-  { url = "/docs/secrets" },
   { url = "/docs/agent-skills" },
 ]
 

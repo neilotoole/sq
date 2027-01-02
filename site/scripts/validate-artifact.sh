@@ -55,4 +55,9 @@ if ! jq -e '.["latest-version"] | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "${PUBLIC_
 fi
 pass "public/version.json valid"
 
+if ! grep -rqE --include='*.html' 'src="?[^" >]*/js/link-cards\.min\.' "${PUBLIC_DIR}"; then
+	fail "no page loads js/link-cards.js, for the cards on GitHub links"
+fi
+pass "pages with GitHub links load the card script"
+
 echo "validate-artifact: all checks passed (${PUBLIC_DIR})"

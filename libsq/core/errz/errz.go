@@ -474,6 +474,20 @@ func WithHuman(err error, human string) error {
 	return &humanizedError{error: err, human: human}
 }
 
+// WrapHuman is like [Wrap], but if err has a message for the user (see
+// [HumanReadable]), that message gets msg as a prefix too. With Wrap, the
+// user wouldn't see msg. Returns nil if err is nil.
+func WrapHuman(err error, msg string) error {
+	if err == nil {
+		return nil
+	}
+	wrapped := &errz{stack: callers(0), msg: msg, error: err}
+	if _, ok := errors.AsType[HumanReadable](err); !ok {
+		return wrapped
+	}
+	return WithHuman(wrapped, msg+": "+HumanMessage(err))
+}
+
 // humanizedError implements HumanReadable by pairing an error with a
 // concise display message. Everything except HumanError defers to the
 // wrapped error, so attaching a human message doesn't degrade verbose

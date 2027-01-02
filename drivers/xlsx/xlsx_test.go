@@ -701,7 +701,7 @@ func TestIngestSampleSizeOne(t *testing.T) {
 	require.NoError(t, tr.Exec("inspect", "--json", "@actor_s1.actor"))
 	tblMeta := &metadata.Table{}
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
-	require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+	require.Equal(t, new(int64(sakila.TblActorCount)), tblMeta.RowCount)
 	actorID := tblMeta.Column("actor_id")
 	require.NotNil(t, actorID)
 	require.Equal(t, kind.Int, actorID.Kind)
@@ -884,7 +884,7 @@ func TestIngestSampleSizeMax(t *testing.T) {
 	require.NoError(t, tr.Exec("inspect", "--json", "@actor_max.actor"))
 	tblMeta := &metadata.Table{}
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
-	require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+	require.Equal(t, new(int64(sakila.TblActorCount)), tblMeta.RowCount)
 	actorID := tblMeta.Column("actor_id")
 	require.NotNil(t, actorID)
 	require.Equal(t, kind.Int, actorID.Kind)
@@ -978,7 +978,7 @@ func TestIngestLeadingBlankRows(t *testing.T) {
 			require.NoError(t, tr.Exec("inspect", "--json", "@lead."+sheet))
 			tblMeta := &metadata.Table{}
 			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
-			require.Equal(t, int64(2), tblMeta.RowCount)
+			require.Equal(t, new(int64(2)), tblMeta.RowCount)
 			age := tblMeta.Column("age")
 			require.NotNil(t, age)
 			require.Equal(t, kind.Int, age.Kind)
@@ -1120,6 +1120,43 @@ func TestIngestHeaderText(t *testing.T) {
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, tr.Exec("--csv", "@hdr."+sheet))
 	require.Equal(t, [][]string{{"name", "Jan-24", "50%"}, {"alice", "10", "20"}}, tr.BindCSV())
+}
+
+// TestIngestBoolFilter verifies that a filter on a boolean column matches,
+// whether the cells are Excel booleans or text (#2552).
+func TestIngestBoolFilter(t *testing.T) {
+	const sheet = "Sheet1"
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	for i, row := range [][]any{
+		{"name", "cell", "txt"},
+		{"a", true, "yes"},
+		{"b", false, "no"},
+		{"c", nil, nil},
+		{"d", true, "yes"},
+	} {
+		require.NoError(t, xf.SetSheetRow(sheet, "A"+strconv.Itoa(i+1), &row))
+	}
+	fp := filepath.Join(tu.TempDir(t), "bool.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", "@bool_filter", "--ingest.header=true", fp))
+
+	for _, col := range []string{".cell", ".txt"} {
+		for _, tc := range []struct{ where, want string }{
+			{col + " == true", "a d"},
+			{col, "a d"},
+			{col + " == false", "b"},
+			{"!" + col, "b"},
+		} {
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--csv", "--header=false",
+				"@bool_filter."+sheet+" | where("+tc.where+") | .name"))
+			require.Equal(t, tc.want, strings.Join(strings.Fields(tr.Out.String()), " "), tc.where)
+		}
+	}
 }
 
 // TestIngestHeaderDisplayedText verifies that the header row is detected from

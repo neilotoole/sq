@@ -67,7 +67,7 @@ Any other parameter is an error. The location has no region.
   BigQuery's text; `NUMERIC` and `BIGNUMERIC` as `decimal`; `DATETIME` and `TIMESTAMP` as
   `datetime`, in UTC.
 - **`sq inspect`:** `db_version` is empty, as BigQuery has no version. A view's row count is empty
-  (`-1` in JSON and YAML). Single-table inspect leaves out the foreign keys that refer to the table;
+  (`null` in JSON and YAML). Single-table inspect leaves out the foreign keys that refer to the table;
   inspect the source for those.
 - **Shell completion** needs `sq config set shell-completion.timeout 2s`: by default, it gives up
   before BigQuery answers.

@@ -3,7 +3,7 @@ title: "Cookbook"
 description: Ready-made recipes for common tasks.
 draft: false
 images: []
-weight: 1420
+weight: 1040
 toc: true
 url: /docs/cookbook
 ---

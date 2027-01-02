@@ -1,0 +1,6 @@
+Usage:
+  sq config set version.notify false
+
+Tell you when there's a new release of sq. When true, sq looks up the latest
+release at most once a day, while a command runs in a terminal. The default is
+false: sq only checks when you run "sq version --check".

@@ -64,6 +64,152 @@ func TestQuery_SQLServerPredicateValue(t *testing.T) {
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, false)},
 		},
+		{
+			// As a filter, or the condition of iif, it stays a predicate.
+			name: "match function",
+			in: `@sakila | .actor | where(startswith(.first_name, "PEN") && .actor_id == 1) | ` +
+				`startswith(.first_name, "PEN"):x, !startswith(.first_name, "PEN"):y, ` +
+				`_iif(startswith(.first_name, "PEN"), 5, 6):z`,
+			wantSQL: `SELECT CAST(CASE WHEN "first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|' THEN 1 ` +
+				`WHEN NOT ("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|') THEN 0 END AS bit) AS "x", ` +
+				`CAST(CASE WHEN NOT ("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|') THEN 1 ` +
+				`WHEN NOT (NOT ("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|')) THEN 0 END AS bit) AS "y", ` +
+				`iif("first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|', 5, 6) AS "z" ` +
+				`FROM "actor" WHERE "first_name" COLLATE Latin1_General_BIN2 LIKE 'PEN%' ESCAPE '|' AND "actor_id" = 1`,
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkColKind(0, kind.Bool),
+				assertSinkCellValue(0, 0, true),
+				assertSinkCellValue(0, 1, false),
+				assertSinkCellValue(0, 2, int64(5)),
+			},
+		},
+		{
+			// The operand of NOT stays a predicate too.
+			name:         "native not/comparison",
+			in:           `@sakila | .actor | where(_not(.actor_id == 1))`,
+			wantSQL:      `SELECT * FROM "actor" WHERE not("actor_id" = 1)`,
+			wantRecCount: sakila.TblActorCount - 1,
+		},
+		{
+			name:         "native not/match function",
+			in:           `@sakila | .actor | where(_not((contains(.first_name, "AN"))) && _NOT(.actor_id == 1))`,
+			wantRecCount: sakila.TblActorCount - 27,
+		},
+		{
+			name: "native not/iif",
+			in: `@sakila | .actor | where(.actor_id == 1) | ` +
+				`_iif(_not(contains(.first_name, "AN")), 5, 6):x`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(5))},
+		},
+		{
+			name:         "match function of null",
+			in:           `@sakila | .address | where(.address2 == null) | contains(.address2, "x"):x | .[0:1]`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColKind(0, kind.Bool), assertSinkCellValue(0, 0, nil)},
+		},
+		{
+			name: "match function in group_by",
+			in: `@sakila | .actor | contains(.first_name, "AN"):x, count:n | ` +
+				`group_by(contains(.first_name, "AN")) | order_by(.x)`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, false), assertSinkCellValue(0, 1, int64(174)),
+				assertSinkCellValue(1, 0, true), assertSinkCellValue(1, 1, int64(26)),
+			},
+		},
+	} {
+		tc.onlyFor = []drivertype.Type{drivertype.MSSQL}
+		t.Run(tc.name, func(t *testing.T) { execQueryTestCase(t, tc) })
+	}
+}
+
+// SQL Server accepts only a predicate as a condition, not a value such as a bit
+// column.
+func TestQuery_SQLServerValueCondition(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []queryTestCase{
+		{
+			name:         "column",
+			in:           `@sakila | .customer | where(.active && .customer_id < 50)`,
+			wantSQL:      `SELECT * FROM "customer" WHERE "active" <> 0 AND "customer_id" < 50`,
+			wantRecCount: 48,
+		},
+		{
+			// An operand of == isn't a condition, and a comparison is already a
+			// predicate.
+			name:         "comparison",
+			in:           `@sakila | .customer | where(.active == true && !(.customer_id >= 50))`,
+			wantSQL:      `SELECT * FROM "customer" WHERE "active" = 1 AND NOT ("customer_id" >= 50)`,
+			wantRecCount: 48,
+		},
+		{
+			name:         "parentheses",
+			in:           `@sakila | .customer | where((.active))`,
+			wantSQL:      `SELECT * FROM "customer" WHERE ("active") <> 0`,
+			wantRecCount: 584,
+		},
+		{
+			name:         "literal",
+			in:           `@sakila | .customer | where(.customer_id < 50 && true || false)`,
+			wantSQL:      `SELECT * FROM "customer" WHERE "customer_id" < 50 AND 1 <> 0 OR 0 <> 0`,
+			wantRecCount: 49,
+		},
+		{
+			name:         "literal alone",
+			in:           `@sakila | .customer | where(true)`,
+			wantSQL:      `SELECT * FROM "customer" WHERE 1 <> 0`,
+			wantRecCount: 599,
+		},
+		{
+			name:         "variable",
+			in:           `@sakila | .customer | where(.customer_id < 50 && $v)`,
+			args:         map[string]any{"v": true},
+			wantSQL:      `SELECT * FROM "customer" WHERE "customer_id" < 50 AND 1 <> 0`,
+			wantRecCount: 49,
+		},
+		{
+			// A null is unknown, so neither the condition nor its negation is true.
+			name:         "null",
+			in:           `@sakila | .customer | where(!(.customer_id < 50 && $v) && .customer_id < 60)`,
+			args:         map[string]any{"v": nil},
+			wantRecCount: 10,
+		},
+		{
+			name: "arithmetic",
+			in:   `@sakila | .customer | where(.customer_id - 1 && (.customer_id - 2) && .customer_id < 50)`,
+			wantSQL: `SELECT * FROM "customer" WHERE ("customer_id"-1) <> 0 ` +
+				`AND ("customer_id"-2) <> 0 AND "customer_id" < 50`,
+			wantRecCount: 47,
+		},
+		{
+			// It's passed to the database as it is, because it may be a predicate.
+			name:         "native function",
+			in:           `@sakila | .customer | where(_not(.customer_id == 1) && .active)`,
+			wantSQL:      `SELECT * FROM "customer" WHERE not("customer_id" = 1) AND "active" <> 0`,
+			wantRecCount: 583,
+		},
+		{
+			name: "result column",
+			in:   `@sakila | .customer | where(.customer_id == 1) | .active && .store_id:x`,
+			wantSQL: `SELECT CAST(CASE WHEN "active" <> 0 AND "store_id" <> 0 THEN 1 ` +
+				`WHEN NOT ("active" <> 0 AND "store_id" <> 0) THEN 0 END AS bit) AS "x" ` +
+				`FROM "customer" WHERE "customer_id" = 1`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColKind(0, kind.Bool), assertSinkCellValue(0, 0, true)},
+		},
+		{
+			name: "join",
+			in: `@sakila | .customer | join(.address, ` +
+				`.customer.address_id == .address.address_id && .customer.active) | .customer.customer_id`,
+			wantRecCount: 584,
+		},
+		{
+			name:         "having",
+			in:           `@sakila | .customer | .store_id, count:n | group_by(.store_id) | having(.store_id && .store_id < 2)`,
+			wantRecCount: 1,
+		},
 	} {
 		tc.onlyFor = []drivertype.Type{drivertype.MSSQL}
 		t.Run(tc.name, func(t *testing.T) { execQueryTestCase(t, tc) })

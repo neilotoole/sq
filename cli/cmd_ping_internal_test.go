@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -108,51 +109,57 @@ func TestPingSource_TimeoutDoesNotLeakGoroutine(t *testing.T) {
 func TestPingSource_Duration(t *testing.T) {
 	const short, long = 20 * time.Millisecond, time.Minute
 
+	// check verifies that each ping takes exactly short.
+	check := func(t *testing.T, timeout, parentTimeout, driverTimeout time.Duration) {
+		t.Helper()
+		drvr := &fakePingDriver{
+			pingFn: func(ctx context.Context, _ *source.Source, _ driver.AccessMode) error {
+				ctx, cancel := context.WithTimeout(ctx, driverTimeout)
+				defer cancel()
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		}
+		src := &source.Source{
+			Handle: "@p", Location: location.Parse(drivertype.SQLite, "sqlite3:///p.db"),
+		}
+
+		// pingSource can get the timeout from ctx or from the driver, so
+		// run it repeatedly.
+		for range 20 {
+			ctx, cancel := context.WithTimeout(t.Context(), parentTimeout)
+			resultCh := make(chan pingResult, 1)
+			pingSource(ctx, fakePingProvider{drvr: drvr}, nil, nil, src, timeout, resultCh)
+			cancel()
+
+			res := <-resultCh
+			require.ErrorIs(t, res.err, context.DeadlineExceeded)
+			require.Equal(t, short, res.duration)
+		}
+	}
+
+	// This uses the real clock, because the time taken is never exactly the
+	// ping timeout on it. So it shows that the duration isn't measured.
+	t.Run("ping_timeout", func(t *testing.T) {
+		check(t, short, long, long)
+	})
+
+	// In these, the duration is measured, so they use a fake clock.
 	testCases := []struct {
 		name          string
 		timeout       time.Duration
 		parentTimeout time.Duration
 		driverTimeout time.Duration
-		// wantExact is true if the duration must be the ping timeout.
-		wantExact bool
 	}{
-		{name: "ping_timeout", timeout: short, parentTimeout: long, driverTimeout: long, wantExact: true},
 		{name: "parent_deadline", timeout: long, parentTimeout: short, driverTimeout: long},
 		{name: "driver_timeout", timeout: long, parentTimeout: long, driverTimeout: short},
 		{name: "no_ping_timeout", parentTimeout: short, driverTimeout: long},
 	}
-
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			drvr := &fakePingDriver{
-				pingFn: func(ctx context.Context, _ *source.Source, _ driver.AccessMode) error {
-					ctx, cancel := context.WithTimeout(ctx, tc.driverTimeout)
-					defer cancel()
-					<-ctx.Done()
-					return ctx.Err()
-				},
-			}
-			src := &source.Source{
-				Handle: "@p", Location: location.Parse(drivertype.SQLite, "sqlite3:///p.db"),
-			}
-
-			// pingSource can get the timeout from ctx or from the driver, so
-			// run it repeatedly.
-			for range 20 {
-				ctx, cancel := context.WithTimeout(t.Context(), tc.parentTimeout)
-				resultCh := make(chan pingResult, 1)
-				pingSource(ctx, fakePingProvider{drvr: drvr}, nil, nil, src, tc.timeout, resultCh)
-				cancel()
-
-				res := <-resultCh
-				require.ErrorIs(t, res.err, context.DeadlineExceeded)
-				if tc.wantExact {
-					require.Equal(t, tc.timeout, res.duration)
-					continue
-				}
-				require.GreaterOrEqual(t, res.duration, short/2)
-				require.Less(t, res.duration, long)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				check(t, tc.timeout, tc.parentTimeout, tc.driverTimeout)
+			})
 		})
 	}
 }

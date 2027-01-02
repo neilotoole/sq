@@ -49,7 +49,9 @@ func inspectTableModel() schemagen.Model {
 			"The outgoing and incoming foreign keys of a table.", foreignKey).
 			WithConstraints(schemagen.MinProperties(1)).WithExamples(exampleForeignKeys())).
 		WithConstraints(
-			schemagen.Minimum("row_count", -1),
+			// The minimum must come first, because OrNull replaces the integer type.
+			schemagen.Minimum("row_count", 0),
+			schemagen.OrNull("row_count"),
 			schemagen.Minimum("size", 0),
 			schemagen.StringEnum("table_type", sqlz.TableTypeTable, sqlz.TableTypeView,
 				sqlz.TableTypeMaterializedView, sqlz.TableTypeVirtual),

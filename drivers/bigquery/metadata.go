@@ -119,7 +119,6 @@ func tableMetadata(ctx context.Context, c *connector, tbl string) (*metadata.Tab
 		TableType:      canonicalTableType(bqMD.Type),
 		DBTableType:    string(bqMD.Type),
 		ViewDefinition: bqMD.ViewQuery,
-		RowCount:       -1,
 		Comment:        bqMD.Description,
 		Columns:        make([]*metadata.Column, len(bqMD.Schema)),
 	}
@@ -130,7 +129,7 @@ func tableMetadata(ctx context.Context, c *connector, tbl string) (*metadata.Tab
 		// For the other types, BigQuery reports zero, or what a materialized view
 		// held when it was last refreshed. Neither value includes rows that were
 		// streamed in very recently.
-		md.RowCount = int64(bqMD.NumRows) //nolint:gosec // No table has 2^63 rows.
+		md.RowCount = new(int64(bqMD.NumRows)) //nolint:gosec // No table has 2^63 rows.
 		md.Size = &bqMD.NumBytes
 	}
 

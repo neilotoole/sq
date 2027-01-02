@@ -6,7 +6,7 @@ date: 2020-10-06T08:49:15+00:00
 lastmod: 2020-10-06T08:49:15+00:00
 draft: false
 images: []
-weight: 1410
+weight: 1510
 url: /docs/cmd
 layout: cmd-index
 sidebar_skip: true
