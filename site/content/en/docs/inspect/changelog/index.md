@@ -8,16 +8,14 @@ tocEndLevel: 2
 url: /docs/inspect/changelog
 ---
 
-If you have a script or tool that reads [`sq inspect`](/docs/cmd/inspect) output, this page says what
-changed in each release, and what to do about it. If you only read the output yourself, you can skip
-it. For other changes to `sq`, see the
+{{< alert icon="👉" >}}
+We're improving `sq inspect` rapidly, so its output changes in most releases. Eventually we'll get to
+the end of [#1728](https://github.com/neilotoole/sq/issues/1728).
+{{< /alert >}}
+
+If a script or tool of yours reads [`sq inspect`](/docs/cmd/inspect) output, check here before you
+upgrade `sq`. ☢️ marks a change that can break a script. For other changes, see the
 [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md).
-
-We're improving `sq inspect` rapidly at the moment, so its output changes in most releases, and some
-changes can break a script. The plan is for the output to settle down, and for this page to become
-unnecessary. Famous last words, we know. Until then, check here before you upgrade.
-
-☢️ marks a change that can break a script.
 
 <div class="inspect-changelog">
 
