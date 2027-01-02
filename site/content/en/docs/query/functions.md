@@ -124,6 +124,13 @@ quantity
 200
 ```
 
+With parentheses, `count` and `count_unique` can also be used in an expression. The bare
+`count` can't.
+
+```shell
+$ sq '.actor | .first_name, count | group_by(.first_name) | having(count(.actor_id) > 3)'
+```
+
 ### `count_unique`
 
 `count_unique` returns the number of different values in a column, ignoring nulls. It takes exactly

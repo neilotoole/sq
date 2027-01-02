@@ -86,6 +86,12 @@ func (s *BaseSLQListener) EnterCountFunc(ctx *CountFuncContext) {}
 // ExitCountFunc is called when production countFunc is exited.
 func (s *BaseSLQListener) ExitCountFunc(ctx *CountFuncContext) {}
 
+// EnterCountCall is called when production countCall is entered.
+func (s *BaseSLQListener) EnterCountCall(ctx *CountCallContext) {}
+
+// ExitCountCall is called when production countCall is exited.
+func (s *BaseSLQListener) ExitCountCall(ctx *CountCallContext) {}
+
 // EnterWhere is called when production where is entered.
 func (s *BaseSLQListener) EnterWhere(ctx *WhereContext) {}
 

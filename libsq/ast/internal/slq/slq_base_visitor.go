@@ -51,6 +51,10 @@ func (v *BaseSLQVisitor) VisitCountFunc(ctx *CountFuncContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 
+func (v *BaseSLQVisitor) VisitCountCall(ctx *CountCallContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
 func (v *BaseSLQVisitor) VisitWhere(ctx *WhereContext) interface{} {
 	return v.VisitChildren(ctx)
 }

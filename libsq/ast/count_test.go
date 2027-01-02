@@ -104,3 +104,46 @@ func TestParse_FuncStarArg(t *testing.T) {
 		})
 	}
 }
+
+// TestParse_CountInExpr verifies that count and count_unique with parentheses
+// are accepted wherever an expression is, and that the bare count isn't.
+func TestParse_CountInExpr(t *testing.T) {
+	for _, input := range []string{
+		`@q.a | .v, count | group_by(.v) | having(count(.v) > 3)`,
+		`@q.a | .v, count | group_by(.v) | having(count() > 3)`,
+		`@q.a | .v, count | group_by(.v) | having(count(*) > 3)`,
+		`@q.a | .v, count | group_by(.v) | having(count_unique(.v) > 1)`,
+		`@q.a | where(count(.v) > 3)`,
+		`@q.a | count(.v) + 1`,
+		`@q.a | 1 + count(*):n`,
+		`@q.a | -count_unique(.v)`,
+		`@q.a | _coalesce(count(.v), 0)`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			a, err := Parse(lg.Discard(), input)
+			require.NoError(t, err)
+
+			fns := FindNodes[*FuncNode](a)
+			require.NotEmpty(t, fns)
+			for _, fn := range fns {
+				for _, child := range fn.Children() {
+					_, isOp := child.(*OperatorNode)
+					require.False(t, isOp, "the * of count(*) is not an operator")
+				}
+			}
+		})
+	}
+
+	for _, input := range []string{
+		`@q.a | count + 1`,
+		`@q.a | .v | group_by(.v) | having(count > 3)`,
+		`@q.a | count_unique(*) + 1`,
+		`@q.a | count_unique(.v, .w) + 1`,
+		`@q.a | count(.v:n) + 1`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), input)
+			require.Error(t, err)
+		})
+	}
+}

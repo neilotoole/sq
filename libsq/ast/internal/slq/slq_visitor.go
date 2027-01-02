@@ -40,6 +40,9 @@ type SLQVisitor interface {
 	// Visit a parse tree produced by SLQParser#countFunc.
 	VisitCountFunc(ctx *CountFuncContext) interface{}
 
+	// Visit a parse tree produced by SLQParser#countCall.
+	VisitCountCall(ctx *CountCallContext) interface{}
+
 	// Visit a parse tree produced by SLQParser#where.
 	VisitWhere(ctx *WhereContext) interface{}
 
