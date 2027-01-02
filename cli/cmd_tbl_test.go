@@ -95,7 +95,7 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			} else {
 				require.Equal(t, destTblName, tblMeta.Name)
 			}
-			require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+			require.Equal(t, new(int64(sakila.TblActorCount)), tblMeta.RowCount)
 
 			err = testrun.New(th.Context, t, nil).Add(*src).Exec("tbl", "drop", src.Handle+"."+destTblName)
 			require.NoError(t, err)
@@ -131,7 +131,7 @@ func TestCmdTblTruncate_Placeholder(t *testing.T) {
 
 	tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
 	require.NoError(t, err)
-	require.Equal(t, int64(0), tblMeta.RowCount)
+	require.Equal(t, new(int64(0)), tblMeta.RowCount)
 }
 
 func TestCmdTblTruncate(t *testing.T) {
@@ -158,13 +158,13 @@ func TestCmdTblTruncate(t *testing.T) {
 			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
 			require.NoError(t, err) // verify that the table exists
 			require.Equal(t, destTblName, tblMeta.Name)
-			require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+			require.Equal(t, new(int64(sakila.TblActorCount)), tblMeta.RowCount)
 
 			err = testrun.New(th.Context, t, nil).Add(*src).Exec("tbl", "truncate", src.Handle+"."+destTblName)
 			require.NoError(t, err)
 			tblMeta, err = th.Open(src).TableMetadata(th.Context, destTblName, driver.WithRowCounts)
 			require.NoError(t, err)
-			require.Equal(t, int64(0), tblMeta.RowCount)
+			require.Equal(t, new(int64(0)), tblMeta.RowCount)
 		})
 	}
 }

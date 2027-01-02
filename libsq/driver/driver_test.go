@@ -793,13 +793,13 @@ func TestGrip_SourceMetadata(t *testing.T) {
 }
 
 // wantActorRowCount returns the row count that the metadata of handle's actor
-// table should have. It's unknown for Cassandra, which would have to read the
+// table should have. It's nil, unknown, for Cassandra, which would have to read the
 // whole table to count its rows.
-func wantActorRowCount(handle string) int64 {
+func wantActorRowCount(handle string) *int64 {
 	if handle == sakila.Cass {
-		return -1
+		return nil
 	}
-	return sakila.TblActorCount
+	return new(int64(sakila.TblActorCount))
 }
 
 // requirePositionsFrom1 requires that tbl's column positions count from 1, as
@@ -1978,7 +1978,8 @@ func TestSQLDriver_TableMetadata_OracleOwner(t *testing.T) {
 			require.NotNil(t, md.Column(tc.column))
 			sink, err := th.QuerySLQ(src.Handle+"."+tc.table+" | count", nil)
 			require.NoError(t, err)
-			require.EqualValues(t, md.RowCount, sink.Recs[0][0])
+			require.NotNil(t, md.RowCount)
+			require.EqualValues(t, *md.RowCount, sink.Recs[0][0])
 		})
 	}
 }

@@ -89,7 +89,7 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool, counts driver.
 		// The counts came with the other metadata, but NoRowCounts means the
 		// same on every driver.
 		for _, tbl := range md.Tables {
-			tbl.RowCount = -1
+			tbl.RowCount = nil
 		}
 	}
 	return md, nil
@@ -113,7 +113,7 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string, counts driver.
 	// database name exactly.
 	md, err := getTableMetadata(ctx, g.db, g.src.Schema, tblName)
 	if md != nil && counts == driver.NoRowCounts {
-		md.RowCount = -1 // As in SourceMetadata.
+		md.RowCount = nil // As in SourceMetadata.
 	}
 	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.QualifyTable(tblName), err)
 }

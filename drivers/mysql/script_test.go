@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -62,6 +63,17 @@ func (st *scriptTest) opts() libsq.ScriptOpts {
 func (st *scriptTest) exec(script string) (libsq.ScriptResult, error) {
 	return libsq.ExecScript(st.th.Context, st.grip,
 		strings.NewReader("USE "+st.schema+"; "+script), st.opts())
+}
+
+// sourceMetadata returns the metadata of the test's database.
+func (st *scriptTest) sourceMetadata(t *testing.T) *metadata.Source {
+	t.Helper()
+	src := st.grip.Source().Clone()
+	src.Handle += "_" + st.schema
+	src.Schema = st.schema
+	md, err := st.th.Open(src).SourceMetadata(st.th.Context, false, driver.WithRowCounts)
+	require.NoError(t, err)
+	return md
 }
 
 func (st *scriptTest) rowCount(t *testing.T, tbl string) (n int64) {

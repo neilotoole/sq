@@ -27,7 +27,7 @@ func TestMetadata_UnreadableVTab(t *testing.T) {
 	require.Equal(t, int64(3), srcMeta.TableCount)
 
 	plain := srcMeta.Table("plain")
-	require.Equal(t, int64(2), plain.RowCount)
+	require.Equal(t, new(int64(2)), plain.RowCount)
 	require.Len(t, plain.Columns, 1)
 	require.Empty(t, plain.Error)
 	require.Empty(t, plain.Definition)
@@ -47,7 +47,7 @@ func TestMetadata_UnreadableVTab(t *testing.T) {
 			require.Equal(t, "main."+tc.tbl, got.FQName)
 			require.Equal(t, sqlz.TableTypeVirtual, got.TableType)
 			require.Equal(t, sqlz.TableTypeTable, got.DBTableType)
-			require.Equal(t, int64(-1), got.RowCount, "row count is unknown")
+			require.Nil(t, got.RowCount, "row count is unknown")
 			require.Empty(t, got.Columns)
 
 			// Inspecting the table by name gives the same result, in any case.
@@ -127,7 +127,7 @@ func TestMetadata_UnreadableVTab_Corrupt(t *testing.T) {
 	srcMeta, err := th.SourceMetadata(src)
 	require.NoError(t, err)
 	require.Equal(t, wantErr, srcMeta.Table("damaged").Error)
-	require.Equal(t, int64(2), srcMeta.Table("plain").RowCount)
+	require.Equal(t, new(int64(2)), srcMeta.Table("plain").RowCount)
 
 	tblMeta, err := th.TableMetadata(src, "damaged")
 	require.NoError(t, err)
@@ -174,19 +174,19 @@ func TestMetadata_UnreadableViewAndDamagedFTS(t *testing.T) {
 	view := srcMeta.Table("film_ids")
 	require.NotNil(t, view)
 	require.Equal(t, sqlz.TableTypeView, view.TableType)
-	require.Equal(t, int64(-1), view.RowCount)
+	require.Nil(t, view.RowCount)
 	require.Contains(t, view.Error, "no such table: main.film")
 	require.NotEmpty(t, view.ViewDefinition)
 
 	fts := srcMeta.Table("post_fts")
 	require.NotNil(t, fts)
 	require.Equal(t, sqlz.TableTypeVirtual, fts.TableType)
-	require.Equal(t, int64(-1), fts.RowCount)
+	require.Nil(t, fts.RowCount)
 	require.Contains(t, fts.Error, "no such table: main.post")
 
 	// The readable tables are still listed and counted.
-	require.Equal(t, int64(0), srcMeta.Table("actor").RowCount)
-	require.Equal(t, int64(2), srcMeta.Table("plain").RowCount)
+	require.Equal(t, new(int64(0)), srcMeta.Table("actor").RowCount)
+	require.Equal(t, new(int64(2)), srcMeta.Table("plain").RowCount)
 }
 
 // TestMetadata_UncountableTables verifies that a virtual table or view that
@@ -269,7 +269,7 @@ func TestMetadata_UncountableTables(t *testing.T) {
 			for tblName, want := range wantTbls {
 				got := srcMeta.Table(tblName)
 				require.NotNil(t, got, tblName)
-				require.Equal(t, int64(-1), got.RowCount, tblName)
+				require.Nil(t, got.RowCount, tblName)
 
 				if want.typed && tc.counts == driver.NoRowCounts {
 					require.Empty(t, got.Error, tblName)
@@ -306,11 +306,12 @@ func TestMetadata_UncountableTables(t *testing.T) {
 
 			// The tables counted after a failure have their own counts.
 			for tblName, want := range map[string]int64{"child": 0, "num": 2, "plain": 2} {
-				if tc.counts == driver.NoRowCounts {
-					want = -1
-				}
 				require.Empty(t, srcMeta.Table(tblName).Error)
-				require.Equal(t, want, srcMeta.Table(tblName).RowCount, tblName)
+				if tc.counts == driver.NoRowCounts {
+					require.Nil(t, srcMeta.Table(tblName).RowCount, tblName)
+					continue
+				}
+				require.Equal(t, new(want), srcMeta.Table(tblName).RowCount, tblName)
 			}
 		})
 	}
@@ -378,7 +379,7 @@ func TestMetadata_UnreadableView_ErrorNamesView(t *testing.T) {
 
 			srcMeta, err := th.SourceMetadata(src)
 			require.NoError(t, err)
-			require.Equal(t, int64(2), srcMeta.Table("plain").RowCount)
+			require.Equal(t, new(int64(2)), srcMeta.Table("plain").RowCount)
 			for viewName, wantErr := range tc.want {
 				view := srcMeta.Table(viewName)
 				require.NotNil(t, view, viewName)

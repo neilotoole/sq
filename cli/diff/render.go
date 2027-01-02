@@ -66,11 +66,11 @@ func renderSourceMeta2YAML(sm *metadata.Source) (string, error) {
 // renderTableMetaPair2YAML returns the YAML renderings of md1 and md2, the
 // two sides of a table diff, as by [renderTableMeta2YAML]. Row counts are
 // shown only if showRowCounts is true and neither side's count is unknown
-// (-1, see [metadata.Table.RowCount]). This is decided for the pair, so that
+// (nil, see [metadata.Table.RowCount]). This is decided for the pair, so that
 // an unknown count on one side doesn't show as a difference. A nil table,
 // one that's absent from its source, has no count to consider.
 func renderTableMetaPair2YAML(showRowCounts bool, md1, md2 *metadata.Table) (body1, body2 string, err error) {
-	if (md1 != nil && md1.RowCount < 0) || (md2 != nil && md2.RowCount < 0) {
+	if (md1 != nil && md1.RowCount == nil) || (md2 != nil && md2.RowCount == nil) {
 		showRowCounts = false
 	}
 
@@ -90,7 +90,7 @@ func renderRowCount2YAML(tm *metadata.Table) string {
 	if tm == nil {
 		return ""
 	}
-	return fmt.Sprintf("row_count: %d\n", tm.RowCount)
+	return fmt.Sprintf("row_count: %d\n", *tm.RowCount)
 }
 
 // renderTableMeta2YAML returns a YAML rendering of metadata.Table.
@@ -110,7 +110,7 @@ func renderTableMeta2YAML(showRowCounts bool, tm *metadata.Table) (string, error
 		FQName      string `json:"name_fq,omitempty" yaml:"name_fq,omitempty"`
 		TableType   string `json:"table_type,omitempty" yaml:"table_type,omitempty"`
 		DBTableType string `json:"table_type_db,omitempty" yaml:"table_type_db,omitempty"`
-		// RowCount is a pointer, because its display is controlled
+		// RowCount is omitted if it's nil, because its display is controlled
 		// by a variable.
 		RowCount         *int64                      `json:"row_count,omitempty" yaml:"row_count,omitempty"`
 		Size             *int64                      `json:"size,omitempty" yaml:"size,omitempty"`
@@ -145,7 +145,7 @@ func renderTableMeta2YAML(showRowCounts bool, tm *metadata.Table) (string, error
 	}
 
 	if showRowCounts {
-		tmr.RowCount = &tm.RowCount
+		tmr.RowCount = tm.RowCount
 	}
 
 	b, err := ioz.MarshalYAMLForDisplay(tmr)

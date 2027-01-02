@@ -30,7 +30,7 @@ func (f *fakeFetcher) FetchSourceOverview(_ context.Context, handle string) (*me
 }
 
 func (f *fakeFetcher) FetchTableMeta(_ context.Context, _, table string) (*metadata.Table, error) {
-	return &metadata.Table{Name: table}, nil
+	return &metadata.Table{Name: table, RowCount: new(int64(3))}, nil
 }
 
 func TestFetchTableNames_Cmd_DispatchesMsg(t *testing.T) {

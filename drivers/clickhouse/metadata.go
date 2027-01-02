@@ -164,7 +164,7 @@ func (r *tableRow) dest() []any {
 // Views (engine "View" or "MaterializedView") have TableType set to
 // sqlz.TableTypeView. All other engines are considered tables.
 //
-// If total_rows is null, RowCount is -1, unknown. sq doesn't count the rows
+// If total_rows is null, RowCount is nil, unknown. sq doesn't count the rows
 // itself, because that could run an expensive query.
 func (r *tableRow) table(ctx context.Context, db sqlz.DB, dbName string) (*metadata.Table, error) {
 	tbl := &metadata.Table{
@@ -172,11 +172,10 @@ func (r *tableRow) table(ctx context.Context, db sqlz.DB, dbName string) (*metad
 		FQName:      dbName + "." + r.name,
 		DBTableType: r.engine,
 		TableType:   tableTypeFromEngine(r.engine),
-		RowCount:    -1, // Unknown.
 	}
 
 	if r.totalRows.Valid {
-		tbl.RowCount = r.totalRows.Int64
+		tbl.RowCount = &r.totalRows.Int64
 	}
 
 	if r.totalBytes.Valid {

@@ -192,7 +192,7 @@ classDiagram
         class `metadata.Table` {
             +string Name
             +string TableType
-            +int64 RowCount
+            +*int64 RowCount
             +[]*Column Columns
         }
 

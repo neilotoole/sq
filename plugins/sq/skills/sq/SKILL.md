@@ -154,10 +154,13 @@ Check the exit code before you use the output:
 See [Errors](https://sq.io/docs/errors/).
 
 Query results with `-j` are an array of row objects keyed by column name. `--insert` and
-a single statement run with `sq sql` print an object with `target` and `rows_affected` (-1 if it's
-not known) instead. A script, or an argument with several statements, prints an object with
-`target`, `statements` and `rows_affected`. If it has queries, stdout has one array for each, and
-that object goes to stderr.
+a single statement run with `sq sql` print an object with `target` and `rows_affected` instead. A
+script, or an argument with several statements, prints an object with `target`, `statements` and
+`rows_affected`. If it has queries, stdout has one array for each, and that object goes to stderr.
+
+A count that `sq` doesn't know is `null`: `rows_affected`, and `row_count` in `sq inspect`. Don't take
+it for zero. In v0.61.0, `row_count` is `-1` instead, and `rows_affected` is `-1`, or absent for a
+script. In earlier versions, an unknown `row_count` can also be `0`, as for a ClickHouse view.
 
 From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,
 `ls`, `src`, `add`, `mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`,

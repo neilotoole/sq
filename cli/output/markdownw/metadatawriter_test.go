@@ -23,7 +23,7 @@ func newTestSource() *metadata.Source {
 	actor := &metadata.Table{
 		Name:      "actor",
 		TableType: "table",
-		RowCount:  200,
+		RowCount:  new(int64(200)),
 		Columns: []*metadata.Column{
 			{Name: "actor_id", Position: 1, PrimaryKey: true, ColumnType: "INTEGER", Kind: kind.Int},
 			{Name: "first_name", Position: 2, ColumnType: "TEXT", Kind: kind.Text},
@@ -32,7 +32,7 @@ func newTestSource() *metadata.Source {
 	filmActor := &metadata.Table{
 		Name:      "film_actor",
 		TableType: "table",
-		RowCount:  5462,
+		RowCount:  new(int64(5462)),
 		Columns: []*metadata.Column{
 			{Name: "actor_id", Position: 1, PrimaryKey: true, ColumnType: "INTEGER", Kind: kind.Int},
 			{Name: "film_id", Position: 2, PrimaryKey: true, ColumnType: "INTEGER", Kind: kind.Int},
@@ -199,7 +199,7 @@ func TestMetadataWriter_SourceMetadata_nilSize(t *testing.T) {
 // neither). Type is empty for one index, exercising the blank cell.
 func TestMetadataWriter_indexesAndUniqueConstraints(t *testing.T) {
 	tbl := &metadata.Table{
-		Name: "t", TableType: "table", RowCount: 1,
+		Name: "t", TableType: "table", RowCount: new(int64(1)),
 		Columns: []*metadata.Column{{Name: "id", ColumnType: "int"}},
 		Indexes: []*metadata.Index{
 			{Name: "t_pkey", Columns: []string{"id"}, Unique: true, Primary: true, Type: "BTREE"},
@@ -230,7 +230,7 @@ func TestMetadataWriter_indexesAndUniqueConstraints(t *testing.T) {
 // single-backtick span.
 func TestMetadataWriter_backtickIdentifier(t *testing.T) {
 	tbl := &metadata.Table{
-		Name: "t", TableType: "table", RowCount: 1,
+		Name: "t", TableType: "table", RowCount: new(int64(1)),
 		Columns: []*metadata.Column{{Name: "a`b", ColumnType: "int"}},
 	}
 
@@ -409,7 +409,7 @@ func TestMetadataWriter_InspectEnrichment(t *testing.T) {
 	richTable := &metadata.Table{
 		Name:      "orders",
 		TableType: "table",
-		RowCount:  1000,
+		RowCount:  new(int64(1000)),
 		Columns: []*metadata.Column{
 			{
 				Name:       "id",
@@ -462,7 +462,7 @@ func TestMetadataWriter_InspectEnrichment(t *testing.T) {
 	viewTable := &metadata.Table{
 		Name:           "v_order_summary",
 		TableType:      "view",
-		RowCount:       0,
+		RowCount:       new(int64(0)),
 		ViewDefinition: "SELECT id, total FROM orders WHERE total > 0",
 		Columns: []*metadata.Column{
 			{Name: "id", Position: 1, ColumnType: "BIGINT", Kind: kind.Int},
@@ -520,7 +520,7 @@ func TestMetadataWriter_InspectEnrichment(t *testing.T) {
 		// A plain table with none of the new fields should NOT render
 		// any new sections or columns.
 		plain := &metadata.Table{
-			Name: "plain", TableType: "table", RowCount: 1,
+			Name: "plain", TableType: "table", RowCount: new(int64(1)),
 			Columns: []*metadata.Column{{Name: "id", ColumnType: "int"}},
 		}
 		buf := &bytes.Buffer{}
@@ -725,7 +725,7 @@ func TestMetadataWriter_rawCellsEscaped(t *testing.T) {
 		OnUpdate: bad, OnDelete: badDel,
 	}
 	tbl := &metadata.Table{
-		Name: "t", TableType: bad,
+		Name: "t", TableType: bad, RowCount: new(int64(0)),
 		Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
 		FK:      &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{fk}},
 		Indexes: []*metadata.Index{{Name: "idx_t", Table: "t", Columns: []string{"a"}, Type: bad}},
@@ -900,13 +900,13 @@ func TestMetadataWriter_inlineSyntaxEscaped(t *testing.T) {
 	require.Contains(t, out, "| `ck` | (\\[amount\\]&gt;(0)) |\n", "check clause")
 }
 
-// TestMarkdown_UnknownRowCount checks that a row count of -1, which means
+// TestMarkdown_UnknownRowCount checks that a row count of nil, which means
 // unknown, omits the row-count phrase from the table summary, while a known
 // zero is still shown.
 func TestMarkdown_UnknownRowCount(t *testing.T) {
 	var size int64 = 2048
 	tbl := &metadata.Table{
-		Name: "t", TableType: "table", RowCount: -1,
+		Name: "t", TableType: "table", RowCount: nil,
 		Columns: []*metadata.Column{{Name: "a", ColumnType: "int"}},
 	}
 
@@ -926,7 +926,7 @@ func TestMarkdown_UnknownRowCount(t *testing.T) {
 	require.Contains(t, out, "\ntable · 2.0KB\n")
 
 	buf.Reset()
-	tbl.Size, tbl.RowCount = nil, 0
+	tbl.Size, tbl.RowCount = nil, new(int64(0))
 	require.NoError(t, w.TableMetadata(tbl))
 	require.Contains(t, buf.String(), "table · 0 rows")
 }
@@ -934,7 +934,7 @@ func TestMarkdown_UnknownRowCount(t *testing.T) {
 // TestMetadataWriter_tableError verifies that a table with an Error shows
 // the error under its heading, in both source and single-table output.
 func TestMetadataWriter_tableError(t *testing.T) {
-	bad := &metadata.Table{Name: "bad", TableType: "virtual", RowCount: -1, Error: "no such module: sq_missing"}
+	bad := &metadata.Table{Name: "bad", TableType: "virtual", RowCount: nil, Error: "no such module: sq_missing"}
 	ok := &metadata.Table{
 		Name: "ok", TableType: "table",
 		Columns: []*metadata.Column{{Name: "id", ColumnType: "INTEGER"}},

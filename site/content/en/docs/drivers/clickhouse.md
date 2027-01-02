@@ -182,7 +182,7 @@ consistent as soon as the command returns.
 
 ClickHouse does not report the number of rows affected by DML operations
 (`INSERT`, `UPDATE`, `DELETE`). When using `sq` with ClickHouse, you'll see
-`rows affected: unsupported` in text output, or `-1` in JSON/YAML/etc output.
+`rows affected: unsupported` in text output. In JSON, `rows_affected` is `null`.
 
 ### Type mapping
 
@@ -286,7 +286,7 @@ On servers that expose a `database` setting, that setting describes the session'
 #### Row counts
 
 If ClickHouse doesn't report how many rows a table or view has, `sq` doesn't count them, because that
-could run an expensive query. The row count is then unknown: an empty cell in text output, and `-1`
+could run an expensive query. The row count is then unknown: an empty cell in text output, and `null`
 in JSON and YAML. This happens for:
 
 - Views, except for most materialized views that store their own rows. If you created the view with

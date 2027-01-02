@@ -196,7 +196,7 @@ func TestAlternateSchema(t *testing.T) {
 
 	tblMeta2, err := grip2.TableMetadata(ctx, tblName, driver.WithRowCounts)
 	require.NoError(t, err)
-	require.Equal(t, int64(wantRowCount), tblMeta2.RowCount)
+	require.Equal(t, new(int64(wantRowCount)), tblMeta2.RowCount)
 }
 
 func createSchema(ctx context.Context, db *sql.DB, name string) error {
@@ -301,7 +301,7 @@ func TestNumericSchema(t *testing.T) {
 			// Verify we can access the table metadata.
 			tblMeta2, err := grip2.TableMetadata(ctx, tblName, driver.WithRowCounts)
 			require.NoError(t, err, "TableMetadata should succeed for table in numeric schema")
-			require.Equal(t, int64(wantRowCount), tblMeta2.RowCount,
+			require.Equal(t, new(int64(wantRowCount)), tblMeta2.RowCount,
 				"TableMetadata.RowCount should match")
 			require.Equal(t, tblName, tblMeta2.Name,
 				"TableMetadata.Name should match")

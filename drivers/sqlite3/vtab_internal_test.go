@@ -214,7 +214,7 @@ func TestGetTableMetadata_ConcurrentDrop(t *testing.T) {
 	require.NoError(t, db.err)
 	require.NoError(t, err)
 	require.Equal(t, "no such table: main.gone", tblMeta.Error)
-	require.Equal(t, int64(-1), tblMeta.RowCount)
+	require.Nil(t, tblMeta.RowCount)
 }
 
 // TestGetTableMetadata_Dropped verifies that a view that's dropped while it's
@@ -264,11 +264,11 @@ func TestGetAllTableMetadata_Batches(t *testing.T) {
 		require.Equal(t, fmt.Sprintf("tbl_%04d", i), tbl.Name)
 		if slices.Contains(badViews, i) {
 			require.Equal(t, "integer overflow", tbl.Error, tbl.Name)
-			require.Equal(t, int64(-1), tbl.RowCount, tbl.Name)
+			require.Nil(t, tbl.RowCount, tbl.Name)
 			continue
 		}
 		require.Empty(t, tbl.Error, tbl.Name)
-		require.Equal(t, int64(i%3), tbl.RowCount, tbl.Name)
+		require.Equal(t, new(int64(i%3)), tbl.RowCount, tbl.Name)
 	}
 }
 
