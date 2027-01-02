@@ -347,111 +347,6 @@ func TestDetector(t *testing.T) {
 	}
 }
 
-// TestDetector_BoolMunge verifies that the Bool munge func converts each
-// spelling that the detector accepts as a bool, such as "yes", to one that
-// a database driver accepts, and leaves other values as they are.
-func TestDetector_BoolMunge(t *testing.T) {
-	d := kind.NewDetector()
-	for _, v := range []any{"yes", "no", "true", "F", ""} {
-		d.Sample(v)
-	}
-
-	k, mungeFn, err := d.Detect()
-	require.NoError(t, err)
-	require.Equal(t, kind.Bool, k)
-	require.NotNil(t, mungeFn)
-
-	testCases := []struct {
-		in   any
-		want any
-	}{
-		{in: "yes", want: "true"},
-		{in: "No", want: "false"},
-		{in: "on", want: "true"},
-		{in: "OFF", want: "false"},
-		{in: "true", want: "true"},
-		{in: "F", want: "F"},
-		{in: "1", want: "1"},
-		{in: "", want: ""},
-		{in: nil, want: nil},
-		{in: true, want: true},
-	}
-	for _, tc := range testCases {
-		got, err := mungeFn(tc.in)
-		require.NoError(t, err, "%v", tc.in)
-		require.Equal(t, tc.want, got, "%v", tc.in)
-	}
-
-	_, err = mungeFn("maybe")
-	require.Error(t, err)
-}
-
-// TestDetector_UUID checks the munge func returned for a column of UUIDs:
-// values come out lowercase, empty becomes nil, and a value that isn't a
-// UUID is an error.
-func TestDetector_UUID(t *testing.T) {
-	kd := kind.NewDetector()
-	for _, v := range []any{fixtUUIDUpper, "", nil, fixtUUIDMixed, fixtUUIDLower1} {
-		kd.Sample(v)
-	}
-
-	gotKind, mungeFn, err := kd.Detect()
-	require.NoError(t, err)
-	require.Equal(t, kind.UUID, gotKind)
-	require.NotNil(t, mungeFn)
-
-	got, err := mungeFn(fixtUUIDUpper)
-	require.NoError(t, err)
-	require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", got)
-
-	got, err = mungeFn(fixtUUIDMixed)
-	require.NoError(t, err)
-	require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", got)
-
-	got, err = mungeFn(fixtUUIDLower1)
-	require.NoError(t, err)
-	require.Equal(t, fixtUUIDLower1, got)
-
-	got, err = mungeFn("")
-	require.NoError(t, err)
-	require.Nil(t, got)
-
-	got, err = mungeFn(nil)
-	require.NoError(t, err)
-	require.Nil(t, got)
-
-	for _, bad := range []any{"hello", fixtUUIDBraced, fixtUUIDHex32, int64(1)} {
-		got, err = mungeFn(bad)
-		require.Error(t, err, "%v", bad)
-		require.Nil(t, got)
-	}
-}
-
-// TestDetector_UUIDNoOtherKind pins that a valid UUID fails every other
-// kind's parse (int, float, decimal, bool, time, date, datetime): a single
-// UUID sample leaves UUID as the sole candidate, so Detect needs no
-// tie-break.
-func TestDetector_UUIDNoOtherKind(t *testing.T) {
-	testCases := []string{
-		uuidz.Nil,
-		"00000000-0000-0000-0000-000000000001",
-		"12345678-1234-1234-1234-123456789012",
-		fixtUUIDLower1,
-		fixtUUIDUpper,
-	}
-
-	for _, s := range testCases {
-		t.Run(s, func(t *testing.T) {
-			kd := kind.NewDetector()
-			kd.Sample(s)
-			gotKind, gotMungeFn, err := kd.Detect()
-			require.NoError(t, err)
-			require.Equal(t, kind.UUID, gotKind)
-			require.NotNil(t, gotMungeFn)
-		})
-	}
-}
-
 // TestDetector_TimeZoneAbbreviation checks that a datetime with a time zone
 // abbreviation is read with that zone's offset, whatever the time zone of the
 // machine, and that one with an unknown abbreviation is text.
@@ -564,4 +459,109 @@ func TestDetector_TimeZoneAbbreviation_Mixed(t *testing.T) {
 	// A header detector only needs to know that the value is a date.
 	k, _ = detect(kind.NewHeaderDetector(), ist, est)
 	require.Equal(t, kind.Datetime.String(), k.String())
+}
+
+// TestDetector_BoolMunge verifies that the Bool munge func converts each
+// spelling that the detector accepts as a bool, such as "yes", to one that
+// a database driver accepts, and leaves other values as they are.
+func TestDetector_BoolMunge(t *testing.T) {
+	d := kind.NewDetector()
+	for _, v := range []any{"yes", "no", "true", "F", ""} {
+		d.Sample(v)
+	}
+
+	k, mungeFn, err := d.Detect()
+	require.NoError(t, err)
+	require.Equal(t, kind.Bool, k)
+	require.NotNil(t, mungeFn)
+
+	testCases := []struct {
+		in   any
+		want any
+	}{
+		{in: "yes", want: "true"},
+		{in: "No", want: "false"},
+		{in: "on", want: "true"},
+		{in: "OFF", want: "false"},
+		{in: "true", want: "true"},
+		{in: "F", want: "F"},
+		{in: "1", want: "1"},
+		{in: "", want: ""},
+		{in: nil, want: nil},
+		{in: true, want: true},
+	}
+	for _, tc := range testCases {
+		got, err := mungeFn(tc.in)
+		require.NoError(t, err, "%v", tc.in)
+		require.Equal(t, tc.want, got, "%v", tc.in)
+	}
+
+	_, err = mungeFn("maybe")
+	require.Error(t, err)
+}
+
+// TestDetector_UUID checks the munge func returned for a column of UUIDs:
+// values come out lowercase, empty becomes nil, and a value that isn't a
+// UUID is an error.
+func TestDetector_UUID(t *testing.T) {
+	kd := kind.NewDetector()
+	for _, v := range []any{fixtUUIDUpper, "", nil, fixtUUIDMixed, fixtUUIDLower1} {
+		kd.Sample(v)
+	}
+
+	gotKind, mungeFn, err := kd.Detect()
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, gotKind)
+	require.NotNil(t, mungeFn)
+
+	got, err := mungeFn(fixtUUIDUpper)
+	require.NoError(t, err)
+	require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", got)
+
+	got, err = mungeFn(fixtUUIDMixed)
+	require.NoError(t, err)
+	require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", got)
+
+	got, err = mungeFn(fixtUUIDLower1)
+	require.NoError(t, err)
+	require.Equal(t, fixtUUIDLower1, got)
+
+	got, err = mungeFn("")
+	require.NoError(t, err)
+	require.Nil(t, got)
+
+	got, err = mungeFn(nil)
+	require.NoError(t, err)
+	require.Nil(t, got)
+
+	for _, bad := range []any{"hello", fixtUUIDBraced, fixtUUIDHex32, int64(1)} {
+		got, err = mungeFn(bad)
+		require.Error(t, err, "%v", bad)
+		require.Nil(t, got)
+	}
+}
+
+// TestDetector_UUIDNoOtherKind pins that a valid UUID fails every other
+// kind's parse (int, float, decimal, bool, time, date, datetime): a single
+// UUID sample leaves UUID as the sole candidate, so Detect needs no
+// tie-break.
+func TestDetector_UUIDNoOtherKind(t *testing.T) {
+	testCases := []string{
+		uuidz.Nil,
+		"00000000-0000-0000-0000-000000000001",
+		"12345678-1234-1234-1234-123456789012",
+		fixtUUIDLower1,
+		fixtUUIDUpper,
+	}
+
+	for _, s := range testCases {
+		t.Run(s, func(t *testing.T) {
+			kd := kind.NewDetector()
+			kd.Sample(s)
+			gotKind, gotMungeFn, err := kd.Detect()
+			require.NoError(t, err)
+			require.Equal(t, kind.UUID, gotKind)
+			require.NotNil(t, gotMungeFn)
+		})
+	}
 }
