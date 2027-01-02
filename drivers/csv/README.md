@@ -5,36 +5,102 @@ This driver ingests CSV and TSV files. For how to use it, see the
 
 ## Header row detection
 
-A CSV file doesn't say whether its first row is a header. The rule `sq` uses is
-`driver.DetectHeaderRow` in [`libsq/driver/ingest.go`](../../libsq/driver/ingest.go), which the
-[XLSX driver](../xlsx) shares. It compares the first row with the rows below it: a value that
-doesn't fit its column, such as `actor_id` above numbers, marks a header.
-[`ingest.header`](https://sq.io/docs/config/#ingestheader) overrides it. The user docs are at
-[Header row](https://sq.io/docs/detect#header-row).
+A CSV file doesn't say whether its first row is a header. `driver.DetectHeaderRow` in
+[`libsq/driver/ingest.go`](../../libsq/driver/ingest.go) decides, for this driver and the
+[XLSX driver](../xlsx). [`ingest.header`](https://sq.io/docs/config/#ingestheader) overrides it. The
+user docs are at [Header row](https://sq.io/docs/detect#header-row).
 
-The hard case is a file where every column is text. Any value fits a text column, so comparing types
-tells you nothing. `sq` then assumes a header, unless a value in the first row looks like data: it's
-blank, a null marker, longer than 100 characters, repeated in its column, or a number, date, email
-address, URL or similar. See `isTextHeader`, and
+1. **Rules** settle what's clear. It's a header if only the first name is blank, over a column that
+   counts up by one from 0 or 1 in at least two rows, as pandas and R write row numbers, if the
+   names have three or more consecutive years, or if two or more of them end in `%`, over numbers
+   that don't, or are dates, times or months over numbers. It's also a header if its only numbers
+   are three or more that go up by the same step, such as 1, 2, 3, and another name is over a column
+   of a different kind. It's data if every column is text and the first row has a date, email
+   address, URL, null marker or number with an exponent, even if it also has consecutive years. It's
+   also data if it has a null marker and no other value in it is of a different kind from those
+   below it. The null markers are `NULL`, `null`, `N/A`, `n/a` and `\N`. `Null` isn't one, as
+   `DESCRIBE` in MySQL has a column with that name.
+2. **A model** decides the rest: 400 small decision trees in
+   [`internal/headerdetect`](../../internal/headerdetect). It looks at how the
+   first row differs from the rows below it. The strongest sign is a value that doesn't fit its column,
+   such as `actor_id` above numbers. Others are the length of the values, their share of digits and
+   capitals, whether they appear again below, and whether they have words that column names often have.
+
+The hard case is a file where every column is text, as then every value fits its column. See
 [#2458](https://github.com/neilotoole/sq/issues/2458) for the background.
+
+### The model
+
+- The model is in `model.json`, which is 184 KB and part of the `sq` binary. It runs in plain Go.
+  Loading it takes about 1 ms, and a sample of 256 rows by 12 columns then takes about a third of a
+  millisecond.
+- It was trained on 7,514 CSV files from [Data.gov][datagov], each with its header and without its
+  first three rows. It never sees how many rows there are, as that would give the answer away.
+- Its 1,000 column name words are English. So that it doesn't need them, it was also trained on copies
+  of the files with every word replaced by a made-up one, in Latin, Arabic and Chinese characters.
+- It looks at no more than 40 columns. In a wider table, it picks those where a name is above a
+  number first, and then those that aren't blank.
+- [How the header model works](../../tools/ml/ARCHITECTURE.md) explains it step by step, without
+  assuming that you know machine learning.
+- [`tools/ml`](../../tools/ml/README.md) trains and tests it. If you change `features.go` or
+  `headerEvidence`, the model has to be trained again.
 
 ### How well it works
 
-We ran the rule on the CSV files in [fivethirtyeight/data][fte] and [Rdatasets][rdatasets] in December
-2026, on up to 256 rows of each file, with its header and then without it.
+These are errors on 2,500 CSV files from GitHub ([GitTables][gittables]) that the model wasn't
+trained on, against the rule that `sq` used up to v0.62.0. Each file was tested as it is and without
+its first three rows, where it has enough rows.
 
-| Files                              | Count | Header missed | Data read as a header |
-| ---------------------------------- | ----- | ------------- | --------------------- |
-| Every column is text               | 34    | 11            | 12                    |
-| All files, using only text columns | 2,534 | 50 (2%)       | 349 (14%)             |
+| Files cut to | Errors, v0.62.0 | Errors, model |
+| ------------ | --------------- | ------------- |
+| 2 rows       | 418             | 104           |
+| 3 rows       | 377             | 104           |
+| 6 rows       | 347             | 77            |
+| Whole        | 337             | 70            |
 
-- Before this rule, `sq` missed the header of every all-text file, and never read data as a header.
-- Few public files are all text, so the second row drops the typed columns of the others to get a
-  larger sample. `sq` detects the headers of most of those files by type.
-- Most of the 11 missed headers have blank cells, as in survey exports with a two-row header. The
-  others have a year as a column name.
-- Requiring repeated values in two columns, not one, found 22 more headers but hid a row in 265 more
-  headerless files. That was measured on an earlier version of the rule.
+- An AI labeled which of these files have a header. It didn't read those where the rule and the
+  first version of the model agreed, so mistakes that they share are missing from the table, and the
+  real difference is smaller.
+- With every word replaced by a made-up one, the errors on whole files went from 339 to 75 in Latin
+  letters, from 342 to 101 in Arabic letters, and from 375 to 120 in Chinese characters.
+- The [CSV files of WikiDBs-10k](https://zenodo.org/records/8227452), 42,472 of them, have 27 errors
+  on whole files, where the rule had 1,097.
+
+#### Files where every column is text
+
+These are the hard case. Keeping only the text columns of the same GitTables files, on up to 256
+rows:
+
+| Errors, by rows of data | Headers missed: v0.62.0, model | Data read as a header: v0.62.0, model |
+| ----------------------- | ------------------------------ | ------------------------------------- |
+| 1                       | 167, 126 of 1,945              | 838, 208 of 2,859                     |
+| 10                      | 163, 111 of 1,595              | 647, 136 of 2,467                     |
+| Up to 255               | 227, 154 of 1,967              | 576, 109 of 2,895                     |
+
+The model knows English words, so the mix changes for other words. With every word replaced by a
+made-up one, on only the text columns of the Wiki files:
+
+| Errors, by rows of data | Headers missed: v0.62.0, model | Data read as a header: v0.62.0, model |
+| ----------------------- | ------------------------------ | ------------------------------------- |
+| 1                       | 33, 408 of 42,472              | 2,925, 278 of 42,472                  |
+| 10                      | 169, 26 of 34,690              | 776, 61 of 34,690                     |
+| Up to 255               | 826, 56 of 42,472              | 705, 25 of 42,472                     |
+
+So with a single row of data, if the names aren't English words, the model misses more headers than
+the rule did, and takes far less data for a header. A missed header keeps every row, and the opposite
+mistake loses one.
+
+A header can be missed even in a long file, if its names look like any other value to the model, such
+as `Vorname,Stadt,Beruf` or `fruit,hue`.
+
+#### The threshold
+
+The model gives a score, and a score of 0.5 or more means a header. On the GitTables files, 0.35
+misses fewer headers, but takes more data for a header than it saves headers: on whole files it
+finds 5 more headers and costs 8 more files their first row, and on only their text columns it finds
+9 and costs 34. 0.65 makes about as many errors on whole files, but misses more headers: 8 more on
+whole files, and 58 instead of 3 on the Wiki files with made-up Chinese words. The threshold wasn't
+tuned on any of these files.
 
 ### Research
 
@@ -79,8 +145,8 @@ that's when it infers the schema: given column names, it looks for them in the f
 | Python `csv.Sniffer`  | A guess, from the values' lengths | [docs][sniffer-docs], [source][sniffer-src]     |
 | CleverCSV             | As `csv.Sniffer`                  | [docs][clevercsv-docs], [source][clevercsv-src] |
 
-[fte]: https://github.com/fivethirtyeight/data
-[rdatasets]: https://github.com/vincentarelbundock/Rdatasets
+[datagov]: https://data.gov
+[gittables]: https://gittables.github.io
 [paper]: https://www.vldb.org/2026/Workshops/VLDB-Workshops-2026/QDB/QDB26_5.pdf
 [duckdb-docs]: https://duckdb.org/docs/2.0/data/csv/auto_detection.html
 [duckdb-src]: https://github.com/duckdb/duckdb/blob/main/src/execution/operator/csv_scanner/sniffer/header_detection.cpp

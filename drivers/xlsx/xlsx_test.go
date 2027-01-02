@@ -437,9 +437,10 @@ func TestDetectHeaderRow(t *testing.T) {
 			matchRecords:    [][]string{abcd, actorRows[0], actorRows[1], actorRows[2]},
 		},
 		{
+			// The second header row makes every column text, but the first is still a header.
 			filename:        "actor_double_header.xlsx",
-			wantRecordCount: sakila.TblActorCount + 3,
-			matchRecords:    [][]string{abcd, sakila.TblActorCols(), sakila.TblActorCols(), actorRows[0]},
+			wantRecordCount: sakila.TblActorCount + 2,
+			matchRecords:    [][]string{sakila.TblActorCols(), sakila.TblActorCols(), actorRows[0], actorRows[1]},
 		},
 	}
 

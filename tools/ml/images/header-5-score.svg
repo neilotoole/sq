@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 362" width="900" height="362" role="img" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<title>Step 5: add up the numbers, and decide</title>
+<rect x="1" y="1" width="898" height="360" rx="18" fill="#0d1420" stroke="#2d3d5e" stroke-width="1.5"/>
+<rect x="28" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="42" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">1  Read</text>
+<text x="42" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">the first rows</text>
+<path d="M187.1 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="201.6" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="215.6" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">2  Rules</text>
+<text x="215.6" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">settle clear cases</text>
+<path d="M360.7 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="375.2" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="389.2" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">3  Measure</text>
+<text x="389.2" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">47 numbers</text>
+<path d="M534.3 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="548.8" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="562.8" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">4  Trees</text>
+<text x="562.8" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">400 small votes</text>
+<path d="M707.9 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="722.4" y="24" width="149.6" height="66" rx="12" fill="#3a78e7" stroke="#3a78e7" stroke-width="1"/>
+<text x="736.4" y="51" font-size="15.5" fill="#ffffff" font-weight="600" text-anchor="start" xml:space="preserve">5  Score</text>
+<text x="736.4" y="73" font-size="12.5" fill="#dce9ff" font-weight="400" text-anchor="start" xml:space="preserve">add up, decide</text>
+<line x1="0" y1="112" x2="900" y2="112" stroke="#2d3d5e" stroke-width="1.5"/>
+<text x="28" y="138" font-size="11.5" fill="#a3b2cc" font-weight="700" text-anchor="start" xml:space="preserve">IN</text>
+<text x="474" y="138" font-size="11.5" fill="#a3b2cc" font-weight="700" text-anchor="start" xml:space="preserve">OUT</text>
+<path d="M446 145 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="28" y="163" font-size="14.5" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">the small numbers</text>
+<text x="474" y="163" font-size="14.5" fill="#9dc4ff" font-weight="500" text-anchor="start" xml:space="preserve">a score from 0 to 1, and the answer</text>
+<line x1="28" y1="184" x2="872" y2="184" stroke="#2d3d5e" stroke-width="1.5"/>
+<text x="28" y="231" font-size="14.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">people.csv</text>
+<line x1="250" y1="226" x2="780" y2="226" stroke="#2d3d5e" stroke-width="8"/>
+<line x1="515" y1="208" x2="515" y2="244" stroke="#9dc4ff" stroke-width="2" stroke-dasharray="4 4"/>
+<circle cx="779.655" cy="226" r="9" fill="#4fd18b"/>
+<text x="798" y="231" font-size="15" fill="#4fd18b" font-weight="700" text-anchor="start" xml:space="preserve">header</text>
+<text x="762" y="209" font-size="13" fill="#eef3fb" font-weight="600" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">0.999</text>
+<text x="28" y="297" font-size="14.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">without its first row</text>
+<line x1="250" y1="292" x2="780" y2="292" stroke="#2d3d5e" stroke-width="8"/>
+<line x1="515" y1="274" x2="515" y2="310" stroke="#9dc4ff" stroke-width="2" stroke-dasharray="4 4"/>
+<circle cx="251.224" cy="292" r="9" fill="#ff7f93"/>
+<text x="798" y="297" font-size="15" fill="#ff7f93" font-weight="700" text-anchor="start" xml:space="preserve">data</text>
+<text x="268" y="275" font-size="13" fill="#eef3fb" font-weight="600" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" xml:space="preserve">0.002</text>
+<text x="250" y="336" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">0  surely data</text>
+<text x="515" y="336" font-size="12.5" fill="#9dc4ff" font-weight="600" text-anchor="middle" xml:space="preserve">0.5</text>
+<text x="780" y="336" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="end" xml:space="preserve">surely a header  1</text>
+</svg>

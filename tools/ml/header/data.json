@@ -1,0 +1,21 @@
+{
+  "base_url": "https://github.com/neilotoole/sq-bench/releases/download/ml-header-data-v1/",
+  "files": [
+    {
+      "name": "datagov-train.jsonl.gz",
+      "sha256": "67074f3ae05b0dbccf43c4cf28915aae458b9002a2e0b0f384f5f79116784013"
+    },
+    {
+      "name": "datagov-train-files.csv",
+      "sha256": "fd9b2869826690e3d445631bda827f511374c6b193cde20398d638c570833c8e"
+    },
+    {
+      "name": "wiki-test.jsonl.gz",
+      "sha256": "d5a86add62a7e1fb16c9cb138561f599504a00eaf92d2ce6b3948482a5642a44"
+    },
+    {
+      "name": "gittables-test.jsonl.gz",
+      "sha256": "d791d38a90036e2863bbc1914e30908ff7b9c7c63c73d0e06b015c18ddb1ccb0"
+    }
+  ]
+}

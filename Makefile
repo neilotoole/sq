@@ -341,6 +341,8 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/verify-docker-release.sh \
 		scripts/verify-schema-asset.sh \
 		tools/antlr4.sh \
+		tools/ml/scripts/colorize.bash \
+		tools/ml/scripts/step.bash \
 		tools/vacuum/vacuum.sh
 
 .PHONY: lint-shell-site
@@ -418,3 +420,10 @@ devcontainer-down: ## Stop and remove the dev container (cache volumes survive).
 site-local: ## Start the local sq.io dev server (delegates to site/Makefile).
 	@# See site/Makefile and site/AGENTS.md for the full set of site targets.
 	$(MAKE) -C site site-local
+
+# ---- Models ---------------------------------------------------------------
+
+.PHONY: ml
+ml: ## List the targets that train and evaluate sq's models (delegates to tools/ml/Makefile).
+	@# Run them from tools/ml. See tools/ml/README.md.
+	@$(MAKE) --no-print-directory -C tools/ml help

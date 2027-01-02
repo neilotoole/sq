@@ -1813,33 +1813,37 @@ func TestIngest_Headerless_NumberOverText(t *testing.T) {
 	})
 }
 
-// TestIngest_HeaderOverride_PandasIndex verifies that --ingest.header
-// recovers a header that detection doesn't find: pandas writes a blank name
-// for its index column, and the other names fit the text columns below.
-// See #2078.
-func TestIngest_HeaderOverride_PandasIndex(t *testing.T) {
-	ctx := context.Background()
+// TestIngest_Header_PandasIndex verifies that a header is detected when pandas
+// or R wrote the file with its row numbers: the name of the first column is
+// blank, and the other names fit the text columns below. See #2078.
+func TestIngest_Header_PandasIndex(t *testing.T) {
 	const input = ",name,city\n0,Alice,Paris\n1,Bob,Oslo\n"
+
+	tr := testrun.New(context.Background(), t, nil).Hush().PipeStdin(input)
+	require.NoError(t, tr.Exec("--ingest.driver", "csv", "--csv", ".data"))
+	require.Equal(t, [][]string{
+		{"", "name", "city"},
+		{"0", "Alice", "Paris"},
+		{"1", "Bob", "Oslo"},
+	}, tr.BindCSV())
+}
+
+// TestIngest_HeaderOverride verifies that --ingest.header recovers a header that
+// detection doesn't find. In a tiny table of text, there's little to go by.
+func TestIngest_HeaderOverride(t *testing.T) {
+	ctx := context.Background()
+	const input = "k,v\na,b\n"
 
 	t.Run("detected", func(t *testing.T) {
 		tr := testrun.New(ctx, t, nil).Hush().PipeStdin(input)
 		require.NoError(t, tr.Exec("--ingest.driver", "csv", "--csv", ".data"))
-		require.Equal(t, [][]string{
-			{"A", "B", "C"},
-			{"", "name", "city"},
-			{"0", "Alice", "Paris"},
-			{"1", "Bob", "Oslo"},
-		}, tr.BindCSV())
+		require.Equal(t, [][]string{{"A", "B"}, {"k", "v"}, {"a", "b"}}, tr.BindCSV())
 	})
 
 	t.Run("override", func(t *testing.T) {
 		tr := testrun.New(ctx, t, nil).Hush().PipeStdin(input)
 		require.NoError(t, tr.Exec("--ingest.driver", "csv", "--ingest.header", "--csv", ".data"))
-		require.Equal(t, [][]string{
-			{"", "name", "city"},
-			{"0", "Alice", "Paris"},
-			{"1", "Bob", "Oslo"},
-		}, tr.BindCSV())
+		require.Equal(t, [][]string{{"k", "v"}, {"a", "b"}}, tr.BindCSV())
 	})
 }
 

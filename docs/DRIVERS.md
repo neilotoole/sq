@@ -1049,4 +1049,4 @@ Key considerations:
   its leading zeros.
 - **Header detection**: For tabular formats, detect whether the first row
   contains headers. Pass the sample rows to `driver.DetectHeaderRow` in
-  [`libsq/driver/ingest.go`](../libsq/driver/ingest.go), the rule that CSV and XLSX share.
+  [`libsq/driver/ingest.go`](../libsq/driver/ingest.go), which CSV and XLSX share.

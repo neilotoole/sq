@@ -19,6 +19,25 @@ upgrade. ☢️ marks a change that can break a script. For general `sq` changes
 
 <div class="inspect-changelog">
 
+<details>
+<summary>
+
+## Unreleased {#unreleased}
+
+Column names and `row_count` can change for CSV, TSV and Excel files, because their header row is now
+detected in another way.
+
+</summary>
+
+### [Tables](/docs/inspect/table) {#unreleased-tables}
+
+- ☢️ **CSV, TSV and Excel: `sq` now [detects the header row](/docs/source/detect#header-row) in another
+  way, which is right more often.** For some files, the column names change between those in the file
+  and `A`, `B`, and the row count changes by one. To choose yourself, set `--ingest.header` or
+  `--ingest.header=false`. ([#2566])
+
+</details>
+
 <details open>
 <summary>
 
@@ -505,6 +524,7 @@ the changes since [`rev1`](https://sq.io/jsonschema/rev1/schemacatalog.json):
 [#2510]: https://github.com/neilotoole/sq/pull/2510
 [#2533]: https://github.com/neilotoole/sq/pull/2533
 [#2537]: https://github.com/neilotoole/sq/pull/2537
+[#2566]: https://github.com/neilotoole/sq/pull/2566
 [#2582]: https://github.com/neilotoole/sq/pull/2582
 [#2583]: https://github.com/neilotoole/sq/pull/2583
 [#2595]: https://github.com/neilotoole/sq/pull/2595

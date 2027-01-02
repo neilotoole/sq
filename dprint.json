@@ -57,6 +57,7 @@
     "cli/output/tablew/internal/**",
     "libsq/core/lg/devlog/tint/**",
     "libsq/core/upgrademu/**",
+    "internal/headerdetect/model.json",
     "**/third_party/**"
   ],
   "plugins": [

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 392" width="900" height="392" role="img" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<title>How the model learns</title>
+<rect x="1" y="1" width="898" height="390" rx="18" fill="#0d1420" stroke="#2d3d5e" stroke-width="1.5"/>
+<rect x="28" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="42" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">1  Collect</text>
+<text x="42" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">7,514 public CSVs</text>
+<path d="M187.1 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="201.6" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="215.6" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">2  Copy</text>
+<text x="215.6" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">with and without</text>
+<path d="M360.7 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="375.2" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="389.2" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">3  Disguise</text>
+<text x="389.2" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">made-up words</text>
+<path d="M534.3 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="548.8" y="24" width="149.6" height="66" rx="12" fill="#3a78e7" stroke="#3a78e7" stroke-width="1"/>
+<text x="562.8" y="51" font-size="15.5" fill="#ffffff" font-weight="600" text-anchor="start" xml:space="preserve">4  Grow</text>
+<text x="562.8" y="73" font-size="12.5" fill="#dce9ff" font-weight="400" text-anchor="start" xml:space="preserve">400 trees in turn</text>
+<path d="M707.9 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="722.4" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="736.4" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">5  Test</text>
+<text x="736.4" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">on unseen files</text>
+<line x1="0" y1="112" x2="900" y2="112" stroke="#2d3d5e" stroke-width="1.5"/>
+<text x="28" y="146" font-size="15" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">Each new tree works on what the trees before it still get wrong.</text>
+<rect x="38" y="200" width="148.8" height="120" rx="6" fill="#29477d" stroke="none" stroke-width="1"/>
+<text x="112.4" y="192" font-size="13.5" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">2,764</text>
+<text x="112.4" y="342" font-size="13" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">10 trees</text>
+<rect x="206.8" y="237.25" width="148.8" height="82.7496" rx="6" fill="#29477d" stroke="none" stroke-width="1"/>
+<text x="281.2" y="229.25" font-size="13.5" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">1,906</text>
+<text x="281.2" y="342" font-size="13" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">30 trees</text>
+<rect x="375.6" y="264.819" width="148.8" height="55.1809" rx="6" fill="#29477d" stroke="none" stroke-width="1"/>
+<text x="450" y="256.819" font-size="13.5" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">1,271</text>
+<text x="450" y="342" font-size="13" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">100 trees</text>
+<rect x="544.4" y="266.903" width="148.8" height="53.097" rx="6" fill="#29477d" stroke="none" stroke-width="1"/>
+<text x="618.8" y="258.903" font-size="13.5" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">1,223</text>
+<text x="618.8" y="342" font-size="13" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">200 trees</text>
+<rect x="713.2" y="271.766" width="148.8" height="48.2344" rx="6" fill="#3a78e7" stroke="none" stroke-width="1"/>
+<text x="787.6" y="263.766" font-size="13.5" fill="#eef3fb" font-weight="600" text-anchor="middle" xml:space="preserve">1,111</text>
+<text x="787.6" y="342" font-size="13" fill="#a3b2cc" font-weight="400" text-anchor="middle" xml:space="preserve">400 trees</text>
+<text x="28" y="372" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">Wrong answers out of 208,938, on publishers that the model didn&#x27;t learn from. Half of the copies have a header.</text>
+</svg>

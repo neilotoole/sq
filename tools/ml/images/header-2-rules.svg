@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 392" width="900" height="392" role="img" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<title>Step 2: rules settle the clear cases</title>
+<rect x="1" y="1" width="898" height="390" rx="18" fill="#0d1420" stroke="#2d3d5e" stroke-width="1.5"/>
+<rect x="28" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="42" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">1  Read</text>
+<text x="42" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">the first rows</text>
+<path d="M187.1 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="201.6" y="24" width="149.6" height="66" rx="12" fill="#3a78e7" stroke="#3a78e7" stroke-width="1"/>
+<text x="215.6" y="51" font-size="15.5" fill="#ffffff" font-weight="600" text-anchor="start" xml:space="preserve">2  Rules</text>
+<text x="215.6" y="73" font-size="12.5" fill="#dce9ff" font-weight="400" text-anchor="start" xml:space="preserve">settle clear cases</text>
+<path d="M360.7 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="375.2" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="389.2" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">3  Measure</text>
+<text x="389.2" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">47 numbers</text>
+<path d="M534.3 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="548.8" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="562.8" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">4  Trees</text>
+<text x="562.8" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">400 small votes</text>
+<path d="M707.9 52 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="722.4" y="24" width="149.6" height="66" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="736.4" y="51" font-size="15.5" fill="#eef3fb" font-weight="600" text-anchor="start" xml:space="preserve">5  Score</text>
+<text x="736.4" y="73" font-size="12.5" fill="#a3b2cc" font-weight="400" text-anchor="start" xml:space="preserve">add up, decide</text>
+<line x1="0" y1="112" x2="900" y2="112" stroke="#2d3d5e" stroke-width="1.5"/>
+<text x="28" y="138" font-size="11.5" fill="#a3b2cc" font-weight="700" text-anchor="start" xml:space="preserve">IN</text>
+<text x="474" y="138" font-size="11.5" fill="#a3b2cc" font-weight="700" text-anchor="start" xml:space="preserve">OUT</text>
+<path d="M446 145 l5 5 l-5 5" fill="none" stroke="#a3b2cc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="28" y="163" font-size="14.5" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">the table</text>
+<text x="474" y="163" font-size="14.5" fill="#9dc4ff" font-weight="500" text-anchor="start" xml:space="preserve">header, data, or “not sure”</text>
+<line x1="28" y1="184" x2="872" y2="184" stroke="#2d3d5e" stroke-width="1.5"/>
+<rect x="28" y="204" width="270.667" height="162" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="44" y="231" font-size="16" fill="#4fd18b" font-weight="700" text-anchor="start" xml:space="preserve">Header</text>
+<text x="44" y="259" font-size="12.6" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">Row numbers under a blank name</text>
+<text x="44" y="283" font-size="12.6" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">Three years in a row</text>
+<text x="44" y="307" font-size="12.6" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">Two dates or % above numbers</text>
+<text x="44" y="331" font-size="12.6" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">1, 2, 3 next to a clear name</text>
+<rect x="314.667" y="204" width="270.667" height="162" rx="12" fill="#162136" stroke="#2d3d5e" stroke-width="1"/>
+<text x="330.667" y="231" font-size="16" fill="#ff7f93" font-weight="700" text-anchor="start" xml:space="preserve">Data</text>
+<text x="330.667" y="259" font-size="12.6" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">Nothing below the first row</text>
+<text x="330.667" y="283" font-size="12.6" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">A date, email or URL above text</text>
+<text x="330.667" y="307" font-size="12.6" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">A null marker such as N/A</text>
+<rect x="601.333" y="204" width="270.667" height="162" rx="12" fill="#162136" stroke="#9dc4ff" stroke-width="1"/>
+<text x="617.333" y="231" font-size="16" fill="#9dc4ff" font-weight="700" text-anchor="start" xml:space="preserve">Not sure</text>
+<text x="617.333" y="259" font-size="12.6" fill="#eef3fb" font-weight="400" text-anchor="start" xml:space="preserve">Everything else, such as people.csv</text>
+<text x="617.333" y="283" font-size="12.6" fill="#9dc4ff" font-weight="600" text-anchor="start" xml:space="preserve"></text>
+<text x="617.333" y="307" font-size="12.6" fill="#9dc4ff" font-weight="600" text-anchor="start" xml:space="preserve">The model decides</text>
+</svg>

@@ -137,10 +137,10 @@ func hasXLSXEntry(buf []byte) bool {
 	return false
 }
 
-// detectHeaderRow reports whether the first sample row of sheet is a
-// header row, by the rule of driver.DetectHeaderRow, which the CSV driver
-// also uses. The rows are compared as Excel displays them: the number 2024
-// displayed as "FY2024" is a likely column name, but the value isn't.
+// detectHeaderRow reports whether the first sample row of sheet is a header
+// row. It uses driver.DetectHeaderRow, as the CSV driver does. The rows are
+// compared as Excel displays them: the number 2024 displayed as "FY2024" is a
+// likely column name, but the value isn't.
 func detectHeaderRow(sheet *xSheet) (hasHeader bool, err error) {
 	if sheet.isFirstRowDisplayed() {
 		return driver.DetectHeaderRow(sheet.displayed.sampleRows)

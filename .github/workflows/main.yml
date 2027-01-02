@@ -561,6 +561,11 @@ jobs:
       - name: Check JSON Schema freshness and test release tooling
         run: make jsonschema-check jsonschemer-test
 
+      # Only builds and tests the tools. Training and evaluating the models needs
+      # a download of 410 MB and takes minutes, so that's not done in CI.
+      - name: Test the model tools
+        run: make -C tools/ml test
+
       - name: Set up Bun for JSON Schema linting
         if: needs.changes.outputs.jsonschema_lint == 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -616,6 +621,11 @@ jobs:
         env:
           GOLANGCI_LINT: golangci-lint
         run: make jsonschemer-lint
+
+      - name: Lint the model tools
+        env:
+          GOLANGCI_LINT: golangci-lint
+        run: make -C tools/ml lint
 
   maintainer-edits:
     # PRs from forks must allow maintainers to push to the PR branch; see

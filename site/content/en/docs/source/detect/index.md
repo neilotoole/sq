@@ -95,36 +95,41 @@ and `actor_no_header.csv`:
 2,NICK,WAHLBERG,2006-02-15T04:34:33Z
 ```
 
-`sq` looks at a sample of the data, and compares each value in the first row with the values below
-it. If a value doesn't fit its column, such as the text `actor_id` above a column of numbers, the
-first row is a header.
+`sq` looks at a sample of the data, and compares the first row with the rows below it. Some files are
+clear enough for a rule. The first row is a header if:
 
-If every column is text, or holds [UUIDs](#uuid-detection), there's no such mismatch to find. `sq`
-then takes the first row as a header, unless one of its values looks like data. That's a value that:
+- only its first value is blank, above a column that counts up by one from 0 or 1 in at least two rows,
+  as in many files that pandas and R write,
+- it has three or more consecutive years, such as `2022`, `2023` and `2024`, above columns of
+  something else,
+- two or more of its values end in `%`, such as `25%` and `50%`, above numbers that don't,
+- two or more of its values are dates, times or months, such as `2024-01-01`, `09:00` or `Jan 2024`,
+  above numbers, or
+- its only numbers are three or more that go up by the same step, such as `1`, `2` and `3`, and
+  another of its values is of a different kind from those below it, as `store` is above numbers.
 
-- is blank, or a null marker such as `NULL` or `N/A`,
-- is longer than 100 characters,
-- appears again in the same column of the sample,
-- is a number, boolean, date, time, UUID, email address or URL (in a date, only English month names
-  are recognized), or
-- has no letters, such as `01/02/2024` or `$5.00`.
+The first row is data if every column is text, or holds [UUIDs](#uuid-detection), and one of its values
+is a date or time, an email address, a URL, a null marker such as `NULL` or `N/A`, or a number with an
+exponent, such as `1e5`. That's so even if it also has consecutive years. In a date, only English month
+names are recognized. The first row is also data if it has a null marker, and no other value in it is of
+a different kind from those below it, as `actor_id` is above numbers.
 
-In any other case, `sq` reads the first row as data.
+For any other file, a small model that's part of `sq` decides. It learned from thousands of public CSV
+files what sets a header apart from data: the text `actor_id` above a column of numbers, for example, or
+values that are shorter than those below and don't appear there again. It also knows 1,000 words that
+column names often have, such as `name` and `id`. The model runs on your machine, and your data stays
+there.
 
 - For `actor_header.csv`, `sq` takes the column names from the first row.
 - For `actor_no_header.csv`, `sq` generates the column names `A`, `B`, `C` and so on. You can
   [configure](/docs/config/#ingestcolumnrename) the generated names.
 
-`sq` can miss a header row if:
-
-- every column is text, and a column name looks like data by the list above, such as a blank, `2024`,
-  `no`, `Y`, `#` or `1 Jan 2024`,
-- the columns are empty below the first row, or
-- there are only a few rows to sample.
-
-`sq` can also take data for a header, if every column is text and nothing in the first row looks like
-data. For example, in a list of countries with no header, the first country becomes the column name,
-and is missing from the rows.
+The model can be wrong, most often if every column is text, as then every value fits its column. Such
+a header can be missed even in a file with many rows, most of all if its names aren't English words,
+such as `Vorname`, `Stadt` and `Beruf`. `sq` then keeps every row, and names the columns `A`, `B`, `C`.
+The opposite mistake is rarer: data is taken for a header, so the first row becomes the column names,
+and is missing from the rows. A table with only two year columns, such as `state`, `2023` and `2024`,
+can be read as data too. `sq` also can't find a header if the file has nothing below it.
 
 If either happens, tell `sq` whether there's a header row:
 
